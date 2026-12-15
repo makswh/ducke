@@ -36,6 +36,7 @@
   import * as AppAPI from '../../../wailsjs/go/main/App';
   import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime';
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
+  import TorrentCountryFilter from './TorrentCountryFilter.svelte';
   import HelpView from './HelpView.svelte';
 
   interface StorageDrive {
@@ -78,6 +79,7 @@
     activeServer?: ServerConfig;
     savedServers: ServerConfig[];
     torrentSources?: any[];
+    torrentAllowedCountries?: string[];
   }
 
   type SettingsTab = 'storage' | 'server' | 'torrents' | 'downloads' | 'interface' | 'logs' | 'help' | 'about';
@@ -111,6 +113,7 @@
     autoExtractArchives: true,
     savedServers: [],
     torrentSources: [],
+    torrentAllowedCountries: [],
     activeServer: {
       id: 'srv_1',
       name: 'Основной сервер',
@@ -359,7 +362,8 @@
           autoExtractArchives: current.autoExtractArchives !== undefined ? !!current.autoExtractArchives : true,
           savedServers,
           activeServer,
-          torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : []
+          torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
+          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : []
         };
 
         if (!selectedServerId && activeServer) {
@@ -1366,6 +1370,12 @@
               {/each}
             </div>
           </div>
+
+          <!-- Torrent Allowed Countries Filter -->
+          <TorrentCountryFilter
+            bind:allowedCountries={localSettings.torrentAllowedCountries}
+            onChanged={handleSave}
+          />
         </div>
       </div>
 

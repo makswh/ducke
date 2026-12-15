@@ -34,6 +34,7 @@
     activeServer?: ServerConfig;
     savedServers: ServerConfig[];
     torrentSources?: any[];
+    torrentAllowedCountries?: string[];
   }
 
   interface Props {
@@ -83,6 +84,7 @@
     autoExtractArchives: true,
     savedServers: [],
     torrentSources: [],
+    torrentAllowedCountries: [],
     activeServer: {
       id: 'srv_1',
       name: 'Основной сервер',
@@ -154,7 +156,8 @@
           autoExtractArchives: current.autoExtractArchives !== undefined ? !!current.autoExtractArchives : true,
           savedServers,
           activeServer,
-          torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : []
+          torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
+          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : []
         };
 
         if (!selectedServerId && activeServer) {
@@ -676,6 +679,7 @@
           bind:maxSpeedKBps={localSettings.maxSpeedKBps}
           bind:steamDeckMode={localSettings.steamDeckMode}
           bind:autoExtractArchives={localSettings.autoExtractArchives}
+          bind:torrentAllowedCountries={localSettings.torrentAllowedCountries}
           onTriggerSave={triggerSave}
         />
       {:else if activeCategory === 'help'}
