@@ -39,3 +39,27 @@ func TestIsNewerVersion(t *testing.T) {
 		t.Errorf("expected 1.2.0 NOT to be newer than 1.2.0")
 	}
 }
+
+func TestFindMatchingAssetForEnv(t *testing.T) {
+	u := NewUpdater("makswh/ducke", "1.2.2", t.TempDir())
+	assets := []GitHubAsset{
+		{Name: "Ducke-v1.2.3-linux-x64.tar.gz", Size: 21252408, BrowserDownloadURL: "https://example.com/linux.tar.gz"},
+		{Name: "Ducke-v1.2.3-SteamDeck.zip", Size: 16449941, BrowserDownloadURL: "https://example.com/steamdeck.zip"},
+		{Name: "Ducke-v1.2.3-windows-x64.zip", Size: 20984406, BrowserDownloadURL: "https://example.com/windows.zip"},
+	}
+
+	winAsset := u.findMatchingAssetForEnv(assets, "windows", "amd64", false, false)
+	if winAsset == nil || winAsset.Name != "Ducke-v1.2.3-windows-x64.zip" {
+		t.Fatalf("expected Windows asset, got %+v", winAsset)
+	}
+
+	linuxNativeAsset := u.findMatchingAssetForEnv(assets, "linux", "amd64", false, false)
+	if linuxNativeAsset == nil || linuxNativeAsset.Name != "Ducke-v1.2.3-linux-x64.tar.gz" {
+		t.Fatalf("expected Linux native tar.gz asset, got %+v", linuxNativeAsset)
+	}
+
+	flatpakAsset := u.findMatchingAssetForEnv(assets, "linux", "amd64", true, false)
+	if flatpakAsset == nil || flatpakAsset.Name != "Ducke-v1.2.3-SteamDeck.zip" {
+		t.Fatalf("expected SteamDeck Flatpak asset for Flatpak env, got %+v", flatpakAsset)
+	}
+}

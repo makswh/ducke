@@ -1,0 +1,317 @@
+package database
+
+import (
+	"log"
+	"time"
+
+	"gamevault/pkg/remote"
+	"gamevault/pkg/title"
+)
+
+func (d *Database) migrate() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS games (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		raw_name TEXT NOT NULL,
+		clean_title TEXT NOT NULL,
+		search_title TEXT NOT NULL,
+		canonical_key TEXT DEFAULT '',
+		remote_path TEXT NOT NULL UNIQUE,
+		size_bytes INTEGER DEFAULT 0,
+		size_display TEXT DEFAULT '',
+		is_directory INTEGER DEFAULT 1,
+		is_collection INTEGER DEFAULT 0,
+		parent_path TEXT DEFAULT '',
+		steam_appid INTEGER DEFAULT 0,
+		steam_synced INTEGER DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS steam_metadata (
+		appid INTEGER PRIMARY KEY,
+		title TEXT NOT NULL,
+		short_description TEXT,
+		detailed_description TEXT,
+		header_image TEXT,
+		capsule_image TEXT,
+		background_image TEXT,
+		screenshots TEXT,
+		movies TEXT,
+		genres TEXT,
+		tags TEXT,
+		developers TEXT,
+		publishers TEXT,
+		release_date TEXT,
+		controller_support TEXT,
+		pc_requirements TEXT,
+		metacritic_score INTEGER DEFAULT 0,
+		cached_at INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS downloads (
+		id TEXT PRIMARY KEY,
+		game_id INTEGER DEFAULT 0,
+		game_title TEXT NOT NULL,
+		remote_path TEXT NOT NULL,
+		local_path TEXT NOT NULL,
+		total_bytes INTEGER DEFAULT 0,
+		downloaded_bytes INTEGER DEFAULT 0,
+		status TEXT DEFAULT 'queued',
+		error_message TEXT DEFAULT '',
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_games_clean_title ON games(clean_title);
+	CREATE INDEX IF NOT EXISTS idx_games_search_title ON games(search_title);
+	CREATE INDEX IF NOT EXISTS idx_games_steam_appid ON games(steam_appid);
+	CREATE INDEX IF NOT EXISTS idx_games_steam_synced ON games(steam_synced);
+	CREATE INDEX IF NOT EXISTS idx_games_synced_appid ON games(steam_synced, steam_appid);
+	CREATE INDEX IF NOT EXISTS idx_downloads_status ON downloads(status);
+	`
+
+	if _, err := d.db.Exec(schema); err != nil {
+		return err
+	}
+
+	// Automatic schema migration for existing databases
+	_, _ = d.db.Exec("ALTER TABLE games ADD COLUMN canonical_key TEXT DEFAULT ''")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_canonical_key ON games(canonical_key)")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN movies TEXT DEFAULT '[]'")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN review_score_desc TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN review_percent INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN total_reviews INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN total_positive INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN icon_url TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN tags TEXT DEFAULT '[]'")
+	// Invalidate and delete any legacy cached steam_metadata where movies exist but lack modern HLS streams
+	_, _ = d.db.Exec("DELETE FROM steam_metadata WHERE movies IS NOT NULL AND movies != '[]' AND movies != 'null' AND movies NOT LIKE '%hls%'")
+	// Also mark those games as unsynced so background worker immediately refreshes them
+	_, _ = d.db.Exec("UPDATE games SET steam_synced = 0 WHERE steam_appid > 0 AND steam_appid NOT IN (SELECT appid FROM steam_metadata)")
+	// Invalidate horizontal capsules (e.g. 231x87, 616x353) stored in capsule_image so portrait 600x900 covers are used instead
+	_, _ = d.db.Exec("UPDATE steam_metadata SET capsule_image = '' WHERE capsule_image LIKE '%capsule_231x87%' OR capsule_image LIKE '%capsule_616x353%' OR capsule_image LIKE '%capsule_467x181%' OR capsule_image LIKE '%header%'")
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS stopgame_cache (
+			cache_key TEXT PRIMARY KEY,
+			response_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+	`)
+
+	// Torrent sources and downloads support
+	_, _ = d.db.Exec("ALTER TABLE games ADD COLUMN source_type TEXT DEFAULT 'ftp'")
+	_, _ = d.db.Exec("ALTER TABLE games ADD COLUMN torrent_source TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE games ADD COLUMN uris TEXT DEFAULT '[]'")
+	_, _ = d.db.Exec("ALTER TABLE games ADD COLUMN upload_date TEXT DEFAULT ''")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_source_type ON games(source_type)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_torrent_source ON games(torrent_source)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_source_id ON games(source_type, id DESC)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_search_title ON games(search_title)")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_games_synced_appid ON games(steam_synced, steam_appid)")
+
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN is_torrent INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN magnet_uri TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN is_ddl INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN ddl_host TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN current_part INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN total_parts INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("UPDATE games SET source_type = 'ddl' WHERE source_type = 'torrent' AND (uris LIKE '%http://%' OR uris LIKE '%https://%')")
+	_, _ = d.db.Exec("UPDATE steam_metadata SET title = '' WHERE title LIKE 'Steam App %'")
+
+	// Favorites and offline backlog table
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorites (
+			game_id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL DEFAULT 'planned',
+			game_data TEXT NOT NULL DEFAULT '',
+			added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			custom_exe_path TEXT NOT NULL DEFAULT '',
+			launch_arguments TEXT NOT NULL DEFAULT ''
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorites_status ON favorites(status);
+	`)
+	_, _ = d.db.Exec(`ALTER TABLE favorites ADD COLUMN custom_exe_path TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.db.Exec(`ALTER TABLE favorites ADD COLUMN launch_arguments TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.db.Exec(`UPDATE downloads SET downloaded_bytes = total_bytes WHERE status = 'completed' AND total_bytes > 0 AND downloaded_bytes < total_bytes`)
+
+	// Versioned metadata/title recomputation table
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS app_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL DEFAULT ''
+		);
+	`)
+
+	// Backfill missing canonical keys and trigger non-blocking title recomputation when algorithm upgrades
+	go d.BackfillCanonicalKeys()
+	go d.recomputeTitleKeysIfNeeded("2")
+
+	return nil
+}
+
+// recomputeTitleKeysIfNeeded runs a one-time non-blocking batch recomputation of clean_title,
+// search_title, and canonical_key whenever the title pipeline version changes.
+func (d *Database) recomputeTitleKeysIfNeeded(targetVersion string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[Database] Recovered from panic in recomputeTitleKeysIfNeeded: %v", r)
+		}
+	}()
+
+	var currentVersion string
+	_ = d.db.QueryRow(`SELECT value FROM app_meta WHERE key = 'title_algo_version'`).Scan(&currentVersion)
+	if currentVersion == targetVersion {
+		return
+	}
+
+	const batchSize = 500
+	var lastID int64
+	updatedTotal := 0
+
+	for {
+		rows, err := d.db.Query(`
+			SELECT id, raw_name, clean_title, search_title, canonical_key
+			FROM games
+			WHERE id > ?
+			ORDER BY id ASC
+			LIMIT ?
+		`, lastID, batchSize)
+		if err != nil {
+			return
+		}
+
+		type updateRow struct {
+			id           int64
+			cleanTitle   string
+			searchTitle  string
+			canonicalKey string
+		}
+		var updates []updateRow
+		count := 0
+
+		for rows.Next() {
+			var id int64
+			var raw, curClean, curSearch, curCanonical string
+			if err := rows.Scan(&id, &raw, &curClean, &curSearch, &curCanonical); err == nil {
+				count++
+				if id > lastID {
+					lastID = id
+				}
+				src := raw
+				if src == "" {
+					src = curClean
+				}
+				newClean := remote.CleanDisplayTitle(src)
+				if newClean == "" {
+					newClean = curClean
+				}
+				newSearch := title.SanitizeForSteamSearch(newClean)
+				newCanonical := title.CanonicalKey(newClean)
+				if newClean != curClean || newSearch != curSearch || newCanonical != curCanonical {
+					updates = append(updates, updateRow{
+						id:           id,
+						cleanTitle:   newClean,
+						searchTitle:  newSearch,
+						canonicalKey: newCanonical,
+					})
+				}
+			}
+		}
+		rows.Close()
+
+		if count == 0 {
+			break
+		}
+
+		if len(updates) > 0 {
+			d.writeMu.Lock()
+			if tx, err := d.db.Begin(); err == nil {
+				if stmt, err := tx.Prepare(`UPDATE games SET clean_title = ?, search_title = ?, canonical_key = ? WHERE id = ?`); err == nil {
+					for _, u := range updates {
+						_, _ = stmt.Exec(u.cleanTitle, u.searchTitle, u.canonicalKey, u.id)
+					}
+					stmt.Close()
+				}
+				if err := tx.Commit(); err == nil {
+					updatedTotal += len(updates)
+				}
+			}
+			d.writeMu.Unlock()
+		}
+
+		if count < batchSize {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	d.writeMu.Lock()
+	_, _ = d.db.Exec(`
+		INSERT INTO app_meta (key, value) VALUES ('title_algo_version', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, targetVersion)
+	d.writeMu.Unlock()
+
+	if updatedTotal > 0 {
+		d.InvalidateLibraryMatcher()
+		log.Printf("[Database] Recomputed title keys (algo v%s) for %d games", targetVersion, updatedTotal)
+	}
+}
+
+// BackfillCanonicalKeys ensures all legacy records have a precomputed canonical_key
+func (d *Database) BackfillCanonicalKeys() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[Database] Recovered from panic in BackfillCanonicalKeys: %v", r)
+		}
+	}()
+
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+
+	rows, err := d.db.Query(`SELECT id, clean_title FROM games WHERE canonical_key IS NULL OR canonical_key = '' LIMIT 25000`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type keyItem struct {
+		id    int64
+		title string
+	}
+	var items []keyItem
+	for rows.Next() {
+		var it keyItem
+		if err := rows.Scan(&it.id, &it.title); err == nil {
+			items = append(items, it)
+		}
+	}
+	rows.Close()
+
+	if len(items) == 0 {
+		return
+	}
+
+	tx, err := d.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`UPDATE games SET canonical_key = ? WHERE id = ?`)
+	if err != nil {
+		return
+	}
+	defer stmt.Close()
+
+	for _, it := range items {
+		cKey := remote.CleanCanonicalKey(it.title)
+		_, _ = stmt.Exec(cKey, it.id)
+	}
+
+	if err := tx.Commit(); err == nil {
+		log.Printf("[Database] Backfilled canonical_key for %d games", len(items))
+	}
+}

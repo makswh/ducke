@@ -175,6 +175,8 @@ export namespace config {
 	    enabled: boolean;
 	    itemCount: number;
 	    lastSynced: number;
+	    etag?: string;
+	    lastModified?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new TorrentSourceConfig(source);
@@ -188,6 +190,8 @@ export namespace config {
 	        this.enabled = source["enabled"];
 	        this.itemCount = source["itemCount"];
 	        this.lastSynced = source["lastSynced"];
+	        this.etag = source["etag"];
+	        this.lastModified = source["lastModified"];
 	    }
 	}
 	export class ServerConfig {

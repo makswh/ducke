@@ -247,6 +247,7 @@
     const now = Date.now();
     const oneDay = 24 * 60 * 60 * 1000;
     const sevenDays = 7 * oneDay;
+    const clockSkewAllowance = -12 * 60 * 60 * 1000;
 
     const todayList: GameEntity[] = [];
     const thisWeekList: GameEntity[] = [];
@@ -256,10 +257,10 @@
       const t = selectedSort === 'updated_desc' ? getGameUpdatedTime(g) : getGameAddedTime(g);
       if (t > 1e11) {
         const diff = now - t;
-        if (diff >= 0 && diff < oneDay) {
+        if (diff >= clockSkewAllowance && diff < oneDay) {
           todayList.push(g);
           continue;
-        } else if (diff >= 0 && diff < sevenDays) {
+        } else if (diff >= oneDay && diff < sevenDays) {
           thisWeekList.push(g);
           continue;
         }
@@ -445,50 +446,22 @@
 <!-- SIDEBAR: Master Game List (Dark Tactile Control Panel Style) -->
 <aside
   data-nav-zone="list"
-  class="panel-master relative w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-gradient-to-b from-[#0F1218] to-[#0B0F1E] font-['Manrope','Outfit',sans-serif]"
+  class="panel-master relative w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-[#0d1117] border-r border-white/[0.06] font-sans"
 >
-  <!-- Bento Grid Controls Header -->
-  <div class="p-3 pb-2 flex flex-col gap-[6px] flex-shrink-0">
-    <!-- Bento Row 1: Summary Tile + Action Buttons (56x56) -->
-    <div class="flex items-stretch gap-[6px] w-full h-[56px]">
-      <!-- Summary Tile (flex-1) -->
-      <div class="flex-1 min-w-0 h-[56px] rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] px-3.5 flex flex-col justify-center">
-        <span class="text-[12px] font-light text-white/[0.50] leading-none">{title}</span>
-        <span class="text-[20px] font-normal text-white/[0.92] leading-tight mt-0.5 truncate">{games.length} игр</span>
+  <!-- Compact Flat Controls Header -->
+  <div class="px-3 pt-3 pb-2.5 flex flex-col gap-2 flex-shrink-0 border-b border-white/[0.06]">
+    <!-- Row 1: Title + Count & Sort Selector -->
+    <div class="flex items-center justify-between gap-2 w-full">
+      <div class="flex items-baseline gap-1.5 min-w-0 flex-shrink-0">
+        <span class="text-xs font-bold uppercase tracking-wider text-white">{title}</span>
+        <span class="text-[11px] font-mono text-[#8e95a2]">{games.length.toLocaleString('ru-RU')}</span>
       </div>
 
-      <!-- Search Action Tile (56x56) -->
-      <button
-        type="button"
-        data-nav-item
-        data-nav-search
-        onclick={() => (isSearchOpen = !isSearchOpen)}
-        class="w-[56px] h-[56px] flex-shrink-0 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] flex items-center justify-center text-white/70 hover:text-white hover:bg-white/[0.05] hover:-translate-y-[1px] transition-all duration-[160ms] cursor-pointer {isSearchOpen || searchQuery ? 'bg-white/[0.08] text-white' : ''}"
-        title="Поиск"
-      >
-        <MagnifyingGlass size={20} weight="regular" />
-      </button>
-
-      <!-- Filter Action Tile (56x56, if filters enabled) -->
-      {#if hasFilters}
-        <button
-          type="button"
-          data-nav-item
-          data-nav-filter
-          onclick={onOpenFilters}
-          class="w-[56px] h-[56px] flex-shrink-0 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] flex items-center justify-center relative text-white/70 hover:text-white hover:bg-white/[0.05] hover:-translate-y-[1px] transition-all duration-[160ms] cursor-pointer {activeFilterCount > 0 ? 'bg-white/[0.08] text-white' : ''}"
-          title="Фильтры"
-        >
-          <Sliders size={20} weight="regular" />
-          {#if activeFilterCount > 0}
-            <span class="absolute top-2.5 right-2.5 w-1.5 h-1.5 rounded-full bg-[#4C7DFF]"></span>
-          {/if}
-        </button>
-      {/if}
-
-      <!-- Sort Action Tile (56x56) -->
-      <div class="w-[56px] h-[56px] flex-shrink-0 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] flex items-center justify-center relative hover:bg-white/[0.05] hover:-translate-y-[1px] transition-all duration-[160ms] cursor-pointer">
-        <ArrowsDownUp size={20} weight="regular" class="text-white/70 pointer-events-none" />
+      <!-- Sort Selector -->
+      <div class="h-7 rounded-[5px] bg-white/[0.04] px-2 flex items-center gap-1.5 relative cursor-pointer hover:bg-white/[0.08] transition-colors min-w-0">
+        <ArrowsDownUp size={12} weight="regular" class="text-[#8e95a2] flex-shrink-0 pointer-events-none" />
+        <span class="text-[11px] font-medium text-white/85 truncate max-w-[140px]">{getSortLabel(selectedSort)}</span>
+        <CaretDown size={10} weight="regular" class="text-white/40 flex-shrink-0 pointer-events-none" />
         <select
           data-nav-item
           bind:value={selectedSort}
@@ -497,15 +470,56 @@
           title="Сортировка"
         >
           {#each sortOptions as opt}
-            <option value={opt.id} class="bg-[#0F1218] text-white">{opt.label}</option>
+            <option value={opt.id} class="bg-[#0d1117] text-white">{opt.label}</option>
           {/each}
         </select>
       </div>
     </div>
 
+    <!-- Row 2: Always-visible Search Input + Filter Button -->
+    <div class="flex items-center gap-1.5 w-full">
+      <div class="relative flex-1 flex items-center h-8 rounded-[6px] bg-white/[0.03] border border-white/[0.06] focus-within:border-white/20 focus-within:bg-white/[0.05] px-2.5 transition-colors">
+        <MagnifyingGlass size={14} weight="regular" class="text-[#8e95a2] mr-2 flex-shrink-0 pointer-events-none" />
+        <input
+          type="text"
+          data-nav-item
+          data-nav-search
+          bind:value={searchQuery}
+          placeholder={searchPlaceholder}
+          class="w-full bg-transparent text-white placeholder-white/30 text-xs font-normal focus:outline-none"
+        />
+        {#if searchQuery}
+          <button
+            type="button"
+            class="w-5 h-5 rounded-[4px] flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 cursor-pointer transition-colors flex-shrink-0"
+            onclick={() => (searchQuery = '')}
+            title="Очистить поиск"
+          >
+            <X size={12} weight="regular" />
+          </button>
+        {/if}
+      </div>
+
+      {#if hasFilters}
+        <button
+          type="button"
+          data-nav-item
+          data-nav-filter
+          onclick={onOpenFilters}
+          class="h-8 px-2.5 flex-shrink-0 rounded-[6px] flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer {activeFilterCount > 0 ? 'bg-white/[0.12] text-white' : 'bg-white/[0.04] text-[#8e95a2] hover:text-white hover:bg-white/[0.08]'}"
+          title="Фильтры"
+        >
+          <Sliders size={14} weight="regular" />
+          {#if activeFilterCount > 0}
+            <span class="text-[10px] font-mono font-bold text-[#66c0f4]">{activeFilterCount}</span>
+          {/if}
+        </button>
+      {/if}
+    </div>
+
     <!-- Optional Status Chips Row (e.g. for Favorites: Все, Планы, Прохожу, Прошел) -->
     {#if statusFilterOptions.length > 0}
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
         {#each statusFilterOptions as st}
           <button
             type="button"
@@ -513,54 +527,14 @@
               selectedStatus = st.id;
               onSelectStatus(st.id);
             }}
-            class="px-3 py-1.5 rounded-[12px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {selectedStatus === st.id ? 'bg-white/[0.12] text-white' : 'bg-white/[0.025] text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+            class="px-2.5 py-1 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {selectedStatus === st.id ? 'bg-white/[0.12] text-white border border-white/15' : 'bg-white/[0.03] text-[#8e95a2] hover:text-white hover:bg-white/[0.06] border border-transparent'}"
           >
             <span>{st.label}</span>
             {#if st.count !== undefined}
-              <span class="ml-1 text-[10px] font-mono opacity-70">({st.count})</span>
+              <span class="ml-1 text-[10px] font-mono opacity-70">{st.count}</span>
             {/if}
           </button>
         {/each}
-      </div>
-    {/if}
-
-    <!-- Bento Row 2: Sort Tile (48px, label left, value + chevron right) -->
-    <div class="h-[48px] w-full rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] px-3.5 flex items-center justify-between relative cursor-pointer hover:bg-white/[0.05] transition-all duration-[160ms]">
-      <span class="text-[12px] font-light text-white/[0.50] whitespace-nowrap">Сортировка</span>
-      <div class="flex items-center gap-1.5 min-w-0 pl-2">
-        <span class="text-[13px] font-normal text-white/[0.92] truncate">{getSortLabel(selectedSort)}</span>
-        <CaretDown size={14} weight="regular" class="text-white/40 flex-shrink-0 pointer-events-none" />
-      </div>
-      <select
-        bind:value={selectedSort}
-        onchange={(e) => onSortChange((e.target as HTMLSelectElement).value)}
-        class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-      >
-        {#each sortOptions as opt}
-          <option value={opt.id} class="bg-[#0F1218] text-white">{opt.label}</option>
-        {/each}
-      </select>
-    </div>
-
-    <!-- Bento Row 3: Search Input (when toggled or has search query) -->
-    {#if isSearchOpen || searchQuery}
-      <div class="relative flex items-center h-10 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] px-3.5 transition-all">
-        <MagnifyingGlass size={15} weight="regular" class="text-white/40 mr-2 flex-shrink-0 pointer-events-none" />
-        <input
-          type="text"
-          bind:value={searchQuery}
-          placeholder={searchPlaceholder}
-          class="w-full bg-transparent text-white placeholder-white/30 text-xs font-light focus:outline-none"
-        />
-        {#if searchQuery}
-          <button
-            type="button"
-            class="w-5 h-5 rounded-[6px] flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-            onclick={() => (searchQuery = '')}
-          >
-            <X size={12} weight="regular" />
-          </button>
-        {/if}
       </div>
     {/if}
 
@@ -573,7 +547,7 @@
         data-nav-item
         role="button"
         tabindex="0"
-        class="group relative h-[96px] overflow-hidden rounded-[18px] p-2.5 px-3 flex items-center gap-3 transition-all duration-[160ms] ease-out cursor-pointer select-none bg-[#4C7DFF]/[0.06] hover:bg-[#4C7DFF]/[0.09] hover:-translate-y-[1px]"
+        class="group relative h-[88px] overflow-hidden rounded-[8px] p-2.5 px-3 flex items-center gap-3 transition-all duration-[160ms] ease-out cursor-pointer select-none border {isRecentSelected ? 'bg-sky-500/[0.12] border-sky-400/50' : 'bg-sky-500/[0.06] hover:bg-sky-500/[0.10] border-sky-500/20'}"
         onclick={() => {
           selectedGameId = recentGame.id;
           onSelectGame(recentGame);
@@ -585,9 +559,9 @@
           }
         }}
       >
-        <div class="w-[2px] h-[32px] bg-[#4C7DFF] rounded-full flex-shrink-0 -ml-1"></div>
+        <div class="w-[2px] h-[28px] rounded-full flex-shrink-0 -ml-1 {isRecentSelected ? 'bg-sky-300' : 'bg-sky-400'}"></div>
 
-        <div class="w-[72px] h-[72px] rounded-[16px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.02]">
+        <div class="w-[64px] h-[64px] rounded-[6px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.02]">
           {#if recentArt && !imageLoadFailed[recentArt]}
             <img
               src={recentArt}
@@ -602,22 +576,22 @@
               }}
             />
           {:else}
-            <div class="w-full h-full rounded-[16px] bg-white/[0.03]"></div>
+            <div class="w-full h-full rounded-[6px] bg-white/[0.03]"></div>
           {/if}
         </div>
 
         <div class="flex-1 min-w-0 flex flex-col justify-center gap-[2px]">
-          <div class="text-[11px] font-light text-white/[0.50] leading-tight normal-case tracking-normal">
+          <div class="text-[11px] font-medium text-sky-400/80 leading-tight">
             Недавно запущено
           </div>
           <div
-            class="text-white/[0.92] font-normal break-words"
-            style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14px; line-height: 1.25;"
+            class="text-white/[0.95] font-medium break-words"
+            style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; line-height: 1.25;"
           >
             {getDisplayTitle(recentGame)}
           </div>
           {#if getGameSubtitle(recentGame)}
-            <div class="text-[12px] font-light text-white/[0.50] leading-tight truncate">
+            <div class="text-[11px] text-white/[0.50] leading-tight truncate">
               {getGameSubtitle(recentGame)}
             </div>
           {/if}
@@ -677,24 +651,24 @@
       </div>
 
       <div
-        class="absolute right-[2px] w-[14px] rounded-full pointer-events-none transition-all duration-75 {isDraggingRuler ? 'h-[5px] bg-[#5E8BFF]' : 'h-[3px] bg-[#4C7DFF] group-hover/ruler:bg-[#5E8BFF] group-hover/ruler:h-[5px]'}"
+        class="absolute right-[2px] w-[14px] rounded-full pointer-events-none transition-all duration-75 {isDraggingRuler ? 'h-[5px] bg-sky-300' : 'h-[3px] bg-sky-400 group-hover/ruler:bg-sky-300 group-hover/ruler:h-[5px]'}"
         style="top: {scrollMarkerTop}px;"
       ></div>
     </div>
 
-    <!-- Bottom Fade (64px linear-gradient to #0B0F1E) -->
+    <!-- Bottom Fade (64px linear-gradient to #0d1117) -->
     <div
       class="absolute bottom-0 left-0 right-0 h-[64px] pointer-events-none z-10"
-      style="background: linear-gradient(to bottom, transparent, #0B0F1E);"
+      style="background: linear-gradient(to bottom, transparent, #0d1117);"
     ></div>
 
-    <!-- Scrollable Virtual List (Native scrollbar completely hidden, pr-6 so cards never overlap ruler) -->
+    <!-- Scrollable Virtual List (Native scrollbar completely hidden, px-3 aligns perfectly with upper controls) -->
     <div
       id="master-game-list"
       bind:this={listContainer}
       onscroll={handleScroll}
       style="scrollbar-width: none; -ms-overflow-style: none;"
-      class="h-full overflow-y-auto p-2 pr-6 select-none no-scrollbar"
+      class="h-full overflow-y-auto px-3 select-none no-scrollbar"
     >
       {#if isLoading && games.length === 0}
         <div class="px-3 py-2 mb-1 text-[11px] text-white/40 font-light tracking-wider truncate">
@@ -704,13 +678,13 @@
           {#each Array(10) as _, i}
             {@const opacity = (Math.max(0.04, 1 - Math.pow(i / 9, 1.25) * 0.96)).toFixed(3)}
             <div
-              class="h-[64px] rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] p-2 flex items-center gap-3 transition-opacity duration-300"
+              class="h-[64px] rounded-[8px] bg-white/[0.025] border border-white/[0.04] p-2 flex items-center gap-3 transition-opacity duration-300"
               style="animation-delay: {i * 60}ms; opacity: {opacity};"
             >
-              <div class="w-[48px] h-[48px] rounded-[14px] bg-white/[0.03]"></div>
+              <div class="w-[48px] h-[48px] rounded-[6px] bg-white/[0.03]"></div>
               <div class="flex-1 space-y-1.5">
-                <div class="h-2 w-16 rounded bg-white/[0.03]"></div>
-                <div class="h-3 w-3/4 rounded bg-white/[0.05]"></div>
+                <div class="h-2 w-16 rounded-[4px] bg-white/[0.03]"></div>
+                <div class="h-3 w-3/4 rounded-[4px] bg-white/[0.05]"></div>
               </div>
             </div>
           {/each}
@@ -756,9 +730,9 @@
     data-nav-item
     role="button"
     tabindex="0"
-    class="group relative h-[64px] min-h-[64px] max-h-[64px] overflow-hidden rounded-[18px] cursor-pointer transition-all duration-[160ms] ease-out select-none outline-none focus:outline-none focus-visible:outline-none {isSelected
-      ? 'bg-white/[0.08] text-white'
-      : 'bg-gradient-to-b from-white/[0.03] to-white/[0.02] hover:bg-white/[0.05] hover:-translate-y-[1px]'}"
+    class="group relative h-[64px] min-h-[64px] max-h-[64px] overflow-hidden rounded-[8px] cursor-pointer transition-all duration-[160ms] ease-out select-none outline-none focus:outline-none focus-visible:outline-none {isSelected
+      ? 'bg-white/[0.10] text-white'
+      : 'bg-transparent hover:bg-white/[0.05]'}"
     onclick={() => {
       selectedGameId = game.id;
       onSelectGame(game);
@@ -773,7 +747,7 @@
     <!-- Downloading Progress Layer (Fill 0.07, right border line 1px 0.18) -->
     {#if dl && dl.isDownloading}
       <div
-        class="absolute inset-y-0 left-0 bg-white/[0.07] rounded-l-[18px] rounded-r-none pointer-events-none transition-all duration-300 overflow-hidden"
+        class="absolute inset-y-0 left-0 bg-white/[0.07] rounded-l-[8px] pointer-events-none transition-all duration-300 overflow-hidden"
         style="width: {Math.max(0, Math.min(100, dl.percent))}%;"
       >
         <div class="absolute right-0 top-0 bottom-0 w-[1px] bg-white/[0.18] pointer-events-none"></div>
@@ -782,8 +756,8 @@
 
     <!-- Card Content (align-items:center, padding: 10px 12px) -->
     <div class="relative z-10 px-3 py-2.5 h-full flex items-center gap-3">
-      <!-- 48px Icon with 14px radius (filter: saturate(0.8) brightness(0.88)) -->
-      <div class="w-[48px] h-[48px] rounded-[14px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.02]">
+      <!-- 48px Icon with subtle rounded edges (filter: saturate(0.8) brightness(0.88)) -->
+      <div class="w-[48px] h-[48px] rounded-[6px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.03]">
         {#if game.iconUrl && !imageLoadFailed[game.iconUrl]}
           <img
             src={game.iconUrl}
@@ -810,7 +784,7 @@
             }}
           />
         {:else}
-          <div class="w-full h-full rounded-[14px] bg-white/[0.03]"></div>
+          <div class="w-full h-full rounded-[6px] bg-white/[0.03]"></div>
         {/if}
       </div>
 

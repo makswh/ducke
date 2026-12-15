@@ -43,7 +43,8 @@
     onStartDownload = (gameId: number, targetPath: string) => {},
     onSelectFolder = () => Promise.resolve(''),
     onUpdateDownloadPath = (path: string) => {},
-    onSearchInCatalog = (query: string) => {}
+    onSearchInCatalog = (query: string) => {},
+    onOpenWizard = () => {}
   }: {
     games?: GameEntity[];
     isLoading?: boolean;
@@ -52,6 +53,7 @@
     onSelectFolder?: () => Promise<string>;
     onUpdateDownloadPath?: (path: string) => void;
     onSearchInCatalog?: (query: string) => void;
+    onOpenWizard?: () => void;
   } = $props();
 
   // Navigation state within Storefront
@@ -81,17 +83,22 @@
   let heroTimer: any = null;
   let isHeroHovered = $state<boolean>(false);
   let heroScreensCache = $state<Record<number, string[]>>({});
+  let brokenPosterImages = $state<Record<string, boolean>>({});
 
   async function loadHeroScreenshots(gamesList: GameEntity[]) {
     for (const g of gamesList) {
       if (!g || !g.id || heroScreensCache[g.id]) continue;
+      if (Array.isArray(g.screenshots) && g.screenshots.length > 0) {
+        heroScreensCache[g.id] = g.screenshots;
+        continue;
+      }
       try {
         const details = await GetGameDetails(g.id);
         if (details && Array.isArray(details.screenshots) && details.screenshots.length > 0) {
           heroScreensCache[g.id] = details.screenshots;
         }
-      } catch (err) {
-        console.warn('Failed to load hero screenshots for', g.id, err);
+      } catch {
+        // Silently ignore if details could not be loaded
       }
     }
   }
@@ -298,6 +305,7 @@
 
   // Initial Load: Fetch first page and populate Hero compilation + top shelves + first batch of bottom shelves
   async function loadInitialCompilations() {
+    if (!games || games.length === 0) return;
     try {
       isStopGameLoading = true;
       const res = await GetStopGameCompilations('best', 1);
@@ -305,15 +313,15 @@
       if (res.totalPages) totalStopGamePages = res.totalPages;
 
       const shuffled = shuffleArray(res.items);
-      // Fetch details for candidate compilations to pick a random one for Hero and top shelves
-      const candidateItems = shuffled.slice(0, 8);
-      const details = await Promise.all(
+      // Fetch details for candidate compilations (compact batch to prevent network stalls)
+      const candidateItems = shuffled.slice(0, 3);
+      const rawDetails = await Promise.all(
         candidateItems.map((item) => GetStopGameCompilationDetail(item.id, false).catch(() => null))
       );
 
-      const validDetails = details.filter(
-        (d): d is CompilationDetail => !!(d && Array.isArray(d.games) && d.games.length > 0)
-      );
+      const validDetails: CompilationDetail[] = (rawDetails.filter(
+        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
+      ) as unknown) as CompilationDetail[];
 
       // 1. Pick a random compilation for Hero with highest rating games in our library
       const eligibleHeroComps = validDetails
@@ -349,12 +357,12 @@
       }
 
       // 2. The remaining compilations populate top shelves and initial bottom shelves
-      const remaining = validDetails.filter((d) => d.id !== chosenHeroId);
+      const remaining = validDetails.filter((d) => d && d.id !== chosenHeroId);
       const initialTop = remaining.slice(0, 2);
       const initialBottom = remaining.slice(2, 4);
 
-      initialTop.forEach((x) => seenCompilationIds.add(x.id));
-      initialBottom.forEach((x) => seenCompilationIds.add(x.id));
+      initialTop.forEach((x) => x && seenCompilationIds.add(x.id));
+      initialBottom.forEach((x) => x && seenCompilationIds.add(x.id));
 
       topCompilations = initialTop;
       bottomCompilations = initialBottom;
@@ -390,7 +398,9 @@
         candidates.map((c) => GetStopGameCompilationDetail(c.id, false).catch(() => null))
       );
 
-      const valid = details.filter((d): d is CompilationDetail => !!(d && Array.isArray(d.games) && d.games.length > 0));
+      const valid: CompilationDetail[] = (details.filter(
+        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
+      ) as unknown) as CompilationDetail[];
       if (valid.length > 0) {
         bottomCompilations = [...bottomCompilations, ...valid];
       }
@@ -412,8 +422,16 @@
     }
   }
 
+  $effect(() => {
+    if (games && games.length > 0 && topCompilations.length === 0 && !isStopGameLoading) {
+      loadInitialCompilations();
+    }
+  });
+
   onMount(() => {
-    loadInitialCompilations();
+    if (games && games.length > 0) {
+      loadInitialCompilations();
+    }
     startHeroTimer();
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -436,25 +454,25 @@
   });
 </script>
 
-<div class="flex-1 flex flex-col h-full bg-gradient-to-b from-[#0F1218] to-[#0B0F1E] text-white select-none overflow-hidden font-['Manrope','Outfit',sans-serif]">
+<div class="flex-1 flex flex-col h-full bg-[#07080a] text-white select-none overflow-hidden font-sans">
   {#if selectedGame}
     <!-- ======================================================== -->
     <!-- DRILLDOWN: FULL GAME DETAIL VIEW                         -->
     <!-- ======================================================== -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
       <!-- Breadcrumb Bar in Ducke style -->
-      <header class="px-6 py-3 bg-[#0F1218] flex items-center justify-between gap-4 flex-shrink-0 z-20">
+      <header class="px-6 py-3 bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between gap-4 flex-shrink-0 z-20">
         <button
           type="button"
           onclick={() => (selectedGame = null)}
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[12px] bg-gradient-to-b from-white/[0.04] to-white/[0.02] hover:bg-white/[0.06] text-xs font-light text-white/80 hover:text-white transition-all cursor-pointer"
+          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-normal text-white/80 hover:text-white transition-all cursor-pointer"
         >
           <ArrowLeft size={14} weight="regular" />
           <span>Назад к Витрине</span>
         </button>
 
-        <div class="flex items-center gap-2 text-xs text-white/50 font-light">
-          <span class="w-1.5 h-1.5 rounded-full bg-[#4C7DFF]"></span>
+        <div class="flex items-center gap-2 text-xs text-white/50 font-normal">
+          <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
           <span class="truncate max-w-[320px] text-white/80">{getDisplayTitle(selectedGame)}</span>
         </div>
       </header>
@@ -500,9 +518,9 @@
           />
         {/if}
         <!-- Downward progressive gradient into deep page background -->
-        <div class="absolute inset-0 bg-gradient-to-b from-black/15 via-[#0F1218]/35 via-45% via-[#0F1218]/80 via-80% to-[#0F1218]"></div>
+        <div class="absolute inset-0 bg-gradient-to-b from-black/20 via-[#07080a]/50 via-45% via-[#07080a]/90 via-80% to-[#07080a]"></div>
         <!-- Subtle horizontal edge vignettes -->
-        <div class="absolute inset-0 bg-gradient-to-r from-[#0F1218]/60 via-transparent to-[#0F1218]/60"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/60 via-transparent to-[#07080a]/60"></div>
       </div>
 
       <div class="max-w-[1440px] mx-auto p-4 sm:p-6 lg:p-8 space-y-8 relative z-10">
@@ -510,10 +528,22 @@
         {#if (isLoading || isStopGameLoading) && games.length === 0}
           {@render storefrontSkeleton()}
         {:else if games.length === 0}
-          <div class="p-16 text-center text-xs text-white/40 space-y-3">
-            <GameController size={32} weight="regular" class="mx-auto text-white/30" />
-            <p class="font-light text-sm text-white/60">Каталог игр пуст</p>
-            <p class="text-xs text-white/40 max-w-sm mx-auto">Подключите источник торрентов или FTP сервер в настройках, чтобы наполнить витрину играми.</p>
+          <div class="p-16 text-center text-xs space-y-4 max-w-md mx-auto">
+            <GameController size={36} weight="regular" class="mx-auto text-white/30" />
+            <div class="space-y-1">
+              <p class="font-bold text-sm text-white">Нет подключённых источников</p>
+              <p class="text-xs text-[#8e95a2] leading-relaxed">
+                Подключите JSON-каталог или FTP/SFTP-сервер для отображения игр.
+              </p>
+            </div>
+            <button
+              data-nav-item
+              type="button"
+              class="px-4 py-2 rounded-[6px] bg-white text-slate-950 hover:bg-white/90 font-semibold text-xs transition-colors cursor-pointer inline-flex items-center gap-2"
+              onclick={onOpenWizard}
+            >
+              <span>Настроить источники</span>
+            </button>
           </div>
         {:else}
           <!-- ====================================================== -->
@@ -542,10 +572,10 @@
             <!-- Hero Header Title Row -->
             <div class="flex items-center justify-between px-1">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="text-[12px] font-light text-white/[0.50] uppercase tracking-wider shrink-0">Главное и рекомендуемое</span>
+                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider shrink-0">Рекомендуемое</span>
                 {#if heroCompilation}
-                  <span class="text-[11px] text-white/30 hidden sm:inline">•</span>
-                  <span class="text-[11px] font-normal text-white/80 bg-white/[0.05] border border-white/10 px-2.5 py-0.5 rounded-full truncate max-w-[260px] sm:max-w-[440px]">
+                  <span class="text-[11px] text-white/30 hidden sm:inline">·</span>
+                  <span class="text-[11px] font-normal text-white/75 truncate max-w-[260px] sm:max-w-[440px]">
                     {cleanCompilationTitle(heroCompilation.title)}
                   </span>
                 {/if}
@@ -571,7 +601,7 @@
               
               <!-- Left Column (~67%): Large Screen Viewport with Navigation -->
               <div
-                class="col-span-12 lg:col-span-8 relative min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[24px] overflow-hidden bg-black/60 cursor-pointer group flex items-center justify-center select-none shadow-lg"
+                class="col-span-12 lg:col-span-8 relative min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[8px] border border-white/10 overflow-hidden bg-black/60 cursor-pointer group flex items-center justify-center select-none shadow-lg"
                 onclick={() => (selectedGame = hero)}
                 role="button"
                 tabindex="0"
@@ -597,7 +627,7 @@
                     e.stopPropagation();
                     prevHero();
                   }}
-                  class="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
+                  class="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
                 >
                   <CaretLeft size={20} weight="bold" />
                 </button>
@@ -610,7 +640,7 @@
                     e.stopPropagation();
                     nextHero();
                   }}
-                  class="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
+                  class="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
                 >
                   <CaretRight size={20} weight="bold" />
                 </button>
@@ -635,11 +665,11 @@
               </div>
 
               <!-- Right Column (~33%): Capsule, Specs, 4 Screenshots Grid & Action Deck -->
-              <div class="col-span-12 lg:col-span-4 flex flex-col justify-between p-4 sm:p-5 rounded-[24px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] gap-3">
+              <div class="col-span-12 lg:col-span-4 flex flex-col justify-between p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] gap-3">
                 <div class="space-y-3">
                   <!-- Header Capsule / Landscape Art (Steam 460x215) -->
                   {#if hero.headerImage || hero.capsuleImage}
-                    <div class="w-full aspect-[460/215] rounded-[18px] overflow-hidden bg-black/40 flex-shrink-0">
+                    <div class="w-full aspect-[460/215] rounded-[6px] overflow-hidden bg-black/40 flex-shrink-0">
                       <img
                         src={hero.headerImage || hero.capsuleImage}
                         alt={getDisplayTitle(hero)}
@@ -651,17 +681,17 @@
 
                   <!-- Short Synopsis / Description -->
                   {#if hero.shortDescription}
-                    <p class="text-xs text-white/[0.70] leading-relaxed font-light line-clamp-3">
+                    <p class="text-xs text-white/[0.70] leading-relaxed font-normal line-clamp-3">
                       {hero.shortDescription}
                     </p>
                   {/if}
 
-                  <!-- 4 Mini Screenshots Grid (Steam Hover Switch) -->
+                  <!-- 4 Mini Screenshots Grid (Steam Hover/Click/Focus Switch) -->
                   <div class="space-y-1.5 pt-1">
                     <div class="flex items-center justify-between">
-                      <span class="text-[11px] font-light text-white/[0.42] uppercase tracking-wider">Скриншоты:</span>
+                      <span class="text-[11px] font-medium text-white/[0.45] uppercase tracking-wider">Скриншоты</span>
                       {#if heroScreens.length > 0}
-                        <span class="text-[10px] font-mono text-white/[0.30]">{heroPreviewIndex === 0 ? 1 : heroPreviewIndex} / {heroScreens.length}</span>
+                        <span class="text-[10px] font-mono text-white/[0.35] tabular-nums">{heroPreviewIndex === 0 ? 1 : heroPreviewIndex} / {heroScreens.length}</span>
                       {/if}
                     </div>
                     <div class="grid grid-cols-2 gap-2">
@@ -670,14 +700,16 @@
                           <button
                             type="button"
                             onmouseenter={() => (heroPreviewIndex = sIdx + 1)}
-                            class="relative aspect-[16/9] rounded-[12px] overflow-hidden bg-white/[0.02] transition-all cursor-pointer {heroPreviewIndex === sIdx + 1 || (heroPreviewIndex === 0 && sIdx === 0) ? 'ring-2 ring-white/80 opacity-100 shadow-md' : 'opacity-60 hover:opacity-100'}"
+                            onfocus={() => (heroPreviewIndex = sIdx + 1)}
+                            onclick={() => (heroPreviewIndex = sIdx + 1)}
+                            class="relative aspect-[16/9] rounded-[6px] overflow-hidden bg-white/[0.02] transition-all cursor-pointer {heroPreviewIndex === sIdx + 1 || (heroPreviewIndex === 0 && sIdx === 0) ? 'ring-2 ring-white/80 opacity-100 shadow-md' : 'opacity-60 hover:opacity-100'}"
                           >
-                            <img src={sUrl} alt="Screen {sIdx + 1}" class="w-full h-full object-cover" />
+                            <img src={sUrl} alt="Скриншот {sIdx + 1}" class="w-full h-full object-cover" />
                           </button>
                         {/each}
                       {:else}
                         {#each [1, 2, 3, 4] as _}
-                          <div class="aspect-[16/9] rounded-[12px] bg-white/[0.03] animate-pulse"></div>
+                          <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
                         {/each}
                       {/if}
                     </div>
@@ -687,11 +719,11 @@
                   <div class="divide-y divide-white/[0.04] text-xs pt-1">
                     {#if hero.reviewScoreDesc || hero.reviewPercent}
                       <div class="flex items-center justify-between py-1.5">
-                        <span class="text-[11px] font-light text-white/[0.50] uppercase tracking-wider">Обзоры:</span>
+                        <span class="text-[11px] font-medium text-white/[0.50]">Обзоры</span>
                         <span class="font-normal {(hero.reviewPercent || 0) >= 70 ? 'text-[#66c0f4]' : 'text-amber-400'}">
-                          {hero.reviewScoreDesc || `${hero.reviewPercent}% положительных`}
+                          {hero.reviewScoreDesc || `${hero.reviewPercent}%`}
                           {#if hero.totalReviews}
-                            <span class="text-[11px] font-light text-white/[0.42] ml-1">({hero.totalReviews.toLocaleString()})</span>
+                            <span class="text-[11px] font-mono text-white/[0.42] ml-1 tabular-nums">({hero.totalReviews.toLocaleString('ru-RU')})</span>
                           {/if}
                         </span>
                       </div>
@@ -699,28 +731,29 @@
 
                     {#if hero.sizeDisplay}
                       <div class="flex items-center justify-between py-1.5">
-                        <span class="text-[11px] font-light text-white/[0.50] uppercase tracking-wider">Размер:</span>
-                        <span class="font-mono text-white/80 font-light">{hero.sizeDisplay}</span>
+                        <span class="text-[11px] font-medium text-white/[0.50]">Размер</span>
+                        <span class="font-mono text-white/80 font-normal tabular-nums">{hero.sizeDisplay}</span>
                       </div>
                     {/if}
                   </div>
                 </div>
 
                 <!-- Action Button in Ducke Style -->
-                <div class="pt-2 flex items-center justify-between gap-3">
+                <div class="pt-2 flex items-center justify-between gap-2.5">
                   <button
                     type="button"
                     onclick={() => (selectedGame = hero)}
-                    class="flex-1 h-11 px-6 rounded-[14px] bg-white text-black font-semibold text-xs uppercase tracking-wider hover:bg-white/90 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
+                    class="flex-1 h-10 px-5 rounded-[6px] bg-white text-slate-950 font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
-                    <span>Подробнее об игре</span>
+                    <span>Открыть страницу</span>
                   </button>
 
                   <button
                     type="button"
                     onclick={() => onStartDownload(hero.id, downloadPath)}
-                    class="h-11 px-4 rounded-[14px] bg-white/[0.04] hover:bg-white/[0.08] text-white transition-all cursor-pointer flex items-center justify-center"
+                    class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white transition-all cursor-pointer flex items-center justify-center"
                     title="Скачать"
+                    aria-label="Скачать"
                   >
                     <Download size={16} weight="regular" />
                   </button>
@@ -742,26 +775,25 @@
         <!-- 3. TOP RATED GAMES SHELF (DEDUPLICATED)                -->
         <!-- ====================================================== -->
         {#if deduplicatedData.topRated.length > 0}
-          <section aria-label="Игры с высоким рейтингом" class="space-y-3">
+          <section aria-label="Высокий рейтинг" class="space-y-3">
             <div class="flex items-center justify-between px-1">
               <div class="flex items-center gap-2">
-                <span class="text-[12px] font-light text-white/[0.50] uppercase tracking-wider">Высокий рейтинг в Steam</span>
-                <span class="text-[12px] font-light text-white/[0.30]">• Оценки сообщества от 80%</span>
+                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider">Высокий рейтинг</span>
               </div>
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="Прокрутить назад"
                   onclick={() => scrollShelf('shelf-toprated', 'left')}
-                  class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <CaretLeft size={16} weight="regular" />
                 </button>
                 <button
                   type="button"
-                  aria-label="Прокрутить вперед"
+                  aria-label="Прокрутить вперёд"
                   onclick={() => scrollShelf('shelf-toprated', 'right')}
-                  class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <CaretRight size={16} weight="regular" />
                 </button>
@@ -794,26 +826,25 @@
         <!-- 4. RECENTLY ADDED & UPDATED SHELF (DEDUPLICATED)       -->
         <!-- ====================================================== -->
         {#if deduplicatedData.recent.length > 0}
-          <section aria-label="Новинки и недавние добавления" class="space-y-3">
+          <section aria-label="Новинки" class="space-y-3">
             <div class="flex items-center justify-between px-1">
               <div class="flex items-center gap-2">
-                <span class="text-[12px] font-light text-white/[0.50] uppercase tracking-wider">Новинки каталога</span>
-                <span class="text-[12px] font-light text-white/[0.30]">• Недавно добавленные релизы</span>
+                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider">Новинки</span>
               </div>
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="Прокрутить назад"
                   onclick={() => scrollShelf('shelf-recent', 'left')}
-                  class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <CaretLeft size={16} weight="regular" />
                 </button>
                 <button
                   type="button"
-                  aria-label="Прокрутить вперед"
+                  aria-label="Прокрутить вперёд"
                   onclick={() => scrollShelf('shelf-recent', 'right')}
-                  class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <CaretRight size={16} weight="regular" />
                 </button>
@@ -845,57 +876,59 @@
         <!-- 5. STEAM TABBED TOP-10 LIST WIDGET                     -->
         <!-- ====================================================== -->
         <section aria-label="Популярные категории" class="space-y-3 pt-2">
-          <!-- Ducke-styled Tab Headers (Pill chips like in Sidebar) -->
+          <!-- Tab Headers -->
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1">
             <button
               type="button"
               onclick={() => (activeTabList = 'topRated')}
-              class="px-3 py-1.5 rounded-[12px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {activeTabList === 'topRated' ? 'bg-white/[0.12] text-white' : 'bg-white/[0.025] text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'topRated' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
             >
               Лидеры рейтинга
             </button>
             <button
               type="button"
               onclick={() => (activeTabList = 'recent')}
-              class="px-3 py-1.5 rounded-[12px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {activeTabList === 'recent' ? 'bg-white/[0.12] text-white' : 'bg-white/[0.025] text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'recent' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
             >
               Новинки
             </button>
             <button
               type="button"
               onclick={() => (activeTabList = 'rpg')}
-              class="px-3 py-1.5 rounded-[12px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {activeTabList === 'rpg' ? 'bg-white/[0.12] text-white' : 'bg-white/[0.025] text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'rpg' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
             >
-              Ролевые игры (RPG)
+              RPG
             </button>
             <button
               type="button"
               onclick={() => (activeTabList = 'indie')}
-              class="px-3 py-1.5 rounded-[12px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {activeTabList === 'indie' ? 'bg-white/[0.12] text-white' : 'bg-white/[0.025] text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'indie' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
             >
-              Инди-хиты
+              Инди
             </button>
           </div>
 
           <!-- Compact Rows List in Ducke Card Style (h-64px rows) -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {#each currentTabListGames as g (g.id)}
+            {#each currentTabListGames as g, idx (g.id)}
               {@const thumb = g.capsuleImage || g.headerImage || g.iconUrl}
               <div
                 role="button"
                 tabindex="0"
                 onclick={() => (selectedGame = g)}
                 onkeydown={(e) => e.key === 'Enter' && (selectedGame = g)}
-                class="group relative h-[64px] min-h-[64px] rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] hover:bg-white/[0.05] hover:-translate-y-[1px] px-3 py-2 flex items-center justify-between gap-3 transition-all duration-[160ms] cursor-pointer select-none"
+                class="group relative h-[64px] min-h-[64px] rounded-[8px] bg-[#0d1117]/80 hover:bg-[#11141c] border border-white/[0.05] hover:border-white/[0.12] px-3 py-2 flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer select-none"
               >
                 <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-[48px] h-[48px] rounded-[14px] overflow-hidden bg-white/[0.02] flex-shrink-0 flex items-center justify-center">
-                    {#if thumb}
+                  <span class="w-5 text-[11px] font-mono text-white/30 text-center tabular-nums flex-shrink-0">{String(idx + 1).padStart(2, '0')}</span>
+                  <div class="w-[44px] h-[44px] rounded-[6px] overflow-hidden bg-white/[0.02] flex-shrink-0 flex items-center justify-center">
+                    {#if thumb && !brokenPosterImages[thumb]}
                       <img
                         src={thumb}
                         alt={getDisplayTitle(g)}
-                        style="filter: saturate(0.8) brightness(0.88);"
+                        style="filter: saturate(0.85) brightness(0.9);"
                         class="w-full h-full object-cover"
+                        onerror={() => { brokenPosterImages[thumb] = true; }}
                       />
                     {:else}
                       <div class="w-full h-full flex items-center justify-center text-white/30">
@@ -906,25 +939,27 @@
 
                   <div class="min-w-0 flex flex-col justify-center gap-[2px]">
                     {#if g.genres && g.genres.length > 0}
-                      <div class="text-[11px] font-light text-white/[0.42] leading-tight truncate">
+                      <div class="text-[11px] text-white/[0.45] leading-tight truncate">
                         {g.genres.slice(0, 2).join(' • ')}
                       </div>
                     {/if}
-                    <h4 class="text-[13px] font-normal text-white/[0.92] truncate group-hover:text-white">
+                    <h4 class="text-[13px] font-medium text-white/[0.92] truncate group-hover:text-white">
                       {getDisplayTitle(g)}
                     </h4>
                   </div>
                 </div>
 
-                <div class="w-[84px] min-w-[84px] flex-shrink-0 flex items-center justify-end text-right gap-2">
+                <div class="min-w-[116px] flex-shrink-0 flex items-center justify-end text-right gap-2.5 tabular-nums">
                   {#if g.reviewPercent}
                     <span class="text-[11px] font-mono text-[#66c0f4]">
                       {g.reviewPercent}%
                     </span>
                   {/if}
-                  <span class="text-[11px] font-mono text-white/[0.42]">
-                    {g.sizeDisplay || ''}
-                  </span>
+                  {#if g.sizeDisplay}
+                    <span class="text-[11px] font-mono text-white/[0.45]">
+                      {g.sizeDisplay}
+                    </span>
+                  {/if}
                 </div>
               </div>
             {/each}
@@ -941,7 +976,7 @@
         <!-- Bottom Loading Indicator when fetching more shelves -->
         {#if isLoadingMore}
           <div class="flex items-center justify-center gap-2 py-6 text-xs text-white/50 font-light">
-            <ArrowsClockwise size={16} class="animate-spin text-[#4C7DFF]" />
+            <ArrowsClockwise size={16} class="animate-spin text-sky-400" />
             <span>Загрузка следующих подборок...</span>
           </div>
         {/if}
@@ -968,7 +1003,7 @@
           type="button"
           aria-label="Прокрутить назад"
           onclick={() => scrollShelf(`shelf-sg-${compShelf.id}`, 'left')}
-          class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+          class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
         >
           <CaretLeft size={16} weight="regular" />
         </button>
@@ -976,7 +1011,7 @@
           type="button"
           aria-label="Прокрутить вперед"
           onclick={() => scrollShelf(`shelf-sg-${compShelf.id}`, 'right')}
-          class="w-7 h-7 rounded-[10px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+          class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
         >
           <CaretRight size={16} weight="regular" />
         </button>
@@ -1009,7 +1044,7 @@
 {/snippet}
 
 <!-- ===================================================================== -->
-<!-- SNIPPET 2: EDITORIAL IMMERSIVE POSTER CARD (REFERENCE DESIGN)         -->
+<!-- SNIPPET 2: EDITORIAL IMMERSIVE POSTER CARD (CLEAN STEAMOS)            -->
 <!-- ===================================================================== -->
 {#snippet gamePosterCard(props: {
   game?: GameEntity | null;
@@ -1019,6 +1054,7 @@
   size?: string;
   score?: string;
   image?: string;
+  inLibrary?: boolean;
   onClick: () => void;
 })}
   <div
@@ -1026,85 +1062,55 @@
     tabindex="0"
     onclick={props.onClick}
     onkeydown={(e) => e.key === 'Enter' && props.onClick()}
-    class="group relative flex-shrink-0 w-[190px] md:w-[220px] aspect-[1/1.42] rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-[240ms] ease-out hover:scale-[1.02] hover:-translate-y-1 bg-black/40 shadow-xl border border-white/[0.06] hover:border-white/20 text-left"
+    class="group relative flex-shrink-0 w-[190px] md:w-[216px] aspect-[1/1.42] rounded-[8px] overflow-hidden cursor-pointer select-none transition-all duration-200 ease-out hover:-translate-y-1 bg-[#0d1117] border border-white/[0.06] hover:border-white/25 text-left"
   >
     <!-- Full-bleed background poster image -->
-    {#if props.image}
+    {#if props.image && !brokenPosterImages[props.image]}
       <img
         src={props.image}
         alt={props.title}
         loading="lazy"
         decoding="async"
-        class="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105 brightness-[0.88] contrast-[1.05]"
-        onerror={(e) => {
-          const target = e.currentTarget as HTMLImageElement;
-          target.src = 'https://images.stopgame.ru/games/logos/empty.jpg';
+        class="absolute inset-0 w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] brightness-[0.88] contrast-[1.04]"
+        onerror={() => {
+          if (props.image) brokenPosterImages[props.image] = true;
         }}
       />
     {:else}
-      <div class="absolute inset-0 w-full h-full flex items-center justify-center bg-[#131622] text-white/30">
-        <GameController size={40} weight="regular" />
+      <div class="absolute inset-0 w-full h-full flex items-center justify-center bg-[#11141c] text-white/25">
+        <GameController size={36} weight="regular" />
       </div>
     {/if}
 
-    <!-- Resting title vignette (legible when NOT hovered) -->
-    <div class="absolute bottom-0 inset-x-0 p-3.5 bg-gradient-to-t from-black/90 via-black/45 to-transparent transition-opacity duration-200 group-hover:opacity-0 pointer-events-none">
-      <h4 class="text-xs sm:text-[13px] font-bold text-white truncate drop-shadow">{props.title}</h4>
-      {#if props.year || props.topCategory}
-        <span class="text-[10px] text-white/60 font-light truncate block mt-0.5">{props.year ? `${props.year} • ` : ''}{props.topCategory || ''}</span>
-      {/if}
-    </div>
+    <!-- Subtle top/bottom gradient scrim -->
+    <div class="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-transparent pointer-events-none"></div>
 
-    <!-- Cinematic dark vignette gradient overlay: appears on hover -->
-    <div class="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/80 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-
-    <!-- Card Content Layer: hidden by default, smoothly reveals on hover -->
-    <div class="relative z-10 w-full h-full p-4 flex flex-col justify-between pointer-events-none opacity-0 group-hover:opacity-100 transition-all duration-300 transform scale-95 group-hover:scale-100">
-      
-      <!-- Top Row: Editorial Meta (e.g., "2025 | Action" or Year / Genre) -->
-      <div class="flex items-center justify-between gap-2">
-        <div class="text-[12px] font-normal tracking-wide text-white/80 drop-shadow">
-          {#if props.year && props.topCategory}
-            <span>{props.year} <span class="opacity-50 mx-0.5">|</span> {props.topCategory}</span>
-          {:else if props.year}
-            <span>{props.year}</span>
-          {:else if props.topCategory}
-            <span>{props.topCategory}</span>
-          {:else}
-            <span>Ducke</span>
-          {/if}
-        </div>
-      </div>
-
-      <!-- Center / Mid-Bottom: Bold Editorial Title + Micro Line Accent -->
-      <div class="space-y-1.5 my-auto text-center px-1">
-        <h3 class="text-base md:text-lg font-bold text-white tracking-tight leading-snug drop-shadow-md line-clamp-2">
-          {props.title}
-        </h3>
-        
-        <!-- Minimal white line dash (as in reference Nike card) -->
-        <div class="w-4 h-[2px] bg-white/80 rounded-full mx-auto my-1 opacity-80 group-hover:w-7 transition-all duration-300"></div>
-
-        <!-- Description or sublabel -->
-        {#if props.size}
-          <p class="text-[11px] font-light text-white/70 line-clamp-1 font-mono">
-            {props.size}
-          </p>
-        {:else if props.score}
-          <p class="text-[11px] font-mono text-[#66c0f4]">
+    <!-- Top hover pills: score / size -->
+    {#if props.score || props.size}
+      <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-10">
+        {#if props.score}
+          <span class="px-1.5 py-0.5 rounded-[5px] bg-[#07080a]/90 border border-white/10 text-[10px] font-mono font-semibold text-[#66c0f4] tabular-nums">
             {props.score}
-          </p>
+          </span>
+        {:else}
+          <span></span>
+        {/if}
+        {#if props.size}
+          <span class="px-1.5 py-0.5 rounded-[5px] bg-[#07080a]/90 border border-white/10 text-[10px] font-mono text-white/85 tabular-nums">
+            {props.size}
+          </span>
         {/if}
       </div>
+    {/if}
 
-      <!-- Bottom Interactive Action Callout -->
-      <div class="flex flex-col items-center justify-center text-center gap-0.5 pt-1 text-white/90">
-        <CaretLeft size={12} weight="bold" class="rotate-90 text-white/70 group-hover:-translate-y-0.5 transition-transform" />
-        <span class="text-[11px] font-medium tracking-wide">
-          Открыть
+    <!-- Stable Bottom Caption -->
+    <div class="absolute bottom-0 inset-x-0 p-3.5 pointer-events-none z-10">
+      <h4 class="text-xs sm:text-[13px] font-semibold text-white truncate">{props.title}</h4>
+      {#if props.year || props.topCategory}
+        <span class="text-[11px] text-white/60 truncate block mt-0.5">
+          {props.year ? `${props.year} · ` : ''}{props.topCategory || ''}
         </span>
-      </div>
-
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -1119,62 +1125,62 @@
     <section class="space-y-3">
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2">
-          <div class="h-3.5 w-44 rounded-[6px] bg-white/[0.05] animate-pulse"></div>
+          <div class="h-3.5 w-44 rounded-none bg-white/[0.05] animate-pulse"></div>
           <span class="text-[11px] text-white/30 hidden sm:inline">•</span>
-          <div class="h-4 w-36 rounded-full bg-white/[0.03] border border-white/5 animate-pulse hidden sm:block"></div>
+          <div class="h-4 w-36 rounded-none bg-white/[0.03] border border-white/5 animate-pulse hidden sm:block"></div>
         </div>
         <div class="flex items-center gap-1.5">
           {#each Array(6) as _, i}
-            <div class="h-[3px] rounded-full bg-white/10 {i === 0 ? 'w-5 bg-white/30' : 'w-2'}"></div>
+            <div class="h-[3px] rounded-none bg-white/10 {i === 0 ? 'w-5 bg-white/30' : 'w-2'}"></div>
           {/each}
         </div>
       </div>
 
       <div class="grid grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-stretch">
         <!-- Left Hero Viewport (~67%) -->
-        <div class="col-span-12 lg:col-span-8 min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[24px] bg-gradient-to-b from-white/[0.03] to-white/[0.015] border border-white/[0.04] p-6 sm:p-8 flex flex-col justify-end gap-3 shadow-lg relative overflow-hidden">
-          <div class="h-8 w-2/3 max-w-[360px] rounded-[10px] bg-white/[0.06] animate-pulse"></div>
-          <div class="h-4 w-1/3 max-w-[200px] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
+        <div class="col-span-12 lg:col-span-8 min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[8px] bg-[#0d1117] border border-white/[0.06] p-6 sm:p-8 flex flex-col justify-end gap-3 relative overflow-hidden">
+          <div class="h-8 w-2/3 max-w-[360px] rounded-[4px] bg-white/[0.06] animate-pulse"></div>
+          <div class="h-4 w-1/3 max-w-[200px] rounded-[4px] bg-white/[0.03] animate-pulse"></div>
           <div class="flex items-center gap-2 pt-2">
-            <div class="h-6 w-20 rounded-[8px] bg-white/[0.04] animate-pulse"></div>
-            <div class="h-6 w-24 rounded-[8px] bg-white/[0.04] animate-pulse"></div>
-            <div class="h-6 w-16 rounded-[8px] bg-white/[0.04] animate-pulse"></div>
+            <div class="h-6 w-20 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
+            <div class="h-6 w-24 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
+            <div class="h-6 w-16 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
           </div>
         </div>
 
         <!-- Right Hero Sidebar (~33%) -->
-        <div class="col-span-12 lg:col-span-4 rounded-[24px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] border border-white/[0.04] p-5 sm:p-6 flex flex-col justify-between space-y-4 shadow-lg">
+        <div class="col-span-12 lg:col-span-4 rounded-[8px] bg-[#0d1117] border border-white/[0.06] p-5 sm:p-6 flex flex-col justify-between space-y-4">
           <div class="space-y-3.5">
             <div class="space-y-1.5">
-              <div class="h-6 w-3/4 rounded-[8px] bg-white/[0.06] animate-pulse"></div>
-              <div class="h-3.5 w-full rounded bg-white/[0.03] animate-pulse"></div>
-              <div class="h-3.5 w-4/5 rounded bg-white/[0.03] animate-pulse"></div>
+              <div class="h-6 w-3/4 rounded-[4px] bg-white/[0.06] animate-pulse"></div>
+              <div class="h-3.5 w-full rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+              <div class="h-3.5 w-4/5 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
             </div>
 
             <!-- 2x2 Screenshots Skeleton Grid -->
             <div class="grid grid-cols-2 gap-2 pt-1">
               {#each Array(4) as _}
-                <div class="aspect-[16/9] rounded-[12px] bg-white/[0.03] animate-pulse"></div>
+                <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
               {/each}
             </div>
 
             <!-- Specs Lines -->
             <div class="divide-y divide-white/[0.04] text-xs pt-1">
               <div class="flex items-center justify-between py-1.5">
-                <div class="h-3 w-16 rounded bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-28 rounded bg-white/[0.04] animate-pulse"></div>
+                <div class="h-3 w-16 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-28 rounded-[4px] bg-white/[0.04] animate-pulse"></div>
               </div>
               <div class="flex items-center justify-between py-1.5">
-                <div class="h-3 w-14 rounded bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-20 rounded bg-white/[0.04] animate-pulse"></div>
+                <div class="h-3 w-14 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-20 rounded-[4px] bg-white/[0.04] animate-pulse"></div>
               </div>
             </div>
           </div>
 
           <!-- Action Button Skeleton -->
           <div class="pt-2 flex items-center gap-3">
-            <div class="flex-1 h-11 rounded-[14px] bg-white/[0.05] animate-pulse"></div>
-            <div class="w-11 h-11 rounded-[14px] bg-white/[0.03] animate-pulse"></div>
+            <div class="flex-1 h-11 rounded-[6px] bg-white/[0.05] animate-pulse"></div>
+            <div class="w-11 h-11 rounded-[6px] bg-white/[0.03] animate-pulse"></div>
           </div>
         </div>
       </div>
@@ -1184,12 +1190,12 @@
     <section class="space-y-3">
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2">
-          <div class="h-3.5 w-48 rounded-[6px] bg-white/[0.05] animate-pulse"></div>
-          <div class="h-3 w-32 rounded bg-white/[0.025] hidden sm:block"></div>
+          <div class="h-3.5 w-48 rounded-none bg-white/[0.05] animate-pulse"></div>
+          <div class="h-3 w-32 rounded-none bg-white/[0.025] hidden sm:block"></div>
         </div>
         <div class="flex items-center gap-1.5">
-          <div class="w-7 h-7 rounded-[10px] bg-white/[0.02]"></div>
-          <div class="w-7 h-7 rounded-[10px] bg-white/[0.02]"></div>
+          <div class="w-7 h-7 rounded-none bg-white/[0.02]"></div>
+          <div class="w-7 h-7 rounded-none bg-white/[0.02]"></div>
         </div>
       </div>
 
@@ -1197,16 +1203,16 @@
         {#each Array(7) as _, i}
           {@const opacity = (Math.max(0.08, 1 - Math.pow(i / 6, 1.25) * 0.92)).toFixed(3)}
           <div
-            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] p-2 space-y-2.5 border border-white/[0.03] transition-opacity duration-300"
+            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[8px] bg-[#0d1117] p-2 space-y-2.5 border border-white/[0.06] transition-opacity duration-300"
             style="animation-delay: {i * 50}ms; opacity: {opacity};"
           >
-            <div class="aspect-[2/3] w-full rounded-[14px] bg-white/[0.03] animate-pulse"></div>
+            <div class="aspect-[2/3] w-full rounded-[6px] bg-white/[0.03] animate-pulse"></div>
             <div class="space-y-1.5 px-1 pb-1">
-              <div class="h-3.5 w-4/5 rounded bg-white/[0.05] animate-pulse"></div>
-              <div class="h-2.5 w-1/2 rounded bg-white/[0.03] animate-pulse"></div>
+              <div class="h-3.5 w-4/5 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
+              <div class="h-2.5 w-1/2 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
               <div class="pt-1 flex items-center justify-between">
-                <div class="h-3 w-14 rounded bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-10 rounded bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-14 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-10 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
               </div>
             </div>
           </div>
@@ -1218,12 +1224,12 @@
     <section class="space-y-3">
       <div class="flex items-center justify-between px-1">
         <div class="flex items-center gap-2">
-          <div class="h-3.5 w-40 rounded-[6px] bg-white/[0.05] animate-pulse"></div>
-          <div class="h-3 w-36 rounded bg-white/[0.025] hidden sm:block"></div>
+          <div class="h-3.5 w-40 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
+          <div class="h-3 w-36 rounded-[4px] bg-white/[0.025] hidden sm:block"></div>
         </div>
         <div class="flex items-center gap-1.5">
-          <div class="w-7 h-7 rounded-[10px] bg-white/[0.02]"></div>
-          <div class="w-7 h-7 rounded-[10px] bg-white/[0.02]"></div>
+          <div class="w-7 h-7 rounded-[6px] bg-white/[0.02]"></div>
+          <div class="w-7 h-7 rounded-[6px] bg-white/[0.02]"></div>
         </div>
       </div>
 
@@ -1231,16 +1237,16 @@
         {#each Array(7) as _, i}
           {@const opacity = (Math.max(0.08, 1 - Math.pow(i / 6, 1.25) * 0.92)).toFixed(3)}
           <div
-            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] p-2 space-y-2.5 border border-white/[0.03] transition-opacity duration-300"
+            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[8px] bg-[#0d1117] p-2 space-y-2.5 border border-white/[0.06] transition-opacity duration-300"
             style="animation-delay: {i * 50 + 80}ms; opacity: {opacity};"
           >
-            <div class="aspect-[2/3] w-full rounded-[14px] bg-white/[0.03] animate-pulse"></div>
+            <div class="aspect-[2/3] w-full rounded-[6px] bg-white/[0.03] animate-pulse"></div>
             <div class="space-y-1.5 px-1 pb-1">
-              <div class="h-3.5 w-3/4 rounded bg-white/[0.05] animate-pulse"></div>
-              <div class="h-2.5 w-2/5 rounded bg-white/[0.03] animate-pulse"></div>
+              <div class="h-3.5 w-3/4 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
+              <div class="h-2.5 w-2/5 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
               <div class="pt-1 flex items-center justify-between">
-                <div class="h-3 w-12 rounded bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-12 rounded bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-12 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+                <div class="h-3 w-12 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
               </div>
             </div>
           </div>
@@ -1251,25 +1257,25 @@
     <!-- 4. Tabbed Top-10 List Skeleton (identical style to GameListSidebar) -->
     <section class="space-y-3 pt-2">
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1">
-        <div class="h-8 w-28 rounded-[12px] bg-white/[0.08] animate-pulse"></div>
-        <div class="h-8 w-24 rounded-[12px] bg-white/[0.025]"></div>
-        <div class="h-8 w-36 rounded-[12px] bg-white/[0.025]"></div>
-        <div class="h-8 w-20 rounded-[12px] bg-white/[0.025]"></div>
+        <div class="h-8 w-28 rounded-[6px] bg-white/[0.08] animate-pulse"></div>
+        <div class="h-8 w-24 rounded-[6px] bg-white/[0.025]"></div>
+        <div class="h-8 w-36 rounded-[6px] bg-white/[0.025]"></div>
+        <div class="h-8 w-20 rounded-[6px] bg-white/[0.025]"></div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
         {#each Array(6) as _, i}
           {@const opacity = (Math.max(0.12, 1 - Math.pow(i / 5, 1.25) * 0.88)).toFixed(3)}
           <div
-            class="h-[64px] rounded-[18px] bg-gradient-to-b from-white/[0.03] to-white/[0.02] p-2 flex items-center gap-3 border border-white/[0.03] transition-opacity duration-300"
+            class="h-[64px] rounded-[8px] bg-[#0d1117] p-2 flex items-center gap-3 border border-white/[0.06] transition-opacity duration-300"
             style="animation-delay: {i * 40}ms; opacity: {opacity};"
           >
-            <div class="w-[48px] h-[48px] rounded-[14px] bg-white/[0.03] animate-pulse flex-shrink-0"></div>
+            <div class="w-[48px] h-[48px] rounded-[6px] bg-white/[0.03] animate-pulse flex-shrink-0"></div>
             <div class="flex-1 space-y-1.5 min-w-0">
-              <div class="h-2 w-16 rounded bg-white/[0.03] animate-pulse"></div>
-              <div class="h-3 w-3/4 rounded bg-white/[0.05] animate-pulse"></div>
+              <div class="h-2 w-16 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
+              <div class="h-3 w-3/4 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
             </div>
-            <div class="w-14 h-3.5 rounded bg-white/[0.03] animate-pulse mr-2"></div>
+            <div class="w-14 h-3.5 rounded-[4px] bg-white/[0.03] animate-pulse mr-2"></div>
           </div>
         {/each}
       </div>
@@ -1288,7 +1294,7 @@
   }
   .custom-scrollbar::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.1);
-    border-radius: 9999px;
+    border-radius: 0;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.2);

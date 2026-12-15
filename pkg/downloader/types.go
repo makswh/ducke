@@ -87,8 +87,19 @@ type DownloadTask struct {
 
 	cancelCtx  context.Context
 	cancelFunc context.CancelFunc
+	execGen    atomic.Uint64
+	deleted    atomic.Bool
 	limiter    *RateLimiter
 	mu         sync.RWMutex
+}
+
+// resetTransferTelemetry clears transient speed and peer counters (caller must hold t.mu).
+func (t *DownloadTask) resetTransferTelemetryLocked() {
+	t.speedBytesPerSec.Store(0)
+	t.smoothedSpeed = 0
+	t.lastWireBytes = 0
+	t.TorrentSeeds = 0
+	t.TorrentPeers = 0
 }
 
 // SetSpeedLimit dynamically updates speed limit for this task

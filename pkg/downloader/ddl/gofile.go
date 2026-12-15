@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"sync"
 	"time"
 )
@@ -105,6 +106,10 @@ func (r *GoFileResolver) getGuestToken(ctx context.Context) (string, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GoFile account endpoint returned HTTP %d", resp.StatusCode)
+	}
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
@@ -130,6 +135,15 @@ func (r *GoFileResolver) getGuestToken(ctx context.Context) (string, error) {
 	return gofileToken, nil
 }
 
+func invalidateGoFileToken(stale string) {
+	gofileTokenMu.Lock()
+	defer gofileTokenMu.Unlock()
+	if gofileToken == stale {
+		gofileToken = ""
+		gofileTokenTime = time.Time{}
+	}
+}
+
 type gofileChild struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -145,37 +159,50 @@ func (r *GoFileResolver) Resolve(ctx context.Context, rawURL string) (*ResolvedI
 		return nil, err
 	}
 
-	token, err := r.getGuestToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Try primary salt first, then fallback to secondary salt if status is not ok
 	salts := []string{getActiveSalt()}
 	if salts[0] != gofileSecondarySalt {
 		salts = append(salts, gofileSecondarySalt)
 	}
 
 	var lastErr error
-	for _, salt := range salts {
-		item, sErr := r.fetchContent(ctx, rawURL, contentID, token, salt)
-		if sErr == nil && item != nil {
-			return item, nil
+	for tokenRetry := 0; tokenRetry < 2; tokenRetry++ {
+		token, tErr := r.getGuestToken(ctx)
+		if tErr != nil {
+			return nil, tErr
 		}
-		lastErr = sErr
-		log.Printf("[GoFile] Fetch with salt %s returned error: %v, trying fallback salt...", salt, sErr)
+
+		needFreshToken := false
+		for _, salt := range salts {
+			item, statusCode, sErr := r.fetchContent(ctx, rawURL, contentID, token, salt)
+			if sErr == nil && item != nil {
+				return item, nil
+			}
+			lastErr = sErr
+			if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+				invalidateGoFileToken(token)
+				needFreshToken = true
+				break
+			}
+			if statusCode == http.StatusTooManyRequests {
+				return nil, sErr
+			}
+			log.Printf("[GoFile] Fetch with salt %s returned error: %v, trying fallback salt...", salt, sErr)
+		}
+		if !needFreshToken {
+			break
+		}
 	}
 
 	return nil, lastErr
 }
 
-func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, token, salt string) (*ResolvedItem, error) {
+func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, token, salt string) (*ResolvedItem, int, error) {
 	wt := generateWebsiteToken(gofileUserAgent, token, salt)
 
 	apiURL := fmt.Sprintf("https://api.gofile.io/contents/%s?cache=true&sortField=createTime&sortDirection=1", contentID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	req.Header.Set("User-Agent", gofileUserAgent)
@@ -188,17 +215,17 @@ func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, to
 
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("GoFile API request failed: %w", err)
+		return nil, 0, fmt.Errorf("GoFile API request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GoFile API returned HTTP status %d", resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("GoFile API returned HTTP status %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
 
 	var res struct {
@@ -210,30 +237,36 @@ func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, to
 	}
 
 	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal GoFile content: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("failed to unmarshal GoFile content: %w", err)
 	}
 
 	if res.Status != "ok" {
-		return nil, fmt.Errorf("GoFile returned non-ok status: %s", res.Status)
+		return nil, resp.StatusCode, fmt.Errorf("GoFile returned non-ok status: %s", res.Status)
 	}
 
 	if len(res.Data.Children) == 0 {
-		return nil, fmt.Errorf("GoFile folder %s has no files or is empty", contentID)
+		return nil, resp.StatusCode, fmt.Errorf("GoFile folder %s has no files or is empty", contentID)
 	}
 
-	// Pick the first file entry
-	var selectedFile *gofileChild
+	// Collect and deterministically select the primary downloadable file (largest size first, then name)
+	files := make([]gofileChild, 0, len(res.Data.Children))
 	for _, child := range res.Data.Children {
-		c := child
-		if c.Type == "file" && c.Link != "" {
-			selectedFile = &c
-			break
+		if child.Type == "file" && child.Link != "" {
+			files = append(files, child)
 		}
 	}
 
-	if selectedFile == nil {
-		return nil, fmt.Errorf("no valid downloadable file found in GoFile folder %s", contentID)
+	if len(files) == 0 {
+		return nil, resp.StatusCode, fmt.Errorf("no valid downloadable file found in GoFile folder %s", contentID)
 	}
+
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Size != files[j].Size {
+			return files[i].Size > files[j].Size
+		}
+		return files[i].Name < files[j].Name
+	})
+	selectedFile := files[0]
 
 	headers := map[string]string{
 		"User-Agent":    gofileUserAgent,
@@ -244,10 +277,10 @@ func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, to
 
 	return &ResolvedItem{
 		DirectURL:   selectedFile.Link,
-		Filename:    selectedFile.Name,
+		Filename:    SanitizeFilename(selectedFile.Name),
 		SizeBytes:   selectedFile.Size,
 		Headers:     headers,
 		Hoster:      HosterGoFile,
 		OriginalURL: rawURL,
-	}, nil
+	}, resp.StatusCode, nil
 }

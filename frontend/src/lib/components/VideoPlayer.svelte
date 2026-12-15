@@ -32,8 +32,10 @@
   let playerContainer = $state<HTMLDivElement | null>(null);
   let isFullscreen = $state(false);
 
-  let videoElement: HTMLVideoElement | null = null;
+  let videoElement = $state<HTMLVideoElement | null>(null);
   let hlsInstance: Hls | null = null;
+  let hlsManifestReady = false;
+  let pendingPlayRequest = false;
   let isPlaying = $state(false);
   let isMuted = $state(false);
   let currentTime = $state(0);
@@ -52,6 +54,8 @@
     else if (mp4 && mp4.trim() !== '' && !mp4.includes('/apps/')) url = mp4.trim();
     else if (webm && webm.trim() !== '') url = webm.trim();
     else if (src && src.trim() !== '' && !src.includes('/apps/')) url = src.trim();
+    else if (mp4 && mp4.trim() !== '') url = mp4.trim();
+    else if (src && src.trim() !== '') url = src.trim();
 
     if (url) {
       url = url.replace(/^http:\/\//i, 'https://');
@@ -62,6 +66,7 @@
   }
 
   function destroyHls() {
+    hlsManifestReady = false;
     if (hlsInstance) {
       try {
         hlsInstance.stopLoad();
@@ -188,9 +193,11 @@
         hls.attachMedia(videoElement);
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          hlsManifestReady = true;
           hasError = false;
           isBuffering = false;
-          if (autoplay) {
+          if (autoplay || pendingPlayRequest) {
+            pendingPlayRequest = false;
             safePlay();
           }
         });
@@ -217,13 +224,23 @@
         });
       } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
         videoElement.src = targetUrl;
-        if (autoplay) safePlay();
+        if (autoplay || pendingPlayRequest) {
+          pendingPlayRequest = false;
+          safePlay();
+        }
       } else {
         videoElement.src = targetUrl;
+        if (autoplay || pendingPlayRequest) {
+          pendingPlayRequest = false;
+          safePlay();
+        }
       }
     } else {
       videoElement.src = targetUrl;
-      if (autoplay) safePlay();
+      if (autoplay || pendingPlayRequest) {
+        pendingPlayRequest = false;
+        safePlay();
+      }
     }
   }
 
@@ -263,17 +280,30 @@
 
     const target = computeTargetUrl();
     if (!target) {
-      console.warn('[Ducke VideoPlayer] No valid video stream URL to play');
+      // Stream URL is still being resolved by backend GetGameMovies; queue play request
+      pendingPlayRequest = true;
+      isBuffering = true;
       return;
     }
 
     if (!lastLoadedSource || lastLoadedSource !== target) {
+      pendingPlayRequest = true;
+      isBuffering = true;
       loadMediaSource(target);
+      return;
+    }
+
+    if (hlsInstance && !hlsManifestReady) {
+      pendingPlayRequest = true;
+      isBuffering = true;
+      hlsInstance.startLoad();
+      return;
     }
 
     if (videoElement.paused) {
       safePlay();
     } else {
+      pendingPlayRequest = false;
       safePause();
     }
   }
@@ -383,8 +413,8 @@
     <track kind="captions" />
   </video>
 
-  <!-- Buffering Spinner (Only shown when buffering during playback) -->
-  {#if isBuffering && isPlaying}
+  <!-- Buffering Spinner -->
+  {#if isBuffering}
     <div class="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none z-20">
       <ArrowClockwise size={32} weight="regular" class="text-white animate-spin drop-shadow-md" />
     </div>

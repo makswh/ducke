@@ -34,11 +34,12 @@ func TestTrackerScraper_CacheAndBatch(t *testing.T) {
 		t.Errorf("expected cached result seeds=42, leech=7, got %+v", cachedRes)
 	}
 
-	// 3. Batch scraping with duplicates and empty items
+	// 3. Batch scraping with duplicates (both exact and differing only by &dn/&tr) and empty items
+	magnetAlias := "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45a0b7758&dn=UbuntuAlias&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce"
 	queries := []TorrentSeedQuery{
 		{ID: 101, MagnetURI: magnet},
-		{ID: 102, MagnetURI: magnet}, // duplicate hash
-		{ID: 103, MagnetURI: ""},     // empty
+		{ID: 102, MagnetURI: magnetAlias}, // duplicate infohash with different URI string
+		{ID: 103, MagnetURI: ""},          // empty
 	}
 
 	batchRes := scraper.ScrapeBatch(context.Background(), queries)

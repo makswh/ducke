@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -499,23 +500,40 @@ func TestServerConnection(cfg config.ServerConfig) (string, error) {
 func isSectionContainer(name string) bool {
 	clean := strings.ToLower(strings.TrimSpace(name))
 	switch clean {
-	case "public", "private", "games", "game", "releases", "shared", "vip", "torrents",
-		"distr", "iso", "content", "repacks", "steam", "pc", "pc games", "pc_games",
-		"library", "files", "incoming", "downloads":
+	case "public", "private", "games", "game", "игры", "releases", "shared", "vip", "torrents",
+		"distr", "iso", "content", "repacks", "репаки", "steam", "pc", "pc games", "pc_games",
+		"library", "files", "incoming", "downloads", "gog", "portable", "collections", "сборники",
+		"rpg", "action", "strategy", "indie", "vr", "novels", "coop", "new", "новинки",
+		"2023", "2024", "2025", "2026":
 		return true
 	default:
 		return false
 	}
 }
 
-// scanClientRepository performs fast, targeted scanning across the repository directory
+const defaultMaxScanDepth = 3
+
+// scanClientRepository scans the repository directory with bounded recursion up to defaultMaxScanDepth.
 func scanClientRepository(client RemoteClient, rootPath string, onProgress ScanProgressCallback) ([]RemoteItem, error) {
+	return scanClientRepositoryWithDepth(context.Background(), client, rootPath, defaultMaxScanDepth, onProgress)
+}
+
+// scanClientRepositoryWithDepth traverses sections and collection folders recursively up to maxDepth.
+func scanClientRepositoryWithDepth(ctx context.Context, client RemoteClient, rootPath string, maxDepth int, onProgress ScanProgressCallback) ([]RemoteItem, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxDepth < 1 {
+		maxDepth = defaultMaxScanDepth
+	}
+
 	cleaned := path.Clean(strings.TrimSpace(rootPath))
 	if cleaned == "." || cleaned == "/0" || cleaned == "0" || cleaned == "" {
 		cleaned = "/"
 	}
 
 	seenPaths := make(map[string]bool)
+	visitedDirs := make(map[string]bool)
 	var allGames []RemoteItem
 
 	addGame := func(item RemoteItem) {
@@ -529,96 +547,82 @@ func scanClientRepository(client RemoteClient, rootPath string, onProgress ScanP
 		}
 	}
 
-	scannedDirs := make(map[string]bool)
-	var sectionsToScan []RemoteItem
-
-	// 1. Scan primary target directory
-	scannedDirs[cleaned] = true
-	items, err := client.ListDirectory(cleaned)
-
-	// Fallback: If root "/" was scanned and returned 0 items or error, probe "/public" as common default
-	if (err != nil || len(items) == 0) && cleaned == "/" {
+	// Probe initial directory (with "/public" fallback on root "/")
+	visitedDirs[cleaned] = true
+	rootItems, err := client.ListDirectory(cleaned)
+	if (err != nil || len(rootItems) == 0) && cleaned == "/" {
 		if pubItems, pubErr := client.ListDirectory("/public"); pubErr == nil && len(pubItems) > 0 {
 			cleaned = "/public"
-			scannedDirs["/public"] = true
-			items = pubItems
+			visitedDirs[cleaned] = true
+			rootItems = pubItems
 			err = nil
 		}
 	}
-
 	if err != nil {
 		return nil, err
 	}
 
-	for _, item := range items {
-		if !item.IsDirectory {
-			addGame(item)
-			continue
-		}
+	var walk func(items []RemoteItem, breadcrumb string, depth int)
+	walk = func(items []RemoteItem, breadcrumb string, depth int) {
+		for _, item := range items {
+			if ctx.Err() != nil {
+				return
+			}
+			if !item.IsDirectory {
+				if breadcrumb != "" && item.ParentPath == "" {
+					item.ParentPath = breadcrumb
+				}
+				addGame(item)
+				continue
+			}
 
-		if isSectionContainer(item.CleanTitle) || isSectionContainer(item.RawName) {
-			sectionsToScan = append(sectionsToScan, item)
-		} else if item.IsCollection {
-			subItems, subErr := client.ListDirectory(item.RemotePath)
-			hasSubDirs := false
-			if subErr == nil && len(subItems) > 0 {
-				for _, sub := range subItems {
-					if sub.IsDirectory {
-						hasSubDirs = true
-						sub.ParentPath = item.CleanTitle
-						addGame(sub)
+			isSec := isSectionContainer(item.CleanTitle) || isSectionContainer(item.RawName)
+			shouldDescend := depth < maxDepth && (isSec || item.IsCollection)
+
+			if shouldDescend {
+				dirClean := path.Clean(item.RemotePath)
+				if !visitedDirs[dirClean] {
+					visitedDirs[dirClean] = true
+					subItems, subErr := client.ListDirectory(item.RemotePath)
+					if subErr == nil && len(subItems) > 0 {
+						nextCrumb := item.CleanTitle
+						if isSec {
+							nextCrumb = strings.ToUpper(item.CleanTitle)
+						}
+						if breadcrumb != "" {
+							nextCrumb = breadcrumb + " / " + nextCrumb
+						}
+						if isSec {
+							walk(subItems, nextCrumb, depth+1)
+							continue
+						}
+						// Collection folder: add sub-directories (games inside collection) or fallback to collection itself
+						hasSubDirs := false
+						for _, sub := range subItems {
+							if sub.IsDirectory {
+								hasSubDirs = true
+								break
+							}
+						}
+						if hasSubDirs {
+							walk(subItems, nextCrumb, depth+1)
+							continue
+						}
 					}
 				}
 			}
-			if !hasSubDirs {
-				addGame(item)
+
+			if breadcrumb != "" && item.ParentPath == "" {
+				item.ParentPath = breadcrumb
 			}
-		} else {
 			addGame(item)
 		}
 	}
 
-	// 2. Scan discovered sub-sections (e.g. PC Games, Repacks, etc.)
-	for _, sec := range sectionsToScan {
-		secClean := path.Clean(sec.RemotePath)
-		if scannedDirs[secClean] {
-			continue
-		}
-		scannedDirs[secClean] = true
+	walk(rootItems, "", 0)
 
-		secItems, secErr := client.ListDirectory(sec.RemotePath)
-		if secErr != nil || len(secItems) == 0 {
-			continue
-		}
-
-		secTag := strings.ToUpper(sec.CleanTitle)
-		for _, item := range secItems {
-			if item.IsCollection && item.IsDirectory {
-				subItems, subErr := client.ListDirectory(item.RemotePath)
-				hasSubDirs := false
-				if subErr == nil && len(subItems) > 0 {
-					for _, sub := range subItems {
-						if sub.IsDirectory {
-							hasSubDirs = true
-							sub.ParentPath = fmt.Sprintf("[%s] %s", secTag, item.CleanTitle)
-							addGame(sub)
-						}
-					}
-				}
-				if !hasSubDirs {
-					if item.ParentPath == "" {
-						item.ParentPath = secTag
-					}
-					addGame(item)
-				}
-				continue
-			}
-
-			if item.ParentPath == "" {
-				item.ParentPath = secTag
-			}
-			addGame(item)
-		}
+	if ctx.Err() != nil {
+		return allGames, ctx.Err()
 	}
 
 	if onProgress != nil {

@@ -10,91 +10,105 @@ import (
 	"sync"
 	"time"
 
+	"gamevault/pkg/config"
+
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"github.com/anacrolix/torrent/types/infohash"
 	"golang.org/x/time/rate"
 )
 
-// PublicTier1Trackers is a curated list of reliable, high-availability public BitTorrent trackers
-// that dramatically expands swarm discovery and ensures steady seed redundancy across all regions.
-var PublicTier1Trackers = [][]string{
-	{"http://bt2.t-ru.org/ann"},
-	{"udp://zer0day.ch:1337/announce"},
-	{"udp://tracker2.dler.org:80/announce"},
-	{"udp://tracker.wildkat.net:6969/announce"},
-	{"udp://tracker.torrent.eu.org:451/announce"},
-	{"udp://tracker.qu.ax:6969/announce"},
-	{"udp://tracker.publictracker.xyz:6969/announce"},
-	{"udp://tracker.peerfect.org:6969/announce"},
-	{"udp://tracker.opentrackr.org:1337/announce"},
-	{"udp://tracker.opentrackr.com:6969/announce"},
-	{"udp://tracker.ilibr.org:6969/announce"},
-	{"udp://tracker.gmi.gd:6969/announce"},
-	{"udp://tracker.ducks.party:1984/announce"},
-	{"udp://tracker.dler.org:6969/announce"},
-	{"udp://tracker.corpscorp.online:80/announce"},
-	{"udp://tracker.bittor.pw:1337/announce"},
-	{"udp://tracker.auctor.tv:6969/announce"},
-	{"udp://tracker.0x7c0.com:6969/announce"},
-	{"udp://tracker-udp.gbitt.info:80/announce"},
-	{"udp://tr4ck3r.duckdns.org:6969/announce"},
-	{"udp://torrentclub.online:54123/announce"},
-	{"udp://open.tracker.cl:1337/announce"},
-	{"udp://open.stealth.si:80/announce"},
-	{"udp://open.demonii.com:1337/announce"},
-	{"http://tracker.opentrackr.org:1337/announce"},
-	{"http://open.tracker.cl:1337/announce"},
-	{"udp://tracker.openbittorrent.com:6969/announce"},
-	{"udp://explodie.org:6969/announce"},
-	{"udp://tracker.coppersurfer.tk:6969/announce"},
-	{"udp://tracker.internetwarriors.net:1337/announce"},
-	{"udp://tracker.moeking.me:6969/announce"},
-	{"udp://opentor.net:6969/announce"},
-	{"udp://retracker.lanta-net.ru:2710/announce"},
-	{"udp://tracker.cyberia.is:6969/announce"},
-	{"http://tracker.openbittorrent.com:80/announce"},
+// DefaultPublicTrackers is a curated list of reliable public BitTorrent trackers shared
+// across torrent downloads and tracker scrapes to expand swarm discovery.
+var DefaultPublicTrackers = []string{
+	"http://bt2.t-ru.org/ann",
+	"udp://zer0day.ch:1337/announce",
+	"udp://tracker2.dler.org:80/announce",
+	"udp://tracker.wildkat.net:6969/announce",
+	"udp://tracker.torrent.eu.org:451/announce",
+	"udp://tracker.qu.ax:6969/announce",
+	"udp://tracker.publictracker.xyz:6969/announce",
+	"udp://tracker.peerfect.org:6969/announce",
+	"udp://tracker.opentrackr.org:1337/announce",
+	"udp://tracker.opentrackr.com:6969/announce",
+	"udp://tracker.ilibr.org:6969/announce",
+	"udp://tracker.gmi.gd:6969/announce",
+	"udp://tracker.ducks.party:1984/announce",
+	"udp://tracker.dler.org:6969/announce",
+	"udp://tracker.corpscorp.online:80/announce",
+	"udp://tracker.bittor.pw:1337/announce",
+	"udp://tracker.auctor.tv:6969/announce",
+	"udp://tracker.0x7c0.com:6969/announce",
+	"udp://tracker-udp.gbitt.info:80/announce",
+	"udp://tr4ck3r.duckdns.org:6969/announce",
+	"udp://torrentclub.online:54123/announce",
+	"udp://open.tracker.cl:1337/announce",
+	"udp://open.stealth.si:80/announce",
+	"udp://open.demonii.com:1337/announce",
+	"http://tracker.opentrackr.org:1337/announce",
+	"http://open.tracker.cl:1337/announce",
+	"udp://tracker.openbittorrent.com:6969/announce",
+	"udp://explodie.org:6969/announce",
+	"udp://tracker.coppersurfer.tk:6969/announce",
+	"udp://tracker.internetwarriors.net:1337/announce",
+	"udp://tracker.moeking.me:6969/announce",
+	"udp://opentor.net:6969/announce",
+	"udp://retracker.lanta-net.ru:2710/announce",
+	"udp://tracker.cyberia.is:6969/announce",
+	"http://tracker.openbittorrent.com:80/announce",
 }
 
-// engineCompletionStores maps *TorrentEngine -> *sync.Map of downloadID -> storage.PieceCompletion.
-// This avoids modifying the TorrentEngine struct layout while still tracking completion handles.
-var (
-	engineStoresMu sync.Mutex
-	engineStores   = map[*TorrentEngine]*sync.Map{}
-)
+// PublicTier1Trackers wraps DefaultPublicTrackers into tracker tiers for anacrolix/torrent.
+var PublicTier1Trackers = buildTrackerTiers(DefaultPublicTrackers)
 
-func getCompletionStore(te *TorrentEngine) *sync.Map {
-	engineStoresMu.Lock()
-	defer engineStoresMu.Unlock()
-	if m, ok := engineStores[te]; ok {
-		return m
+func buildTrackerTiers(urls []string) [][]string {
+	tiers := make([][]string, 0, len(urls))
+	for _, u := range urls {
+		if trimmed := strings.TrimSpace(u); trimmed != "" {
+			tiers = append(tiers, []string{trimmed})
+		}
 	}
-	m := &sync.Map{}
-	engineStores[te] = m
-	return m
+	return tiers
 }
 
 // TorrentEngine encapsulates anacrolix/torrent client lifecycle, storage and rate limiting
 type TorrentEngine struct {
-	client      *torrent.Client
-	rateLimiter *rate.Limiter
-	dataDir     string
-	mu          sync.RWMutex
-	torrents    map[string]*torrent.Torrent // downloadID -> Torrent
+	client           *torrent.Client
+	rateLimiter      *rate.Limiter
+	dataDir          string
+	mu               sync.RWMutex
+	torrents         map[string]*torrent.Torrent // downloadID -> Torrent
+	infoHashOwners   map[infohash.T]string     // infohash -> owning downloadID
+	completionStores sync.Map                    // downloadID -> storage.PieceCompletion
+}
+
+func getCompletionStore(te *TorrentEngine) *sync.Map {
+	return &te.completionStores
 }
 
 // NewTorrentEngine initializes a background BitTorrent client with dynamic speed limiter
 func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine, error) {
+	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
-		dataDir = "."
+		dataDir = config.GetDefaultDownloadPath()
 	}
+	dataDir = filepath.Clean(dataDir)
 	_ = os.MkdirAll(dataDir, 0755)
 
+	engineDir := filepath.Join(dataDir, ".torrent_state")
+	_ = os.MkdirAll(engineDir, 0755)
+
 	cfg := torrent.NewDefaultClientConfig()
-	cfg.DataDir = dataDir
+	cfg.DataDir = engineDir
+	// Avoid opening a global .torrent.bolt.db lock file in engineDir; each task configures
+	// its own isolated per-download PieceCompletion store in AddMagnet.
+	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{
+		ClientBaseDir:   dataDir,
+		PieceCompletion: storage.NewMapPieceCompletion(),
+	})
 
 	// 1. Swarm Connection Limits & Peer Watermarks
-	// Modern clients use 80-150 connections per torrent to aggregate bandwidth across many seeders.
 	cfg.EstablishedConnsPerTorrent = 120
 	cfg.HalfOpenConnsPerTorrent = 50
 	cfg.TotalHalfOpenConns = 150
@@ -115,20 +129,10 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine
 	cfg.MaxUnverifiedBytes = 64 * 1024 * 1024
 
 	// 3. DHT Continuous Discovery & Re-announcing
-	// Periodically re-announce to DHT to maintain an active, fresh swarm as peers disconnect
 	cfg.PeriodicallyAnnounceTorrentsToDht = true
 
 	// 4. Rate Limiter with generous burst to prevent thread sleep stutters
-	var limiter *rate.Limiter
-	if initialSpeedLimitKBps > 0 {
-		burst := initialSpeedLimitKBps * 1024 * 2
-		if burst < 4*1024*1024 {
-			burst = 4 * 1024 * 1024
-		}
-		limiter = rate.NewLimiter(rate.Limit(initialSpeedLimitKBps*1024), burst)
-	} else {
-		limiter = rate.NewLimiter(rate.Inf, 16*1024*1024)
-	}
+	limiter := newDownloadRateLimiter(initialSpeedLimitKBps)
 	cfg.DownloadRateLimiter = limiter
 	cfg.NoUpload = false
 	cfg.DisableTCP = false
@@ -138,7 +142,7 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine
 	client, err := torrent.NewClient(cfg)
 	if err != nil {
 		log.Printf("[Torrent] Initial listen failed (%v), retrying with dynamic port...", err)
-		for attempt := 0; attempt < 5; attempt++ {
+		for attempt := 0; attempt < 3; attempt++ {
 			cfg.SetListenAddr(":0")
 			client, err = torrent.NewClient(cfg)
 			if err == nil {
@@ -155,11 +159,23 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine
 		dataDir, initialSpeedLimitKBps, cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent)
 
 	return &TorrentEngine{
-		client:      client,
-		rateLimiter: limiter,
-		dataDir:     dataDir,
-		torrents:    make(map[string]*torrent.Torrent),
+		client:         client,
+		rateLimiter:    limiter,
+		dataDir:        dataDir,
+		torrents:       make(map[string]*torrent.Torrent),
+		infoHashOwners: make(map[infohash.T]string),
 	}, nil
+}
+
+func newDownloadRateLimiter(kbps int) *rate.Limiter {
+	if kbps <= 0 {
+		return rate.NewLimiter(rate.Inf, 16*1024*1024)
+	}
+	burst := kbps * 1024 * 2
+	if burst < 4*1024*1024 {
+		burst = 4 * 1024 * 1024
+	}
+	return rate.NewLimiter(rate.Limit(kbps*1024), burst)
 }
 
 // SanitizeFilename strips or replaces characters illegal in Windows and cross-platform
@@ -203,12 +219,60 @@ func SanitizeFilename(name string) string {
 	return cleaned
 }
 
+// TorrentRootName resolves the sanitized root file or directory name used by both
+// anacrolix storage FilePathMaker and DownloadManager LocalPath calculation.
+func TorrentRootName(bestName string) string {
+	trimmed := strings.TrimSpace(bestName)
+	if trimmed == "" || trimmed == metainfo.NoName {
+		return "unnamed"
+	}
+	return SanitizeFilename(trimmed)
+}
+
+func mergeTrackerTiers(existing [][]string, extra [][]string) [][]string {
+	seen := make(map[string]bool)
+	merged := make([][]string, 0, len(existing)+len(extra))
+	for _, tier := range existing {
+		var cleanTier []string
+		for _, tr := range tier {
+			norm := strings.ToLower(strings.TrimSpace(tr))
+			if norm != "" && !seen[norm] {
+				seen[norm] = true
+				cleanTier = append(cleanTier, strings.TrimSpace(tr))
+			}
+		}
+		if len(cleanTier) > 0 {
+			merged = append(merged, cleanTier)
+		}
+	}
+	for _, tier := range extra {
+		var cleanTier []string
+		for _, tr := range tier {
+			norm := strings.ToLower(strings.TrimSpace(tr))
+			if norm != "" && !seen[norm] {
+				seen[norm] = true
+				cleanTier = append(cleanTier, strings.TrimSpace(tr))
+			}
+		}
+		if len(cleanTier) > 0 {
+			merged = append(merged, cleanTier)
+		}
+	}
+	return merged
+}
+
 // AddMagnet creates or re-attaches a magnet torrent with custom target storage directory.
-// Uses a SQLite-backed PieceCompletion store so downloads can resume across app restarts.
+// Uses a persistent PieceCompletion store so downloads can resume across app restarts.
 func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir string) (*torrent.Torrent, error) {
 	magnetURI = strings.TrimSpace(magnetURI)
 	if magnetURI == "" {
 		return nil, fmt.Errorf("empty magnet URI")
+	}
+
+	// Parse and validate magnet URI before creating state directories or opening BoltDB
+	spec, err := torrent.TorrentSpecFromMagnetUri(magnetURI)
+	if err != nil {
+		return nil, fmt.Errorf("invalid magnet URI: %w", err)
 	}
 
 	te.mu.Lock()
@@ -222,14 +286,35 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 		return existing, nil
 	}
 
+	// Reject colliding active downloads sharing the exact same InfoHash to protect storage isolation
+	if !spec.InfoHash.IsZero() {
+		if ownerID, busy := te.infoHashOwners[spec.InfoHash]; busy && ownerID != downloadID {
+			if ownerTorrent, stillActive := te.torrents[ownerID]; stillActive && ownerTorrent != nil {
+				return nil, fmt.Errorf("торрент с этим хешем уже активен в задаче %s", ownerID)
+			}
+			delete(te.infoHashOwners, spec.InfoHash)
+		}
+		// If an orphaned handle with this InfoHash remained inside anacrolix client, drop it
+		// so AddTorrentSpec honors the fresh destDir and PieceCompletion storage options.
+		if orphan, existsInClient := te.client.Torrent(spec.InfoHash); existsInClient && orphan != nil {
+			orphan.Drop()
+		}
+	}
+
+	destDir = strings.TrimSpace(destDir)
 	if destDir == "" {
 		destDir = te.dataDir
 	}
-	_ = os.MkdirAll(destDir, 0755)
+	destDir = filepath.Clean(destDir)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create download dir %s: %w", destDir, err)
+	}
 
-	// Per-download state directory: stores SQLite piece-completion DB across sessions
+	// Per-download state directory: stores persistent piece-completion DB across sessions
 	stateDir := te.stateDir(downloadID)
-	_ = os.MkdirAll(stateDir, 0755)
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		log.Printf("[Torrent] [%s] Failed to create state dir %s: %v", downloadID, stateDir, err)
+	}
 
 	completion, err := storage.NewDefaultPieceCompletionForDir(stateDir)
 	if err != nil {
@@ -238,68 +323,57 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 	}
 	getCompletionStore(te).Store(downloadID, completion)
 
-	spec, err := torrent.TorrentSpecFromMagnetUri(magnetURI)
-	if err != nil {
-		completion.Close()
-		getCompletionStore(te).Delete(downloadID)
-		return nil, fmt.Errorf("invalid magnet URI: %w", err)
-	}
-
-	// Merge reliable Tier-1 public trackers to maximize seeder discovery
-	existingTrackers := make(map[string]bool)
-	for _, tier := range spec.Trackers {
-		for _, tr := range tier {
-			existingTrackers[strings.ToLower(strings.TrimSpace(tr))] = true
-		}
-	}
-	for _, tier := range PublicTier1Trackers {
-		var newTier []string
-		for _, tr := range tier {
-			normalized := strings.ToLower(strings.TrimSpace(tr))
-			if !existingTrackers[normalized] {
-				existingTrackers[normalized] = true
-				newTier = append(newTier, tr)
-			}
-		}
-		if len(newTier) > 0 {
-			spec.Trackers = append(spec.Trackers, newTier)
-		}
-	}
-
+	spec.Trackers = mergeTrackerTiers(spec.Trackers, PublicTier1Trackers)
 	spec.Storage = storage.NewFileOpts(storage.NewFileClientOpts{
 		ClientBaseDir:   destDir,
 		PieceCompletion: completion,
 		FilePathMaker: func(opts storage.FilePathMakerOpts) string {
 			var parts []string
-			if opts.Info.BestName() != metainfo.NoName {
-				parts = append(parts, SanitizeFilename(opts.Info.BestName()))
+			if opts.Info.BestName() != metainfo.NoName && strings.TrimSpace(opts.Info.BestName()) != "" {
+				parts = append(parts, TorrentRootName(opts.Info.BestName()))
+			} else if len(opts.File.BestPath()) == 0 {
+				parts = append(parts, "unnamed")
 			}
 			for _, comp := range opts.File.BestPath() {
 				parts = append(parts, SanitizeFilename(comp))
+			}
+			if len(parts) == 0 {
+				return "unnamed"
 			}
 			return filepath.Join(parts...)
 		},
 	})
 
-	t, _, err := te.client.AddTorrentSpec(spec)
+	t, isNew, err := te.client.AddTorrentSpec(spec)
 	if err != nil {
 		completion.Close()
 		getCompletionStore(te).Delete(downloadID)
 		return nil, fmt.Errorf("failed to add torrent spec: %w", err)
 	}
+	if !isNew {
+		// Safety guard: another copy existed in client with different storage; close unused handle
+		// and re-register merged trackers.
+		completion.Close()
+		getCompletionStore(te).Delete(downloadID)
+		t.AddTrackers(spec.Trackers)
+	}
 
-	// Ensure trackers and connection limits are applied to active torrent handle
-	t.AddTrackers(PublicTier1Trackers)
 	t.SetMaxEstablishedConns(120)
+	t.AllowDataUpload()
 	t.AllowDataDownload()
 
 	te.torrents[downloadID] = t
+	if !spec.InfoHash.IsZero() {
+		te.infoHashOwners[spec.InfoHash] = downloadID
+	} else {
+		te.infoHashOwners[t.InfoHash()] = downloadID
+	}
 	return t, nil
 }
 
-// stateDir returns the per-download SQLite completion directory path.
+// stateDir returns the per-download piece-completion state directory path.
 func (te *TorrentEngine) stateDir(downloadID string) string {
-	return fmt.Sprintf("%s/.torrent_state/%s", te.dataDir, downloadID)
+	return filepath.Join(te.dataDir, ".torrent_state", SanitizeFilename(downloadID))
 }
 
 // GetTorrent returns an existing torrent handle by downloadID
@@ -310,24 +384,30 @@ func (te *TorrentEngine) GetTorrent(downloadID string) (*torrent.Torrent, bool) 
 	return t, ok
 }
 
-// PauseTorrent suspends peer chunk downloads
+// PauseTorrent suspends peer chunk downloads and uploads
 func (te *TorrentEngine) PauseTorrent(downloadID string) {
 	te.mu.RLock()
 	t, ok := te.torrents[downloadID]
 	te.mu.RUnlock()
 	if ok && t != nil {
 		t.DisallowDataDownload()
+		t.DisallowDataUpload()
 	}
 }
 
-// ResumeTorrent permits peer chunk downloads
+// ResumeTorrent permits peer chunk downloads and uploads
 func (te *TorrentEngine) ResumeTorrent(downloadID string) {
 	te.mu.RLock()
 	t, ok := te.torrents[downloadID]
 	te.mu.RUnlock()
 	if ok && t != nil {
+		t.AllowDataUpload()
 		t.AllowDataDownload()
-		t.DownloadAll()
+		// DownloadAll panics inside anacrolix/torrent if metadata hasn't resolved yet;
+		// executeTorrentDownload calls DownloadAll once GotInfo completes.
+		if t.Info() != nil {
+			t.DownloadAll()
+		}
 	}
 }
 
@@ -337,8 +417,18 @@ func (te *TorrentEngine) DropTorrent(downloadID string) {
 	te.mu.Lock()
 	t, ok := te.torrents[downloadID]
 	if ok && t != nil {
+		ih := t.InfoHash()
 		t.Drop()
 		delete(te.torrents, downloadID)
+		if te.infoHashOwners[ih] == downloadID {
+			delete(te.infoHashOwners, ih)
+		}
+	}
+	// Clear any remaining infoHash ownership entries for this downloadID
+	for ih, owner := range te.infoHashOwners {
+		if owner == downloadID {
+			delete(te.infoHashOwners, ih)
+		}
 	}
 	te.mu.Unlock()
 
@@ -347,15 +437,43 @@ func (te *TorrentEngine) DropTorrent(downloadID string) {
 }
 
 // PurgeState drops the torrent and deletes the piece-completion state directory from disk.
-// Call this only when the user explicitly cancels/deletes a download and wants a fresh start.
+// Safe to call both on cancellation/deletion and after completion (to release file/DB handles).
 func (te *TorrentEngine) PurgeState(downloadID string) {
 	te.DropTorrent(downloadID)
 	stateDir := te.stateDir(downloadID)
 	if err := os.RemoveAll(stateDir); err != nil {
 		log.Printf("[Torrent] [%s] Failed to remove state dir %s: %v", downloadID, stateDir, err)
-	} else {
-		log.Printf("[Torrent] [%s] State dir removed: %s", downloadID, stateDir)
 	}
+}
+
+// CleanupOrphanStates removes leftover per-download .torrent_state directories whose download IDs
+// are no longer in the active/paused task set.
+func (te *TorrentEngine) CleanupOrphanStates(keepIDs map[string]bool) int {
+	root := filepath.Join(te.dataDir, ".torrent_state")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	sanitizedKeep := make(map[string]bool, len(keepIDs))
+	for id := range keepIDs {
+		sanitizedKeep[SanitizeFilename(id)] = true
+	}
+
+	removed := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if !sanitizedKeep[entry.Name()] {
+			if err := os.RemoveAll(filepath.Join(root, entry.Name())); err == nil {
+				removed++
+			}
+		}
+	}
+	if removed > 0 {
+		log.Printf("[Torrent] Cleaned up %d orphaned .torrent_state director(y/ies)", removed)
+	}
+	return removed
 }
 
 // SetSpeedLimit dynamically adjusts the global download rate limiter
@@ -383,6 +501,13 @@ func (te *TorrentEngine) Close() error {
 	te.mu.Lock()
 	defer te.mu.Unlock()
 
+	for id := range te.torrents {
+		delete(te.torrents, id)
+	}
+	for ih := range te.infoHashOwners {
+		delete(te.infoHashOwners, ih)
+	}
+
 	// Close all piece-completion DB handles before closing the client
 	cs := getCompletionStore(te)
 	cs.Range(func(key, val any) bool {
@@ -392,11 +517,6 @@ func (te *TorrentEngine) Close() error {
 		cs.Delete(key)
 		return true
 	})
-
-	// Remove engine entry from global map
-	engineStoresMu.Lock()
-	delete(engineStores, te)
-	engineStoresMu.Unlock()
 
 	if te.client != nil {
 		errs := te.client.Close()

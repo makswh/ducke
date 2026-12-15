@@ -102,3 +102,45 @@ func TestCleanCompilationTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCompilationsResilientCSSHashes(t *testing.T) {
+	catalogHTML := `
+	<div data-key="9901">
+		<article class="_card_x9z12 other-class">
+			<picture class="_game-image_new88"><img src="https://stopgame.ru/img1.jpg" /></picture>
+			<a href="/games/compilation/9901" class="_title_renamed99">Лучшие инди игры (по версии StopGame)</a>
+			<span class="_content_v2">Подборка крутых игр</span>
+			<span class="_rating-spinner__rating_abc">+42</span>
+			<a class="_user-info_u1" href="/user/test"><span class="_user-info__name_n2">Автор</span></a>
+			<a href="#sg-new/gamepad-1"><svg></svg> 25</a>
+			<a href="#sg-new/comments-1"><svg></svg> 7</a>
+		</article>
+	</div>`
+
+	service := NewStopGameService(nil)
+	resp := service.ParseCompilationsCatalog(catalogHTML, "best", 1)
+	if len(resp.Items) != 1 {
+		t.Fatalf("expected 1 compilation item, got %d", len(resp.Items))
+	}
+	it := resp.Items[0]
+	if it.ID != "9901" || it.Title != "Лучшие инди игры" || it.GamesCount != 25 || it.CommentsCount != 7 || it.Rating != "+42" {
+		t.Fatalf("unexpected parsed compilation item: %+v", it)
+	}
+
+	detailHTML := `
+	<h1 class="heading">Культовые игры <span class="_count_v9">(2)</span></h1>
+	<div data-key="77">
+		<a title="S.T.A.L.K.E.R. 2" href="/game/stalker_2" class="_card_any123">
+			<img src="https://cdn.sg.ru/p1.jpg" class="_image_v3" />
+			<button class="_rating_v4">4.5</button>
+		</a>
+	</div>`
+
+	detail := service.ParseCompilationDetail("9901", detailHTML)
+	if detail.Title != "Культовые игры" || detail.GamesCount != 2 || len(detail.Games) != 1 {
+		t.Fatalf("unexpected compilation detail: %+v", detail)
+	}
+	if detail.Games[0].Title != "S.T.A.L.K.E.R. 2" || detail.Games[0].StopGameScore != "4.5" || detail.Games[0].PosterURL != "https://cdn.sg.ru/p1.jpg" {
+		t.Fatalf("unexpected detail game: %+v", detail.Games[0])
+	}
+}

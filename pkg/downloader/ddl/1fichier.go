@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -28,9 +33,7 @@ func NewOneFichierResolver(apiKey string) *OneFichierResolver {
 		apiKey = os.Getenv("ONEFICHIER_API_KEY")
 	}
 	return &OneFichierResolver{
-		client: &http.Client{
-			Timeout: 20 * time.Second,
-		},
+		client: NewResilientHTTPClient(20 * time.Second),
 		apiKey: apiKey,
 	}
 }
@@ -65,6 +68,10 @@ func (r *OneFichierResolver) Resolve(ctx context.Context, rawURL string) (*Resol
 		}
 		defer resp.Body.Close()
 
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("1fichier API returned HTTP %d", resp.StatusCode)
+		}
+
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			return nil, err
@@ -83,10 +90,37 @@ func (r *OneFichierResolver) Resolve(ctx context.Context, rawURL string) (*Resol
 			return nil, fmt.Errorf("1fichier error: %s", res.Message)
 		}
 
+		filename := "1fichier_download"
+		var sizeBytes int64
+		if parsed, pErr := url.Parse(res.URL); pErr == nil {
+			base := path.Base(parsed.Path)
+			if base != "" && base != "/" && base != "." {
+				filename = base
+			}
+		}
+		// Quick HEAD probe for Content-Disposition filename and Content-Length
+		headCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if headReq, hErr := http.NewRequestWithContext(headCtx, http.MethodHead, res.URL, nil); hErr == nil {
+			if headResp, doErr := r.client.Do(headReq); doErr == nil {
+				if headResp.StatusCode == http.StatusOK || headResp.StatusCode == http.StatusPartialContent {
+					if cl := headResp.Header.Get("Content-Length"); cl != "" {
+						sizeBytes, _ = strconv.ParseInt(cl, 10, 64)
+					}
+					if cd := headResp.Header.Get("Content-Disposition"); cd != "" {
+						if _, params, mErr := mime.ParseMediaType(cd); mErr == nil && strings.TrimSpace(params["filename"]) != "" {
+							filename = params["filename"]
+						}
+					}
+				}
+				_ = headResp.Body.Close()
+			}
+		}
+		cancel()
+
 		return &ResolvedItem{
 			DirectURL:   res.URL,
-			Filename:    "1fichier_download",
-			SizeBytes:   0,
+			Filename:    SanitizeFilename(filename),
+			SizeBytes:   sizeBytes,
 			Hoster:      Hoster1fichier,
 			OriginalURL: rawURL,
 		}, nil

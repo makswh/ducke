@@ -18,13 +18,18 @@
     --bg-rail: #07080a;
     --bg-master: #07080a;
     --bg-detail: #07080a;
-    --bg-card: #0c0e14;
-    --bg-card-hover: #141720;
-    --bg-card-active: #181d28;
+    --bg-card: #0d1117;
+    --bg-card-hover: #11141c;
+    --bg-card-active: #161b26;
     --bg-input: #07080a;
     
-    --border-subtle: rgba(255, 255, 255, 0.05);
-    --border-focus: rgba(255, 255, 255, 0.12);
+    --border-subtle: rgba(255, 255, 255, 0.06);
+    --border-focus: rgba(255, 255, 255, 0.14);
+
+    --radius-control: 6px;
+    --radius-surface: 8px;
+    --radius-modal: 10px;
+    --radius-rail: 14px;
     
     --accent-blue: #2563eb;
     --accent-blue-hover: #1d4ed8;
@@ -41,7 +46,16 @@
     box-sizing: border-box;
   }
 
-  *:focus, *:focus-visible {
+  *:focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.72);
+    outline-offset: 2px;
+  }
+
+  .gamepad-focused:focus-visible {
     outline: none;
   }
 
@@ -138,10 +152,9 @@
 }
 
 .node-card {
-  border-radius: 18px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-card);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .media-hero-28 {
@@ -352,6 +365,21 @@
   padding: 0.5rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   text-align: left;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* Loading sweep animation for minimal progress bar */

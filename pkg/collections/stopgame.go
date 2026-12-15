@@ -16,27 +16,30 @@ import (
 )
 
 var (
-	// Catalog regexes
-	reCompCard      = regexp.MustCompile(`(?s)<div data-key="(\d+)">\s*<article class="_card_[^"]*">(.*?)</article>`)
-	reCompImg       = regexp.MustCompile(`(?s)<picture class="_game-image_[^"]*"[^>]*>[\s\S]*?<img src="([^"]+)"`)
+	// Resilient HTML regexes tolerant to CSS-module hash changes and attribute ordering
+	reCompCard      = regexp.MustCompile(`(?s)<div[^>]*\bdata-key="(\d+)"[^>]*>\s*<article\b[^>]*>(.*?)</article>`)
+	reCompImg       = regexp.MustCompile(`(?s)<picture[^>]*class="[^"]*game-image[^"]*"[^>]*>[\s\S]*?<img[^>]+src="([^"]+)"`)
 	reCompGamepad   = regexp.MustCompile(`(?s)href=['"]#sg-new/gamepad[^'"]*['"][^>]*>[\s\S]*?</svg>\s*(\d+)`)
 	reCompComments  = regexp.MustCompile(`(?s)href=['"]#sg-new/comments[^'"]*['"][^>]*>[\s\S]*?</svg>\s*(\d+)`)
-	reCompRating    = regexp.MustCompile(`(?s)<span class="_rating-spinner__rating[^"]*">([^<]+)</span>`)
-	reCompAuthorAv  = regexp.MustCompile(`(?s)<picture class="_user-info__avatar[^"]*"[^>]*>[\s\S]*?<img src="([^"]+)"`)
-	reCompAuthorNm  = regexp.MustCompile(`(?s)<span class="_user-info__name[^"]*"[^>]*>([^<]+)</span>`)
-	reCompAuthorURL = regexp.MustCompile(`(?s)<a class="_user-info[^"]*"\s+href="([^"]+)"`)
-	reCompTitle     = regexp.MustCompile(`(?s)<a href="/games/compilation/\d+" class="_title_[^"]*">\s*([^<]+)\s*</a>`)
-	reCompDesc      = regexp.MustCompile(`(?s)<span class="_content_[^"]*">\s*([\s\S]*?)\s*</span>`)
+	reCompRating    = regexp.MustCompile(`(?s)<span[^>]*class="[^"]*rating-spinner__rating[^"]*"[^>]*>([^<]+)</span>`)
+	reCompAuthorAv  = regexp.MustCompile(`(?s)<picture[^>]*class="[^"]*user-info__avatar[^"]*"[^>]*>[\s\S]*?<img[^>]+src="([^"]+)"`)
+	reCompAuthorNm  = regexp.MustCompile(`(?s)<span[^>]*class="[^"]*user-info__name[^"]*"[^>]*>([^<]+)</span>`)
+	reCompAuthorURL = regexp.MustCompile(`(?s)<a[^>]*class="[^"]*user-info[^"]*"[^>]*\bhref="([^"]+)"`)
+	reCompTitle     = regexp.MustCompile(`(?s)<a[^>]*\bhref="/games/compilation/\d+"[^>]*>\s*([^<]+?)\s*</a>`)
+	reCompDesc      = regexp.MustCompile(`(?s)<span[^>]*class="[^"]*(?:_content_|content)[^"]*"[^>]*>\s*([\s\S]*?)\s*</span>`)
 	rePageLink      = regexp.MustCompile(`page=(\d+)`)
 
 	// Detail regexes
-	reDetailH1     = regexp.MustCompile(`(?s)<h1[^>]*>\s*([\s\S]*?)\s*<span class="_count_[^"]*">\s*\((\d+)\)\s*</span>\s*</h1>`)
-	reDetailDesc   = regexp.MustCompile(`(?s)<p class="_description_[^"]*">([\s\S]*?)</p>`)
-	reDetailUpdate = regexp.MustCompile(`(?s)<span class="_last-update_[^"]*">([^<]+)</span>`)
-	reGameCard     = regexp.MustCompile(`(?s)<div data-key="(\d+)">\s*<a\s+class="_card_[^"]*"[^>]*href="(/game/[^"]+)"[^>]*title="([^"]+)"[^>]*>(.*?)</a>\s*</div>`)
-	reGameImg      = regexp.MustCompile(`<img class="_image_[^"]*"\s+src="([^"]+)"`)
-	reGameRating   = regexp.MustCompile(`<button type="button" class="_rating_[^"]*"[^>]*>([^<]+)</button>`)
-	reHTMLTags     = regexp.MustCompile(`<[^>]+>`)
+	reDetailH1     = regexp.MustCompile(`(?s)<h1[^>]*>\s*([\s\S]*?)\s*<span[^>]*class="[^"]*count[^"]*"[^>]*>\s*\((\d+)\)\s*</span>\s*</h1>`)
+	reDetailDesc   = regexp.MustCompile(`(?s)<p[^>]*class="[^"]*description[^"]*"[^>]*>([\s\S]*?)</p>`)
+	reDetailUpdate = regexp.MustCompile(`(?s)<span[^>]*class="[^"]*last-update[^"]*"[^>]*>([^<]+)</span>`)
+	reGameCardBlock = regexp.MustCompile(`(?s)<div[^>]*\bdata-key="(\d+)"[^>]*>\s*(<a\b[^>]*>.*?</a>)\s*</div>`)
+	reHrefAttr      = regexp.MustCompile(`\bhref="(/game/[^"]+)"`)
+	reTitleAttr     = regexp.MustCompile(`\btitle="([^"]+)"`)
+	reGameImg       = regexp.MustCompile(`<img[^>]*class="[^"]*image[^"]*"[^>]*\bsrc="([^"]+)"`)
+	reGameImgAny    = regexp.MustCompile(`<img[^>]*\bsrc="([^"]+)"`)
+	reGameRating    = regexp.MustCompile(`<button[^>]*class="[^"]*rating[^"]*"[^>]*>([^<]+)</button>`)
+	reHTMLTags      = regexp.MustCompile(`<[^>]+>`)
 )
 
 var rePressPatterns = []*regexp.Regexp{
@@ -289,11 +292,10 @@ func (s *StopGameService) FetchCompilationDetail(id string, forceRefresh bool) (
 
 	detail := s.ParseCompilationDetail(id, html1)
 
-	// Fetch remaining pages concurrently if compilation spans multiple pages
+	// Fetch remaining pages concurrently if compilation spans multiple pages (up to 10 pages / ~300 games)
 	if detail.GamesCount > len(detail.Games) {
 		totalPages := (detail.GamesCount + 29) / 30
 		if totalPages > 1 {
-			// Cap at 10 pages (300 games) to keep response fast
 			if totalPages > 10 {
 				totalPages = 10
 			}
@@ -304,12 +306,15 @@ func (s *StopGameService) FetchCompilationDetail(id string, forceRefresh bool) (
 			}
 
 			resultsChan := make(chan pageResult, totalPages)
+			sem := make(chan struct{}, 3)
 			var wg sync.WaitGroup
 
 			for p := 2; p <= totalPages; p++ {
 				wg.Add(1)
 				go func(pageNum int) {
 					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
 					pURL := fmt.Sprintf("https://stopgame.ru/games/compilation/%s/p%d", id, pageNum)
 					if pHtml, err := s.fetchHTML(pURL); err == nil {
 						gList := s.ParseGamesGrid(pHtml)
@@ -405,21 +410,26 @@ func (s *StopGameService) ParseCompilationDetail(id, htmlContent string) *Compil
 	return detail
 }
 
-// ParseGamesGrid parses game cards in a compilation grid
+// ParseGamesGrid parses game cards in a compilation grid regardless of CSS class hashes or attribute order.
 func (s *StopGameService) ParseGamesGrid(htmlContent string) []CompilationGame {
 	games := make([]CompilationGame, 0)
-	matches := reGameCard.FindAllStringSubmatch(htmlContent, -1)
+	matches := reGameCardBlock.FindAllStringSubmatch(htmlContent, -1)
 
 	for _, m := range matches {
-		if len(m) < 5 {
+		if len(m) < 3 {
 			continue
 		}
 		gameID := m[1]
-		gameURL := m[2]
-		rawTitle := m[3]
-		cardBody := m[4]
+		anchorHTML := m[2]
 
-		cleanTitle := strings.TrimSpace(html.UnescapeString(rawTitle))
+		hm := reHrefAttr.FindStringSubmatch(anchorHTML)
+		tm := reTitleAttr.FindStringSubmatch(anchorHTML)
+		if len(hm) < 2 || len(tm) < 2 {
+			continue
+		}
+
+		gameURL := hm[1]
+		cleanTitle := strings.TrimSpace(html.UnescapeString(tm[1]))
 
 		g := CompilationGame{
 			StopGameID: gameID,
@@ -427,10 +437,12 @@ func (s *StopGameService) ParseGamesGrid(htmlContent string) []CompilationGame {
 			URL:        gameURL,
 		}
 
-		if im := reGameImg.FindStringSubmatch(cardBody); len(im) > 1 {
+		if im := reGameImg.FindStringSubmatch(anchorHTML); len(im) > 1 {
+			g.PosterURL = im[1]
+		} else if im := reGameImgAny.FindStringSubmatch(anchorHTML); len(im) > 1 {
 			g.PosterURL = im[1]
 		}
-		if rm := reGameRating.FindStringSubmatch(cardBody); len(rm) > 1 {
+		if rm := reGameRating.FindStringSubmatch(anchorHTML); len(rm) > 1 {
 			g.StopGameScore = strings.TrimSpace(rm[1])
 		}
 

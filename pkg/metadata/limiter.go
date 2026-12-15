@@ -1,6 +1,7 @@
-﻿package metadata
+package metadata
 
 import (
+	"context"
 	"math"
 	"sync"
 	"time"
@@ -62,25 +63,34 @@ func (l *AdaptiveLimiter) InCooldown() bool {
 	return time.Now().Before(l.cooldownUntil)
 }
 
-// TakeHeavy consumes 1 token for heavy store API requests (appdetails).
-// If priority is true, it only waits out cooldown and bypasses background rate delay.
-func (l *AdaptiveLimiter) TakeHeavy(priority bool) {
+// TakeHeavyCtx consumes 1 token for heavy store API requests with context cancellation support.
+func (l *AdaptiveLimiter) TakeHeavyCtx(ctx context.Context, priority bool) error {
 	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
 		l.mu.Lock()
 		now := time.Now()
+
+		if priority {
+			// Priority caller (user interaction) gets immediate pass
+			l.heavyTokens = math.Max(0, l.heavyTokens-1.0)
+			l.mu.Unlock()
+			return nil
+		}
 
 		if now.Before(l.cooldownUntil) {
 			wait := l.cooldownUntil.Sub(now)
 			l.mu.Unlock()
-			time.Sleep(wait)
-			continue
-		}
-
-		if priority {
-			// Priority caller gets immediate pass outside cooldown
-			l.heavyTokens = math.Max(0, l.heavyTokens-1.0)
-			l.mu.Unlock()
-			return
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+				continue
+			}
 		}
 
 		elapsed := now.Sub(l.heavyLastRefill).Seconds()
@@ -90,7 +100,7 @@ func (l *AdaptiveLimiter) TakeHeavy(priority bool) {
 		if l.heavyTokens >= 1.0 {
 			l.heavyTokens -= 1.0
 			l.mu.Unlock()
-			return
+			return nil
 		}
 
 		needed := 1.0 - l.heavyTokens
@@ -98,29 +108,48 @@ func (l *AdaptiveLimiter) TakeHeavy(priority bool) {
 		l.mu.Unlock()
 
 		if sleepDur > 0 {
-			time.Sleep(sleepDur)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(sleepDur):
+			}
 		}
 	}
 }
 
-// TakeFast consumes 1 token for lightweight suggest/community requests.
-// If priority is true, it only waits out cooldown.
-func (l *AdaptiveLimiter) TakeFast(priority bool) {
+// TakeHeavy consumes 1 token for heavy store API requests (appdetails).
+// If priority is true, it only waits out cooldown and bypasses background rate delay.
+func (l *AdaptiveLimiter) TakeHeavy(priority bool) {
+	_ = l.TakeHeavyCtx(context.Background(), priority)
+}
+
+// TakeFastCtx consumes 1 token for lightweight suggest/community requests with context cancellation support.
+func (l *AdaptiveLimiter) TakeFastCtx(ctx context.Context, priority bool) error {
 	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
 		l.mu.Lock()
 		now := time.Now()
-
-		if now.Before(l.cooldownUntil) {
-			wait := l.cooldownUntil.Sub(now)
-			l.mu.Unlock()
-			time.Sleep(wait)
-			continue
-		}
 
 		if priority {
 			l.fastTokens = math.Max(0, l.fastTokens-1.0)
 			l.mu.Unlock()
-			return
+			return nil
+		}
+
+		if now.Before(l.cooldownUntil) {
+			wait := l.cooldownUntil.Sub(now)
+			l.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+				continue
+			}
 		}
 
 		elapsed := now.Sub(l.fastLastRefill).Seconds()
@@ -130,7 +159,7 @@ func (l *AdaptiveLimiter) TakeFast(priority bool) {
 		if l.fastTokens >= 1.0 {
 			l.fastTokens -= 1.0
 			l.mu.Unlock()
-			return
+			return nil
 		}
 
 		needed := 1.0 - l.fastTokens
@@ -138,7 +167,17 @@ func (l *AdaptiveLimiter) TakeFast(priority bool) {
 		l.mu.Unlock()
 
 		if sleepDur > 0 {
-			time.Sleep(sleepDur)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(sleepDur):
+			}
 		}
 	}
+}
+
+// TakeFast consumes 1 token for lightweight suggest/community requests.
+// If priority is true, it only waits out cooldown.
+func (l *AdaptiveLimiter) TakeFast(priority bool) {
+	_ = l.TakeFastCtx(context.Background(), priority)
 }

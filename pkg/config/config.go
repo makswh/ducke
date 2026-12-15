@@ -51,12 +51,14 @@ type ServerConfig struct {
 
 // TorrentSourceConfig represents a remote Hydra-style torrent source list
 type TorrentSourceConfig struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	Enabled    bool   `json:"enabled"`
-	ItemCount  int    `json:"itemCount"`
-	LastSynced int64  `json:"lastSynced"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	Enabled      bool   `json:"enabled"`
+	ItemCount    int    `json:"itemCount"`
+	LastSynced   int64  `json:"lastSynced"`
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
 }
 
 // AppSettings contains global user preferences

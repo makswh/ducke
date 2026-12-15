@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -342,4 +343,57 @@ finished:
 		t.Errorf("expected at least 5 concurrent reads during write, got %d", readCount)
 	}
 }
+
+func BenchmarkDeduplicateGames(b *testing.B) {
+	games := make([]GameEntity, 10000)
+	for i := 0; i < len(games); i++ {
+		games[i] = GameEntity{
+			ID:           int64(i + 1),
+			RawName:      fmt.Sprintf("Cyberpunk 2077 v2.0 Deluxe Edition #%d", i%500),
+			CleanTitle:   fmt.Sprintf("Cyberpunk 2077 Deluxe Edition #%d", i%500),
+			SearchTitle:  fmt.Sprintf("Cyberpunk 2077 #%d", i%500),
+			CanonicalKey: fmt.Sprintf("cyberpunk 2077 %d", i%500),
+			RemotePath:   fmt.Sprintf("magnet:?xt=urn:btih:bench_%d", i),
+			SteamAppID:   1091500,
+			SteamTitle:   "Cyberpunk 2077",
+			SizeBytes:    55000000000,
+			SourceType:   "torrent",
+		}
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = DeduplicateGames(games)
+	}
+}
+
+func BenchmarkUpsertTorrentGames(b *testing.B) {
+	tempDir, err := os.MkdirTemp("", "ducke_bench_*")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	db, err := InitDB(tempDir)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+
+	items := make([]HydraDownloadItem, 2000)
+	for i := 0; i < len(items); i++ {
+		items[i] = HydraDownloadItem{
+			Title:      fmt.Sprintf("Cyberpunk 2077 v2.0 Deluxe Edition [FitGirl Repack] #%d", i),
+			URIs:       []string{fmt.Sprintf("magnet:?xt=urn:btih:bench_%d", i)},
+			FileSize:   "55.4 GB",
+			UploadDate: "2024-01-01",
+		}
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = db.UpsertTorrentGames("bench_src", "Bench Source", items)
+	}
+}
+
 

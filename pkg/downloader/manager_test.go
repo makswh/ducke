@@ -1,11 +1,18 @@
 package downloader
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
+	"gamevault/pkg/downloader/ddl"
 )
 
 func TestDownloadTask_ToEvent(t *testing.T) {
@@ -84,9 +91,7 @@ func TestDownloadManager_SwitchActiveDownload(t *testing.T) {
 	}
 
 	dm := NewDownloadManager(db, cfgMgr, func(event DownloadProgressEvent) {})
-	defer func() {
-		close(dm.stopTicker)
-	}()
+	defer dm.Shutdown()
 
 	task1Cancelled := false
 	task1 := &DownloadTask{
@@ -132,4 +137,377 @@ func TestDownloadManager_SwitchActiveDownload(t *testing.T) {
 		t.Fatalf("expected task-2 not to be paused, got %s", task2.Status)
 	}
 	task2.mu.RUnlock()
+}
+
+func TestDownloadManager_StartTorrent_Validation(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init cfg: %v", err)
+	}
+
+	dm := NewDownloadManager(db, cfgMgr, func(event DownloadProgressEvent) {})
+	defer dm.Shutdown()
+
+	// 1. Missing magnet
+	gameNoMagnet := database.GameEntity{
+		ID:         10,
+		CleanTitle: "No Magnet Game",
+	}
+	_, err = dm.StartTorrentDownload(gameNoMagnet, "")
+	if err == nil {
+		t.Fatalf("expected error starting torrent download without magnet URI")
+	}
+
+	// 2. Empty DDL URIs
+	gameNoDDL := database.GameEntity{
+		ID:         20,
+		CleanTitle: "No DDL Game",
+	}
+	_, err = dm.StartDDLDownload(gameNoDDL, "PixelDrain", "")
+	if err == nil {
+		t.Fatalf("expected error starting DDL download without URIs")
+	}
+
+	// 3. DDL URIs with magnet only -> redirect to torrent
+	gameMagnetOnly := database.GameEntity{
+		ID:         30,
+		CleanTitle: "Redirect Game",
+		MagnetURI:  "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=RedirectGame",
+		URIs:       []string{"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=RedirectGame"},
+	}
+	id, err := dm.StartDDLDownload(gameMagnetOnly, "PixelDrain", "")
+	if err != nil {
+		t.Fatalf("expected successful redirect to torrent download, got error: %v", err)
+	}
+	if id == "" {
+		t.Fatalf("expected non-empty download ID")
+	}
+
+	dm.tasksMu.RLock()
+	task, ok := dm.tasks[id]
+	dm.tasksMu.RUnlock()
+	if !ok || !task.IsTorrent {
+		t.Fatalf("expected created task to be a torrent task after redirection")
+	}
+}
+
+func TestDownloadManager_PauseAll_ResumeAll_CancelAll(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init cfg: %v", err)
+	}
+
+	dm := NewDownloadManager(db, cfgMgr, func(event DownloadProgressEvent) {})
+	defer dm.Shutdown()
+
+	t1 := &DownloadTask{
+		ID:         "t1",
+		GameID:     1,
+		GameTitle:  "Game 1",
+		Status:     StatusDownloading,
+		TotalBytes: 5000,
+	}
+	t2 := &DownloadTask{
+		ID:         "t2",
+		GameID:     2,
+		GameTitle:  "Game 2",
+		Status:     StatusQueued,
+		TotalBytes: 3000,
+	}
+
+	dm.tasksMu.Lock()
+	dm.tasks["t1"] = t1
+	dm.tasks["t2"] = t2
+	dm.tasksMu.Unlock()
+
+	// PauseAll
+	dm.PauseAll()
+
+	t1.mu.RLock()
+	if t1.Status != StatusPaused {
+		t.Errorf("expected t1 to be paused, got %s", t1.Status)
+	}
+	t1.mu.RUnlock()
+
+	t2.mu.RLock()
+	if t2.Status != StatusPaused {
+		t.Errorf("expected t2 to be paused, got %s", t2.Status)
+	}
+	t2.mu.RUnlock()
+
+	// ResumeAll
+	dm.ResumeAll()
+
+	t1.mu.RLock()
+	if t1.Status != StatusQueued {
+		t.Errorf("expected t1 to be queued after ResumeAll, got %s", t1.Status)
+	}
+	t1.mu.RUnlock()
+
+	// CancelAll
+	dm.CancelAll()
+
+	t1.mu.RLock()
+	if t1.Status != StatusCancelled {
+		t.Errorf("expected t1 to be cancelled after CancelAll, got %s", t1.Status)
+	}
+	t1.mu.RUnlock()
+}
+
+func TestResolveTorrentDestDir_PreservesCustomSubfolders(t *testing.T) {
+	base := t.TempDir()
+	settingsDir := filepath.Join(base, "Games")
+	customSubdir := filepath.Join(settingsDir, "RPGs", "Custom")
+	taskPath := filepath.Join(customSubdir, "My Game")
+
+	got := resolveTorrentDestDir(taskPath, settingsDir)
+	if got != filepath.Clean(customSubdir) {
+		t.Fatalf("expected custom nested dir %q to be preserved, got %q", customSubdir, got)
+	}
+
+	// Empty taskPath falls back cleanly to settingsDir
+	if gotFallback := resolveTorrentDestDir("", settingsDir); gotFallback != filepath.Clean(settingsDir) {
+		t.Fatalf("expected fallback %q, got %q", settingsDir, gotFallback)
+	}
+
+	// Guard against parent pointing to a regular file
+	fileParent := filepath.Join(base, "not-a-dir")
+	if err := os.WriteFile(fileParent, []byte("x"), 0644); err != nil {
+		t.Fatalf("write file failed: %v", err)
+	}
+	if gotFileGuard := resolveTorrentDestDir(filepath.Join(fileParent, "Game"), settingsDir); gotFileGuard != filepath.Clean(settingsDir) {
+		t.Fatalf("expected fallback to settingsDir when parent is a file, got %q", gotFileGuard)
+	}
+}
+
+func TestDownloadManager_PauseResetsSpeedAndDeletePreventsZombieRecord(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init cfg: %v", err)
+	}
+
+	dm := NewDownloadManager(db, cfgMgr, func(event DownloadProgressEvent) {})
+	dm.torrentMetadataTimeout = 150 * time.Millisecond
+	defer dm.Shutdown()
+
+	game := database.GameEntity{
+		ID:         777,
+		CleanTitle: "Metadata Timeout Test",
+		MagnetURI:  "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=TimeoutTest",
+	}
+
+	id, err := dm.StartTorrentDownload(game, "")
+	if err != nil {
+		t.Fatalf("StartTorrentDownload failed: %v", err)
+	}
+
+	// Duplicate active InfoHash must be rejected cleanly
+	if _, dupErr := dm.StartTorrentDownload(game, ""); dupErr == nil {
+		t.Fatal("expected duplicate active torrent download to be rejected")
+	}
+
+	// Simulate active transfer metrics then pause -> telemetry must zero immediately
+	dm.tasksMu.RLock()
+	task := dm.tasks[id]
+	dm.tasksMu.RUnlock()
+
+	task.mu.Lock()
+	task.Status = StatusDownloading
+	task.speedBytesPerSec.Store(2048000)
+	task.smoothedSpeed = 2048000
+	task.lastWireBytes = 99999
+	task.TorrentSeeds = 12
+	task.TorrentPeers = 25
+	task.mu.Unlock()
+
+	if err := dm.PauseDownload(id); err != nil {
+		t.Fatalf("PauseDownload failed: %v", err)
+	}
+
+	ev := task.ToEvent()
+	if ev.SpeedBytesPerSec != 0 || ev.TorrentSeeds != 0 || ev.TorrentPeers != 0 {
+		t.Fatalf("expected zeroed speed/peers on pause, got speed=%d seeds=%d peers=%d",
+			ev.SpeedBytesPerSec, ev.TorrentSeeds, ev.TorrentPeers)
+	}
+
+	// Delete task while metadata/download goroutine could be winding down -> record must stay deleted in SQLite
+	if err := dm.DeleteTask(id, false); err != nil {
+		t.Fatalf("DeleteTask failed: %v", err)
+	}
+	time.Sleep(250 * time.Millisecond)
+
+	if rec, _ := db.GetDownloadRecord(id); rec != nil {
+		t.Fatalf("expected deleted torrent record not to resurrect in DB, got %+v", rec)
+	}
+}
+
+func TestDownloadManager_TorrentMetadataTimeoutMarksFailed(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("failed to init cfg: %v", err)
+	}
+
+	dm := NewDownloadManager(db, cfgMgr, func(event DownloadProgressEvent) {})
+	dm.torrentMetadataTimeout = 80 * time.Millisecond
+	defer dm.Shutdown()
+
+	// Syntactically valid magnet with unreachable non-existent hash and no local peers
+	game := database.GameEntity{
+		ID:         888,
+		CleanTitle: "Unreachable Swarm",
+		MagnetURI:  "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&dn=Unreachable",
+	}
+
+	id, err := dm.StartTorrentDownload(game, filepath.Join(tempDir, "DL"))
+	if err != nil {
+		t.Fatalf("StartTorrentDownload failed: %v", err)
+	}
+
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		dm.tasksMu.RLock()
+		task := dm.tasks[id]
+		dm.tasksMu.RUnlock()
+		if task != nil {
+			task.mu.RLock()
+			status := task.Status
+			errMsg := task.ErrorMessage
+			task.mu.RUnlock()
+			if status == StatusFailed && errMsg != "" {
+				return
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatal("expected unreachable torrent to fail cleanly on metadata timeout")
+}
+
+func TestDDLStream_ResumeFailoverAndNoDoubleCounting(t *testing.T) {
+	payload := make([]byte, 64*1024)
+	for i := range payload {
+		payload[i] = byte('A' + (i % 26))
+	}
+	// Fake valid ZIP signature so isValidPartialDownload passes
+	copy(payload[:4], []byte("PK\x03\x04"))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/range-ok.zip":
+			rangeHdr := r.Header.Get("Range")
+			if rangeHdr == "" {
+				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(payload)
+				return
+			}
+			var start int
+			_, _ = fmt.Sscanf(rangeHdr, "bytes=%d-", &start)
+			if start < 0 || start >= len(payload) {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(payload)-1, len(payload)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(payload[start:])
+
+		case "/ignore-range.zip":
+			// Server ignores Range and replies 200 OK with full body
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload)
+		}
+	}))
+	defer srv.Close()
+
+	tempDir := t.TempDir()
+	db, err := database.InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("NewConfigManager failed: %v", err)
+	}
+	dm := NewDownloadManager(db, cfgMgr, func(DownloadProgressEvent) {})
+	defer dm.Shutdown()
+
+	// 1. Test Range resume without double counting bytesBeforePart
+	part2Path := filepath.Join(tempDir, "part2.zip")
+	if err := os.WriteFile(part2Path, payload[:16*1024], 0644); err != nil {
+		t.Fatalf("write partial failed: %v", err)
+	}
+
+	task := &DownloadTask{
+		ID:         "ddl-resume-test",
+		GameTitle:  "DDL Resume Test",
+		TotalBytes: int64(2 * len(payload)),
+		Status:     StatusDownloading,
+	}
+	bytesBeforePart := int64(len(payload)) // simulating Part 1 already completed
+	resolvedOK := &ddl.ResolvedItem{
+		DirectURL: srv.URL + "/range-ok.zip",
+		Filename:  "part2.zip",
+		SizeBytes: int64(len(payload)),
+		Hoster:    ddl.HosterDirect,
+	}
+
+	if err := dm.downloadSingleDDLFile(t.Context(), task, resolvedOK, part2Path, bytesBeforePart); err != nil {
+		t.Fatalf("downloadSingleDDLFile resume failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(part2Path)
+	if err != nil || len(gotBytes) != len(payload) {
+		t.Fatalf("expected full %d bytes on resume, got %d (err=%v)", len(payload), len(gotBytes), err)
+	}
+	if task.DownloadedBytes.Load() != bytesBeforePart+int64(len(payload)) {
+		t.Fatalf("expected DownloadedBytes=%d, got %d", bytesBeforePart+int64(len(payload)), task.DownloadedBytes.Load())
+	}
+
+	// 2. Test partial file when server returns 200 OK instead of 206 Partial Content
+	ignoreRangePath := filepath.Join(tempDir, "ignore-range.zip")
+	if err := os.WriteFile(ignoreRangePath, payload[:8*1024], 0644); err != nil {
+		t.Fatalf("write partial failed: %v", err)
+	}
+	resolvedNoRange := &ddl.ResolvedItem{
+		DirectURL: srv.URL + "/ignore-range.zip",
+		Filename:  "ignore-range.zip",
+		SizeBytes: int64(len(payload)),
+		Hoster:    ddl.HosterDirect,
+	}
+	if err := dm.downloadSingleDDLFile(t.Context(), task, resolvedNoRange, ignoreRangePath, bytesBeforePart); err != nil {
+		t.Fatalf("downloadSingleDDLFile 200-OK fallback failed: %v", err)
+	}
+	gotNoRange, err := os.ReadFile(ignoreRangePath)
+	if err != nil || len(gotNoRange) != len(payload) {
+		t.Fatalf("expected truncated clean %d bytes when server ignores Range, got %d", len(payload), len(gotNoRange))
+	}
 }

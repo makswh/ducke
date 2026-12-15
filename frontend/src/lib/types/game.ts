@@ -60,8 +60,9 @@ export interface GameVariant {
   sizeBytes: number;
   sizeDisplay: string;
   sourceType: string;
+  version?: string;
   torrentSource?: string;
-  remotePath: string;
+  remotePath?: string;
   magnetUri?: string;
   uris?: string[];
   hosters?: string[];

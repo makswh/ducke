@@ -1,6 +1,9 @@
 package ddl
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -111,6 +114,84 @@ func TestGrouperIgnoresMagnetLinks(t *testing.T) {
 
 	if len(plan.Parts) != 1 {
 		t.Fatalf("expected 1 DDL part, got %d", len(plan.Parts))
+	}
+}
+
+func TestSanitizeFilename_TraversalAndReserved(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"../../evil.exe", "evil.exe"},
+		{`..\sub\CON.rar`, "_CON.rar"},
+		{"game:part1?.zip", "game_part1_.zip"},
+		{"   ...   ", "download.bin"},
+		{"/", "download.bin"},
+		{"valid-archive.part01.rar", "valid-archive.part01.rar"},
+	}
+	for _, tc := range cases {
+		if got := SanitizeFilename(tc.in); got != tc.want {
+			t.Errorf("SanitizeFilename(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDirectResolver_ProbesAndHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/archive.zip":
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="../../bad:name.zip"`)
+			w.Header().Set("Content-Range", "bytes 0-0/2048")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("P"))
+		case "/missing.rar":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	resolver := NewDirectResolver()
+	item, err := resolver.Resolve(context.Background(), srv.URL+"/archive.zip")
+	if err != nil {
+		t.Fatalf("expected successful resolve via Range fallback, got %v", err)
+	}
+	if item.SizeBytes != 2048 {
+		t.Errorf("expected SizeBytes=2048, got %d", item.SizeBytes)
+	}
+	if item.Filename != "bad_name.zip" {
+		t.Errorf("expected sanitized filename bad_name.zip, got %q", item.Filename)
+	}
+	if _, hasReferer := item.Headers["Referer"]; hasReferer {
+		t.Errorf("non-Fileditch direct URL should not inject fileditch.com Referer header")
+	}
+
+	missingItem, missingErr := resolver.Resolve(context.Background(), srv.URL+"/missing.rar")
+	if missingErr == nil {
+		t.Fatal("expected error for 404 URL")
+	}
+	if missingItem != nil {
+		t.Errorf("expected nil ResolvedItem on error, got %+v", missingItem)
+	}
+}
+
+func TestGrouper_DeduplicatesDuplicateURLs(t *testing.T) {
+	uris := []string{
+		"https://pixeldrain.com/u/abc12345",
+		"  https://pixeldrain.com/u/abc12345 ",
+	}
+	grouper := NewGrouper("")
+	plan, err := grouper.BuildPlan(uris, "")
+	if err != nil {
+		t.Fatalf("BuildPlan failed: %v", err)
+	}
+	if len(plan.Parts) != 1 {
+		t.Fatalf("expected duplicate URL to collapse into 1 part, got %d", len(plan.Parts))
 	}
 }
 

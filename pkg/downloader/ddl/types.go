@@ -2,6 +2,8 @@ package ddl
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 )
 
 // Known hoster names
@@ -12,6 +14,44 @@ const (
 	Hoster1fichier   = "1fichier"
 	HosterDirect     = "Direct"
 )
+
+// SanitizeFilename sanitizes a remote filename to prevent path traversal and invalid Windows/Unix names.
+func SanitizeFilename(raw string) string {
+	// Take only the last path segment across both slash styles before stripping characters
+	replaced := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	base := filepath.Base(replaced)
+	if idx := strings.LastIndex(replaced, "/"); idx >= 0 {
+		base = replaced[idx+1:]
+	}
+
+	var b strings.Builder
+	for _, r := range base {
+		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			b.WriteRune('_')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+
+	cleaned := strings.Trim(strings.Join(strings.Fields(b.String()), " "), " .")
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return "download.bin"
+	}
+
+	upper := strings.ToUpper(cleaned)
+	reserved := []string{
+		"CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+	}
+	for _, res := range reserved {
+		if upper == res || strings.HasPrefix(upper, res+".") {
+			cleaned = "_" + cleaned
+			break
+		}
+	}
+	return cleaned
+}
 
 // ResolvedItem represents a resolved direct download link
 type ResolvedItem struct {

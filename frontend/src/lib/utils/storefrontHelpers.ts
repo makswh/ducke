@@ -1,5 +1,6 @@
 import type { GameEntity } from '../types/game';
 import { getDisplayTitle } from './titleUtils';
+import { getGameUpdatedTime } from './dateUtils';
 
 /**
  * Filter games that have valid visuals (capsule, header, or background)
@@ -50,9 +51,7 @@ export function getHeroFeaturedGames(games: GameEntity[], limit: number = 8): Ga
     const revB = (b.reviewPercent || 0) * Math.log10(Math.max(10, b.totalReviews || 1));
     if (revB !== revA) return revB - revA;
 
-    const dateA = a.uploadDate || a.createdAt || '';
-    const dateB = b.uploadDate || b.createdAt || '';
-    return dateB.localeCompare(dateA);
+    return getGameUpdatedTime(b) - getGameUpdatedTime(a);
   });
 
   for (const g of sorted) {
@@ -131,11 +130,9 @@ export function getRecentGames(
     })
     .slice()
     .sort((a, b) => {
-      const dateA = a.uploadDate || a.createdAt || '';
-      const dateB = b.uploadDate || b.createdAt || '';
-      if (dateA && dateB && dateA !== dateB) {
-        return dateB.localeCompare(dateA);
-      }
+      const ta = getGameUpdatedTime(a);
+      const tb = getGameUpdatedTime(b);
+      if (tb !== ta) return tb - ta;
       return (b.id || 0) - (a.id || 0);
     });
 

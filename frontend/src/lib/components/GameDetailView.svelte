@@ -17,6 +17,7 @@
     Tag as Tags,
     Monitor,
     Play,
+    Pause,
     HardDrives as Server,
     Disc,
     Cpu,
@@ -64,7 +65,7 @@
   import { EventsOn, BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
   import { SetFavoriteStatus, RemoveFromFavorites, SetFavoriteLaunchConfig, SelectGameExeFile, LaunchGameWithCustomConfig, AddGameToSteam, CheckGameInSteam, RemoveGameFromSteam, GetTorrentSeedsBatch, GetSteamReviews, OpenURL } from '../../../wailsjs/go/main/App';
   import { isPlaceholderTitle, cleanTorrentTitle, getDisplayTitle } from '../utils/titleUtils';
-  import { parseDateToMs } from '../utils/dateUtils';
+  import { parseDateToMs, getGameUpdatedTime } from '../utils/dateUtils';
   import { downloadsStore } from '../stores/downloads.svelte';
   import { formatSteamReviewBBCode, formatReviewDate } from '../utils/steamReviewFormatter';
 
@@ -164,7 +165,7 @@
     if (app && app.SelectGameExeFile) {
       path = await app.SelectGameExeFile(defaultDir);
     } else {
-      path = await SelectGameExeFile();
+      path = await SelectGameExeFile(defaultDir);
     }
     if (path) lcExePath = path;
   }
@@ -331,7 +332,7 @@
   let isLoadingMoreReviews = $state<boolean>(false);
   let reviewLanguage = $state<'russian' | 'all'>('russian');
   let expandedReviewIds = $state<Record<string, boolean>>({});
-  let lastLoadedReviewsAppId = $state<number>(0);
+  let lastLoadedReviewsAppId = 0;
 
   function toggleReviewExpand(id: string) {
     expandedReviewIds[id] = !expandedReviewIds[id];
@@ -349,13 +350,15 @@
     }
   }
 
-  async function loadSteamReviews(reset = false) {
+  async function loadSteamReviews(reset = false, autoFallbackAll = false) {
     const curGame = pageDetails?.game || game;
     const appId = curGame?.steamAppId;
     if (!appId || appId <= 0) {
       steamReviews = [];
       steamReviewsHasMore = false;
       steamReviewsTotal = 0;
+      isLoadingReviews = false;
+      isLoadingMoreReviews = false;
       return;
     }
 
@@ -367,7 +370,14 @@
     }
 
     try {
-      const res: SteamReviewsResponse = await GetSteamReviews(appId, reset ? '*' : steamReviewsCursor, reviewLanguage);
+      let res: SteamReviewsResponse = await GetSteamReviews(appId, reset ? '*' : steamReviewsCursor, reviewLanguage);
+      if (reset && autoFallbackAll && reviewLanguage === 'russian' && (!res?.reviews || res.reviews.length === 0)) {
+        const allRes: SteamReviewsResponse = await GetSteamReviews(appId, '*', 'all');
+        if (allRes?.reviews && allRes.reviews.length > 0) {
+          reviewLanguage = 'all';
+          res = allRes;
+        }
+      }
       if (res) {
         if (reset) {
           steamReviews = res.reviews || [];
@@ -391,20 +401,39 @@
   function handleLanguageChange(lang: 'russian' | 'all') {
     if (reviewLanguage === lang) return;
     reviewLanguage = lang;
-    loadSteamReviews(true);
+    loadSteamReviews(true, false);
   }
 
+  let reviewsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
     const curGame = pageDetails?.game || game;
     const currentAppId = curGame?.steamAppId || 0;
+    if (reviewsDebounceTimer) {
+      clearTimeout(reviewsDebounceTimer);
+      reviewsDebounceTimer = null;
+    }
     if (currentAppId > 0 && currentAppId !== lastLoadedReviewsAppId) {
-      lastLoadedReviewsAppId = currentAppId;
-      loadSteamReviews(true);
+      steamReviews = [];
+      steamReviewsHasMore = false;
+      steamReviewsTotal = 0;
+      isLoadingReviews = true;
+      reviewsDebounceTimer = setTimeout(() => {
+        reviewsDebounceTimer = null;
+        lastLoadedReviewsAppId = currentAppId;
+        loadSteamReviews(true, true);
+      }, 150);
+      return () => {
+        if (reviewsDebounceTimer) {
+          clearTimeout(reviewsDebounceTimer);
+          reviewsDebounceTimer = null;
+        }
+      };
     } else if (currentAppId <= 0 && lastLoadedReviewsAppId !== 0) {
       lastLoadedReviewsAppId = 0;
       steamReviews = [];
       steamReviewsHasMore = false;
       steamReviewsTotal = 0;
+      isLoadingReviews = false;
     }
   });
 
@@ -443,8 +472,8 @@
 
     if (variantSortBy === 'date') {
       filtered.sort((a: GameVariant, b: GameVariant) => {
-        const da = Math.max(parseDateToMs(a.uploadDate), parseDateToMs(a.createdAt), parseDateToMs(a.updatedAt));
-        const db = Math.max(parseDateToMs(b.uploadDate), parseDateToMs(b.createdAt), parseDateToMs(b.updatedAt));
+        const da = getGameUpdatedTime(a);
+        const db = getGameUpdatedTime(b);
         if (da !== db) return db - da;
         return (b.id || 0) - (a.id || 0);
       });
@@ -804,14 +833,13 @@
     return {
       game: g,
       downloadStatus: 'none',
-      downloadProgress: null,
+      downloadProgress: undefined,
       localPath: '',
       isInstalled: false,
       logoUrl: '',
       bannerUrl: g.backgroundImage || g.headerImage || '',
       coverUrl: g.capsuleImage || '',
-      backgroundUrl: g.backgroundImage || '',
-      media: []
+      backgroundUrl: g.backgroundImage || ''
     };
   }
 
@@ -903,14 +931,13 @@
           res = {
             game: details,
             downloadStatus: 'none',
-            downloadProgress: null,
+            downloadProgress: undefined,
             localPath: '',
             isInstalled: false,
             logoUrl: '',
             bannerUrl: '',
             coverUrl: '',
-            backgroundUrl: '',
-            media: []
+            backgroundUrl: ''
           };
         }
       }
@@ -923,6 +950,7 @@
         pageDetails = res;
         if (res.game) {
           loadTorrentSeedsForGame(res.game);
+          resolveMoviesIfNeeded(res.game, seq);
         }
       }
     } catch (err) {
@@ -961,7 +989,7 @@
   function resolveMoviesIfNeeded(g: GameEntity, seq: number) {
     if (!g.steamAppId || g.steamAppId <= 0) return;
 
-    const currentMovies = movieOverrides[g.id] || g.movies || [];
+    const currentMovies = movieOverrides[g.id] || pageDetails?.game?.movies || g.movies || [];
     const hasValidHls = currentMovies.some((m) => m.hls && m.hls.trim() !== '');
     if (hasValidHls) return;
 
@@ -1094,7 +1122,9 @@
     if (!game) return [];
     const items: MediaItem[] = [];
 
-    const effectiveMovies = (game.id && movieOverrides[game.id]) || game.movies;
+    const effectiveMovies =
+      (game.id && movieOverrides[game.id]) ||
+      (pageDetails?.game?.movies && pageDetails.game.movies.length > 0 ? pageDetails.game.movies : game.movies);
     if (effectiveMovies && effectiveMovies.length > 0) {
       for (const m of effectiveMovies) {
         let hls = m.hls || '';
@@ -1109,7 +1139,7 @@
         if (mp4) {
           mp4 = mp4.replace(/^http:\/\//i, 'https://')
                    .replace(/video\.fastly\.steamstatic\.com/gi, 'video.akamai.steamstatic.com');
-          if (mp4.includes('/apps/') && mp4.includes('movie_max.mp4')) mp4 = '';
+          if (mp4.includes('/apps/') && mp4.includes('movie_max.mp4') && hls) mp4 = '';
         }
         if (webm) {
           webm = webm.replace(/^http:\/\//i, 'https://')
@@ -1439,9 +1469,9 @@
     }
   }
 
-  let availableSubTabs = $derived.by<('description' | 'info' | 'requirements' | 'specs')[]>(() => {
+  let availableSubTabs = $derived.by<('description' | 'info' | 'requirements' | 'specs' | 'reviews')[]>(() => {
     const g = pageDetails?.game || game;
-    const tabs: ('description' | 'info' | 'requirements' | 'specs')[] = ['description', 'info'];
+    const tabs: ('description' | 'info' | 'requirements' | 'specs' | 'reviews')[] = ['description', 'info'];
     if (g?.pcRequirements) {
       tabs.push('requirements');
     }
@@ -1624,11 +1654,43 @@
   let isGameInFavorites = $derived(
     !!(favoriteItem || effectiveFavoriteStatus)
   );
+
+  function getActiveDownloadId(): string {
+    if (activeGameDownload?.downloadId) return activeGameDownload.downloadId;
+    if (pageDetails?.game?.id) return String(pageDetails.game.id);
+    if (game?.id) return String(game.id);
+    return '';
+  }
+
+  async function handlePauseActiveDownload() {
+    const id = getActiveDownloadId();
+    if (id) {
+      await downloadsStore.pause(id);
+    }
+  }
+
+  async function handleResumeActiveDownload() {
+    const id = getActiveDownloadId();
+    if (id) {
+      await downloadsStore.resume(id);
+    }
+  }
+
+  async function handleCancelActiveDownload() {
+    const id = getActiveDownloadId();
+    if (id) {
+      await downloadsStore.cancel(id);
+    }
+  }
+
+  function handleGoToDownloadsPage() {
+    window.dispatchEvent(new CustomEvent('app:navigate', { detail: { tab: 'downloads' } }));
+  }
 </script>
 
 <div
   bind:this={scrollContainer}
-  class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-gradient-to-b from-[#0F1218] to-[#0B0F1E] panel-detail"
+  class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-[#07080a] panel-detail font-sans"
   style="--game-accent: {dynamicAccentColor}; --game-accent-text: {dynamicAccentTextColor};"
 >
   {#if game}
@@ -1643,16 +1705,16 @@
 
           <div class="grid grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-stretch">
             <div class="col-span-8 2xl:col-span-8 space-y-3 flex flex-col justify-between">
-              <div class="sk-block w-full flex-1 min-h-[220px] rounded-[18px]"></div>
+              <div class="sk-block w-full flex-1 min-h-[220px] rounded-none"></div>
               <div class="flex gap-2 flex-shrink-0">
                 {#each [1,2,3,4] as _}
-                  <div class="sk-block flex-shrink-0 w-28 aspect-video rounded-[12px]"></div>
+                  <div class="sk-block flex-shrink-0 w-28 aspect-video rounded-none"></div>
                 {/each}
               </div>
             </div>
 
             <div class="col-span-4 2xl:col-span-4 space-y-3.5">
-              <div class="sk-block w-full aspect-[460/215] rounded-[16px]"></div>
+              <div class="sk-block w-full aspect-[460/215] rounded-none"></div>
               <div class="space-y-2">
                 <div class="sk-line h-3.5 w-full"></div>
                 <div class="sk-line h-3.5 w-5/6"></div>
@@ -1666,7 +1728,7 @@
             </div>
           </div>
 
-          <div class="sk-block h-16 w-full rounded-[16px]"></div>
+          <div class="sk-block h-16 w-full rounded-none"></div>
         </div>
 
       </div>
@@ -1695,8 +1757,8 @@
             imageLoadFailed[bgUrl] = true;
           }}
         />
-        <div class="absolute inset-0 bg-gradient-to-b from-[#0F1218]/30 via-[#0F1218]/65 to-[#0B0F1E]"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-[#0F1218]/75 via-transparent to-[#0F1218]/75"></div>
+        <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/30 via-[#07080a]/65 to-[#07080a]"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/75 via-transparent to-[#07080a]/75"></div>
       </div>
     {/if}
 
@@ -1716,27 +1778,25 @@
             >
               Все игры
             </button>
-            <span class="text-white/20 select-none">›</span>
             {#if g.genres && g.genres[0]}
+              <span class="text-white/20 select-none">›</span>
               <button
                 type="button"
                 class="hover:text-white cursor-pointer transition-colors"
-                onclick={() => onSelectGenre(g.genres[0])}
+                onclick={() => g.genres && onSelectGenre(g.genres[0])}
               >
                 {g.genres[0]}
               </button>
-              <span class="text-white/20 select-none">›</span>
             {/if}
-            <span class="text-white font-medium truncate">{getDisplayTitle(g)}</span>
           </div>
 
           {#if g.steamAppId && g.steamAppId > 0}
             <button
               data-nav-item
               type="button"
-              class="px-3 py-1.5 rounded-[10px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] text-xs font-medium text-[#cbd5e1] hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 flex-shrink-0"
+              class="px-3 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.06] text-xs font-medium text-[#cbd5e1] hover:text-white transition-colors cursor-pointer inline-flex items-center gap-1.5 flex-shrink-0"
               onclick={handleOpenSteamStore}
-              title="Открыть страницу игры в магазине Steam"
+              title="Открыть в Steam"
             >
               <SteamLogo size={14} weight="bold" class="text-[#66c0f4]" />
               <span>В Steam</span>
@@ -1756,11 +1816,11 @@
         <div class="grid grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-stretch">
           
           <!-- LEFT COLUMN: Media Player & Thumbnails (~67%) -->
-          <div class="col-span-8 2xl:col-span-8 flex flex-col justify-between min-w-0 space-y-3">
+          <div class="col-span-12 xl:col-span-8 flex flex-col justify-between min-w-0 space-y-3">
             <!-- Viewport -->
             <div
               bind:this={screenshotViewport}
-              class="relative w-full flex-1 min-h-[220px] rounded-[18px] overflow-hidden bg-black/60 group/viewer flex items-center justify-center select-none"
+              class="relative w-full aspect-video max-h-[480px] rounded-[8px] border border-white/[0.06] overflow-hidden bg-black/60 group/viewer flex items-center justify-center select-none"
             >
               {#if activeMedia?.type === 'video'}
                 <VideoPlayer
@@ -1785,9 +1845,10 @@
                   <button
                     type="button"
                     data-nav-item
-                    class="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-0 group-hover/viewer:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
+                    class="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover/viewer:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
                     onclick={prevMedia}
-                    title="Предыдущее медиа [←]"
+                    title="Предыдущее [←]"
+                    aria-label="Предыдущее медиа"
                   >
                     <ChevronLeft class="w-5 h-5 stroke-[2.5]" />
                   </button>
@@ -1795,22 +1856,23 @@
                   <button
                     type="button"
                     data-nav-item
-                    class="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-0 group-hover/viewer:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover/viewer:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
                     onclick={nextMedia}
-                    title="Следующее медиа [→]"
+                    title="Следующее [→]"
+                    aria-label="Следующее медиа"
                   >
                     <ChevronRight class="w-5 h-5 stroke-[2.5]" />
                   </button>
                 {/if}
 
                 <!-- Fullscreen Button -->
-                <div class="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover/viewer:opacity-100 transition-opacity z-20">
+                <div class="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover/viewer:opacity-100 focus-within:opacity-100 transition-opacity z-20">
                   <button
                     type="button"
                     data-nav-item
-                    class="p-2 rounded-[10px] bg-black/70 hover:bg-black/90 text-white cursor-pointer transition-colors"
+                    class="p-2 rounded-[6px] bg-black/70 hover:bg-black/90 text-white cursor-pointer transition-colors"
                     onclick={toggleScreenshotFullscreen}
-                    title={isScreenshotFullscreen ? "Выйти из полноэкранного режима" : "Во весь экран"}
+                    title={isScreenshotFullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
                   >
                     {#if isScreenshotFullscreen}
                       <Minimize2 class="w-4 h-4" />
@@ -1821,10 +1883,9 @@
                 </div>
 
                 <!-- Bottom-Left Label -->
-                <div class="absolute bottom-3 left-3 px-3 py-1.5 rounded-[10px] bg-black/80 text-[11px] font-semibold text-white/90 pointer-events-none flex items-center gap-2">
+                <div class="absolute bottom-3 left-3 px-2.5 py-1 rounded-[6px] bg-black/80 text-[11px] font-medium text-white/90 pointer-events-none flex items-center gap-2">
                   <ImageIcon class="w-3.5 h-3.5 text-[#9ca3af]" />
-                  <span>{activeMedia.name}</span>
-                  <span class="text-[#6b7280] font-mono">({activeMediaIndex + 1} / {mediaList.length})</span>
+                  <span class="font-mono text-[#cbd5e1] tabular-nums">{activeMediaIndex + 1} / {mediaList.length}</span>
                 </div>
               {:else if headerBannerUrl}
                 <img
@@ -1840,8 +1901,8 @@
                 />
               {:else}
                 <div class="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
-                  <div class="w-14 h-14 rounded-[14px] bg-white/[0.03] flex items-center justify-center text-[#8e95a2]">
-                    <Disc class="w-7 h-7 stroke-[1.5] text-[#8e95a2]" />
+                  <div class="w-12 h-12 rounded-[8px] bg-white/[0.03] flex items-center justify-center text-[#8e95a2]">
+                    <Disc class="w-6 h-6 stroke-[1.5] text-[#8e95a2]" />
                   </div>
                   <div class="text-xs text-[#8e95a2]">
                     Нет медиаматериалов
@@ -1857,7 +1918,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="relative flex-shrink-0 w-28 sm:w-32 aspect-video rounded-[12px] overflow-hidden transition-all cursor-pointer group/thumb text-left {activeMediaIndex === idx ? 'opacity-100 bg-white/10' : 'opacity-50 hover:opacity-90'}"
+                    class="relative flex-shrink-0 w-28 sm:w-32 aspect-video rounded-[6px] overflow-hidden transition-all cursor-pointer group/thumb text-left {activeMediaIndex === idx ? 'opacity-100 bg-white/10' : 'opacity-50 hover:opacity-90'}"
                     onclick={() => (activeMediaIndex = idx)}
                     title={item.name}
                   >
@@ -1869,23 +1930,23 @@
 
                     {#if item.type === 'video'}
                       <div class="absolute inset-0 bg-black/35 flex items-center justify-center group-hover/thumb:bg-black/15 transition-colors">
-                        <div class="w-5 h-5 rounded-full bg-black/80 flex items-center justify-center text-white">
+                        <div class="w-5 h-5 rounded-[5px] bg-black/80 flex items-center justify-center text-white">
                           <Play class="w-2.5 h-2.5 ml-0.5 fill-white" />
                         </div>
                       </div>
-                      <span class="absolute bottom-1.5 inset-x-1.5 text-[9px] font-bold text-white truncate px-1 bg-black/80 rounded flex items-center gap-1 z-10">
+                      <span class="absolute bottom-1.5 inset-x-1.5 text-[9px] font-semibold text-white truncate px-1 bg-black/80 rounded-[4px] flex items-center gap-1 z-10">
                         <Film class="w-2.5 h-2.5 text-amber-400" />
                         <span class="truncate">{item.name}</span>
                       </span>
                     {:else}
-                      <span class="absolute bottom-1.5 right-1.5 text-[9px] font-mono font-bold text-white/90 px-1 py-0.5 bg-black/80 rounded z-10">
+                      <span class="absolute bottom-1.5 right-1.5 text-[9px] font-mono font-bold text-white/90 px-1 py-0.5 bg-black/80 rounded-[4px] z-10 tabular-nums">
                         {idx + 1}
                       </span>
                     {/if}
 
-                    <!-- Active outline border (inner overlay to guarantee no overflow clipping on any resolution/DPI) -->
+                    <!-- Active outline border -->
                     {#if activeMediaIndex === idx}
-                      <div class="absolute inset-0 rounded-[12px] border-2 border-white pointer-events-none z-20"></div>
+                      <div class="absolute inset-0 rounded-[6px] border-2 border-white pointer-events-none z-20"></div>
                     {/if}
                   </button>
                 {/each}
@@ -1895,11 +1956,11 @@
           </div>
 
           <!-- RIGHT COLUMN: Capsule + Synopsis + Specs + Tags (~33%) -->
-          <div class="col-span-4 2xl:col-span-4 flex flex-col gap-3 sm:gap-3.5 text-xs min-w-0">
+          <div class="col-span-12 xl:col-span-4 flex flex-col gap-3 sm:gap-3.5 text-xs min-w-0">
             
             <!-- Capsule / Header Banner (Steam Landscape 460x215) -->
             {#if headerBannerUrl && mediaList.length > 0}
-              <div class="w-full aspect-[460/215] rounded-[16px] overflow-hidden bg-black/40 flex-shrink-0">
+              <div class="w-full aspect-[460/215] rounded-[8px] border border-white/[0.06] overflow-hidden bg-black/40 flex-shrink-0">
                 <img
                   src={headerBannerUrl}
                   alt={getDisplayTitle(g)}
@@ -1913,38 +1974,38 @@
 
             <!-- Short Synopsis -->
             {#if g.shortDescription}
-              <div class="text-xs text-[#cbd5e1] leading-relaxed font-light line-clamp-3 sm:line-clamp-4">
+              <div class="text-xs text-[#cbd5e1] leading-relaxed font-normal line-clamp-3 sm:line-clamp-4">
                 {@html g.shortDescription}
               </div>
             {/if}
 
             <!-- Metadata Specs Table (Steam Store Style) -->
-            <div class="space-y-1.5 pt-2 border-t border-white/[0.04]">
+            <div class="space-y-1.5 pt-2 border-t border-white/[0.06]">
               
               <!-- Steam Community Reviews -->
               {#if (g.totalReviews && g.totalReviews > 0) || (g.reviewPercent && g.reviewPercent > 0)}
                 {@const isPositive = (g.reviewPercent || 0) >= 70}
                 {@const isMixed = (g.reviewPercent || 0) >= 40 && (g.reviewPercent || 0) < 70}
                 <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Все обзоры:</span>
-                  <span class="text-right font-medium min-w-0 {isPositive ? 'text-[#66c0f4]' : isMixed ? 'text-amber-400' : 'text-red-400'}">
+                  <span class="text-[11px] text-[#8e95a2] flex-shrink-0">Обзоры</span>
+                  <span class="text-right font-medium min-w-0 {isPositive ? 'text-[#66c0f4]' : isMixed ? 'text-amber-400' : 'text-rose-400'}">
                     {g.reviewScoreDesc || (isPositive ? 'Положительные' : isMixed ? 'Смешанные' : 'Отрицательные')}
                     {#if g.totalReviews}
-                      <span class="text-[11px] font-normal text-[#8e95a2] ml-1">({formatReviewsCount(g.totalReviews)})</span>
+                      <span class="text-[11px] font-mono text-[#8e95a2] ml-1 tabular-nums">({formatReviewsCount(g.totalReviews)})</span>
                     {/if}
                   </span>
                 </div>
               {:else if g.metacriticScore && g.metacriticScore > 0}
                 <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Metacritic:</span>
-                  <span class="text-right font-bold text-amber-400">{g.metacriticScore} / 100</span>
+                  <span class="text-[11px] text-[#8e95a2] flex-shrink-0">Metacritic</span>
+                  <span class="text-right font-mono font-bold text-amber-400 tabular-nums">{g.metacriticScore} / 100</span>
                 </div>
               {/if}
 
               <!-- Release Date -->
               {#if g.releaseDate}
                 <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Дата выхода:</span>
+                  <span class="text-[11px] text-[#8e95a2] flex-shrink-0">Релиз</span>
                   <span class="text-right text-white font-medium">{g.releaseDate}</span>
                 </div>
               {/if}
@@ -1952,8 +2013,8 @@
               <!-- Developer -->
               {#if g.developers && g.developers.length > 0}
                 <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Разработчик:</span>
-                  <span class="text-right text-[#66c0f4] font-medium truncate max-w-[170px]" title={g.developers.join(', ')}>
+                  <span class="text-[11px] text-[#8e95a2] flex-shrink-0">Разработчик</span>
+                  <span class="text-right text-[#66c0f4] font-medium truncate max-w-[180px]" title={g.developers.join(', ')}>
                     {g.developers.join(', ')}
                   </span>
                 </div>
@@ -1962,21 +2023,9 @@
               <!-- Publisher -->
               {#if g.publishers && g.publishers.length > 0}
                 <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Издатель:</span>
-                  <span class="text-right text-[#66c0f4] font-medium truncate max-w-[170px]" title={g.publishers.join(', ')}>
+                  <span class="text-[11px] text-[#8e95a2] flex-shrink-0">Издатель</span>
+                  <span class="text-right text-[#66c0f4] font-medium truncate max-w-[180px]" title={g.publishers.join(', ')}>
                     {g.publishers.join(', ')}
-                  </span>
-                </div>
-              {/if}
-
-              <!-- Source / Size -->
-              {#if downloadSourceInfo || formatSizeDisplay(g)}
-                <div class="flex items-baseline justify-between gap-2 py-0.5">
-                  <span class="text-[11px] uppercase tracking-wider text-[#8e95a2] flex-shrink-0">Источник / Размер:</span>
-                  <span class="text-right font-mono text-[#8e95a2]">
-                    {#if downloadSourceInfo}{downloadSourceInfo.shortName}{/if}
-                    {#if downloadSourceInfo && formatSizeDisplay(g)} • {/if}
-                    {#if formatSizeDisplay(g)}<span class="text-white font-bold">{formatSizeDisplay(g)}</span>{/if}
                   </span>
                 </div>
               {/if}
@@ -1984,18 +2033,18 @@
 
             <!-- Popular User Tags -->
             {#if g.tags && g.tags.length > 0}
-              <div class="space-y-1 pt-2 border-t border-white/[0.04]">
+              <div class="space-y-1.5 pt-2 border-t border-white/[0.06]">
                 <div class="text-[11px] text-[#8e95a2]">
-                  Популярные метки:
+                  Метки
                 </div>
                 <div class="flex items-center gap-1.5 flex-wrap">
                   {#each g.tags.slice(0, 4) as tag}
                     <button
                       data-nav-item
                       type="button"
-                      class="px-2 py-0.5 rounded-[8px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] text-[11px] font-normal text-[#cbd5e1] hover:text-white transition-colors cursor-pointer"
+                      class="px-2.5 py-0.5 rounded-[5px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.05] text-[11px] font-normal text-[#cbd5e1] hover:text-white transition-colors cursor-pointer"
                       onclick={() => onSelectTag(tag)}
-                      title="Искать игры с меткой {tag}"
+                      title="Искать по метке: {tag}"
                     >
                       {tag}
                     </button>
@@ -2009,7 +2058,7 @@
         </div>
 
         <!-- ACTION DECK: Smart Download / Play / Folder Controls (FULL WIDTH) -->
-        <div class="w-full p-4 sm:p-5 rounded-[16px] bg-white/[0.03] space-y-3.5">
+        <div class="w-full p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-3.5">
               
               {#snippet favoriteButton()}
                 <div class="relative inline-flex items-center">
@@ -2017,12 +2066,12 @@
                     bind:this={favoriteDropdownTriggerEl}
                     data-nav-item
                     type="button"
-                    class="h-11 inline-flex items-center gap-2 text-xs px-4 rounded-[14px] transition-all cursor-pointer bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white"
+                    class="h-10 inline-flex items-center gap-2 text-xs px-3.5 rounded-[6px] border border-white/[0.06] transition-all cursor-pointer bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white"
                     onclick={(e) => {
                       e.stopPropagation();
                       isFavoriteDropdownOpen = !isFavoriteDropdownOpen;
                     }}
-                    title="Добавить в избранное / статус прохождения"
+                    title="Избранное"
                   >
                     {#if effectiveFavoriteStatus === 'playing'}
                       <Gamepad2 class="w-3.5 h-3.5 text-amber-400" />
@@ -2043,14 +2092,11 @@
                   {#if isFavoriteDropdownOpen}
                     <div
                       bind:this={favoriteDropdownContainerEl}
-                      class="absolute left-0 top-full mt-2 z-50 min-w-[200px] rounded-[16px] bg-[#0d1117] border border-white/10 shadow-2xl p-2 space-y-1 text-xs"
+                      class="absolute left-0 top-full mt-2 z-50 min-w-[190px] rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl p-1.5 space-y-0.5 text-xs animate-fade-in"
                     >
-                      <div class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#6b7280]">
-                        Статус в избранном
-                      </div>
                       <button
                         type="button"
-                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[10px] transition-all cursor-pointer {effectiveFavoriteStatus === 'planned' ? 'bg-sky-500/20 text-sky-300 font-bold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
+                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-all cursor-pointer {effectiveFavoriteStatus === 'planned' ? 'bg-sky-500/20 text-sky-300 font-semibold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('planned')}
                       >
                         <Clock class="w-3.5 h-3.5 text-sky-400" />
@@ -2061,7 +2107,7 @@
                       </button>
                       <button
                         type="button"
-                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[10px] transition-all cursor-pointer {effectiveFavoriteStatus === 'playing' ? 'bg-amber-500/20 text-amber-300 font-bold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
+                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-all cursor-pointer {effectiveFavoriteStatus === 'playing' ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('playing')}
                       >
                         <Gamepad2 class="w-3.5 h-3.5 text-amber-400" />
@@ -2072,7 +2118,7 @@
                       </button>
                       <button
                         type="button"
-                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[10px] transition-all cursor-pointer {effectiveFavoriteStatus === 'completed' ? 'bg-emerald-500/20 text-emerald-300 font-bold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
+                        class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-all cursor-pointer {effectiveFavoriteStatus === 'completed' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-[#8e95a2] hover:bg-white/5 hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('completed')}
                       >
                         <CheckCircle2 class="w-3.5 h-3.5 text-emerald-400" />
@@ -2086,11 +2132,11 @@
                         <div class="h-px bg-white/[0.06] my-1"></div>
                         <button
                           type="button"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[10px] text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
                           onclick={handleRemoveFavorite}
                         >
                           <Trash2 class="w-3.5 h-3.5" />
-                          <span>Удалить из избранного</span>
+                          <span>Удалить</span>
                         </button>
                       {/if}
                     </div>
@@ -2103,8 +2149,8 @@
                   <button
                     data-nav-item
                     type="button"
-                    title={hasCustomExe ? "Настройки запуска (настроено)" : "Настройки запуска (укажите .exe файл)"}
-                    class="h-11 w-11 flex-shrink-0 flex items-center justify-center rounded-[14px] transition-all cursor-pointer bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white"
+                    title={hasCustomExe ? "Параметры запуска" : "Указать .exe"}
+                    class="h-10 w-10 flex-shrink-0 flex items-center justify-center rounded-[6px] transition-all cursor-pointer bg-white/[0.05] hover:bg-white/[0.10] text-[#8e95a2] hover:text-white"
                     onclick={openLaunchConfigModal}
                   >
                     <Settings class="w-4 h-4" />
@@ -2117,8 +2163,8 @@
                   <button
                     data-nav-item
                     type="button"
-                    title="Открыть папку с игрой"
-                    class="h-11 w-11 flex-shrink-0 flex items-center justify-center rounded-[14px] transition-all cursor-pointer bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white"
+                    title="Открыть папку"
+                    class="h-10 w-10 flex-shrink-0 flex items-center justify-center rounded-[6px] transition-all cursor-pointer bg-white/[0.05] hover:bg-white/[0.10] text-[#8e95a2] hover:text-white"
                     onclick={handleOpenFolder}
                   >
                     <FolderOpen class="w-4 h-4" />
@@ -2131,8 +2177,8 @@
                   <button
                     data-nav-item
                     type="button"
-                    title={isGameInSteam ? "Игра добавлена в Steam (нажмите для повторной синхронизации)" : "Добавить игру со всеми обложками в библиотеку Steam"}
-                    class="h-11 px-4 flex items-center justify-center gap-2 rounded-[14px] transition-all cursor-pointer text-xs font-medium {isGameInSteam ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25' : 'bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white'}"
+                    title={isGameInSteam ? "Синхронизировать в Steam" : "Добавить в Steam"}
+                    class="h-10 px-3.5 flex items-center justify-center gap-2 rounded-[6px] transition-all cursor-pointer text-xs font-medium {isGameInSteam ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25' : 'bg-white/[0.05] hover:bg-white/[0.10] text-[#8e95a2] hover:text-white'}"
                     onclick={handleAddToSteam}
                     disabled={isAddingToSteam}
                   >
@@ -2143,7 +2189,7 @@
                       <Check class="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
                       <span>В Steam</span>
                     {:else}
-                      <SteamLogo size={16} weight="bold" class="flex-shrink-0" />
+                      <SteamLogo size={15} weight="bold" class="flex-shrink-0" />
                       <span>В Steam</span>
                     {/if}
                   </button>
@@ -2152,18 +2198,18 @@
 
               {#if isDownloadCompleted || pageDetails?.isInstalled}
 
-                <!-- ALREADY INSTALLED / DOWNLOAD COMPLETED STATE: PLAY + GEAR + FOLDER + FAVORITE -->
+                <!-- ALREADY INSTALLED / DOWNLOAD COMPLETED STATE -->
                 <div class="space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-2.5">
+                    <div class="flex flex-wrap items-center gap-2">
                       <button
                         data-nav-item
-                        class="h-11 px-8 text-sm font-black rounded-[14px] flex items-center justify-center gap-2.5 cursor-pointer active:scale-95 transition-all hover:brightness-110 uppercase tracking-wider"
+                        class="h-10 px-7 text-xs sm:text-sm font-bold rounded-[6px] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all hover:brightness-110 uppercase tracking-wider"
                         style="background-color: var(--game-accent); color: var(--game-accent-text);"
                         onclick={handlePlayButtonClick}
                       >
                         <Play class="w-4 h-4 fill-current stroke-[2]" />
-                        <span>ИГРАТЬ</span>
+                        <span>Играть</span>
                       </button>
 
                       {@render gearButton()}
@@ -2171,9 +2217,9 @@
                       <button
                         data-nav-item
                         type="button"
-                        class="h-11 px-3.5 rounded-[14px] bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white border border-white/[0.06] hover:border-white/15 flex items-center justify-center transition-all cursor-pointer"
+                        class="h-10 w-10 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-[#8e95a2] hover:text-white flex items-center justify-center transition-all cursor-pointer"
                         onclick={() => onStartDownload(selectedVariantId || g.id, customDownloadPath)}
-                        title="Скачать заново / переустановить"
+                        title="Переустановить"
                       >
                         <RefreshCw class="w-4 h-4" />
                       </button>
@@ -2182,32 +2228,28 @@
                     </div>
 
                     <div class="flex items-center gap-2 text-xs font-mono">
-                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-emerald-500/15 text-emerald-400 font-semibold">
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-emerald-500/15 text-emerald-400 font-semibold">
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                         <span>Установлено</span>
                       </span>
                       {#if formatSizeDisplay(g)}
-                        <span class="text-[#8e95a2]">{formatSizeDisplay(g)}</span>
+                        <span class="text-[#8e95a2] tabular-nums">{formatSizeDisplay(g)}</span>
                       {/if}
                     </div>
                   </div>
 
                   <!-- Metadata & Folder Path Row -->
-                  <div class="pt-3 border-t border-white/[0.04] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
+                  <div class="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
                     {#if pageDetails?.localPath}
-                      <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-[#64748b] text-[11px] uppercase tracking-wider font-semibold flex-shrink-0">Папка:</span>
-                        <button
-                          type="button"
-                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-xs sm:max-w-md group"
-                          onclick={handleOpenFolder}
-                          title="Нажмите, чтобы открыть папку в проводнике"
-                        >
-                          <Folder class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0 group-hover:text-white transition-colors" />
-                          <span class="truncate">{pageDetails.localPath}</span>
-                          <span class="text-[10px] text-[#64748b] group-hover:text-sky-400 transition-colors ml-1 flex-shrink-0">Открыть</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-xs sm:max-w-md group"
+                        onclick={handleOpenFolder}
+                        title={pageDetails.localPath}
+                      >
+                        <Folder class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0 group-hover:text-white transition-colors" />
+                        <span class="truncate">{pageDetails.localPath}</span>
+                      </button>
                     {/if}
 
                     {#if (activeVariant?.rawName || g.rawName)}
@@ -2225,41 +2267,113 @@
                 <!-- ACTIVE DOWNLOADING / QUEUED STATE -->
                 {@const prog = activeGameDownload || pageDetails?.downloadProgress}
                 {@const dlStatus = activeGameDownload?.status || pageDetails?.downloadStatus}
+                {@const isPaused = dlStatus === 'paused'}
                 <div class="space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex items-center gap-2 text-sm font-bold text-white">
-                      <Download class="w-4 h-4 text-[var(--game-accent)] animate-bounce" />
-                      <span>{dlStatus === 'paused' ? 'Приостановлено' : (dlStatus === 'queued' ? 'В очереди загрузки...' : (dlStatus === 'scanning' ? 'Получение метаданных торрента...' : 'Скачивается...'))}</span>
-                      <span class="font-mono text-base text-[var(--game-accent)] ml-1">{Math.round(prog?.progressPercent || 0)}%</span>
-                    </div>
+                    <!-- Left: Status & Speed -->
+                    <div class="flex items-center gap-3 min-w-0">
+                      <div class="flex items-center gap-2 text-sm font-bold text-white">
+                        {#if isPaused}
+                          <Pause class="w-4 h-4 text-amber-400 fill-current" />
+                          <span>Пауза</span>
+                        {:else if dlStatus === 'queued'}
+                          <Clock class="w-4 h-4 text-[#8e95a2]" />
+                          <span>В очереди</span>
+                        {:else if dlStatus === 'scanning'}
+                          <RefreshCw class="w-4 h-4 text-[var(--game-accent)] animate-spin" />
+                          <span>Метаданные...</span>
+                        {:else}
+                          <Download class="w-4 h-4 text-[var(--game-accent)]" />
+                          <span>Загрузка</span>
+                        {/if}
+                        <span class="font-mono text-base text-[var(--game-accent)] ml-1 tabular-nums">{Math.round(prog?.progressPercent || 0)}%</span>
+                      </div>
 
-                    <div class="flex items-center gap-3">
                       {#if prog?.speedDisplay}
-                        <div class="text-xs font-mono text-[#8e95a2]">
+                        <div class="text-xs font-mono text-[#8e95a2] flex items-center gap-1.5 pl-3 border-l border-white/10 tabular-nums">
                           <span class="text-white font-semibold">{prog.speedDisplay}</span>
                           {#if prog.etaDisplay}
-                            <span class="text-[#64748b] ml-1.5">({prog.etaDisplay})</span>
+                            <span class="text-[#64748b]">({prog.etaDisplay})</span>
                           {/if}
                         </div>
                       {/if}
+                    </div>
+
+                    <!-- Right: Action Controls + Navigation + Favorite Button -->
+                    <div class="flex flex-wrap items-center gap-2">
+                      {#if isPaused}
+                        <button
+                          data-nav-item
+                          type="button"
+                          class="h-10 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white flex items-center gap-2 text-xs font-semibold transition-all cursor-pointer active:scale-95"
+                          onclick={handleResumeActiveDownload}
+                        >
+                          <Play class="w-3.5 h-3.5 fill-current text-[var(--game-accent)]" />
+                          <span>Продолжить</span>
+                        </button>
+                      {:else}
+                        <button
+                          data-nav-item
+                          type="button"
+                          class="h-10 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white flex items-center gap-2 text-xs font-semibold transition-all cursor-pointer active:scale-95"
+                          onclick={handlePauseActiveDownload}
+                        >
+                          <Pause class="w-3.5 h-3.5 fill-current text-amber-400" />
+                          <span>Пауза</span>
+                        </button>
+                      {/if}
+
+                      <button
+                        data-nav-item
+                        type="button"
+                        class="h-10 w-10 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/20 text-[#8e95a2] hover:text-rose-300 border border-white/10 hover:border-rose-500/30 flex items-center justify-center transition-all cursor-pointer active:scale-95"
+                        onclick={handleCancelActiveDownload}
+                        title="Отменить"
+                      >
+                        <X class="w-4 h-4" />
+                      </button>
+
+                      <button
+                        data-nav-item
+                        type="button"
+                        class="h-10 px-3.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white border border-white/10 flex items-center gap-2 text-xs font-medium transition-all cursor-pointer active:scale-95"
+                        onclick={handleGoToDownloadsPage}
+                      >
+                        <Download class="w-3.5 h-3.5 text-[#8e95a2]" />
+                        <span>Загрузки</span>
+                        <ExternalLink class="w-3 h-3 text-[#64748b]" />
+                      </button>
+
                       {@render favoriteButton()}
                     </div>
                   </div>
 
                   <!-- Progress Bar -->
-                  <div class="w-full h-2 rounded-none bg-black/60 overflow-hidden">
+                  <div
+                    class="w-full h-2 rounded-full bg-black/60 overflow-hidden cursor-pointer group"
+                    onclick={handleGoToDownloadsPage}
+                    title="Перейти в Загрузки"
+                    role="button"
+                    tabindex="0"
+                    onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleGoToDownloadsPage(); }}
+                  >
                     <div
-                      class="h-full rounded-none transition-all duration-300"
+                      class="h-full rounded-full transition-all duration-300 group-hover:brightness-125"
                       style="width: {Math.max(2, prog?.progressPercent || 0)}%; background-color: var(--game-accent);"
                     ></div>
                   </div>
 
                   <!-- Bottom Row: Path & Release Name -->
-                  <div class="pt-3 border-t border-white/[0.04] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="text-[#64748b] text-[11px] uppercase tracking-wider font-semibold flex-shrink-0">Папка:</span>
-                      <span class="font-mono text-xs text-[#cbd5e1] truncate max-w-xs sm:max-w-md">{customDownloadPath}</span>
-                    </div>
+                  <div class="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1.5 font-mono text-xs text-[#cbd5e1] hover:text-white hover:underline truncate max-w-xs sm:max-w-md text-left cursor-pointer transition-colors"
+                      onclick={handleOpenFolder}
+                      title={customDownloadPath}
+                    >
+                      <Folder class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0" />
+                      <span class="truncate">{customDownloadPath}</span>
+                    </button>
 
                     {#if (activeVariant?.rawName || g.rawName)}
                       <div class="inline-flex items-center gap-1.5 font-mono text-xs text-[#64748b] ml-auto">
@@ -2277,40 +2391,37 @@
                 <div class="space-y-3">
                   <!-- Top Row: Actions on Left, Source & Seeds on Right -->
                   <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex flex-wrap items-center gap-2.5">
+                    <div class="flex flex-wrap items-center gap-2">
                       {#if hasCustomExe}
                         <!-- ИГРАТЬ via custom exe -->
                         <button
                           data-nav-item
-                          class="h-11 px-8 text-xs sm:text-sm font-black rounded-[14px] flex items-center gap-2.5 cursor-pointer transition-all hover:brightness-110 active:scale-[0.98] uppercase tracking-wider"
+                          class="h-10 px-7 text-xs sm:text-sm font-bold rounded-[6px] flex items-center gap-2 cursor-pointer transition-all hover:brightness-110 active:scale-[0.98] uppercase tracking-wider"
                           style="background-color: var(--game-accent); color: var(--game-accent-text);"
                           onclick={handleLaunchWithCustom}
                         >
                           <Play class="w-4 h-4 fill-current stroke-[2]" />
-                          <span>ИГРАТЬ</span>
+                          <span>Играть</span>
                         </button>
                         {@render gearButton()}
                         {@render folderButton()}
                         {@render steamButton()}
                         {@render favoriteButton()}
                       {:else}
-                        <!-- Unified Split Download Button (Squircle 14px) -->
-                        <div class="relative inline-flex items-stretch rounded-[14px] overflow-visible {isVariantDropdownOpen ? 'z-30' : ''}">
+                        <!-- Unified Split Download Button -->
+                        <div class="relative inline-flex items-stretch rounded-[6px] overflow-hidden {isVariantDropdownOpen ? 'z-30' : ''}">
                           <button
                             data-nav-item
-                            class="h-11 px-6 sm:px-7 text-xs sm:text-sm font-black flex items-center gap-2.5 cursor-pointer transition-all hover:brightness-110 active:scale-[0.98] uppercase tracking-wider {g.variants && g.variants.length > 1 ? 'rounded-l-[14px]' : 'rounded-[14px]'}"
+                            class="h-10 px-5 sm:px-6 text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition-all hover:brightness-110 active:scale-[0.98] uppercase tracking-wider"
                             style="background-color: var(--game-accent); color: var(--game-accent-text);"
                             onclick={() => onStartDownload(selectedVariantId || g.id, customDownloadPath)}
                           >
                             <Download class="w-4 h-4 stroke-[2.5]" />
-                            <span>СКАЧАТЬ</span>
-                            {#if downloadSourceInfo?.type === 'torrent'}
-                              <span class="opacity-75 text-[10px] tracking-normal font-sans font-bold px-1.5 py-0.5 rounded bg-black/20">ТОРРЕНТ</span>
-                            {:else if downloadSourceInfo?.type === 'ddl'}
-                              <span class="opacity-75 text-[10px] tracking-normal font-sans font-bold px-1.5 py-0.5 rounded bg-black/20">DDL</span>
+                            <span>Скачать</span>
+                            {#if activeVariant?.sizeDisplay || formatSizeDisplay(g)}
+                              <span class="opacity-40 font-normal">·</span>
+                              <span class="font-mono text-xs font-bold tracking-normal tabular-nums">{activeVariant?.sizeDisplay || formatSizeDisplay(g)}</span>
                             {/if}
-                            <span class="opacity-35 font-normal">|</span>
-                            <span class="font-mono text-xs font-bold tracking-normal">{activeVariant?.sizeDisplay || formatSizeDisplay(g)}</span>
                           </button>
 
                           {#if g.variants && g.variants.length > 1}
@@ -2318,7 +2429,7 @@
                               bind:this={variantDropdownTriggerEl}
                               data-nav-item
                               type="button"
-                              class="h-11 px-3 flex items-center justify-center border-l border-black/20 hover:brightness-110 active:scale-95 cursor-pointer transition-all rounded-r-[14px]"
+                              class="h-10 px-2.5 flex items-center justify-center border-l border-black/20 hover:brightness-110 active:scale-95 cursor-pointer transition-all"
                               style="background-color: var(--game-accent); color: var(--game-accent-text);"
                               onclick={(e) => {
                                 e.stopPropagation();
@@ -2327,7 +2438,7 @@
                                   variantSearchQuery = '';
                                 }
                               }}
-                              title="Выбрать версию ({g.variants.length} доступно)"
+                              title="Версии ({g.variants.length})"
                             >
                               <ChevronDown class="w-4 h-4 stroke-[2.5] transition-transform duration-200 {isVariantDropdownOpen ? 'rotate-180' : ''}" />
                             </button>
@@ -2340,24 +2451,17 @@
                       {/if}
                     </div>
 
-                    <!-- Right Side: Source & Seeds Badge -->
-                    <div class="flex items-center gap-2.5 text-xs font-mono text-[#8e95a2]">
+                    <!-- Right Side: Source & Seeds -->
+                    <div class="flex items-center gap-2 text-xs font-mono text-[#8e95a2]">
                       {#if downloadSourceInfo}
                         {#if downloadSourceInfo.type === 'torrent'}
-                          <div class="inline-flex items-center gap-1.5">
-                            <span class="px-2 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.06] text-[11px] text-[#cbd5e1] font-semibold">
-                              {downloadSourceInfo.shortName}
-                            </span>
-                            {#if downloadSourceInfo.hosters && downloadSourceInfo.hosters.length > 0}
-                              <span class="text-white/20 select-none">•</span>
-                              <span class="text-[11px] text-[#8e95a2]">Зеркала: {downloadSourceInfo.hosters.join(', ')}</span>
-                            {/if}
-                          </div>
+                          <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] text-[11px] text-[#cbd5e1]">
+                            {downloadSourceInfo.shortName}
+                          </span>
                         {:else if downloadSourceInfo.type === 'ddl' && downloadSourceInfo.hosters && downloadSourceInfo.hosters.length > 0}
                           <div class="inline-flex items-center gap-1.5 flex-wrap">
-                            <span class="text-[#8e95a2] font-semibold">DDL</span>
                             {#each downloadSourceInfo.hosters as hoster}
-                              <span class="px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.06] text-[11px] text-[#cbd5e1]">
+                              <span class="px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] text-[11px] text-[#cbd5e1]">
                                 {hoster}
                               </span>
                             {/each}
@@ -2367,16 +2471,13 @@
                         {/if}
                       {/if}
                       {#if currentVariantSeedInfo}
-                        {#if downloadSourceInfo}
-                          <span class="text-white/20 select-none">•</span>
-                        {/if}
                         {#if currentVariantSeedInfo.loading}
                           <span class="inline-flex items-center gap-1 text-[11px] text-[#64748b] animate-pulse">
                             <UploadSimple class="w-3.5 h-3.5 stroke-[2.5]" />
                             <span>...</span>
                           </span>
                         {:else}
-                          <span class="inline-flex items-center gap-1 text-[11px] {currentVariantSeedInfo.seeders > 0 ? 'text-emerald-400 font-semibold' : 'text-[#64748b]'}">
+                          <span class="inline-flex items-center gap-1 text-[11px] tabular-nums {currentVariantSeedInfo.seeders > 0 ? 'text-emerald-400 font-semibold' : 'text-[#64748b]'}">
                             <UploadSimple class="w-3.5 h-3.5 stroke-[2.5]" />
                             <span>{formatSeedsCount(currentVariantSeedInfo.seeders)}</span>
                           </span>
@@ -2386,31 +2487,25 @@
                   </div>
 
                   <!-- Bottom Row: Save Path (interactive) + Release Version (interactive) -->
-                  <div class="pt-3 border-t border-white/[0.04] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
-                    <!-- Save Folder Button -->
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="text-[#64748b] text-[11px] uppercase tracking-wider font-semibold flex-shrink-0">Папка:</span>
-                      <button
-                        type="button"
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-xs sm:max-w-md group"
-                        onclick={handleBrowseFolder}
-                        title="Нажмите, чтобы изменить папку для сохранения"
-                      >
-                        <Folder class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0 group-hover:text-white transition-colors" />
-                        <span class="truncate">{customDownloadPath}</span>
-                        <span class="text-[10px] text-[#64748b] group-hover:text-sky-400 transition-colors ml-1 flex-shrink-0">Изменить</span>
-                      </button>
-                    </div>
+                  <div class="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8e95a2]">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-xs sm:max-w-md group"
+                      onclick={handleBrowseFolder}
+                      title="Сменить папку"
+                    >
+                      <Folder class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0 group-hover:text-white transition-colors" />
+                      <span class="truncate">{customDownloadPath}</span>
+                    </button>
 
                     <!-- Release Variant Badge / Dropdown -->
                     {#if (activeVariant?.rawName || g.rawName)}
                       <div class="flex items-center gap-2 min-w-0 flex-shrink-0">
                         {#if g.variants && g.variants.length > 1}
-                          <span class="text-[#64748b] text-[11px] uppercase tracking-wider font-semibold">Версия:</span>
                           <button
                             bind:this={secondaryVariantDropdownTriggerEl}
                             type="button"
-                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-[200px] sm:max-w-xs group"
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-white/[0.03] hover:bg-white/[0.07] font-mono text-xs text-[#cbd5e1] hover:text-white transition-colors cursor-pointer truncate max-w-[220px] sm:max-w-xs group"
                             onclick={(e) => {
                               e.stopPropagation();
                               isVariantDropdownOpen = !isVariantDropdownOpen;
@@ -2418,7 +2513,7 @@
                                 variantSearchQuery = '';
                               }
                             }}
-                            title="Нажмите, чтобы сменить версию или репак"
+                            title="Сменить версию"
                           >
                             <Disc class="w-3.5 h-3.5 text-[#8e95a2] flex-shrink-0 group-hover:text-white transition-colors" />
                             <span class="truncate">{activeVariant?.rawName || g.rawName}</span>
@@ -2427,7 +2522,7 @@
                         {:else}
                           <div class="inline-flex items-center gap-1.5 font-mono text-xs text-[#64748b]" title={activeVariant?.rawName || g.rawName}>
                             <Disc class="w-3.5 h-3.5 text-[#64748b] flex-shrink-0" />
-                            <span class="truncate max-w-[200px] sm:max-w-xs">{activeVariant?.rawName || g.rawName}</span>
+                            <span class="truncate max-w-[220px] sm:max-w-xs">{activeVariant?.rawName || g.rawName}</span>
                           </div>
                         {/if}
                       </div>
@@ -2443,22 +2538,22 @@
       {#if isVariantDropdownOpen && g.variants && g.variants.length > 1}
         <div
           bind:this={variantDropdownContainerEl}
-          transition:slide={{ duration: 250 }}
-          class="w-full p-5 rounded-[18px] bg-white/[0.025] space-y-4"
+          transition:slide={{ duration: 220 }}
+          class="w-full p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-4"
         >
           <!-- Header: Title, Count Badge & Collapse Button -->
           <div class="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.06]">
             <div class="flex items-center gap-2">
               <Disc class="w-4 h-4 text-[#8e95a2]" />
-              <span class="text-xs font-bold uppercase tracking-wider text-white">Доступные издания и репаки</span>
-              <span class="text-[10px] font-mono font-semibold text-[#8e95a2] bg-white/[0.04] px-2 py-0.5 rounded">
+              <span class="text-xs font-bold uppercase tracking-wider text-white">Версии и репаки</span>
+              <span class="text-[10px] font-mono font-semibold text-[#8e95a2] bg-white/[0.04] px-2 py-0.5 rounded-[5px] tabular-nums">
                 {displayedVariants.length}{#if variantSearchQuery} / {g.variants.length}{/if}
               </span>
             </div>
 
             <button
               type="button"
-              class="text-xs text-[#8e95a2] hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors py-1 px-2.5 rounded hover:bg-white/[0.06]"
+              class="text-xs text-[#8e95a2] hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors py-1 px-2.5 rounded-[6px] hover:bg-white/[0.06]"
               onclick={() => (isVariantDropdownOpen = false)}
             >
               <span>Свернуть</span>
@@ -2466,16 +2561,15 @@
             </button>
           </div>
 
-          <!-- Toolbar: Search & Sort Buttons (Aligned with Ducke System) -->
+          <!-- Toolbar: Search & Sort Buttons -->
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <!-- Search Input -->
             <div class="relative flex-1 min-w-[200px] max-w-sm">
               <Search class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#6b7280] pointer-events-none" />
               <input
                 type="text"
                 bind:value={variantSearchQuery}
-                placeholder="Поиск по названию или трекеру..."
-                class="w-full bg-[#0d1117] text-[#ededed] placeholder-[#5a6170] text-xs font-medium rounded pl-9 pr-7 py-1.5 focus:outline-none transition-colors"
+                placeholder="Поиск релиза или источника..."
+                class="w-full bg-[#07080a] text-[#ededed] placeholder-[#5a6170] text-xs font-medium rounded-[6px] border border-white/10 focus:border-white/25 pl-9 pr-7 py-1.5 focus:outline-none transition-colors"
               />
               {#if variantSearchQuery}
                 <button
@@ -2490,54 +2584,50 @@
 
             <!-- Sort Segment Switch -->
             <div class="flex items-center gap-2 text-xs flex-shrink-0">
-              <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b] hidden sm:inline">Сортировка:</span>
-              <div class="flex items-center bg-[#0d1117] rounded p-0.5">
+              <div class="flex items-center bg-[#07080a] border border-white/[0.06] rounded-[6px] p-0.5">
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-sm text-xs transition-colors cursor-pointer {variantSortBy === 'default' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
+                  class="px-2.5 py-1 rounded-[5px] text-xs transition-colors cursor-pointer {variantSortBy === 'default' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
                   onclick={() => (variantSortBy = 'default')}
                 >
                   По умолчанию
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-sm text-xs transition-colors cursor-pointer {variantSortBy === 'date' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
+                  class="px-2.5 py-1 rounded-[5px] text-xs transition-colors cursor-pointer {variantSortBy === 'date' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
                   onclick={() => (variantSortBy = 'date')}
-                  title="Сортировать по дате добавления"
                 >
-                  По дате
+                  Дата
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-sm text-xs transition-colors cursor-pointer {variantSortBy === 'seeds' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
+                  class="px-2.5 py-1 rounded-[5px] text-xs transition-colors cursor-pointer {variantSortBy === 'seeds' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
                   onclick={() => (variantSortBy = 'seeds')}
-                  title="Сортировать по количеству сидов"
                 >
-                  По сидам
+                  Сиды
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-sm text-xs transition-colors cursor-pointer {variantSortBy === 'size' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
+                  class="px-2.5 py-1 rounded-[5px] text-xs transition-colors cursor-pointer {variantSortBy === 'size' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white'}"
                   onclick={() => (variantSortBy = 'size')}
-                  title="Сортировать по размеру"
                 >
-                  По размеру
+                  Размер
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- List: Structured Ducke-Style Cards with Proper Visual Hierarchy -->
+          <!-- List -->
           <div class="max-h-80 overflow-y-auto space-y-1.5 pr-1 no-scrollbar">
             {#if displayedVariants.length === 0}
               <div class="py-8 text-center text-xs text-[#64748b] flex flex-col items-center gap-1.5">
-                <span>Релизов по запросу «{variantSearchQuery}» не найдено</span>
+                <span>Ничего не найдено</span>
                 <button
                   type="button"
                   class="text-[#8e95a2] hover:text-white hover:underline cursor-pointer"
                   onclick={() => (variantSearchQuery = '')}
                 >
-                  Сбросить поиск
+                  Сбросить
                 </button>
               </div>
             {:else}
@@ -2550,7 +2640,7 @@
                 <div
                   role="button"
                   tabindex="0"
-                  class="group relative p-3 rounded cursor-pointer transition-all {isSelected ? 'bg-white/[0.08] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r before:bg-white' : 'bg-[#0d1117] hover:bg-[#11141c]'}"
+                  class="group relative px-3 py-2.5 rounded-[6px] cursor-pointer transition-colors {isSelected ? 'bg-white/[0.09]' : 'hover:bg-white/[0.04]'}"
                   onclick={() => {
                     selectedVariantId = variant.id;
                   }}
@@ -2562,28 +2652,21 @@
                   title={variant.rawName}
                 >
                   <div class="flex items-center justify-between gap-4">
-                    <!-- Left: Disc icon + Title on top, metadata below -->
-                    <div class="flex items-start gap-3 min-w-0 flex-1">
-                      <div class="w-8 h-8 rounded bg-white/[0.04] flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors">
-                        <Disc class="w-4 h-4 {isSelected ? 'text-white' : 'text-[#8e95a2] group-hover:text-white'} transition-colors" />
-                      </div>
+                    <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                      <Disc class="w-4 h-4 flex-shrink-0 {isSelected ? 'text-white' : 'text-[#8e95a2] group-hover:text-white'} transition-colors" />
 
                       <div class="min-w-0 flex-1">
-                        <!-- Main Title -->
                         <h4 class="text-xs sm:text-[13px] font-semibold leading-snug truncate {isSelected ? 'text-white' : 'text-[#ededed] group-hover:text-white'} transition-colors">
                           {variant.rawName}
                         </h4>
 
-                        <!-- Secondary Subtitle: Source & Format -->
-                        <div class="flex items-center gap-2 mt-1 text-[11px] text-[#8e95a2]">
-                          <span class="truncate">{variant.sourceType === 'torrent' || variant.magnetUri ? `Источник: ${rawSrc || 'Торрент'}` : 'Прямая загрузка'}</span>
+                        <div class="flex items-center gap-2 mt-0.5 text-[11px] text-[#8e95a2]">
+                          <span class="truncate">{variant.sourceType === 'torrent' || variant.magnetUri ? (rawSrc || 'Торрент') : 'Прямая загрузка'}</span>
                         </div>
                       </div>
                     </div>
 
-                    <!-- Right: Seeds, Size and Button -->
                     <div class="flex items-center gap-3 sm:gap-4 flex-shrink-0">
-                      <!-- Seeds: Clean icon + number, no border or bg -->
                       {#if variant.sourceType === 'torrent' || variant.magnetUri}
                         {#if seedInfo?.loading}
                           <span class="inline-flex items-center gap-1 text-[11px] font-mono text-[#64748b] animate-pulse">
@@ -2591,26 +2674,24 @@
                             <span>...</span>
                           </span>
                         {:else if seedInfo}
-                          <span class="inline-flex items-center gap-1 font-mono text-xs {seedCount >= 10 ? 'text-emerald-400 font-semibold' : (seedCount > 0 ? 'text-amber-400' : 'text-[#64748b]')}">
+                          <span class="inline-flex items-center gap-1 font-mono text-xs tabular-nums {seedCount >= 10 ? 'text-emerald-400 font-semibold' : (seedCount > 0 ? 'text-amber-400' : 'text-[#64748b]')}">
                             <UploadSimple class="w-3.5 h-3.5 stroke-[2.5]" />
                             <span>{formatSeedsCount(seedCount)}</span>
                           </span>
                         {/if}
                       {/if}
 
-                      <!-- Size -->
-                      <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-black/40 {isSelected ? 'text-white' : 'text-[#cbd5e1]'} text-right">
+                      <span class="font-mono text-xs font-semibold tabular-nums {isSelected ? 'text-white' : 'text-[#cbd5e1]'} text-right">
                         {variant.sizeDisplay}
                       </span>
 
-                      <!-- Select button / badge -->
                       {#if isSelected}
-                        <span class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold text-white flex items-center gap-1.5">
-                          <Check class="w-3.5 h-3.5 stroke-[3] text-emerald-400" />
+                        <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">
+                          <Check class="w-3.5 h-3.5 stroke-[3]" />
                           <span>Выбрано</span>
                         </span>
                       {:else}
-                        <span class="px-2.5 py-1 rounded bg-white/[0.04] group-hover:bg-white/10 text-xs font-medium text-[#8e95a2] group-hover:text-white transition-colors">
+                        <span class="text-xs font-medium text-[#8e95a2] group-hover:text-white transition-colors">
                           Выбрать
                         </span>
                       {/if}
@@ -2625,7 +2706,6 @@
 
       <!-- Launch Config Modal -->
       {#if isLaunchConfigOpen && (favoriteItem || isGameInFavorites)}
-        <!-- Backdrop -->
         <button
           type="button"
           aria-label="Закрыть настройки запуска"
@@ -2633,39 +2713,34 @@
           onclick={() => (isLaunchConfigOpen = false)}
         ></button>
 
-        <!-- Modal Panel -->
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
-          <div class="pointer-events-auto w-full max-w-md bg-[#0d1117] rounded-[16px] flex flex-col overflow-hidden">
-            <!-- Header -->
+          <div class="pointer-events-auto w-full max-w-md bg-[#0d1117] border border-white/10 shadow-2xl rounded-[10px] flex flex-col overflow-hidden animate-fade-in">
             <div class="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
               <div class="flex items-center gap-2.5 min-w-0">
                 <Settings class="w-4 h-4 text-[#94a3b8] flex-shrink-0" />
                 <span class="text-sm font-bold text-white truncate">
-                  Настройки запуска — {getDisplayTitle(g)}
+                  Запуск — {getDisplayTitle(g)}
                 </span>
               </div>
               <button
                 type="button"
-                class="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-sm text-[#6b7280] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                class="w-7 h-7 flex-shrink-0 flex items-center justify-center rounded-[6px] text-[#6b7280] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 onclick={() => (isLaunchConfigOpen = false)}
               >
                 <X class="w-4 h-4" />
               </button>
             </div>
 
-            <!-- Body -->
             <div class="px-5 py-4 space-y-4">
-              <!-- Auto-detected Exe Candidates (if any found) -->
               {#if isScanningCandidates}
                 <div class="flex items-center gap-2 text-xs text-[#8e95a2] py-1">
                   <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#8e95a2]" />
-                  <span>Поиск исполняемых файлов в папке игры...</span>
+                  <span>Поиск .exe...</span>
                 </div>
               {:else if lcCandidates && lcCandidates.length > 0}
                 <div class="space-y-1.5">
-                  <div class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2] flex items-center justify-between">
-                    <span>Обнаруженные файлы игры ({lcCandidates.length})</span>
-                    <span class="text-[10px] text-[#64748b] font-normal lowercase">нажмите для выбора</span>
+                  <div class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2]">
+                    Найдено ({lcCandidates.length})
                   </div>
                   <div class="flex flex-col gap-1 max-h-32 overflow-y-auto pr-1">
                     {#each lcCandidates as cand}
@@ -2673,7 +2748,7 @@
                       {@const isSelected = lcExePath === cand}
                       <button
                         type="button"
-                        class="text-left flex items-center justify-between px-3 py-2 rounded-sm text-xs font-mono transition-colors cursor-pointer {isSelected ? 'bg-white/10 text-white font-bold' : 'bg-white/[0.03] hover:bg-white/[0.07] text-[#cbd5e1]'}"
+                        class="text-left flex items-center justify-between px-3 py-2 rounded-[6px] text-xs font-mono transition-colors cursor-pointer {isSelected ? 'bg-white/10 text-white font-bold' : 'bg-white/[0.03] hover:bg-white/[0.07] text-[#cbd5e1]'}"
                         onclick={() => { lcExePath = cand; }}
                       >
                         <span class="truncate">{fileName}</span>
@@ -2686,10 +2761,9 @@
                 </div>
               {/if}
 
-              <!-- Exe Path -->
               <div class="space-y-1.5">
                 <label for="launch-config-exe-input" class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2]">
-                  Исполняемый файл (.exe)
+                  Исполняемый файл
                 </label>
                 <div class="flex items-center gap-2">
                   <input
@@ -2698,12 +2772,12 @@
                     bind:value={lcExePath}
                     placeholder="C:\Games\game.exe"
                     spellcheck="false"
-                    class="flex-1 min-w-0 bg-[#07080a] text-[#ededed] placeholder-[#5a6170] text-xs font-mono rounded px-3 py-2.5 focus:outline-none transition-colors"
+                    class="flex-1 min-w-0 bg-[#07080a] border border-white/10 focus:border-white/25 text-[#ededed] placeholder-[#5a6170] text-xs font-mono rounded-[6px] px-3 py-2 focus:outline-none transition-colors"
                   />
                   <button
                     type="button"
-                    title="Выбрать файл на диске"
-                    class="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded bg-white/[0.05] hover:bg-white/10 text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
+                    title="Выбрать файл"
+                    class="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-[6px] bg-white/[0.05] hover:bg-white/10 border border-white/[0.06] text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
                     onclick={handleBrowseExe}
                   >
                     <Folder class="w-4 h-4" />
@@ -2714,49 +2788,39 @@
                 {/if}
               </div>
 
-              <!-- Launch Args -->
               <div class="space-y-1.5">
                 <label for="launch-config-args-input" class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2]">
-                  Параметры запуска
-                  <span class="normal-case font-normal text-[#6b7280]">(необязательно)</span>
+                  Аргументы
                 </label>
                 <input
                   id="launch-config-args-input"
                   type="text"
                   bind:value={lcLaunchArgs}
-                  placeholder="-dx12 -fullscreen -windowed"
+                  placeholder="-dx12 -fullscreen"
                   spellcheck="false"
-                  class="w-full bg-[#07080a] text-[#ededed] placeholder-[#5a6170] text-xs font-mono rounded px-3 py-2.5 focus:outline-none transition-colors"
+                  class="w-full bg-[#07080a] border border-white/10 focus:border-white/25 text-[#ededed] placeholder-[#5a6170] text-xs font-mono rounded-[6px] px-3 py-2 focus:outline-none transition-colors"
                 />
               </div>
-
-              <!-- Note -->
-              {#if !lcExePath}
-                <p class="text-[11px] text-[#6b7280] leading-relaxed">
-                  Укажите путь к исполняемому файлу игры или выберите его из обнаруженных выше.
-                </p>
-              {/if}
             </div>
 
-            <!-- Footer -->
-            <div class="flex items-center gap-2.5 px-5 py-4 border-t border-white/[0.06]">
+            <div class="flex items-center gap-2 px-5 py-4 border-t border-white/[0.06]">
               {#if lcExePath.trim()}
                 <button
                   type="button"
                   disabled={lcSaving}
-                  class="h-9 px-4 flex items-center justify-center gap-2 rounded text-xs font-bold transition-all cursor-pointer hover:brightness-110 active:scale-95"
+                  class="h-9 px-4 flex items-center justify-center gap-2 rounded-[6px] text-xs font-bold transition-all cursor-pointer hover:brightness-110 active:scale-95"
                   style="background-color: var(--game-accent); color: var(--game-accent-text);"
                   onclick={() => handleSaveLaunchConfig(true)}
                 >
                   <Play class="w-3.5 h-3.5 fill-current" />
-                  <span>Сохранить и играть</span>
+                  <span>Запустить</span>
                 </button>
               {/if}
 
               <button
                 type="button"
                 disabled={lcSaving}
-                class="flex-1 h-9 flex items-center justify-center gap-2 rounded text-xs font-bold transition-colors cursor-pointer
+                class="flex-1 h-9 flex items-center justify-center gap-2 rounded-[6px] text-xs font-bold transition-colors cursor-pointer
                   {lcSaveSuccess
                     ? 'bg-emerald-500/15 text-emerald-300'
                     : 'bg-white text-slate-950 hover:bg-white/90 active:scale-[0.98]'}"
@@ -2772,7 +2836,7 @@
 
               <button
                 type="button"
-                class="h-9 px-3.5 rounded text-xs font-medium text-[#8e95a2] hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer"
+                class="h-9 px-3.5 rounded-[6px] text-xs font-medium text-[#8e95a2] hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-colors cursor-pointer"
                 onclick={() => (isLaunchConfigOpen = false)}
               >
                 Отмена
@@ -2787,7 +2851,7 @@
         <div class="space-y-3">
           <h3 class="text-xs font-bold uppercase tracking-wider text-[#8e95a2] flex items-center gap-2">
             <FileText class="w-3.5 h-3.5 text-[#8e95a2]" />
-            <span>Об этой игре</span>
+            <span>Об игре</span>
           </h3>
 
           {#if g.detailedDescription}
@@ -2796,7 +2860,7 @@
             </div>
           {:else}
             <p class="text-xs text-[#6b7280]">
-              Подробные сведения о релизе и файлах доступны в разделе «Спецификации релиза».
+              Описание отсутствует.
             </p>
           {/if}
         </div>
@@ -2814,9 +2878,9 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="inline-flex items-center px-3 py-1 rounded-[10px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] text-xs font-medium text-[#cbd5e1] hover:text-white transition-all cursor-pointer"
+                  class="inline-flex items-center px-2.5 py-1 rounded-[5px] bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] border border-white/[0.05] text-xs font-medium text-[#cbd5e1] hover:text-white transition-all cursor-pointer"
                   onclick={() => onSelectGenre(genre)}
-                  title="Фильтровать по жанру {genre}"
+                  title="Фильтр: {genre}"
                 >
                   <span>{genre}</span>
                 </button>
@@ -2830,23 +2894,15 @@
         <div class="space-y-3 text-xs">
           <h4 class="font-bold uppercase text-[#8e95a2] flex items-center gap-2 text-[11px] tracking-wider">
             <Monitor class="w-3.5 h-3.5 text-[#8e95a2]" />
-            <span>Спецификации и сведения</span>
+            <span>Сведения</span>
           </h4>
           <div class="divide-y divide-white/[0.04] text-[#9ca3af]">
-            <div class="flex items-center justify-between py-2.5">
-              <span class="text-[#8e95a2]">Платформа</span>
-              <span class="text-white font-medium flex items-center gap-1.5">
-                <Gamepad2 class="w-3.5 h-3.5 text-[#8e95a2]" />
-                <span>PC (Windows)</span>
-              </span>
-            </div>
-
             <div class="flex items-center justify-between py-2.5 gap-3">
               <span class="text-[#8e95a2] flex-shrink-0">Управление</span>
               <span class="text-white font-medium flex items-center gap-1.5 whitespace-nowrap">
                 {#if g.controllerSupport === 'full'}
                   <Gamepad2 class="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Геймпад (Полная)</span>
+                  <span>Геймпад</span>
                 {:else}
                   <Monitor class="w-3.5 h-3.5 text-[#8e95a2]" />
                   <span>Клавиатура и мышь</span>
@@ -2855,20 +2911,20 @@
             </div>
 
             <div class="flex items-center justify-between py-2.5">
-              <span class="text-[#8e95a2]">Формат релиза</span>
-              <span class="text-white">{g.isDirectory ? 'Папка с файлами' : 'Архив'}</span>
+              <span class="text-[#8e95a2]">Формат</span>
+              <span class="text-white">{g.isDirectory ? 'Папка' : 'Архив'}</span>
             </div>
 
             {#if g.remotePath}
               <div class="flex items-center justify-between py-2.5 gap-3">
-                <span class="text-[#8e95a2] flex-shrink-0">Путь на сервере</span>
+                <span class="text-[#8e95a2] flex-shrink-0">Путь</span>
                 <div class="flex items-center gap-1.5 min-w-0 justify-end">
                   <span class="font-mono text-white text-xs truncate max-w-[200px] select-all text-right" title={g.remotePath}>{g.remotePath}</span>
                   <button
                     type="button"
-                    class="p-1 rounded hover:bg-white/10 text-[#8e95a2] hover:text-white transition-colors flex-shrink-0 cursor-pointer"
+                    class="p-1 rounded-[5px] hover:bg-white/10 text-[#8e95a2] hover:text-white transition-colors flex-shrink-0 cursor-pointer"
                     onclick={() => copyText(g.remotePath, 'Путь скопирован')}
-                    title="Скопировать путь"
+                    title="Копировать"
                   >
                     <Copy class="w-3.5 h-3.5" />
                   </button>
@@ -2881,9 +2937,9 @@
               <button
                 data-nav-item
                 type="button"
-                class="h-7 px-2.5 rounded-[8px] bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white transition-colors cursor-pointer text-xs whitespace-nowrap inline-flex items-center gap-1.5"
+                class="h-7 px-2.5 rounded-[5px] bg-white/[0.04] hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white transition-colors cursor-pointer text-xs whitespace-nowrap inline-flex items-center gap-1.5"
                 onclick={() => openSteamModal(g)}
-                title="Найти в Steam / Изменить метаданные"
+                title="Изменить Steam AppID"
               >
                 <span class="font-mono">{g.steamAppId > 0 ? g.steamAppId : (g.steamAppId < 0 ? `SGDB: ${-g.steamAppId}` : 'Привязать')}</span>
                 <Edit3 class="w-3 h-3 text-[#8e95a2] flex-shrink-0" />
@@ -2910,34 +2966,32 @@
           <div class="space-y-4 pt-2">
             <!-- Section Header -->
             <div class="flex flex-wrap items-center justify-between gap-3 pb-1">
-              <div class="flex items-center gap-2.5">
-                <div class="w-7 h-7 rounded-[8px] bg-sky-500/10 flex items-center justify-center text-sky-400">
-                  <ChatText class="w-4 h-4" />
-                </div>
+              <div class="flex items-center gap-2">
+                <ChatText class="w-4 h-4 text-sky-400 flex-shrink-0" />
                 <div class="flex items-baseline gap-2">
-                  <h3 class="text-xs font-bold text-white uppercase tracking-wider">Отзывы сообщества Steam</h3>
+                  <h3 class="text-xs font-bold text-white uppercase tracking-wider">Отзывы Steam</h3>
                   {#if steamReviewsTotal > 0}
-                    <span class="text-xs text-[#8e95a2]">({steamReviewsTotal.toLocaleString('ru-RU')})</span>
+                    <span class="text-xs font-mono text-[#8e95a2] tabular-nums">({steamReviewsTotal.toLocaleString('ru-RU')})</span>
                   {/if}
                 </div>
               </div>
 
               <div class="flex items-center gap-2">
                 <!-- Language Selector -->
-                <div class="inline-flex rounded-[10px] bg-white/[0.03] border border-white/[0.06] p-0.5 text-xs">
+                <div class="inline-flex items-center gap-1 text-xs">
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-[8px] transition-colors cursor-pointer text-xs {reviewLanguage === 'russian' ? 'bg-white/[0.08] text-white font-medium' : 'text-[#8e95a2] hover:text-white'}"
+                    class="px-2.5 py-1 rounded-[5px] transition-colors cursor-pointer text-xs {reviewLanguage === 'russian' ? 'bg-white/[0.10] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
                     onclick={() => handleLanguageChange('russian')}
                   >
                     Русские
                   </button>
                   <button
                     type="button"
-                    class="px-2.5 py-1 rounded-[8px] transition-colors cursor-pointer text-xs {reviewLanguage === 'all' ? 'bg-white/[0.08] text-white font-medium' : 'text-[#8e95a2] hover:text-white'}"
+                    class="px-2.5 py-1 rounded-[5px] transition-colors cursor-pointer text-xs {reviewLanguage === 'all' ? 'bg-white/[0.10] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
                     onclick={() => handleLanguageChange('all')}
                   >
-                    Все языки
+                    Все
                   </button>
                 </div>
 
@@ -2945,12 +2999,12 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="hidden sm:inline-flex items-center gap-1.5 text-xs text-[#8e95a2] hover:text-white px-3 py-1.5 rounded-[10px] bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.07] transition-all cursor-pointer"
+                  class="hidden sm:inline-flex items-center gap-1.5 text-xs text-[#8e95a2] hover:text-white px-3 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] transition-all cursor-pointer"
                   onclick={handleOpenSteamStore}
-                  title="Открыть страницу игры в магазине Steam"
+                  title="Открыть в Steam"
                 >
                   <SteamLogo size={14} weight="bold" />
-                  <span>В Steam</span>
+                  <span>Steam</span>
                   <ExternalLink class="w-3.5 h-3.5 text-[#8e95a2]" />
                 </button>
               </div>
@@ -2961,13 +3015,13 @@
               <!-- Loading skeletons matching card design -->
               <div class="space-y-3">
                 {#each [1, 2, 3] as _}
-                  <div class="p-4 sm:p-5 rounded-[14px] bg-[#0d1117] border border-white/[0.06] space-y-3 animate-pulse">
+                  <div class="p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-3 animate-pulse">
                     <div class="flex items-center justify-between">
                       <div class="flex items-center gap-2.5">
-                        <div class="h-6 w-24 bg-white/10 rounded-[8px]"></div>
-                        <div class="h-4 w-20 bg-white/10 rounded-[6px]"></div>
+                        <div class="h-6 w-24 bg-white/10 rounded-[5px]"></div>
+                        <div class="h-4 w-20 bg-white/10 rounded-[4px]"></div>
                       </div>
-                      <div class="h-3.5 w-24 bg-white/10 rounded-[6px]"></div>
+                      <div class="h-3.5 w-24 bg-white/10 rounded-[4px]"></div>
                     </div>
                     <div class="space-y-2 pt-1">
                       <div class="h-3 w-full bg-white/5 rounded-[4px]"></div>
@@ -2978,15 +3032,15 @@
                 {/each}
               </div>
             {:else if steamReviews.length === 0}
-              <div class="p-8 rounded-[14px] bg-[#0d1117] border border-white/[0.06] text-center text-xs text-[#8e95a2] space-y-2">
-                <p>Отзывов не найдено{reviewLanguage === 'russian' ? ' на русском языке' : ''}.</p>
+              <div class="p-8 rounded-[8px] bg-[#0d1117] border border-white/[0.06] text-center text-xs text-[#8e95a2] space-y-2">
+                <p>Отзывов нет{reviewLanguage === 'russian' ? ' на русском' : ''}.</p>
                 {#if reviewLanguage === 'russian'}
                   <button
                     type="button"
                     class="text-sky-400 hover:text-sky-300 hover:underline cursor-pointer transition-colors"
                     onclick={() => handleLanguageChange('all')}
                   >
-                    Попробовать показать отзывы на всех языках
+                    Показать на всех языках
                   </button>
                 {/if}
               </div>
@@ -2996,31 +3050,25 @@
                   {@const isExpanded = !!expandedReviewIds[rev.id]}
                   {@const isLong = rev.review.length > 340 || rev.review.split('\n').length > 5}
                   
-                  <div class="p-4 sm:p-5 rounded-[14px] bg-[#0d1117] border border-white/[0.06] hover:border-white/10 transition-colors duration-150 space-y-3">
+                  <div class="p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] hover:border-white/10 transition-colors duration-150 space-y-3">
                     <!-- Top Row: Recommendation + Playtime + Date -->
                     <div class="flex flex-wrap items-center justify-between gap-2.5">
                       <div class="flex flex-wrap items-center gap-2.5">
                         {#if rev.votedUp}
-                          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-sky-500/15 text-sky-400 text-xs font-semibold">
+                          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-sky-500/15 text-sky-400 text-xs font-semibold">
                             <ThumbsUp class="w-3.5 h-3.5" weight="fill" />
                             <span>Рекомендую</span>
                           </div>
                         {:else}
-                          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-rose-500/15 text-rose-400 text-xs font-semibold">
+                          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-rose-500/15 text-rose-400 text-xs font-semibold">
                             <ThumbsDown class="w-3.5 h-3.5" weight="fill" />
                             <span>Не рекомендую</span>
                           </div>
                         {/if}
 
-                        <span class="text-xs text-white/90 font-medium">
-                          {rev.playtimeHours} всего
+                        <span class="text-xs font-mono text-white/85 tabular-nums">
+                          {rev.playtimeHours} ч.
                         </span>
-
-                        {#if rev.playtimeAtReview}
-                          <span class="text-[11px] text-[#8e95a2] hidden sm:inline">
-                            ({rev.playtimeAtReview} на момент отзыва)
-                          </span>
-                        {/if}
                       </div>
 
                       <div class="text-[11px] text-[#8e95a2]">
@@ -3028,7 +3076,7 @@
                       </div>
                     </div>
 
-                    <!-- Review Text (anonymized, formatted BBCode) -->
+                    <!-- Review Text -->
                     <div class="relative">
                       <div
                         class="text-xs sm:text-[13px] text-[#cbd5e1] leading-relaxed break-words font-normal {isLong && !isExpanded ? 'max-h-36 sm:max-h-40 overflow-hidden' : ''}"
@@ -3041,17 +3089,17 @@
                       {/if}
                     </div>
 
-                    <!-- Bottom Row: Helpful votes count & Expand button -->
+                    <!-- Bottom Row -->
                     <div class="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.04] text-[11px] text-[#8e95a2]">
-                      <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-4 tabular-nums">
                         {#if rev.votesUp > 0}
-                          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-white/[0.03] border border-white/[0.05] text-[#8e95a2]">
+                          <span class="inline-flex items-center gap-1.5 text-[#8e95a2]">
                             <ThumbsUp class="w-3 h-3 text-[#8e95a2]" />
-                            <span>{rev.votesUp.toLocaleString('ru-RU')} посчитали полезным</span>
+                            <span>Полезно: {rev.votesUp.toLocaleString('ru-RU')}</span>
                           </span>
                         {/if}
                         {#if rev.votesFunny > 0}
-                          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-white/[0.03] border border-white/[0.05] text-[#8e95a2]">
+                          <span class="inline-flex items-center gap-1.5 text-[#8e95a2]">
                             <Smiley class="w-3.5 h-3.5 text-[#8e95a2]" />
                             <span>{rev.votesFunny.toLocaleString('ru-RU')}</span>
                           </span>
@@ -3064,7 +3112,7 @@
                           class="inline-flex items-center gap-1 text-xs text-sky-400 hover:text-sky-300 font-medium transition-colors cursor-pointer ml-auto"
                           onclick={() => toggleReviewExpand(rev.id)}
                         >
-                          <span>{isExpanded ? 'Свернуть' : 'Читать полностью'}</span>
+                          <span>{isExpanded ? 'Свернуть' : 'Читать'}</span>
                           <ChevronDown class="w-3.5 h-3.5 transition-transform duration-200 {isExpanded ? 'rotate-180' : ''}" />
                         </button>
                       {/if}
@@ -3080,15 +3128,15 @@
                     data-nav-item
                     type="button"
                     disabled={isLoadingMoreReviews}
-                    class="px-5 py-2.5 rounded-[12px] bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] text-xs font-medium text-white/80 hover:text-white transition-all cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
+                    class="px-5 py-2 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] text-xs font-medium text-white/80 hover:text-white transition-all cursor-pointer inline-flex items-center gap-2 disabled:opacity-50"
                     onclick={() => loadSteamReviews(false)}
                   >
                     {#if isLoadingMoreReviews}
                       <RefreshCw class="w-3.5 h-3.5 animate-spin text-sky-400" />
-                      <span>Загрузка отзывов...</span>
+                      <span>Загрузка...</span>
                     {:else}
                       <ChevronDown class="w-3.5 h-3.5" />
-                      <span>Показать ещё отзывы</span>
+                      <span>Показать ещё</span>
                     {/if}
                   </button>
                 </div>
@@ -3104,18 +3152,18 @@
         {#if hasSteamMetadata}
           <!-- 2-Column Responsive Side-by-Side Layout -->
           <div class="grid grid-cols-12 gap-4 sm:gap-5 lg:gap-6 items-start">
-            <div class="col-span-8 2xl:col-span-8 space-y-4 min-w-0">
+            <div class="col-span-12 xl:col-span-8 space-y-4 min-w-0">
               {@render mediaAndDescription()}
               {@render steamReviewsSection()}
             </div>
-            <div class="col-span-4 2xl:col-span-4 p-4 sm:p-5 rounded-[16px] bg-white/[0.03] space-y-4 min-w-0">
+            <div class="col-span-12 xl:col-span-4 p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-4 min-w-0">
               {#if g.genres && g.genres.length > 0}
                 {@render genresCard()}
-                <div class="h-px bg-white/[0.04]"></div>
+                <div class="h-px bg-white/[0.06]"></div>
               {/if}
               {@render gameSpecsCard()}
               {#if g.pcRequirements}
-                <div class="h-px bg-white/[0.04]"></div>
+                <div class="h-px bg-white/[0.06]"></div>
                 {@render requirementsCard()}
               {/if}
             </div>
@@ -3126,70 +3174,64 @@
           {@const btih = extractBtih(activeVariant?.magnetUri || g.magnetUri || g.remotePath)}
           {@const isTorrent = (activeVariant?.sourceType || g.sourceType) === 'torrent' || !!(activeVariant?.magnetUri || g.magnetUri || btih)}
 
-          <div class="grid grid-cols-2 gap-4 sm:gap-5">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
             
             <!-- CARD 1: Release Specifications -->
-            <div class="space-y-3 text-xs">
+            <div class="p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-3 text-xs">
               <h4 class="font-bold uppercase text-[#8e95a2] flex items-center gap-2 text-[11px] tracking-wider">
                 <Server class="w-3.5 h-3.5 text-[#8e95a2]" />
-                <span>Сведения о релизе</span>
+                <span>Релиз</span>
               </h4>
 
               <div class="divide-y divide-white/[0.04] text-[#9ca3af]">
-                
-                <!-- Source -->
                 <div class="flex items-center justify-between py-2">
                   <span class="text-[#8e95a2]">Источник</span>
                   <span class="font-medium text-white flex items-center gap-1.5">
                     <HardDrive class="w-3.5 h-3.5 text-[#8e95a2]" />
-                    <span>{downloadSourceInfo?.name || (isTorrent ? 'Торрент' : 'FTP-сервер')}</span>
+                    <span>{downloadSourceInfo?.name || (isTorrent ? 'Торрент' : 'FTP')}</span>
                   </span>
                 </div>
 
-                <!-- Raw Release Name -->
                 <div class="py-2 space-y-1.5">
                   <div class="flex items-center justify-between">
-                    <span class="text-[#8e95a2]">Оригинальный релиз</span>
+                    <span class="text-[#8e95a2]">Оригинал</span>
                     <button
                       type="button"
                       class="text-[11px] text-[#8e95a2] hover:text-white transition-colors cursor-pointer flex items-center gap-1"
                       onclick={() => copyText(activeVariant?.rawName || g.rawName || '', 'Имя релиза скопировано')}
-                      title="Скопировать оригинальное название"
                     >
                       <Copy class="w-3 h-3" />
                       <span>Копировать</span>
                     </button>
                   </div>
-                  <div class="font-mono text-white text-[11px] bg-black/40 rounded-[12px] p-3 break-words select-all leading-relaxed">
+                  <div class="font-mono text-white/90 text-[11px] break-words select-all leading-relaxed">
                     {activeVariant?.rawName || g.rawName || getDisplayTitle(g)}
                   </div>
                 </div>
 
-                <!-- Size -->
                 <div class="flex items-center justify-between py-2">
-                  <span class="text-[#8e95a2]">Размер данных</span>
-                  <span class="font-bold text-white font-mono">{activeVariant?.sizeDisplay || formatSizeDisplay(g) || '—'}</span>
+                  <span class="text-[#8e95a2]">Размер</span>
+                  <span class="font-bold text-white font-mono tabular-nums">{activeVariant?.sizeDisplay || formatSizeDisplay(g) || '—'}</span>
                 </div>
 
-                <!-- Protocol / Hash / Path -->
                 {#if isTorrent}
                   <div class="flex items-center justify-between py-2">
-                    <span class="text-[#8e95a2]">Тип передачи</span>
-                    <span class="text-[#cbd5e1] font-mono">BitTorrent (P2P)</span>
+                    <span class="text-[#8e95a2]">Протокол</span>
+                    <span class="text-[#cbd5e1] font-mono">BitTorrent</span>
                   </div>
 
                   {#if btih}
                     <div class="flex items-center justify-between py-2 gap-3">
-                      <span class="text-[#8e95a2] flex-shrink-0">Хэш (BTIH)</span>
+                      <span class="text-[#8e95a2] flex-shrink-0">BTIH</span>
                       <div class="flex items-center gap-2 min-w-0">
                         <span class="font-mono text-white text-[11px] truncate select-all" title={btih}>
                           {btih}
                         </span>
                         <button
                           type="button"
-                          class="p-1.5 rounded-[8px] hover:bg-white/10 text-[#8e95a2] hover:text-white transition-colors flex-shrink-0 cursor-pointer"
-                          onclick={() => copyText(activeVariant?.magnetUri || g.magnetUri || `magnet:?xt=urn:btih:${btih}`, 'Magnet-ссылка скопирована')}
-                          title="Скопировать magnet-ссылку"
+                          class="p-1.5 rounded-[5px] hover:bg-white/10 text-[#8e95a2] hover:text-white transition-colors flex-shrink-0 cursor-pointer"
+                          onclick={() => copyText(activeVariant?.magnetUri || g.magnetUri || `magnet:?xt=urn:btih:${btih}`, 'Magnet скопирован')}
+                          title="Копировать magnet"
                         >
                           <Copy class="w-3.5 h-3.5" />
                         </button>
@@ -3198,31 +3240,28 @@
                   {/if}
                 {:else}
                   <div class="flex items-center justify-between py-2 gap-3">
-                    <span class="text-[#8e95a2] flex-shrink-0">Путь на сервере</span>
+                    <span class="text-[#8e95a2] flex-shrink-0">Путь</span>
                     <span class="font-mono text-white truncate max-w-[240px] select-all text-right" title={g.remotePath}>{g.remotePath || '—'}</span>
                   </div>
                   <div class="flex items-center justify-between py-2">
                     <span class="text-[#8e95a2]">Формат</span>
-                    <span class="text-white">{g.isDirectory ? 'Папка с файлами' : 'Архив'}</span>
+                    <span class="text-white">{g.isDirectory ? 'Папка' : 'Архив'}</span>
                   </div>
                 {/if}
-
               </div>
             </div>
 
             <!-- CARD 2: Save Settings & Steam Binding -->
-            <div class="space-y-3 text-xs flex flex-col justify-between">
+            <div class="p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] space-y-3 text-xs flex flex-col justify-between">
               <div class="space-y-3">
                 <h4 class="font-bold uppercase text-[#8e95a2] flex items-center gap-2 text-[11px] tracking-wider">
                   <Folder class="w-3.5 h-3.5 text-[#8e95a2]" />
-                  <span>Параметры сохранения и интеграции</span>
+                  <span>Сохранение и Steam</span>
                 </h4>
 
                 <div class="divide-y divide-white/[0.04] text-[#9ca3af]">
-                  
-                  <!-- Download Destination -->
                   <div class="flex items-center justify-between py-2 gap-3">
-                    <span class="text-[#8e95a2] flex-shrink-0">Папка сохранения</span>
+                    <span class="text-[#8e95a2] flex-shrink-0">Папка</span>
                     <div class="flex items-center gap-2 min-w-0 justify-end">
                       <span class="font-mono text-white truncate max-w-[200px]" title={customDownloadPath}>{customDownloadPath}</span>
                       <button
@@ -3235,87 +3274,76 @@
                     </div>
                   </div>
 
-                  <!-- Install / Ready Status -->
                   <div class="flex items-center justify-between py-2">
                     <span class="text-[#8e95a2]">Статус</span>
                     <span class="font-semibold {pageDetails?.isInstalled ? 'text-emerald-400' : 'text-white'}">
-                      {pageDetails?.isInstalled ? 'Установлено' : (isDownloading ? 'Скачивается' : 'Готово к скачиванию')}
+                      {pageDetails?.isInstalled ? 'Установлено' : (isDownloading ? 'Скачивается' : 'Готово')}
                     </span>
                   </div>
 
-                  <!-- Steam Metadata Binding -->
                   <div class="flex items-center justify-between py-2 gap-3">
-                    <span class="text-[#8e95a2]">Метаданные Steam</span>
+                    <span class="text-[#8e95a2]">Steam</span>
                     {#if isEnrichingCurrentGame}
                       <span class="inline-flex items-center gap-1.5 text-[#8e95a2] text-xs font-mono">
                         <RefreshCw class="w-3 h-3 animate-spin text-[#8e95a2]" />
-                        <span>Автопоиск...</span>
+                        <span>Поиск...</span>
                       </span>
                     {:else}
                       <button
                         data-nav-item
                         type="button"
-                        class="px-3.5 py-2 rounded-[12px] bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+                        class="px-3 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors flex items-center gap-1.5 cursor-pointer"
                         onclick={() => openSteamModal(g)}
-                        title="Найти игру в Steam и привязать обложку, скриншоты и описание"
                       >
                         <Search class="w-3.5 h-3.5 text-[#8e95a2]" />
                         <span>Привязать вручную</span>
                       </button>
                     {/if}
                   </div>
-
                 </div>
               </div>
-
-              <!-- Subtle Info Note -->
-              <div class="py-2.5 text-[11px] text-[#8e95a2] leading-relaxed">
-                <span class="font-medium text-white/80">Интеграция:</span>
-                Привязка к Steam автоматически добавит официальное описание, постер, скриншоты, жанры, дату релиза и системные требования.
-              </div>
-
             </div>
 
           </div>
-
-          <!-- Toast Copy Feedback -->
-          {#if copiedTextFeedback}
-            <div class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-[14px] bg-[#11141c] text-white text-xs font-medium flex items-center gap-2">
-              <Check class="w-3.5 h-3.5 text-emerald-400" />
-              <span>{copiedTextFeedback}</span>
-            </div>
-          {/if}
-
-          <!-- Toast Launch Error Feedback -->
-          {#if launchErrorFeedback}
-            <div class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-[14px] bg-[#1c1114] text-rose-200 text-xs font-medium flex items-center gap-2">
-              <X class="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />
-              <span>{launchErrorFeedback}</span>
-            </div>
-          {/if}
         {/if}
 
       </div>
+
+      <!-- Toast Copy Feedback (Always available regardless of Steam metadata state) -->
+      {#if copiedTextFeedback}
+        <div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl text-white text-xs font-medium flex items-center gap-2 animate-fade-in">
+          <Check class="w-3.5 h-3.5 text-emerald-400" />
+          <span>{copiedTextFeedback}</span>
+        </div>
+      {/if}
+
+      <!-- Toast Launch Error Feedback -->
+      {#if launchErrorFeedback}
+        <div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#1c1114] border border-rose-500/25 shadow-xl text-rose-200 text-xs font-medium flex items-center gap-2 animate-fade-in">
+          <X class="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />
+          <span>{launchErrorFeedback}</span>
+        </div>
+      {/if}
 
     </div>
 
     <!-- STEAM METADATA MATCHER & APPID EDITOR MODAL -->
     {#if isSteamModalOpen}
       <div data-nav-zone="modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-        <div class="bg-[#10131a] rounded-[20px] w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
+        <div class="bg-[#0d1117] border border-white/10 shadow-2xl rounded-[10px] w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh] animate-fade-in">
           <!-- Modal Header -->
-          <div class="p-5 border-b border-white/[0.06] flex items-center justify-between bg-black/40">
+          <div class="p-5 border-b border-white/[0.06] flex items-center justify-between bg-[#07080a]/60">
             <div class="space-y-0.5">
               <div class="flex items-center gap-2">
                 <Link2 class="w-4 h-4 text-[var(--game-accent)]" />
-                <h3 class="text-sm font-bold uppercase text-white tracking-wider">Привязка метаданных Steam</h3>
+                <h3 class="text-sm font-bold text-white">Привязка Steam</h3>
               </div>
               <p class="text-xs text-[#8e95a2] truncate max-w-md">{getDisplayTitle(g)}</p>
             </div>
 
             <button
               data-nav-item
-              class="text-[#8e95a2] hover:text-white p-2 rounded-[10px] hover:bg-white/5 transition-colors cursor-pointer"
+              class="text-[#8e95a2] hover:text-white p-1.5 rounded-[6px] hover:bg-white/5 transition-colors cursor-pointer"
               onclick={() => (isSteamModalOpen = false)}
             >
               <X class="w-5 h-5" />
@@ -3326,7 +3354,7 @@
           <div class="p-5 space-y-5 overflow-y-auto flex-1">
             <!-- Search Bar -->
             <div class="space-y-2">
-              <span class="block text-[11px] font-bold uppercase tracking-wider text-[#9ca3af]">Поиск в каталоге Steam</span>
+              <span class="block text-[11px] font-semibold uppercase tracking-wider text-[#9ca3af]">Поиск в Steam</span>
               <form
                 onsubmit={(e) => {
                   e.preventDefault();
@@ -3340,8 +3368,8 @@
                     data-nav-item
                     type="text"
                     bind:value={steamSearchTerm}
-                    placeholder="Введите название игры..."
-                    class="w-full bg-white/[0.03] text-white text-xs rounded-[12px] pl-10 pr-4 py-2.5 focus:outline-none"
+                    placeholder="Название игры..."
+                    class="w-full bg-[#07080a] border border-white/10 focus:border-white/25 text-white text-xs rounded-[6px] pl-10 pr-4 py-2 focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -3349,7 +3377,7 @@
                   data-nav-item
                   type="submit"
                   disabled={isSearchingSteam}
-                  class="px-5 py-2.5 text-xs font-bold text-black rounded-[12px] cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  class="px-5 py-2 text-xs font-bold text-black rounded-[6px] cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   style="background-color: var(--game-accent);"
                 >
                   {#if isSearchingSteam}
@@ -3365,35 +3393,34 @@
 
             <!-- Candidates List -->
             <div class="space-y-2">
-              <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#9ca3af]">
-                <span>Найденные варианты в Steam</span>
+              <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#9ca3af]">
+                <span>Совпадения</span>
                 {#if steamCandidates.length > 0}
-                  <span>{steamCandidates.length} совпадений</span>
+                  <span class="font-mono tabular-nums">{steamCandidates.length}</span>
                 {/if}
               </div>
 
               {#if isSearchingSteam}
                 <div class="p-8 text-center text-xs text-[#6b7280] flex items-center justify-center gap-2">
                   <RefreshCw class="w-4 h-4 animate-spin text-[var(--game-accent)]" />
-                  <span>Поиск подходящих игр в Steam...</span>
+                  <span>Поиск...</span>
                 </div>
               {:else if steamCandidates.length === 0}
-                <div class="p-6 rounded-[14px] bg-black/30 text-center text-xs text-[#6b7280] space-y-1">
-                  <p>Ничего не найдено по данному запросу.</p>
-                  <p class="text-[11px] text-[#4b5563]">Попробуйте сократить название или указать AppID вручную ниже.</p>
+                <div class="py-6 text-center text-xs text-[#6b7280]">
+                  Ничего не найдено
                 </div>
               {:else}
-                <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                <div class="divide-y divide-white/[0.05] max-h-56 overflow-y-auto pr-1">
                   {#each steamCandidates as candidate}
                     {@const isCurrent = g.steamAppId === candidate.appId}
                     {@const matchPercent = Math.round(candidate.score * 100)}
                     
-                    <div class="p-3 rounded-[14px] {isCurrent ? 'bg-white/[0.08]' : 'bg-black/40 hover:bg-black/60'} flex items-center justify-between gap-3 transition-colors">
+                    <div class="px-2.5 py-2.5 rounded-[6px] {isCurrent ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'} flex items-center justify-between gap-3 transition-colors">
                       <div class="flex items-center gap-3 min-w-0">
                         {#if candidate.tinyImage}
-                          <img src={candidate.tinyImage} alt="" class="w-12 h-6 object-cover rounded-[8px] flex-shrink-0 bg-black" />
+                          <img src={candidate.tinyImage} alt="" class="w-12 h-6 object-cover rounded-[4px] flex-shrink-0 bg-black" />
                         {:else}
-                          <div class="w-12 h-6 rounded-[8px] bg-white/5 flex items-center justify-center flex-shrink-0">
+                          <div class="w-12 h-6 rounded-[4px] bg-white/5 flex items-center justify-center flex-shrink-0">
                             <Disc class="w-3.5 h-3.5 text-[#6b7280]" />
                           </div>
                         {/if}
@@ -3402,20 +3429,20 @@
                           <div class="flex items-center gap-2">
                             <span class="text-xs font-semibold text-white truncate">{candidate.name}</span>
                             <span
-                              class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-[6px]"
-                              style="color: var(--game-accent); background-color: color-mix(in srgb, var(--game-accent) 15%, transparent);"
+                              class="text-[10px] font-mono font-semibold tabular-nums"
+                              style="color: var(--game-accent);"
                             >
                               {matchPercent}%
                             </span>
                           </div>
-                          <span class="text-[10px] font-mono text-[#64748b]">AppID: {candidate.appId}</span>
+                          <span class="text-[10px] font-mono text-[#64748b] tabular-nums">AppID: {candidate.appId}</span>
                         </div>
                       </div>
 
                       <button
                         data-nav-item
                         disabled={isSavingSteam || isCurrent}
-                        class="px-3.5 py-1.5 text-xs font-bold rounded-[10px] cursor-pointer flex items-center gap-1 flex-shrink-0 transition-transform active:scale-95 disabled:opacity-50 {isCurrent ? 'bg-white/10 text-[#9ca3af]' : ''}"
+                        class="px-3.5 py-1.5 text-xs font-bold rounded-[6px] cursor-pointer flex items-center gap-1 flex-shrink-0 transition-transform active:scale-95 disabled:opacity-50 {isCurrent ? 'bg-white/10 text-[#9ca3af]' : ''}"
                         style={isCurrent ? '' : 'background-color: var(--game-accent); color: var(--game-accent-text);'}
                         onclick={() => handleLinkAppId(candidate.appId)}
                       >
@@ -3424,7 +3451,7 @@
                           <span>Привязано</span>
                         {:else}
                           <Link2 class="w-3.5 h-3.5" />
-                          <span>Привязать</span>
+                          <span>Выбрать</span>
                         {/if}
                       </button>
                     </div>
@@ -3435,22 +3462,22 @@
 
             <!-- Direct AppID Manual Input -->
             <div class="pt-3 border-t border-white/[0.06] space-y-2">
-              <span class="block text-[11px] font-bold uppercase tracking-wider text-[#9ca3af]">Или укажите Steam AppID напрямую</span>
+              <span class="block text-[11px] font-semibold uppercase tracking-wider text-[#9ca3af]">Steam AppID вручную</span>
               <div class="flex items-center gap-2">
                 <input
                   data-nav-item
                   type="text"
                   bind:value={directAppIdInput}
-                  placeholder="Например, 33230 для Assassin's Creed 2"
-                  class="flex-1 bg-white/[0.03] text-white text-xs font-mono rounded-[12px] px-4 py-2.5 border border-white/[0.08] focus:border-[var(--game-accent)] focus:outline-none"
+                  placeholder="Например: 33230"
+                  class="flex-1 bg-[#07080a] text-white text-xs font-mono rounded-[6px] px-3.5 py-2 border border-white/10 focus:border-[var(--game-accent)] focus:outline-none"
                 />
                 <button
                   data-nav-item
                   disabled={isSavingSteam || !directAppIdInput.trim()}
-                  class="btn-secondary px-4 py-2.5 text-xs font-bold rounded-[12px] cursor-pointer disabled:opacity-50"
+                  class="px-4 py-2 text-xs font-semibold rounded-[6px] bg-white/10 hover:bg-white/15 text-white border border-white/10 cursor-pointer disabled:opacity-50 transition-colors"
                   onclick={handleApplyDirectAppId}
                 >
-                  Применить AppID
+                  Применить
                 </button>
               </div>
             </div>
@@ -3458,24 +3485,24 @@
           </div>
 
           <!-- Modal Footer -->
-          <div class="p-4 px-5 border-t border-white/[0.08] flex items-center justify-between bg-black/40 text-xs">
+          <div class="p-4 px-5 border-t border-white/[0.06] flex items-center justify-between bg-[#07080a]/60 text-xs">
             <div>
               {#if g.steamAppId && g.steamAppId !== 0}
                 <button
                   data-nav-item
                   disabled={isSavingSteam}
-                  class="text-rose-400 hover:text-rose-300 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  class="text-rose-400 hover:text-rose-300 font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   onclick={handleUnlinkMetadata}
                 >
                   <Unlink class="w-3.5 h-3.5" />
-                  <span>Отвязать текущие метаданные</span>
+                  <span>Отвязать</span>
                 </button>
               {/if}
             </div>
 
             <button
               data-nav-item
-              class="btn-secondary px-5 py-2 rounded-[12px] text-xs"
+              class="px-4 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white text-xs font-medium cursor-pointer transition-colors"
               onclick={() => (isSteamModalOpen = false)}
             >
               Закрыть
@@ -3489,23 +3516,20 @@
     <!-- Empty Placeholder / Loading State -->
     <div class="flex-1 flex flex-col items-center justify-center text-[#5a6170] space-y-3">
       {#if isLoading}
-        <!-- Minimal loading state: wordmark + slim progress pulse -->
         <div class="flex-1 flex flex-col items-center justify-center gap-6 select-none">
-          <!-- Ducke wordmark / logo placeholder -->
           <div class="flex flex-col items-center gap-5">
-            <!-- Ultra-thin animated progress bar -->
-            <div class="w-32 h-px bg-white/[0.06] rounded-full overflow-hidden relative">
-              <div class="absolute inset-y-0 left-0 w-1/3 bg-white/30 rounded-full animate-[loading-sweep_1.4s_ease-in-out_infinite]"></div>
+            <div class="w-32 h-px bg-white/[0.06] overflow-hidden relative">
+              <div class="absolute inset-y-0 left-0 w-1/3 bg-white/30 animate-[loading-sweep_1.4s_ease-in-out_infinite]"></div>
             </div>
-            <!-- Muted status text -->
             <p class="text-[11px] text-[#525a6c] font-mono tracking-wider uppercase">
-              {loadingStatusText || 'Загрузка библиотеки...'}
+              {loadingStatusText || 'Загрузка...'}
             </p>
           </div>
         </div>
       {:else}
-        <Layers class="w-10 h-10 stroke-[1.5]" />
-        <p class="text-xs font-medium">Выберите игру из библиотеки слева</p>
+        <Layers class="w-9 h-9 stroke-[1.5] text-white/25" />
+        <p class="text-xs font-medium text-[#8e95a2]">Выберите игру из списка</p>
+        <p class="text-[11px] font-mono text-white/30">↑ / ↓ навигация · Ctrl + F поиск</p>
       {/if}
     </div>
   {/if}

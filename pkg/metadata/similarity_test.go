@@ -68,6 +68,11 @@ func TestUserLogCases(t *testing.T) {
 		{"&#201;t&#233;", "Été", 0.99},
 		{"Ch&#228;oS;HEAd Chaos;HEad", "Chaos;Head", 0.90},
 		{"E&#215;E ExE", "ExE", 0.90},
+		// Regressions: real words containing "ost" must NOT trigger OST soundtrack penalty
+		{"Призрак Цусимы", "Ghost of Tsushima", 0.0},
+		{"Ghost of Tsushima", "Ghost of Tsushima", 0.99},
+		{"Frostpunk 2", "Frostpunk 2", 0.99},
+		{"Lost Judgment", "Lost Judgment", 0.99},
 	}
 
 	for _, tc := range testCases {
@@ -76,6 +81,24 @@ func TestUserLogCases(t *testing.T) {
 		if score < tc.minScore {
 			t.Errorf("FAIL: %q vs %q score %.2f < expected min %.2f", tc.query, tc.candidate, score, tc.minScore)
 		}
+	}
+
+	// Regression check: "ost" substring must NOT falsely classify Ghost/Frostpunk/Lost as soundtrack
+	if isAddonMismatch("Призрак Цусимы", "Ghost of Tsushima") {
+		t.Errorf("FAIL: Ghost of Tsushima falsely flagged as addon/OST")
+	}
+	if isAddonMismatch("Frostpunk", "Frostpunk 2") {
+		t.Errorf("FAIL: Frostpunk falsely flagged as addon/OST")
+	}
+	if !isAddonMismatch("Ghost of Tsushima", "Ghost of Tsushima Original OST") {
+		t.Errorf("FAIL: explicit OST token was not flagged as addon")
+	}
+
+	// Word order must score lower than exact word order
+	exactOrder := CalculateTitleSimilarity("God of War", "God of War")
+	jumbledOrder := CalculateTitleSimilarity("God of War", "War of God")
+	if jumbledOrder >= exactOrder {
+		t.Errorf("FAIL: jumbled order %.2f should be strictly < exact order %.2f", jumbledOrder, exactOrder)
 	}
 
 	// Negative tests: Addons/Soundtracks/Demos must be heavily penalized

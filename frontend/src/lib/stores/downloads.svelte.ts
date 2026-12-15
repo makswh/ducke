@@ -68,6 +68,8 @@ class DownloadsStore {
   private unsubProgress: (() => void) | null = null;
   private unsubUpdated: (() => void) | null = null;
   private refreshDebounceTimer: any = null;
+  private pendingProgress = new Map<string, DownloadItem>();
+  private progressFlushRaf: number | null = null;
 
   // Derived properties
   get safeActiveDownloads(): DownloadItem[] {
@@ -124,32 +126,56 @@ class DownloadsStore {
     return sum;
   }
 
-  init() {
-    if (this.isInitialized) return;
-    this.isInitialized = true;
+  private flushProgressUpdates = () => {
+    this.progressFlushRaf = null;
+    if (this.pendingProgress.size === 0) return;
 
-    // Listen to real-time speed / progress telemetry
-    this.unsubProgress = EventsOn('download:progress', (event: any) => {
-      if (!event || !event.downloadId) return;
+    const list = [...this.activeDownloads];
+    let hasChanges = false;
 
-      const list = this.activeDownloads;
-      const idx = list.findIndex((d) => d && d.downloadId === event.downloadId);
+    for (const [id, item] of this.pendingProgress) {
+      const idx = list.findIndex((d) => d && d.downloadId === id);
       if (idx >= 0) {
-        list[idx] = event as DownloadItem;
-        this.activeDownloads = [...list];
+        list[idx] = item;
+        hasChanges = true;
       } else {
-        this.activeDownloads = [...list, event as DownloadItem];
+        list.push(item);
+        hasChanges = true;
       }
+    }
+    this.pendingProgress.clear();
 
-      // Track peak speed
+    if (hasChanges) {
+      this.activeDownloads = list;
       const totalSpeed = this.totalSpeedBytes;
       if (totalSpeed > this.peakSpeedBytes) {
         this.peakSpeedBytes = totalSpeed;
       }
+    }
+  };
 
-      // If task transitioned to completed or cancelled, trigger debounced history refresh
+  init() {
+    if (this.isInitialized) return;
+    this.isInitialized = true;
+
+    // Listen to real-time speed / progress telemetry with RAF batching
+    this.unsubProgress = EventsOn('download:progress', (event: any) => {
+      if (!event || !event.downloadId) return;
+
+      this.pendingProgress.set(event.downloadId, event as DownloadItem);
+
       if (event.status === 'completed' || event.status === 'cancelled') {
+        if (this.progressFlushRaf !== null) {
+          cancelAnimationFrame(this.progressFlushRaf);
+          this.progressFlushRaf = null;
+        }
+        this.flushProgressUpdates();
         this.debouncedRefresh();
+        return;
+      }
+
+      if (this.progressFlushRaf === null) {
+        this.progressFlushRaf = requestAnimationFrame(this.flushProgressUpdates);
       }
     });
 
@@ -359,10 +385,11 @@ class DownloadsStore {
       this.unsubUpdated();
       this.unsubUpdated = null;
     }
-    if (this.refreshDebounceTimer) {
-      clearTimeout(this.refreshDebounceTimer);
-      this.refreshDebounceTimer = null;
+    if (this.progressFlushRaf !== null) {
+      cancelAnimationFrame(this.progressFlushRaf);
+      this.progressFlushRaf = null;
     }
+    this.pendingProgress.clear();
     this.isInitialized = false;
   }
 }

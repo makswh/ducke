@@ -125,29 +125,29 @@
   <!-- Top Bar -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
     <div>
-      <h2 class="{isBigPicture ? 'text-xl' : 'text-xs'} font-bold uppercase tracking-wider text-[#cbd5e1] flex items-center gap-2">
-        <Magnet size={isBigPicture ? 20 : 15} weight="regular" class="text-sky-400" />
+      <h2 class="{isBigPicture ? 'text-lg' : 'text-xs'} font-bold uppercase tracking-wider text-[#cbd5e1] flex items-center gap-2">
+        <Magnet size={isBigPicture ? 18 : 15} weight="regular" class="text-sky-400" />
         <span>Источники торрентов</span>
       </h2>
-      <p class="{isBigPicture ? 'text-xs' : 'text-[11px]'} text-[#64748b] font-mono mt-0.5">
-        Пользовательские каталоги раздач в формате JSON и синхронизация
+      <p class="{isBigPicture ? 'text-xs' : 'text-[11px]'} text-[#64748b] mt-0.5">
+        JSON-каталоги (Hydra / BitTorrent / DDL)
       </p>
     </div>
 
     <button
       data-nav-item
       disabled={isSyncingTorrents || (torrentSources || []).length === 0}
-      class="px-4 py-2 rounded-[12px] bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-40 transition-colors self-start sm:self-auto"
+      class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-40 transition-colors self-start sm:self-auto"
       onclick={handleSyncAllTorrents}
     >
       <ArrowClockwise size={14} weight="regular" class={isSyncingTorrents ? 'animate-spin text-sky-400' : ''} />
-      <span>{isSyncingTorrents ? 'Синхронизация...' : 'Синхронизировать все'}</span>
+      <span>{isSyncingTorrents ? 'Синхронизация...' : 'Обновить всё'}</span>
     </button>
   </div>
 
   <!-- Message Banner -->
   {#if torrentMessage}
-    <div class="p-3.5 rounded-[12px] border text-xs font-mono flex items-center justify-between {torrentMessage.type === 'success' ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-rose-500/10 border-rose-500/25 text-rose-300'}">
+    <div class="py-2 px-3 rounded-[6px] border text-xs flex items-center justify-between {torrentMessage.type === 'success' ? 'bg-emerald-500/[0.08] border-emerald-500/25 text-emerald-300' : 'bg-rose-500/[0.08] border-rose-500/25 text-rose-300'}">
       <span>{torrentMessage.text}</span>
       <button onclick={() => (torrentMessage = null)} class="opacity-60 hover:opacity-100 p-0.5 cursor-pointer">
         <X size={14} weight="regular" />
@@ -159,9 +159,9 @@
   <div class="space-y-3 pb-5 border-b border-white/[0.06]">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
       <div>
-        <span class="text-xs text-[#cbd5e1] font-mono block font-bold">Добавить источник раздач</span>
-        <span class="text-[11px] text-[#64748b] font-mono">
-          Укажите прямую веб-ссылку (URL) или выберите локальный JSON-файл каталога
+        <span class="text-xs text-[#cbd5e1] block font-semibold">Добавить источник</span>
+        <span class="text-[11px] text-[#64748b]">
+          Ссылка на JSON или локальный файл
         </span>
       </div>
 
@@ -169,30 +169,30 @@
         data-nav-item
         type="button"
         disabled={isAddingSource}
-        class="px-3.5 py-1.5 rounded-[10px] bg-white/5 hover:bg-white/10 text-xs text-[#cbd5e1] hover:text-white border border-white/[0.06] transition-colors cursor-pointer flex items-center gap-1.5 font-medium self-start sm:self-auto disabled:opacity-50"
+        class="px-3.5 py-1.5 rounded-[6px] bg-white/5 hover:bg-white/10 text-xs text-[#cbd5e1] hover:text-white border border-white/10 transition-colors cursor-pointer flex items-center gap-1.5 font-medium self-start sm:self-auto disabled:opacity-50"
         onclick={handleImportFromFile}
-        title="Выбрать JSON-файл с диска"
       >
         <Folder size={14} weight="regular" />
         <span>Выбрать файл</span>
       </button>
     </div>
 
-    <div class="flex items-center gap-2.5">
+    <div class="flex items-center gap-2">
       <input
         data-nav-item
         type="text"
+        disabled={isAddingSource}
         bind:value={newTorrentUrl}
         placeholder="https://.../source.json"
-        class="flex-1 bg-[#0d1117] border border-white/10 px-3.5 py-2 text-xs font-mono text-white rounded-[12px] placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+        class="flex-1 bg-[#0d1117] border border-white/10 px-3.5 py-2 text-xs font-mono text-white rounded-[6px] placeholder:text-[#64748b] focus:outline-none focus:border-white/25 disabled:opacity-50"
         onkeydown={(e) => {
-          if (e.key === 'Enter') handleAddTorrentSource();
+          if (e.key === 'Enter' && newTorrentUrl.trim() && !isAddingSource) handleAddTorrentSource();
         }}
       />
       <button
         data-nav-item
         disabled={isAddingSource || !newTorrentUrl.trim()}
-        class="px-4 py-2 rounded-[12px] bg-sky-500/20 hover:bg-sky-500/30 active:bg-sky-500/40 disabled:opacity-40 text-sky-300 border border-sky-500/30 text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
+        class="px-4 py-2 rounded-[6px] bg-sky-500/20 hover:bg-sky-500/30 active:bg-sky-500/40 disabled:opacity-40 text-sky-300 border border-sky-500/30 text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
         onclick={() => handleAddTorrentSource()}
       >
         {#if isAddingSource}
@@ -207,64 +207,58 @@
   </div>
 
   <!-- Connected Sources List -->
-  <div class="space-y-3">
-    <div class="flex items-center justify-between">
-      <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#8e95a2]">
-        Подключенные каталоги ({(torrentSources || []).length})
+  <div class="space-y-2">
+    <div class="flex items-center justify-between pb-1">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2]">
+        Подключено ({(torrentSources || []).length})
       </span>
     </div>
 
     {#if (torrentSources || []).length === 0}
-      <div class="p-6 rounded-[16px] bg-[#0d1117] border border-white/[0.06] text-center text-[#64748b] space-y-2">
-        <Magnet size={32} weight="light" class="mx-auto opacity-30 text-[#64748b]" />
-        <p class="text-xs font-mono text-[#cbd5e1] font-bold">Источники не подключены</p>
-        <p class="text-[11px] text-[#64748b] font-mono max-w-md mx-auto">
-          Добавьте ссылку на внешний JSON-каталог или выберите локальный файл, чтобы загрузить список раздач.
+      <div class="py-8 border-t border-b border-white/[0.06] text-center text-[#64748b] space-y-1">
+        <p class="text-xs text-[#cbd5e1]">Источники не подключены</p>
+        <p class="text-[11px] text-[#64748b] max-w-md mx-auto">
+          Укажите URL или импортируйте JSON-каталог.
         </p>
       </div>
     {:else}
-      <div class="space-y-2">
+      <div class="divide-y divide-white/[0.06] border-t border-b border-white/[0.06]">
         {#each (torrentSources || []) as src (src.id)}
-          <div class="flex items-center justify-between p-3.5 rounded-[16px] bg-[#0d1117] border border-white/[0.06] hover:border-white/15 transition-colors min-h-[64px]">
+          <div class="flex items-center justify-between py-3 transition-colors">
             <div class="space-y-1 min-w-0 pr-4">
               <div class="flex items-center gap-2.5 flex-wrap">
-                <span class="{isBigPicture ? 'text-sm' : 'text-xs'} font-bold text-white font-mono truncate">{src.name}</span>
-                <span class="px-2 py-0.5 rounded-[6px] text-[10px] font-mono font-medium {src.enabled ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25' : 'bg-white/5 text-[#8e95a2] border border-white/5'}">
-                  {src.enabled ? 'Активен' : 'Отключен'}
-                </span>
-                <span class="px-2 py-0.5 rounded-[6px] text-[10px] font-mono bg-white/[0.04] text-[#8e95a2] border border-white/[0.06]">
-                  {src.itemCount || 0} игр
+                <span class="w-2 h-2 rounded-full shrink-0 {src.enabled ? 'bg-emerald-400' : 'bg-white/20'}"></span>
+                <span class="{isBigPicture ? 'text-sm' : 'text-xs'} font-semibold text-white truncate">{src.name}</span>
+                <span class="text-[11px] font-mono text-[#8e95a2] tabular-nums">
+                  {src.itemCount || 0}
                 </span>
               </div>
-              <div class="flex items-center gap-3 text-[11px] font-mono text-[#64748b]">
+              <div class="flex items-center gap-2 text-[11px] font-mono text-[#64748b] pl-4">
                 <span class="truncate max-w-md">{src.url}</span>
-                <span>•</span>
-                <span>Синхр: {src.lastSynced ? new Date(src.lastSynced > 1e11 ? src.lastSynced : src.lastSynced * 1000).toLocaleString() : 'Никогда'}</span>
+                <span>·</span>
+                <span class="tabular-nums">{src.lastSynced ? new Date(src.lastSynced > 1e11 ? src.lastSynced : src.lastSynced * 1000).toLocaleString() : '—'}</span>
               </div>
             </div>
 
             <div class="flex items-center gap-3 flex-shrink-0">
-              <!-- Steam-styled Toggle Switch -->
               <button
                 data-nav-item
                 type="button"
-                aria-label={src.enabled ? "Отключить источник" : "Включить источник"}
-                title={src.enabled ? "Отключить источник" : "Включить источник"}
-                class="w-12 h-6 rounded-full transition-colors cursor-pointer relative {src.enabled ? 'bg-sky-500' : 'bg-white/10'}"
+                aria-label={src.enabled ? "Отключить" : "Включить"}
+                class="w-11 h-6 rounded-full transition-colors cursor-pointer relative {src.enabled ? 'bg-sky-500' : 'bg-white/10'}"
                 onclick={() => handleToggleTorrentSource(src.id, src.enabled)}
               >
-                <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {src.enabled ? 'left-7' : 'left-1'}"></span>
+                <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {src.enabled ? 'left-6' : 'left-1'}"></span>
               </button>
 
-              <!-- Delete Button -->
               <button
                 data-nav-item
                 type="button"
-                class="p-2 rounded-[8px] text-[#8e95a2] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                class="p-1.5 rounded-[6px] text-[#8e95a2] hover:text-rose-400 hover:bg-white/5 transition-colors cursor-pointer"
                 onclick={() => handleRemoveTorrentSource(src.id)}
-                title="Удалить источник"
+                title="Удалить"
               >
-                <Trash size={16} weight="regular" />
+                <Trash size={15} weight="regular" />
               </button>
             </div>
           </div>

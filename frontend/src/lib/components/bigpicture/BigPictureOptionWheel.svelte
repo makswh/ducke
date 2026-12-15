@@ -7,7 +7,7 @@
   export interface WheelOption {
     id: string;
     label: string;
-    icon?: ComponentType<any>;
+    icon?: any;
     danger?: boolean;
     onSelect: () => void;
   }
@@ -415,7 +415,7 @@
     
     <!-- Top Title Header -->
     <div class="space-y-1 bp-wheel-header">
-      <span class="text-[11px] font-black uppercase tracking-widest text-[#4C7DFF] font-mono">
+      <span class="text-[11px] font-black uppercase tracking-widest text-sky-400 font-mono">
         {subtitle}
       </span>
       <h2 class="text-2xl sm:text-3xl font-black text-white tracking-tight line-clamp-1">
@@ -428,7 +428,7 @@
       <!-- Physical Center Focus Cradle -->
       <div class="absolute inset-x-0 top-1/2 -translate-y-1/2 h-14 rounded-[16px] bg-white/[0.08] border border-white/20 shadow-2xl pointer-events-none flex items-center justify-between px-5 z-0">
         <!-- Active Pill Accent on left -->
-        <div class="w-1.5 h-6 rounded-full bg-[#4C7DFF]"></div>
+        <div class="w-1.5 h-6 rounded-full bg-sky-400"></div>
 
         <!-- Tactile A Button Prompt on right -->
         <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/10 text-white text-[11px] font-bold">
@@ -464,7 +464,7 @@
             {#if item.icon}
               {@const Icon = item.icon}
               <Icon
-                class="w-5 h-5 flex-shrink-0 transition-transform {item.danger ? 'text-rose-400' : (selectedIndex === index ? 'text-[#4C7DFF] scale-110' : 'text-[#8e95a2]')}"
+                class="w-5 h-5 flex-shrink-0 transition-transform {item.danger ? 'text-rose-400' : (selectedIndex === index ? 'text-sky-400 scale-110' : 'text-[#8e95a2]')}"
               />
             {/if}
             <span class="truncate">{item.label}</span>

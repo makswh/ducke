@@ -3,6 +3,7 @@ package ddl
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -26,18 +27,21 @@ func HosterRank(hoster string) int {
 
 // Grouper analyzes and structures raw URIs into multi-part plans with hoster mirrors
 type Grouper struct {
-	resolvers []HosterResolver
+	resolvers      []HosterResolver
+	directFallback HosterResolver
 }
 
 // NewGrouper initializes standard hoster resolvers
 func NewGrouper(oneFichierAPIKey string) *Grouper {
+	direct := NewDirectResolver()
 	return &Grouper{
 		resolvers: []HosterResolver{
 			NewPixelDrainResolver(),
 			NewGoFileResolver(),
 			NewOneFichierResolver(oneFichierAPIKey),
-			NewDirectResolver(),
+			direct,
 		},
+		directFallback: direct,
 	}
 }
 
@@ -52,17 +56,19 @@ func (g *Grouper) DetectHoster(rawURL string) (string, HosterResolver) {
 			return r.Name(), r
 		}
 	}
-	return HosterDirect, NewDirectResolver()
+	return HosterDirect, g.directFallback
 }
 
-// GroupURIs organizes URIs into hoster buckets
+// GroupURIs organizes URIs into deduplicated hoster buckets preserving catalog order
 func (g *Grouper) GroupURIs(uris []string) map[string][]string {
 	grouped := make(map[string][]string)
+	seenURLs := make(map[string]bool)
 	for _, raw := range uris {
 		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "magnet:") {
+		if trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "magnet:") || seenURLs[trimmed] {
 			continue
 		}
+		seenURLs[trimmed] = true
 		hoster, _ := g.DetectHoster(trimmed)
 		if hoster != "" {
 			grouped[hoster] = append(grouped[hoster], trimmed)
@@ -87,14 +93,9 @@ func (g *Grouper) GetAvailableHosters(uris []string) []string {
 		}
 	}
 
-	// Sort by rank
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			if HosterRank(list[j]) < HosterRank(list[i]) {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return HosterRank(list[i]) < HosterRank(list[j])
+	})
 
 	return list
 }
@@ -186,6 +187,9 @@ func (g *Grouper) ResolvePartDirectURL(ctx context.Context, item *ResolvedItem) 
 	resolved, err := resolver.Resolve(ctx, item.OriginalURL)
 	if err != nil {
 		return nil, err
+	}
+	if resolved != nil {
+		resolved.Filename = SanitizeFilename(resolved.Filename)
 	}
 	return resolved, nil
 }

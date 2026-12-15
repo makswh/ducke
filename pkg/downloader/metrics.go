@@ -27,8 +27,14 @@ func UpdateTaskMetrics(task *DownloadTask, now time.Time, overrideDelta ...int64
 		task.lastBytes = currentDownloaded
 	}
 
-	// Exponential Moving Average (EMA) for responsive and butter-smooth speed & stable ETA
+	// Normalize throughput by actual interval when sample timestamps are realistic;
+	// preserve raw delta behavior when lastSampleTime is unset or right at 1s ticks.
 	instantSpeed := float64(delta)
+	if !task.lastSampleTime.IsZero() {
+		if elapsed := now.Sub(task.lastSampleTime).Seconds(); elapsed >= 0.25 && elapsed <= 5.0 {
+			instantSpeed = float64(delta) / elapsed
+		}
+	}
 	if task.smoothedSpeed <= 0 {
 		task.smoothedSpeed = instantSpeed
 	} else {

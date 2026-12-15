@@ -1,8 +1,12 @@
 package downloader
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 func TestTorrentEngine_LifecycleAndTrackers(t *testing.T) {
@@ -159,6 +163,74 @@ func TestSanitizeFilename(t *testing.T) {
 		if got != tt.expected {
 			t.Errorf("SanitizeFilename(%q) = %q, want %q", tt.input, got, tt.expected)
 		}
+	}
+}
+
+func TestTorrentRootName(t *testing.T) {
+	if got := TorrentRootName(""); got != "unnamed" {
+		t.Errorf("TorrentRootName(\"\") = %q, want unnamed", got)
+	}
+	if got := TorrentRootName(metainfo.NoName); got != "unnamed" {
+		t.Errorf("TorrentRootName(NoName) = %q, want unnamed", got)
+	}
+	if got := TorrentRootName("Cyberpunk: 2077"); got != "Cyberpunk 2077" {
+		t.Errorf("TorrentRootName(\"Cyberpunk: 2077\") = %q", got)
+	}
+}
+
+func TestTorrentEngine_InvalidMagnetDuplicateHashAndCleanup(t *testing.T) {
+	tempDir := t.TempDir()
+	engine, err := NewTorrentEngine(tempDir, 0)
+	if err != nil {
+		t.Fatalf("failed to create engine: %v", err)
+	}
+	defer engine.Close()
+
+	// 1. Invalid magnet must fail BEFORE creating a state directory
+	if _, err := engine.AddMagnet("bad-task", "not-a-magnet", tempDir); err == nil {
+		t.Fatal("expected invalid magnet error")
+	}
+	if _, statErr := os.Stat(engine.stateDir("bad-task")); !os.IsNotExist(statErr) {
+		t.Fatal("expected no state dir created for invalid magnet")
+	}
+
+	// 2. Duplicate InfoHash collision across active tasks must be rejected cleanly
+	magnetA := "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45a0b7758&dn=UbuntuA"
+	magnetB := "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45a0b7758&dn=UbuntuB&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce"
+	if _, err := engine.AddMagnet("task-a", magnetA, filepath.Join(tempDir, "dirA")); err != nil {
+		t.Fatalf("AddMagnet task-a failed: %v", err)
+	}
+	if _, err := engine.AddMagnet("task-b", magnetB, filepath.Join(tempDir, "dirB")); err == nil {
+		t.Fatal("expected error adding second active task with duplicate infohash")
+	}
+
+	// Pause and resume must not panic and should keep handle valid
+	engine.PauseTorrent("task-a")
+	engine.ResumeTorrent("task-a")
+
+	// Orphan state dir cleanup
+	orphanDir := engine.stateDir("orphan-old-id")
+	if err := os.MkdirAll(orphanDir, 0755); err != nil {
+		t.Fatalf("mkdir orphan failed: %v", err)
+	}
+	removed := engine.CleanupOrphanStates(map[string]bool{"task-a": true})
+	if removed != 1 {
+		t.Fatalf("expected 1 orphan state removed, got %d", removed)
+	}
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatal("expected orphan state dir to be deleted")
+	}
+
+	// PurgeState releases handle and removes task-a state directory; re-adding same magnet then succeeds
+	engine.PurgeState("task-a")
+	if _, ok := engine.GetTorrent("task-a"); ok {
+		t.Fatal("expected task-a handle to be dropped")
+	}
+	if _, err := os.Stat(engine.stateDir("task-a")); !os.IsNotExist(err) {
+		t.Fatal("expected task-a state dir to be purged")
+	}
+	if _, err := engine.AddMagnet("task-b", magnetB, filepath.Join(tempDir, "dirB")); err != nil {
+		t.Fatalf("expected re-adding after PurgeState to succeed, got: %v", err)
 	}
 }
 

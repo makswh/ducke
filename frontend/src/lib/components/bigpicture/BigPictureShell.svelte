@@ -1,55 +1,96 @@
 <script lang="ts">
-  import BigPictureHeader from './BigPictureHeader.svelte';
+  import { onMount } from 'svelte';
+  import BigPictureHeader, { type BpTabType } from './BigPictureHeader.svelte';
   import BigPictureHomeShelves from './BigPictureHomeShelves.svelte';
   import BigPictureLibrary from './BigPictureLibrary.svelte';
   import BigPictureGameDetail from './BigPictureGameDetail.svelte';
-  import BigPictureFavorites from './BigPictureFavorites.svelte';
   import BigPictureDownloads from './BigPictureDownloads.svelte';
   import BigPictureSettings from './BigPictureSettings.svelte';
+  import BigPictureSearchModal from './BigPictureSearchModal.svelte';
   import { sound } from '../../navigation/audio';
+  import { gamepad } from '../../navigation/gamepad';
+  import { bpPreferences } from '../../stores/bpPreferences.svelte';
 
-  type TabType = 'home' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings';
+  interface Props {
+    activeTab?: any;
+    games?: any[];
+    torrentGames?: any[];
+    hasFtpServers?: boolean;
+    hasTorrentSources?: boolean;
+    activeDownloads?: any[];
+    downloadHistory?: any[];
+    settings?: any;
+    isGamepadConnected?: boolean;
+    isCatalogLoading?: boolean;
+    isTorrentsLoading?: boolean;
+    onStartDownload?: (gameId: number, targetPath: string) => void;
+    onPauseDownload?: (id: string) => void;
+    onResumeDownload?: (id: string) => void;
+    onCancelDownload?: (id: string) => void;
+    onPauseAll?: () => void;
+    onResumeAll?: () => void;
+    onClearCompleted?: () => void;
+    onDeleteRecord?: (id: string, removeFiles: boolean) => void;
+    onSaveSettings?: (s: any) => void;
+    onImportXML?: (xml: string) => void;
+    onImportFile?: () => Promise<void> | void;
+    onTestConnection?: (srv: any) => Promise<any>;
+    onSelectFolder?: () => Promise<string>;
+    onUpdateDownloadPath?: (path: string) => void;
+    onOpenFolder?: (path: string) => void;
+    onOpenConfigFolder?: () => Promise<void> | void;
+    onClearMetadataCache?: () => Promise<number>;
+    onSwitchToDesktop?: () => void;
+    onCloseApp?: () => void;
+  }
 
   let {
-    activeTab = $bindable<TabType>('home'),
-    games = [] as any[],
-    torrentGames = [] as any[],
+    activeTab = $bindable<any>('home'),
+    games = [],
+    torrentGames = [],
     hasFtpServers = false,
     hasTorrentSources = false,
-    activeDownloads = [] as any[],
-    downloadHistory = [] as any[],
-    settings = null as any,
+    activeDownloads = [],
+    downloadHistory = [],
+    settings = null,
     isGamepadConnected = false,
     isCatalogLoading = false,
     isTorrentsLoading = false,
-    onStartDownload = (gameId: number, targetPath: string) => {},
-    onPauseDownload = (id: string) => {},
-    onResumeDownload = (id: string) => {},
-    onCancelDownload = (id: string) => {},
+    onStartDownload = () => {},
+    onPauseDownload = () => {},
+    onResumeDownload = () => {},
+    onCancelDownload = () => {},
     onPauseAll = () => {},
     onResumeAll = () => {},
     onClearCompleted = () => {},
-    onDeleteRecord = (id: string, removeFiles: boolean) => {},
-    onSaveSettings = (s: any) => {},
-    onImportXML = (xml: string) => {},
+    onDeleteRecord = () => {},
+    onSaveSettings = () => {},
+    onImportXML = () => {},
     onImportFile = async () => {},
-    onTestConnection = async (srv: any) => ({ success: false }),
+    onTestConnection = async () => ({ success: false }),
     onSelectFolder = async () => '',
-    onUpdateDownloadPath = (path: string) => {},
-    onOpenFolder = (path: string) => {},
+    onUpdateDownloadPath = () => {},
+    onOpenFolder = () => {},
     onOpenConfigFolder = async () => {},
-    onClearMetadataCache = async (): Promise<number> => 0,
+    onClearMetadataCache = async () => 0,
     onSwitchToDesktop = () => {},
     onCloseApp = () => {}
-  } = $props();
+  }: Props = $props();
 
-  import { gamepad } from '../../navigation/gamepad';
-  import { onMount, onDestroy } from 'svelte';
+  // Keep reference to bpPreferences initialized early so sound mute syncs cleanly
+  void bpPreferences;
+
+  const BP_TABS: BpTabType[] = ['home', 'library', 'downloads', 'settings'];
+
+  let currentBpTab = $derived<BpTabType>(
+    BP_TABS.includes(activeTab as BpTabType) ? (activeTab as BpTabType) : 'home'
+  );
 
   let selectedGame = $state<any | null>(null);
   let isSearchOpen = $state<boolean>(false);
   let searchQuery = $state<string>('');
   let isTheaterActive = $state<boolean>(false);
+  let libraryInitialFilter = $state<'all' | 'favorites' | 'ftp' | 'torrent' | 'downloading' | 'has_steam'>('all');
 
   $effect(() => {
     if (!selectedGame && isTheaterActive) {
@@ -57,7 +98,7 @@
     }
   });
 
-  let previousTab = $state<TabType>(activeTab);
+  let previousTab = $state<string>(activeTab);
   $effect(() => {
     if (activeTab !== previousTab) {
       previousTab = activeTab;
@@ -68,6 +109,13 @@
     }
   });
 
+  function switchTab(next: BpTabType) {
+    activeTab = next;
+    selectedGame = null;
+    isTheaterActive = false;
+    sound.playTab();
+  }
+
   function handleSelectGame(game: any) {
     selectedGame = game;
   }
@@ -76,6 +124,12 @@
     selectedGame = null;
     isTheaterActive = false;
     gamepad.retryFocusZone('grid');
+  }
+
+  function openLibraryWithFilter(filter: 'all' | 'favorites' | 'ftp' | 'torrent') {
+    libraryInitialFilter = filter;
+    activeTab = 'library';
+    selectedGame = null;
   }
 
   onMount(() => {
@@ -92,29 +146,51 @@
         e.preventDefault();
         return;
       }
-      if (activeTab !== 'home') {
+      if (currentBpTab !== 'home') {
         activeTab = 'home';
         e.preventDefault();
         gamepad.retryFocusZone('grid');
-        return;
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
-      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
       if (isInput) return;
 
       if (e.key === 'Escape' || e.key === 'Backspace') {
         const ev = new CustomEvent('app:go-back', { cancelable: true });
         window.dispatchEvent(ev);
         e.preventDefault();
+        return;
+      }
+
+      if (e.key === '/' && !isSearchOpen) {
+        isSearchOpen = true;
+        e.preventDefault();
+        return;
+      }
+
+      if (selectedGame || isSearchOpen || gamepad.isModalActive()) return;
+
+      // Keyboard quick tab switching: Q / E or 1-4
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
+        const idx = BP_TABS.indexOf(currentBpTab);
+        switchTab(BP_TABS[(idx - 1 + BP_TABS.length) % BP_TABS.length]);
+        e.preventDefault();
+      } else if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') {
+        const idx = BP_TABS.indexOf(currentBpTab);
+        switchTab(BP_TABS[(idx + 1) % BP_TABS.length]);
+        e.preventDefault();
+      } else if (e.key >= '1' && e.key <= '4' && !e.ctrlKey && !e.altKey) {
+        switchTab(BP_TABS[Number(e.key) - 1]);
+        e.preventDefault();
       }
     };
 
     const handleToggleMenu = () => {
-      if (activeTab === 'settings') {
+      if (currentBpTab === 'settings') {
         activeTab = 'home';
       } else {
         selectedGame = null;
@@ -125,12 +201,6 @@
     };
 
     const handleToggleSearch = () => {
-      if (activeTab === 'home') {
-        activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'catalog');
-      } else if ((!hasFtpServers || activeTab !== 'catalog') && activeTab !== 'torrents') {
-        activeTab = hasFtpServers ? 'catalog' : 'torrents';
-      }
-      selectedGame = null;
       isSearchOpen = !isSearchOpen;
     };
 
@@ -138,11 +208,22 @@
       isTheaterActive = !!e.detail?.active;
     };
 
+    const handleAppNavigate = (e: any) => {
+      const next = e?.detail?.tab;
+      if (next === 'catalog' || next === 'torrents' || next === 'favorites') {
+        libraryInitialFilter = next === 'favorites' ? 'favorites' : next === 'torrents' ? 'torrent' : 'ftp';
+        activeTab = 'library';
+      } else if (next) {
+        activeTab = next;
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('app:go-back', handleGoBack as EventListener);
     window.addEventListener('app:toggle-menu', handleToggleMenu);
     window.addEventListener('app:toggle-search', handleToggleSearch);
     window.addEventListener('app:theater-mode', handleTheaterMode as EventListener);
+    window.addEventListener('app:navigate', handleAppNavigate as EventListener);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
@@ -150,31 +231,19 @@
       window.removeEventListener('app:toggle-menu', handleToggleMenu);
       window.removeEventListener('app:toggle-search', handleToggleSearch);
       window.removeEventListener('app:theater-mode', handleTheaterMode as EventListener);
+      window.removeEventListener('app:navigate', handleAppNavigate as EventListener);
     };
   });
 </script>
 
 <div class="h-screen w-screen flex flex-col overflow-hidden bg-[#07080a] text-white selection:bg-[#38bdf8] selection:text-black font-sans-ui select-none">
-  
-  <!-- SteamOS Top Header -->
   {#if !isTheaterActive}
     <BigPictureHeader
-      activeTab={activeTab as TabType}
-      {hasFtpServers}
-      {hasTorrentSources}
-      onTabChange={(t: TabType) => {
-        activeTab = t;
-        selectedGame = null;
-      }}
+      activeTab={currentBpTab}
+      onTabChange={switchTab}
       activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
       {isGamepadConnected}
-      onToggleSearch={() => {
-        if ((!hasFtpServers || activeTab !== 'catalog') && activeTab !== 'torrents') {
-          activeTab = hasFtpServers ? 'catalog' : 'torrents';
-        }
-        selectedGame = null;
-        isSearchOpen = !isSearchOpen;
-      }}
+      onToggleSearch={() => (isSearchOpen = !isSearchOpen)}
       {onSwitchToDesktop}
       {onCloseApp}
     />
@@ -192,7 +261,7 @@
         {onUpdateDownloadPath}
         {activeDownloads}
       />
-    {:else if activeTab === 'home'}
+    {:else if currentBpTab === 'home'}
       <BigPictureHomeShelves
         {games}
         {torrentGames}
@@ -203,55 +272,25 @@
         downloadPath={settings?.downloadPath || 'C:\\Ducke'}
         onSelectGame={handleSelectGame}
         {onStartDownload}
-        onGoToCatalog={() => {
-          activeTab = 'catalog';
-          selectedGame = null;
-        }}
-        onGoToTorrents={() => {
-          activeTab = 'torrents';
-          selectedGame = null;
-        }}
-        onGoToFavorites={() => {
-          activeTab = 'favorites';
-          selectedGame = null;
-        }}
-        onGoToDownloads={() => {
-          activeTab = 'downloads';
-          selectedGame = null;
-        }}
+        onGoToCatalog={() => openLibraryWithFilter('ftp')}
+        onGoToTorrents={() => openLibraryWithFilter('torrent')}
+        onGoToFavorites={() => openLibraryWithFilter('favorites')}
+        onGoToDownloads={() => switchTab('downloads')}
       />
-    {:else if activeTab === 'catalog'}
+    {:else if currentBpTab === 'library'}
       <BigPictureLibrary
-        {games}
-        isLoading={isCatalogLoading}
-        {activeDownloads}
-        bind:searchQuery
-        onSelectGame={handleSelectGame}
-        {isSearchOpen}
-        onCloseSearch={() => (isSearchOpen = false)}
-      />
-    {:else if activeTab === 'torrents'}
-      <BigPictureLibrary
-        games={torrentGames}
-        isLoading={isTorrentsLoading}
-        {activeDownloads}
-        bind:searchQuery
-        onSelectGame={handleSelectGame}
-        {isSearchOpen}
-        onCloseSearch={() => (isSearchOpen = false)}
-      />
-    {:else if activeTab === 'favorites'}
-      <BigPictureFavorites
         {games}
         {torrentGames}
+        {hasFtpServers}
+        {hasTorrentSources}
+        isLoading={isCatalogLoading || isTorrentsLoading}
         {activeDownloads}
+        bind:searchQuery
+        initialFilter={libraryInitialFilter}
         onSelectGame={handleSelectGame}
-        onGoToCatalog={() => {
-          activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'home');
-          selectedGame = null;
-        }}
+        onOpenSearch={() => (isSearchOpen = true)}
       />
-    {:else if activeTab === 'downloads'}
+    {:else if currentBpTab === 'downloads'}
       <BigPictureDownloads
         {games}
         {torrentGames}
@@ -267,12 +306,9 @@
         {onDeleteRecord}
         {onOpenFolder}
         onSelectGame={handleSelectGame}
-        onGoToCatalog={() => {
-          activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'home');
-          selectedGame = null;
-        }}
+        onGoToCatalog={() => openLibraryWithFilter('all')}
       />
-    {:else if activeTab === 'settings'}
+    {:else if currentBpTab === 'settings'}
       <BigPictureSettings
         {settings}
         {onSaveSettings}
@@ -288,156 +324,80 @@
     {/if}
   </div>
 
+  <!-- Global Quick Search Modal -->
+  <BigPictureSearchModal
+    isOpen={isSearchOpen}
+    {games}
+    {torrentGames}
+    bind:searchQuery
+    onSelectGame={handleSelectGame}
+    onViewAllInLibrary={(q) => {
+      searchQuery = q;
+      activeTab = 'library';
+      selectedGame = null;
+    }}
+    onClose={() => (isSearchOpen = false)}
+  />
+
+  {#snippet hudAction(key: string, label: string, primary = false)}
+    <div class="flex items-center gap-1.5">
+      <span
+        class="h-4 min-w-4 px-1.5 rounded-[5px] text-[10px] font-mono font-bold flex items-center justify-center {primary
+          ? 'bg-white text-black'
+          : 'bg-white/[0.1] border border-white/10 text-white'}"
+      >{key}</span>
+      <span class="text-[#cbd5e1]">{label}</span>
+    </div>
+  {/snippet}
+
   <!-- SteamOS Gamepad Footer HUD -->
   <footer class="h-10 px-6 sm:px-8 flex items-center justify-between bg-[#07080a] border-t border-white/[0.06] text-[#8e95a2] text-xs font-medium z-30 select-none flex-shrink-0">
     <div class="flex items-center gap-5 sm:gap-6 flex-wrap">
       {#if isTheaterActive}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Пауза</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Выход</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-sky-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">X</span>
-          <span class="text-[#cbd5e1]">Звук</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Трейлеры</span>
-        </div>
+        {@render hudAction('A', 'Пауза', true)}
+        {@render hudAction('B', 'Выход')}
+        {@render hudAction('X', 'Звук')}
+        {@render hudAction('LB / RB', 'Медиа')}
       {:else if selectedGame}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Скачать / Играть</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Назад</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-sky-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">X</span>
-          <span class="text-[#cbd5e1]">Опции</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-1.5 py-0.5 rounded-[5px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">↑</span>
-          <span class="text-[#cbd5e1]">Медиа</span>
-        </div>
-      {:else if activeTab === 'home'}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Подробнее</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Назад</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-sky-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">X</span>
-          <span class="text-[#cbd5e1]">Опции</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">Y</span>
-          <span class="text-[#cbd5e1]">Избранное</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Вкладки</span>
-        </div>
-      {:else if (hasFtpServers && activeTab === 'catalog') || activeTab === 'torrents'}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Открыть</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Главная</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-sky-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">X</span>
-          <span class="text-[#cbd5e1]">Поиск</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">Y</span>
-          <span class="text-[#cbd5e1]">Сортировка</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Вкладки</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LT / RT</span>
-          <span class="text-[#cbd5e1]">Страница</span>
-        </div>
-      {:else if activeTab === 'favorites'}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Открыть</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Главная</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">Y</span>
-          <span class="text-[#cbd5e1]">Статус / Сортировка</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Вкладки</span>
-        </div>
-      {:else if activeTab === 'downloads'}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Действие</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Главная</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow-sm">Y</span>
-          <span class="text-[#cbd5e1]">Сортировка</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Вкладки</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LT / RT</span>
-          <span class="text-[#cbd5e1]">Прокрутка</span>
-        </div>
-      {:else if activeTab === 'settings'}
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
-          <span class="text-[#cbd5e1]">Выбрать</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-4 h-4 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-          <span class="text-[#cbd5e1]">Назад</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LB / RB</span>
-          <span class="text-[#cbd5e1]">Вкладки</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[9px] font-bold">LT / RT</span>
-          <span class="text-[#cbd5e1]">Прокрутка</span>
-        </div>
+        {@render hudAction('A', 'Скачать / Играть', true)}
+        {@render hudAction('B', 'Назад')}
+        {@render hudAction('X', 'Опции')}
+        {@render hudAction('Y', 'Избранное')}
+        {@render hudAction('↑', 'Медиа')}
+      {:else if currentBpTab === 'home'}
+        {@render hudAction('A', 'Подробнее', true)}
+        {@render hudAction('X', 'Опции')}
+        {@render hudAction('Y', 'Избранное')}
+        {@render hudAction('LB / RB', 'Вкладки')}
+      {:else if currentBpTab === 'library'}
+        {@render hudAction('A', 'Открыть', true)}
+        {@render hudAction('B', 'Главная')}
+        {@render hudAction('X', 'Поиск')}
+        {@render hudAction('Y', 'Сортировка')}
+        {@render hudAction('LB / RB', 'Вкладки')}
+        {@render hudAction('LT / RT', 'Страница')}
+      {:else if currentBpTab === 'downloads'}
+        {@render hudAction('A', 'Действие', true)}
+        {@render hudAction('B', 'Главная')}
+        {@render hudAction('X', 'Поиск')}
+        {@render hudAction('Y', 'Сортировка')}
+        {@render hudAction('LB / RB', 'Вкладки')}
+      {:else if currentBpTab === 'settings'}
+        {@render hudAction('A', 'Выбрать', true)}
+        {@render hudAction('B', 'Назад')}
+        {@render hudAction('→ / ←', 'Панели')}
+        {@render hudAction('LB / RB', 'Вкладки')}
       {/if}
     </div>
-    
+
     <div class="flex items-center gap-4 text-[11px] text-[#64748b]">
       <span>Ducke Console</span>
       {#if isGamepadConnected}
         <span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold">
-          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
           Геймпад подключен
         </span>
       {/if}
     </div>
   </footer>
-
 </div>

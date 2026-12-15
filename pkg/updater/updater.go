@@ -45,6 +45,8 @@ type Updater struct {
 	CurrentVersion string
 	AppDataDir     string
 	HTTPClient     *http.Client
+	DownloadClient *http.Client
+	BeforeExit     func()
 
 	mu               sync.Mutex
 	status           UpdateStatus
@@ -52,21 +54,62 @@ type Updater struct {
 	cancelDownload   context.CancelFunc
 }
 
+// IsFlatpak returns true when the application is running inside a Flatpak sandbox on Linux/SteamOS.
+func IsFlatpak() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if os.Getenv("FLATPAK_ID") != "" {
+		return true
+	}
+	if _, err := os.Stat("/.flatpak-info"); err == nil {
+		return true
+	}
+	return false
+}
+
 // NewUpdater initializes updater instance
 func NewUpdater(repo, currentVersion, appDataDir string) *Updater {
 	if repo == "" {
 		repo = DefaultGitHubRepo
 	}
-	return &Updater{
+	u := &Updater{
 		Repo:           repo,
 		CurrentVersion: currentVersion,
 		AppDataDir:     appDataDir,
 		HTTPClient: &http.Client{
 			Timeout: DefaultTimeout,
 		},
+		DownloadClient: &http.Client{
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				ResponseHeaderTimeout: 30 * time.Second,
+				TLSHandshakeTimeout:   15 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+			},
+		},
 		status: UpdateStatus{
 			State: "idle",
 		},
+	}
+	go u.cleanupStaleArtifacts()
+	return u
+}
+
+func (u *Updater) cleanupStaleArtifacts() {
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		dir := filepath.Dir(exe)
+		_ = os.Remove(exe + ".old")
+		_ = os.Remove(exe + ".new")
+		_ = os.Remove(filepath.Join(dir, "Ducke.exe.old"))
+		_ = os.Remove(filepath.Join(dir, "Ducke.exe.new"))
+		_ = os.Remove(filepath.Join(dir, "Ducke.old"))
+		_ = os.Remove(filepath.Join(dir, "Ducke.new"))
+		_ = os.Remove(filepath.Join(dir, ".Ducke.new"))
+		_ = os.Remove(filepath.Join(dir, "ducke_updater.bat"))
 	}
 }
 
@@ -163,58 +206,92 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 
 // findMatchingAsset selects binary/archive suited for this operating system
 func (u *Updater) findMatchingAsset(assets []GitHubAsset) *GitHubAsset {
-	osName := runtime.GOOS       // "windows", "linux"
-	archName := runtime.GOARCH   // "amd64", "arm64"
+	return u.findMatchingAssetForEnv(assets, runtime.GOOS, runtime.GOARCH, IsFlatpak(), os.Getenv("APPIMAGE") != "")
+}
 
-	var preferredExtension string
+func (u *Updater) findMatchingAssetForEnv(assets []GitHubAsset, osName, archName string, isFlatpak, isAppImage bool) *GitHubAsset {
+	if len(assets) == 0 {
+		return nil
+	}
+
 	if osName == "windows" {
-		preferredExtension = ".exe"
-	}
-
-	// 1. Try matching OS + Arch + Extension
-	for _, a := range assets {
-		lower := strings.ToLower(a.Name)
-		if strings.Contains(lower, osName) && (strings.Contains(lower, archName) || strings.Contains(lower, "x64")) {
-			return &a
+		// 1. Prefer Windows + arch
+		for i := range assets {
+			lower := strings.ToLower(assets[i].Name)
+			if strings.Contains(lower, "windows") && (strings.Contains(lower, archName) || strings.Contains(lower, "x64")) {
+				return &assets[i]
+			}
 		}
-	}
-
-	// 2. Try matching OS
-	for _, a := range assets {
-		lower := strings.ToLower(a.Name)
-		if strings.Contains(lower, osName) {
-			return &a
+		// 2. Any asset with "windows" or "win"
+		for i := range assets {
+			lower := strings.ToLower(assets[i].Name)
+			if strings.Contains(lower, "windows") || strings.Contains(lower, "-win-") || strings.Contains(lower, "_win_") {
+				return &assets[i]
+			}
 		}
-	}
-
-	// 3. Fallback for Windows: any .exe or .zip
-	if osName == "windows" {
-		for _, a := range assets {
-			lower := strings.ToLower(a.Name)
+		// 3. Fallback: .exe or .zip that is not for Linux/SteamDeck/macOS
+		for i := range assets {
+			lower := strings.ToLower(assets[i].Name)
+			if strings.Contains(lower, "linux") || strings.Contains(lower, "steamdeck") || strings.Contains(lower, "flatpak") || strings.Contains(lower, "darwin") || strings.Contains(lower, "macos") {
+				continue
+			}
 			if strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".zip") {
-				return &a
+				return &assets[i]
 			}
 		}
-	} else {
-		// Fallback for Linux
-		for _, a := range assets {
-			lower := strings.ToLower(a.Name)
-			if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".AppImage") || !strings.Contains(lower, ".") {
-				return &a
+		return nil
+	}
+
+	// Linux / SteamOS
+	if isFlatpak {
+		for i := range assets {
+			lower := strings.ToLower(assets[i].Name)
+			if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "flatpak") || strings.HasSuffix(lower, ".flatpak") {
+				return &assets[i]
 			}
 		}
 	}
 
-	if len(assets) > 0 && preferredExtension != "" {
-		for _, a := range assets {
-			if strings.HasSuffix(strings.ToLower(a.Name), preferredExtension) {
-				return &a
+	if isAppImage {
+		for i := range assets {
+			lower := strings.ToLower(assets[i].Name)
+			if strings.HasSuffix(lower, ".appimage") {
+				return &assets[i]
 			}
 		}
 	}
 
-	if len(assets) > 0 {
-		return &assets[0]
+	// 1. Prefer Linux + arch (excluding SteamDeck Flatpak zip for native binary installs)
+	for i := range assets {
+		lower := strings.ToLower(assets[i].Name)
+		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") {
+			continue
+		}
+		if strings.Contains(lower, osName) && (strings.Contains(lower, archName) || strings.Contains(lower, "x64")) {
+			return &assets[i]
+		}
+	}
+
+	// 2. Any Linux asset
+	for i := range assets {
+		lower := strings.ToLower(assets[i].Name)
+		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") {
+			continue
+		}
+		if strings.Contains(lower, osName) {
+			return &assets[i]
+		}
+	}
+
+	// 3. Fallback for Linux: .tar.gz, .tgz, .appimage, or extensionless binary
+	for i := range assets {
+		lower := strings.ToLower(assets[i].Name)
+		if strings.Contains(lower, "windows") || strings.HasSuffix(lower, ".exe") {
+			continue
+		}
+		if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".appimage") || !strings.Contains(lower, ".") {
+			return &assets[i]
+		}
 	}
 
 	return nil
@@ -265,7 +342,11 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 	}
 	req.Header.Set("User-Agent", fmt.Sprintf("Ducke-App/%s", u.CurrentVersion))
 
-	resp, err := u.HTTPClient.Do(req)
+	dlClient := u.DownloadClient
+	if dlClient == nil {
+		dlClient = u.HTTPClient
+	}
+	resp, err := dlClient.Do(req)
 	if err != nil {
 		u.setError(fmt.Sprintf("Ошибка скачивания: %v", err))
 		return "", err
@@ -353,7 +434,18 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 		}
 	}
 
-	_ = out.Close()
+	_ = out.Sync()
+	if err := out.Close(); err != nil {
+		u.setError(err.Error())
+		return "", err
+	}
+
+	if downloaded == 0 || (totalBytes > 0 && downloaded < totalBytes) {
+		_ = os.Remove(tempPath)
+		err := fmt.Errorf("файл обновления скачан не полностью (%d из %d байт)", downloaded, totalBytes)
+		u.setError(err.Error())
+		return "", err
+	}
 
 	// Atomically move .tmp to destPath
 	_ = os.Remove(destPath)

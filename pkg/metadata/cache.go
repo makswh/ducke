@@ -18,12 +18,13 @@ func (e cacheEntry[T]) isExpired() bool {
 
 // MemoryCache provides an in-memory, thread-safe TTL cache for Steam metadata and candidates.
 type MemoryCache struct {
-	mu           sync.RWMutex
-	metaEntries  map[int]cacheEntry[*database.SteamMetadata]
-	candEntries  map[string]cacheEntry[[]SteamCandidate]
-	iconEntries  map[int]cacheEntry[string]
-	reviewScores map[int]cacheEntry[reviewSummaryData]
-	appTags      map[int]cacheEntry[[]string]
+	mu            sync.RWMutex
+	metaEntries   map[int]cacheEntry[*database.SteamMetadata]
+	candEntries   map[string]cacheEntry[[]SteamCandidate]
+	searchResults map[string]cacheEntry[searchCacheEntry]
+	iconEntries   map[int]cacheEntry[string]
+	reviewScores  map[int]cacheEntry[reviewSummaryData]
+	appTags       map[int]cacheEntry[[]string]
 }
 
 type reviewSummaryData struct {
@@ -36,11 +37,12 @@ type reviewSummaryData struct {
 // NewMemoryCache initializes an empty MemoryCache.
 func NewMemoryCache() *MemoryCache {
 	return &MemoryCache{
-		metaEntries:  make(map[int]cacheEntry[*database.SteamMetadata]),
-		candEntries:  make(map[string]cacheEntry[[]SteamCandidate]),
-		iconEntries:  make(map[int]cacheEntry[string]),
-		reviewScores: make(map[int]cacheEntry[reviewSummaryData]),
-		appTags:      make(map[int]cacheEntry[[]string]),
+		metaEntries:   make(map[int]cacheEntry[*database.SteamMetadata]),
+		candEntries:   make(map[string]cacheEntry[[]SteamCandidate]),
+		searchResults: make(map[string]cacheEntry[searchCacheEntry]),
+		iconEntries:   make(map[int]cacheEntry[string]),
+		reviewScores:  make(map[int]cacheEntry[reviewSummaryData]),
+		appTags:       make(map[int]cacheEntry[[]string]),
 	}
 }
 
@@ -197,6 +199,39 @@ func (c *MemoryCache) InvalidateAppID(appID int) {
 	delete(c.appTags, appID)
 }
 
+// GetSearchResult retrieves a cached search resolution (including negative TTL entries).
+func (c *MemoryCache) GetSearchResult(key string) (int, string, bool) {
+	if key == "" {
+		return 0, "", false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	e, ok := c.searchResults[key]
+	if !ok || e.isExpired() {
+		return 0, "", false
+	}
+	return e.val.appID, e.val.name, true
+}
+
+// SetSearchResult caches a search resolution with the given TTL.
+func (c *MemoryCache) SetSearchResult(key string, appID int, name string, ttl time.Duration) {
+	if key == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if len(c.searchResults) > 10000 {
+		c.purgeExpiredLocked()
+	}
+
+	c.searchResults[key] = cacheEntry[searchCacheEntry]{
+		val:       searchCacheEntry{appID: appID, name: name},
+		expiresAt: time.Now().Add(ttl),
+	}
+}
+
 // Clear wipes all cached entries.
 func (c *MemoryCache) Clear() {
 	c.mu.Lock()
@@ -204,6 +239,7 @@ func (c *MemoryCache) Clear() {
 
 	c.metaEntries = make(map[int]cacheEntry[*database.SteamMetadata])
 	c.candEntries = make(map[string]cacheEntry[[]SteamCandidate])
+	c.searchResults = make(map[string]cacheEntry[searchCacheEntry])
 	c.iconEntries = make(map[int]cacheEntry[string])
 	c.reviewScores = make(map[int]cacheEntry[reviewSummaryData])
 	c.appTags = make(map[int]cacheEntry[[]string])
@@ -219,6 +255,11 @@ func (c *MemoryCache) purgeExpiredLocked() {
 	for k, e := range c.candEntries {
 		if now.After(e.expiresAt) {
 			delete(c.candEntries, k)
+		}
+	}
+	for k, e := range c.searchResults {
+		if now.After(e.expiresAt) {
+			delete(c.searchResults, k)
 		}
 	}
 	for k, e := range c.iconEntries {

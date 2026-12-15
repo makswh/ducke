@@ -125,7 +125,7 @@
   });
 
   let selectedServerId = $state<string>('');
-  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.2.0' });
+  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.2.3' });
   let storageDrives = $state<StorageDrive[]>([]);
   let isLoadingDrives = $state<boolean>(true);
   let isTestingConnection = $state<boolean>(false);
@@ -408,6 +408,30 @@
       } catch (e) {
         console.warn('Failed to get app info:', e);
       }
+
+      try {
+        let status: any = null;
+        if (typeof (AppAPI as any)?.GetUpdateStatus === 'function') {
+          status = await (AppAPI as any).GetUpdateStatus();
+        } else if (typeof (window as any)?.go?.main?.App?.GetUpdateStatus === 'function') {
+          status = await (window as any).go.main.App.GetUpdateStatus();
+        }
+        if (status) {
+          if (status.updateInfo) {
+            updateCheckResult = status.updateInfo;
+          }
+          if (status.state === 'downloading') {
+            isDownloadingUpdate = true;
+          } else if (status.state === 'ready_to_install') {
+            isDownloadingUpdate = false;
+            isUpdateReadyToInstall = true;
+          } else if (status.state === 'error' && status.errorMessage) {
+            updateErrorMessage = status.errorMessage;
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to get update status:', e);
+      }
     })();
 
     loadStorageDrives();
@@ -416,7 +440,7 @@
       loadLogs();
     }
 
-    EventsOn('log:entry', (entry: any) => {
+    const unsubLogEntry = EventsOn('log:entry', (entry: any) => {
       if (entry && entry.id) {
         logEntries = [...logEntries.slice(-1999), entry];
         if (autoScrollLogs && logContainerEl) {
@@ -449,7 +473,7 @@
     });
 
     return () => {
-      EventsOff('log:entry');
+      if (typeof unsubLogEntry === 'function') unsubLogEntry();
       if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
       if (typeof unsubUpdateProg === 'function') unsubUpdateProg();
       if (typeof unsubUpdateErr === 'function') unsubUpdateErr();
@@ -706,10 +730,10 @@
 <!-- Steam Native Ascetic Settings Shell (Zero AI Cliches, High Contrast) -->
 <div class="flex-1 flex h-full overflow-hidden bg-[#07080a] text-white font-sans select-none">
   
-  <!-- Left Navigation Column: Matches FavoritesView and MasterDetailCatalog -->
-  <aside data-nav-zone="list" class="panel-master relative w-[310px] lg:w-[340px] flex flex-col flex-shrink-0 h-full select-none bg-[#0d1117] border-r border-white/[0.06]">
+  <!-- Left Navigation Column -->
+  <aside data-nav-zone="list" class="panel-master relative w-[240px] lg:w-[260px] flex flex-col flex-shrink-0 h-full select-none bg-[#0d1117] border-r border-white/[0.06]">
     <!-- Top Header matching app standard -->
-    <div class="p-3 pb-2.5 flex-shrink-0 bg-transparent">
+    <div class="px-4 pt-4 pb-2.5 flex-shrink-0 bg-transparent">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           <Gear size={15} weight="fill" class="text-sky-400" />
@@ -834,10 +858,10 @@
     {#if activeSubTab === 'storage'}
       <div class="space-y-6">
         <div class="flex items-center justify-between border-b border-white/[0.06] pb-3.5">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">Хранилище игр</h2>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">Хранилище</h2>
           <button
             data-nav-item
-            class="px-3.5 py-1.5 rounded-none bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+            class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 font-medium transition-colors cursor-pointer flex items-center gap-1.5"
             onclick={handleBrowseFolder}
           >
             <Folder class="w-3.5 h-3.5" />
@@ -845,32 +869,32 @@
           </button>
         </div>
 
-        <div class="space-y-4">
+        <div class="divide-y divide-white/[0.06]">
           {#if isLoadingDrives}
-            <div class="p-8 rounded-none bg-[#0d1117] border border-white/[0.06] flex items-center justify-center gap-3 text-xs font-mono text-[#8e95a2] shadow-xl">
+            <div class="py-8 flex items-center justify-center gap-3 text-xs text-[#8e95a2]">
               <RefreshCw class="w-4 h-4 animate-spin text-sky-400" />
-              <span>Определение накопителей и свободного места...</span>
+              <span>Поиск дисков...</span>
             </div>
           {:else if storageDrives.length === 0}
-            <div class="p-5 rounded-none bg-[#0d1117] border border-white/[0.06] space-y-4 shadow-xl">
+            <div class="py-5 space-y-4">
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2.5">
                   <HardDrive class="w-4 h-4 text-sky-400" />
-                  <span class="text-xs font-bold text-white font-mono">Основное хранилище</span>
-                  <span class="px-2 py-0.5 rounded-none bg-sky-500/15 text-sky-400 border border-sky-500/25 text-[10px] font-mono font-semibold uppercase">
+                  <span class="text-xs font-semibold text-white">Основное хранилище</span>
+                  <span class="px-2 py-0.5 rounded-[4px] bg-sky-500/15 text-sky-400 border border-sky-500/25 text-[10px] font-semibold uppercase">
                     Основной
                   </span>
                 </div>
               </div>
 
-              <div class="text-xs font-mono text-[#cbd5e1]">
-                Папка для загрузок: <span class="text-white font-bold">{localSettings.downloadPath}</span>
+              <div class="text-xs text-[#cbd5e1]">
+                Папка загрузок: <span class="text-white font-mono font-semibold">{localSettings.downloadPath}</span>
               </div>
 
-              <div class="pt-1 flex items-center gap-3">
+              <div class="pt-1 flex items-center gap-2.5">
                 <button
                   data-nav-item
-                  class="px-3.5 py-1.5 rounded-none bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                  class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 font-medium transition-colors cursor-pointer flex items-center gap-1.5"
                   onclick={handleBrowseFolder}
                 >
                   <Folder class="w-3.5 h-3.5" />
@@ -879,10 +903,10 @@
 
                 <button
                   data-nav-item
-                  class="px-3.5 py-1.5 rounded-none bg-white/5 hover:bg-white/10 text-xs text-[#8e95a2] hover:text-white border border-white/5 transition-colors cursor-pointer"
+                  class="px-3.5 py-1.5 rounded-[6px] bg-white/5 hover:bg-white/10 text-xs text-[#8e95a2] hover:text-white border border-white/10 transition-colors cursor-pointer"
                   onclick={() => onOpenFolder(localSettings.downloadPath)}
                 >
-                  Открыть в проводнике
+                  Открыть папку
                 </button>
               </div>
             </div>
@@ -893,31 +917,28 @@
               {@const otherBytes = Math.max(0, (drive.usedBytes - drive.duckeBytes))}
               {@const otherPct = Math.min(100 - duckePct, Math.max(0, (otherBytes / total) * 100))}
 
-              <div class="p-5 rounded-none bg-[#0d1117] border border-white/[0.06] space-y-3.5 shadow-xl">
-                <!-- Header Row -->
+              <div class="py-5 space-y-3">
                 <div class="flex items-center justify-between">
                   <div class="flex items-center gap-2.5">
                     <HardDrive class="w-4 h-4 text-sky-400" />
-                    <span class="text-xs font-bold text-white font-mono">{drive.label}</span>
+                    <span class="text-xs font-semibold text-white">{drive.label}</span>
                     {#if drive.isDefault}
-                      <span class="px-2 py-0.5 rounded-none bg-sky-500/15 text-sky-400 border border-sky-500/25 text-[10px] font-mono font-semibold uppercase">
+                      <span class="px-2 py-0.5 rounded-[4px] bg-sky-500/15 text-sky-400 border border-sky-500/25 text-[10px] font-semibold uppercase">
                         Основной
                       </span>
                     {/if}
                   </div>
 
-                  <div class="text-xs font-mono text-[#8e95a2]">
-                    <span class="text-white font-medium">{drive.freeGB}</span> свободно из {drive.totalGB}
+                  <div class="text-xs text-[#8e95a2]">
+                    <span class="text-white font-mono font-medium tabular-nums">{drive.freeGB}</span> свободно из <span class="font-mono tabular-nums">{drive.totalGB}</span>
                   </div>
                 </div>
 
-                <!-- Path Label in Steam Style -->
                 <div class="text-[11px] font-mono text-[#64748b] truncate">
                   {drive.isDefault ? localSettings.downloadPath : drive.path}
                 </div>
 
-                <!-- Steam Single Storage Bar -->
-                <div class="w-full h-2 rounded-none bg-white/[0.06] overflow-hidden flex">
+                <div class="w-full h-2 rounded-full bg-white/[0.06] overflow-hidden flex">
                   {#if duckePct > 0}
                     <div class="h-full bg-sky-400" style="width: {duckePct}%;"></div>
                   {/if}
@@ -926,31 +947,29 @@
                   {/if}
                 </div>
 
-                <!-- Steam Storage Legend -->
-                <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs font-mono pt-0.5">
+                <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs pt-0.5">
                   {#if drive.duckeBytes > 0}
                     <div class="flex items-center gap-1.5 text-sky-400">
-                      <span class="text-xs leading-none">●</span>
+                      <span class="w-2 h-2 rounded-full bg-sky-400"></span>
                       <span class="text-slate-200">Ducke</span>
-                      <span class="text-[#8e95a2] lowercase">({drive.duckeGB})</span>
+                      <span class="text-[#8e95a2] font-mono tabular-nums">({drive.duckeGB})</span>
                     </div>
                   {/if}
 
-                  <div class="flex items-center gap-1.5 text-slate-400">
-                    <span class="text-xs leading-none">●</span>
-                    <span class="text-slate-200">Другие файлы</span>
-                    <span class="text-[#8e95a2] lowercase">({formatBytesReadable(otherBytes)})</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                    <span class="text-slate-200">Другое</span>
+                    <span class="text-[#8e95a2] font-mono tabular-nums">({formatBytesReadable(otherBytes)})</span>
                   </div>
 
-                  <div class="flex items-center gap-1.5 text-slate-500">
-                    <span class="text-xs leading-none">●</span>
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-white/15"></span>
                     <span class="text-slate-200">Свободно</span>
-                    <span class="text-[#8e95a2] lowercase">({drive.freeGB})</span>
+                    <span class="text-[#8e95a2] font-mono tabular-nums">({drive.freeGB})</span>
                   </div>
                 </div>
 
-                <!-- Action Links -->
-                <div class="pt-1 flex items-center gap-4 text-xs font-mono text-[#8e95a2]">
+                <div class="pt-1 flex items-center gap-4 text-xs text-[#8e95a2]">
                   {#if !drive.isDefault}
                     <button
                       data-nav-item
@@ -974,7 +993,7 @@
                     class="hover:text-white hover:underline cursor-pointer"
                     onclick={() => onOpenFolder(drive.isDefault ? localSettings.downloadPath : drive.path)}
                   >
-                    Открыть в проводнике
+                    Открыть
                   </button>
                 </div>
               </div>
@@ -987,24 +1006,24 @@
     {:else if activeSubTab === 'server'}
       <div class="space-y-6">
         <div class="flex items-center justify-between border-b border-white/[0.06] pb-3.5">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">FTP / SFTP Серверы</h2>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">FTP / SFTP</h2>
 
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2">
             <button
               data-nav-item
-              class="px-3.5 py-1.5 rounded-[6px] bg-white/5 hover:bg-white/10 text-xs text-[#cbd5e1] hover:text-white border border-white/[0.06] transition-colors cursor-pointer"
+              class="px-3.5 py-1.5 rounded-[6px] bg-white/5 hover:bg-white/10 text-xs text-[#cbd5e1] hover:text-white border border-white/[0.08] transition-colors cursor-pointer"
               onclick={() => onImportFile()}
             >
-              Импорт из FileZilla
+              Импорт FileZilla
             </button>
 
             <button
               data-nav-item
-              class="px-4 py-2 rounded-none bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+              class="px-4 py-1.5 rounded-[6px] bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
               onclick={handleAddServer}
             >
               <Plus class="w-3.5 h-3.5" />
-              <span>Добавить сервер</span>
+              <span>Добавить</span>
             </button>
           </div>
         </div>
@@ -1017,12 +1036,12 @@
               {@const isActive = localSettings.activeServer?.id === srv.id}
               <button
                 data-nav-item
-                class="px-3.5 py-2 rounded-none text-xs font-mono border transition-colors cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected ? 'bg-white/10 border-white/20 text-white font-medium' : 'bg-[#0d1117] border-white/[0.06] text-[#8e95a2] hover:text-white'}"
+                class="px-3.5 py-1.5 rounded-[6px] text-xs border transition-colors cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected ? 'bg-white/10 border-white/20 text-white font-medium' : 'bg-white/[0.02] border-white/[0.06] text-[#8e95a2] hover:text-white'}"
                 onclick={() => handleSelectServer(srv.id)}
               >
                 <span>{srv.name || srv.host || 'Сервер'}</span>
                 {#if isActive}
-                  <span class="w-1.5 h-1.5 rounded-none bg-emerald-400" title="Активный сервер"></span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Активный"></span>
                 {/if}
               </button>
             {/each}
@@ -1031,20 +1050,18 @@
 
         <!-- Selected Server Editor -->
         {#if selectedServer}
-          <div class="p-5 rounded-none bg-[#0d1117] border border-white/[0.06] space-y-4 shadow-xl">
-            
-            <!-- Top Controls for Selected Server -->
+          <div class="space-y-4">
             <div class="flex items-center justify-between pb-3 border-b border-white/[0.06]">
               <div class="flex items-center gap-2">
                 {#if localSettings.activeServer?.id === selectedServer.id}
-                  <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-none bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 text-[11px] font-mono font-medium">
+                  <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 text-[11px] font-medium">
                     <CheckCircle2 class="w-3.5 h-3.5" />
-                    <span>Активный сервер</span>
+                    <span>Активный</span>
                   </div>
                 {:else}
                   <button
                     data-nav-item
-                    class="px-3.5 py-1.5 rounded-none bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/25 text-xs font-mono font-medium cursor-pointer transition-colors"
+                    class="px-3.5 py-1.5 rounded-[6px] bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/25 text-xs font-medium cursor-pointer transition-colors"
                     onclick={() => handleMakeServerActive(selectedServer)}
                   >
                     Сделать активным
@@ -1055,9 +1072,8 @@
               {#if localSettings.savedServers.length > 1}
                 <button
                   data-nav-item
-                  class="px-3 py-1.5 rounded-none text-xs text-[#8e95a2] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-1.5"
+                  class="px-3 py-1.5 rounded-[6px] text-xs text-[#8e95a2] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-1.5"
                   onclick={() => handleDeleteServer(selectedServer)}
-                  title="Удалить этот сервер"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                   <span>Удалить</span>
@@ -1067,25 +1083,25 @@
 
             <!-- Server Name -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Название</span>
+              <span class="text-[#cbd5e1]">Название</span>
               <input
                 data-nav-item
                 type="text"
                 bind:value={selectedServer.name}
                 onchange={handleSave}
                 placeholder="Основной SFTP"
-                class="w-72 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                class="w-72 bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white text-xs focus:outline-none focus:border-white/25"
               />
             </div>
 
             <!-- Protocol -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Протокол</span>
+              <span class="text-[#cbd5e1]">Протокол</span>
               <div class="flex items-center gap-1.5">
                 <button
                   data-nav-item
                   type="button"
-                  class="px-3.5 py-1 text-xs rounded-none cursor-pointer transition-colors font-mono {selectedServer.protocol === 'sftp' ? 'bg-white/15 text-white font-semibold border border-white/20' : 'text-[#8e95a2] hover:text-white bg-white/5 border border-transparent'}"
+                  class="px-3.5 py-1 text-xs rounded-[5px] cursor-pointer transition-colors font-mono {selectedServer.protocol === 'sftp' ? 'bg-white/15 text-white font-semibold border border-white/20' : 'text-[#8e95a2] hover:text-white bg-white/5 border border-transparent'}"
                   onclick={() => {
                     if (selectedServer) {
                       selectedServer.protocol = 'sftp';
@@ -1099,7 +1115,7 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="px-3.5 py-1 text-xs rounded-none cursor-pointer transition-colors font-mono {selectedServer.protocol === 'ftp' ? 'bg-white/15 text-white font-semibold border border-white/20' : 'text-[#8e95a2] hover:text-white bg-white/5 border border-transparent'}"
+                  class="px-3.5 py-1 text-xs rounded-[5px] cursor-pointer transition-colors font-mono {selectedServer.protocol === 'ftp' ? 'bg-white/15 text-white font-semibold border border-white/20' : 'text-[#8e95a2] hover:text-white bg-white/5 border border-transparent'}"
                   onclick={() => {
                     if (selectedServer) {
                       selectedServer.protocol = 'ftp';
@@ -1115,65 +1131,56 @@
 
             <!-- Host -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <div class="flex flex-col">
-                <span class="text-[#cbd5e1] font-mono">Хост / IP адрес</span>
-                <span class="text-[10px] text-[#8e95a2] font-mono">Поддерживает URL (ftp://host/path)</span>
-              </div>
+              <span class="text-[#cbd5e1]">Хост / IP</span>
               <input
                 data-nav-item
                 type="text"
                 bind:value={selectedServer.host}
                 onchange={handleSave}
                 onblur={handleSave}
-                placeholder="192.168.1.100 или ftp.example.com"
-                class="w-72 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                placeholder="192.168.1.100"
+                class="w-72 bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
               />
             </div>
 
             <!-- Port -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Порт</span>
+              <span class="text-[#cbd5e1]">Порт</span>
               <input
                 data-nav-item
                 type="number"
                 bind:value={selectedServer.port}
                 onchange={handleSave}
-                class="w-24 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                class="w-24 bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
               />
             </div>
 
             <!-- Anonymous Login Toggle -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <div class="flex flex-col">
-                <span class="text-[#cbd5e1] font-mono">Анонимный вход</span>
-                <span class="text-[10px] text-[#8e95a2] font-mono">Вход без пароля (для открытых FTP)</span>
-              </div>
+              <span class="text-[#cbd5e1]">Анонимный вход</span>
               <button
                 data-nav-item
                 type="button"
-                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-none border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none {isAnonymous ? 'bg-sky-500' : 'bg-white/10'}"
+                aria-label="Анонимный вход"
+                class="w-11 h-6 rounded-full transition-colors cursor-pointer relative flex-shrink-0 {isAnonymous ? 'bg-sky-500' : 'bg-white/10'}"
                 onclick={() => {
                   toggleAnonymous();
                   handleSave();
                 }}
-                title="Переключить анонимный вход"
               >
                 <span
-                  class="pointer-events-none inline-block h-4 w-4 transform rounded-none bg-white shadow-sm transition duration-200 ease-in-out {isAnonymous ? 'translate-x-4' : 'translate-x-0'}"
+                  class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {isAnonymous ? 'left-6' : 'left-1'}"
                 ></span>
               </button>
             </div>
 
             <!-- User -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Пользователь</span>
+              <span class="text-[#cbd5e1]">Пользователь</span>
               {#if isAnonymous}
-                <div class="flex items-center gap-2">
-                  <span class="px-2.5 py-1 rounded-none bg-white/5 border border-white/10 text-white font-mono text-xs">
-                    anonymous
-                  </span>
-                  <span class="text-[11px] text-[#8e95a2] font-mono">(гостевой доступ)</span>
-                </div>
+                <span class="px-2.5 py-1 rounded-[5px] bg-white/5 border border-white/10 text-white font-mono text-xs">
+                  anonymous
+                </span>
               {:else}
                 <input
                   data-nav-item
@@ -1181,19 +1188,16 @@
                   bind:value={selectedServer.user}
                   onchange={handleSave}
                   placeholder="Логин"
-                  class="w-72 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                  class="w-72 bg-[#07080a] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
                 />
               {/if}
             </div>
 
             <!-- Password -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Пароль</span>
+              <span class="text-[#cbd5e1]">Пароль</span>
               {#if isAnonymous}
-                <div class="flex items-center gap-1.5 text-xs font-mono text-[#8e95a2] py-1">
-                  <span class="text-white/70">Пароль не требуется</span>
-                  <span class="text-[10px] text-white/40 font-mono">(anonymous@)</span>
-                </div>
+                <span class="text-xs font-mono text-white/50 py-1">anonymous@</span>
               {:else}
                 <div class="flex items-center gap-2">
                   {#if showPassword}
@@ -1203,7 +1207,7 @@
                       bind:value={selectedServer.password}
                       onchange={handleSave}
                       placeholder="••••••••"
-                      class="w-64 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                      class="w-64 bg-[#07080a] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
                     />
                   {:else}
                     <input
@@ -1212,14 +1216,14 @@
                       bind:value={selectedServer.password}
                       onchange={handleSave}
                       placeholder="••••••••"
-                      class="w-64 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                      class="w-64 bg-[#07080a] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
                     />
                   {/if}
                   <button
                     type="button"
                     class="text-[#8e95a2] hover:text-white cursor-pointer p-1"
                     onclick={() => (showPassword = !showPassword)}
-                    title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    title={showPassword ? 'Скрыть' : 'Показать'}
                   >
                     {#if showPassword}
                       <EyeOff class="w-4 h-4" />
@@ -1233,14 +1237,14 @@
 
             <!-- Remote Dir -->
             <div class="flex items-center justify-between py-1.5 border-b border-white/[0.06] text-xs">
-              <span class="text-[#cbd5e1] font-mono">Удаленный каталог</span>
+              <span class="text-[#cbd5e1]">Каталог</span>
               <input
                 data-nav-item
                 type="text"
                 bind:value={selectedServer.remoteDir}
                 onchange={handleSave}
                 placeholder="/public"
-                class="w-72 bg-[#07080a] border border-white/10 rounded-none px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                class="w-72 bg-[#07080a] border border-white/10 rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
               />
             </div>
 
@@ -1249,7 +1253,7 @@
               <button
                 data-nav-item
                 disabled={isTestingConnection}
-                class="px-4 py-2 rounded-none bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-mono font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors"
+                class="px-4 py-2 rounded-[6px] bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors"
                 onclick={handleTestConn}
               >
                 {#if isTestingConnection}
@@ -1261,7 +1265,7 @@
               </button>
 
               {#if testResult}
-                <span class="text-xs font-mono {testResult.success ? 'text-emerald-400' : 'text-rose-400'}">
+                <span class="text-xs {testResult.success ? 'text-emerald-400' : 'text-rose-400'}">
                   {testResult.message}
                 </span>
               {/if}
@@ -1282,22 +1286,22 @@
     <!-- 3. DOWNLOADS -->
     {:else if activeSubTab === 'downloads'}
       <div class="space-y-6">
-        <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] border-b border-white/[0.06] pb-3.5">Параметры загрузок</h2>
+        <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] border-b border-white/[0.06] pb-3.5">Загрузки</h2>
 
         <div class="space-y-5 pt-1">
           <!-- Download Folder -->
           <div class="space-y-2 pb-4 border-b border-white/[0.06]">
-            <span class="text-xs text-[#cbd5e1] font-mono">Папка для скачивания по умолчанию</span>
-            <div class="flex items-center gap-3">
+            <span class="text-xs text-[#cbd5e1] font-medium">Папка по умолчанию</span>
+            <div class="flex items-center gap-2.5">
               <input
                 type="text"
                 readonly
                 value={localSettings.downloadPath}
-                class="flex-1 bg-[#0d1117] border border-white/10 px-3.5 py-2 rounded-none text-xs font-mono text-white select-all"
+                class="flex-1 bg-[#0d1117] border border-white/10 px-3.5 py-2 rounded-[6px] text-xs font-mono text-white select-all"
               />
               <button
                 data-nav-item
-                class="px-4 py-2 rounded-none bg-white/10 hover:bg-white/15 text-xs font-medium text-white border border-white/10 transition-colors cursor-pointer"
+                class="px-4 py-2 rounded-[6px] bg-white/10 hover:bg-white/15 text-xs font-medium text-white border border-white/10 transition-colors cursor-pointer"
                 onclick={handleBrowseFolder}
               >
                 Обзор
@@ -1308,8 +1312,8 @@
           <!-- Concurrent Files -->
           <div class="flex items-center justify-between py-2 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#cbd5e1] font-mono block">Одновременных файлов в раздаче</span>
-              <span class="text-[11px] text-[#64748b] font-mono">Количество файлов, загружаемых параллельно в рамках игры</span>
+              <span class="text-[#cbd5e1] font-medium block">Параллельные потоки</span>
+              <span class="text-[11px] text-[#64748b]">Одновременных файлов на раздачу</span>
             </div>
             <div class="flex items-center gap-3">
               <input
@@ -1321,14 +1325,17 @@
                 onchange={handleSave}
                 class="w-36 accent-sky-400 cursor-pointer"
               />
-              <span class="font-mono font-bold text-white w-5 text-right text-sm">{localSettings.maxConcurrentFiles}</span>
+              <span class="font-mono font-bold text-white w-5 text-right text-sm tabular-nums">{localSettings.maxConcurrentFiles}</span>
             </div>
           </div>
 
           <!-- Speed Limit -->
           <div class="space-y-3 py-2 border-b border-white/[0.06]">
             <div class="flex items-center justify-between text-xs">
-              <span class="text-[#cbd5e1] font-mono">Ограничение скорости</span>
+              <div>
+                <span class="text-[#cbd5e1] font-medium block">Лимит скорости</span>
+                <span class="text-[11px] text-[#64748b]">Применяется сразу без перезапуска</span>
+              </div>
               <div class="flex items-center gap-2">
                 <input
                   data-nav-item
@@ -1338,18 +1345,17 @@
                   step="512"
                   bind:value={localSettings.maxSpeedKBps}
                   onchange={handleSave}
-                  class="w-24 bg-[#0d1117] border border-white/10 px-3 py-1.5 rounded-none text-right text-white font-mono text-xs focus:outline-none focus:border-white/25"
+                  class="w-24 bg-[#0d1117] border border-white/10 px-3 py-1.5 rounded-[6px] text-right text-white font-mono text-xs focus:outline-none focus:border-white/25 tabular-nums"
                 />
                 <span class="text-xs font-mono text-[#8e95a2]">КБ/с</span>
               </div>
             </div>
 
-            <!-- Quick Presets -->
             <div class="flex items-center gap-2 flex-wrap">
               {#each speedPresets as preset}
                 <button
                   data-nav-item
-                  class="px-3.5 py-1.5 rounded-none text-xs font-mono transition-colors cursor-pointer {localSettings.maxSpeedKBps === preset.value ? 'bg-white/15 border border-white/20 text-white font-medium' : 'bg-[#0d1117] border border-white/[0.06] hover:bg-white/5 text-[#8e95a2] hover:text-white'}"
+                  class="px-3 py-1.5 rounded-[6px] text-xs transition-colors cursor-pointer {localSettings.maxSpeedKBps === preset.value ? 'bg-white/15 text-white font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white'}"
                   onclick={() => {
                     localSettings.maxSpeedKBps = preset.value;
                     handleSave();
@@ -1359,10 +1365,6 @@
                 </button>
               {/each}
             </div>
-
-            <p class="text-[11px] font-mono text-[#64748b]">
-              Новый лимит применяется динамически ко всем активным сетевым потокам без перезапуска.
-            </p>
           </div>
         </div>
       </div>
@@ -1370,27 +1372,26 @@
     <!-- 4. INTERFACE & BEHAVIOR -->
     {:else if activeSubTab === 'interface'}
       <div class="space-y-6">
-        <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] border-b border-white/[0.06] pb-3.5">Интерфейс и интеграции</h2>
+        <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] border-b border-white/[0.06] pb-3.5">Интерфейс</h2>
 
         <div class="space-y-5 pt-1">
           <!-- Steam Deck / Big Picture Mode -->
           <div class="flex items-center justify-between py-2 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#cbd5e1] font-mono block">Режим Steam Deck</span>
-              <span class="text-[11px] text-[#64748b] font-mono">Оптимизировать интерфейс под управление геймпадом</span>
+              <span class="text-[#cbd5e1] font-medium block">Режим Steam Deck</span>
+              <span class="text-[11px] text-[#64748b]">Запускать в Big Picture</span>
             </div>
             <button
               data-nav-item
               type="button"
               aria-label="Режим Steam Deck"
-              title="Режим Steam Deck"
-              class="w-12 h-6 rounded-none transition-colors cursor-pointer relative {localSettings.steamDeckMode ? 'bg-sky-500' : 'bg-white/10'}"
+              class="w-11 h-6 rounded-full transition-colors cursor-pointer relative {localSettings.steamDeckMode ? 'bg-sky-500' : 'bg-white/10'}"
               onclick={() => {
                 localSettings.steamDeckMode = !localSettings.steamDeckMode;
                 handleSave();
               }}
             >
-              <span class="w-4 h-4 rounded-none bg-white transition-transform absolute top-1 {localSettings.steamDeckMode ? 'left-7' : 'left-1'}"></span>
+              <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {localSettings.steamDeckMode ? 'left-6' : 'left-1'}"></span>
             </button>
           </div>
 
@@ -1398,13 +1399,13 @@
           <div class="space-y-2 py-2 border-b border-white/[0.06] text-xs">
             <div class="flex items-center justify-between">
               <div>
-                <span class="text-[#cbd5e1] font-mono block">Ключ Steam Web API (необязательно)</span>
-                <span class="text-[11px] text-[#64748b] font-mono">Для расширенного поиска карточек и фонов сообщества</span>
+                <span class="text-[#cbd5e1] font-medium block">Steam Web API Key</span>
+                <span class="text-[11px] text-[#64748b]">Необязательно, для доп. обложек</span>
               </div>
               <a
                 href="https://steamcommunity.com/dev/apikey"
                 target="_blank"
-                class="text-xs font-mono text-sky-400 hover:underline flex items-center gap-1"
+                class="text-xs text-sky-400 hover:underline flex items-center gap-1"
               >
                 <span>Получить ключ</span>
                 <ExternalLink class="w-3 h-3" />
@@ -1415,30 +1416,30 @@
               type="text"
               bind:value={localSettings.steamApiKey}
               onchange={handleSave}
-              placeholder="32-значный ключ Steam API..."
-              class="w-full bg-[#0d1117] border border-white/10 px-3.5 py-2 rounded-none text-xs font-mono text-white focus:outline-none focus:border-white/25"
+              placeholder="32-значный ключ..."
+              class="w-full bg-[#0d1117] border border-white/10 px-3.5 py-2 rounded-[6px] text-xs font-mono text-white focus:outline-none focus:border-white/25"
             />
           </div>
 
           <!-- Clear Metadata Cache -->
           <div class="space-y-3 py-2 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#cbd5e1] font-mono block">Кэш метаданных игр</span>
-              <span class="text-[11px] text-[#64748b] font-mono">Сбросить несовпадающие сопоставления и перезапустить поиск постеров Steam / SteamGridDB</span>
+              <span class="text-[#cbd5e1] font-medium block">Кэш метаданных</span>
+              <span class="text-[11px] text-[#64748b]">Сбросить кэш обложек и описаний Steam</span>
             </div>
             <div class="flex items-center gap-4">
               <button
                 data-nav-item
                 disabled={isClearingCache}
-                class="px-4 py-2 rounded-none bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-mono font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors"
+                class="px-4 py-2 rounded-[6px] bg-white/10 hover:bg-white/15 active:bg-white/20 text-xs font-medium text-white border border-white/10 cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors"
                 onclick={handleClearCache}
               >
                 <RefreshCw class="w-3.5 h-3.5 {isClearingCache ? 'animate-spin' : ''}" />
-                <span>Очистить кэш метаданных</span>
+                <span>Очистить кэш</span>
               </button>
 
               {#if cacheClearMessage}
-                <span class="text-xs font-mono text-emerald-400">{cacheClearMessage}</span>
+                <span class="text-xs text-emerald-400">{cacheClearMessage}</span>
               {/if}
             </div>
           </div>
@@ -1446,15 +1447,14 @@
           <!-- Logging toggle -->
           <div class="flex items-center justify-between py-2 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#cbd5e1] font-mono block">Ведение журнала и логов</span>
-              <span class="text-[11px] text-[#64748b] font-mono">Записывать диагностические сообщения и активировать вкладку «Логи»</span>
+              <span class="text-[#cbd5e1] font-medium block">Журнал событий</span>
+              <span class="text-[11px] text-[#64748b]">Запись диагностических логов</span>
             </div>
             <button
               data-nav-item
               type="button"
-              aria-label="Включить ведение логов"
-              title="Включить ведение логов"
-              class="w-12 h-6 rounded-none transition-colors cursor-pointer relative {localSettings.enableLogs ? 'bg-sky-500' : 'bg-white/10'}"
+              aria-label="Журнал событий"
+              class="w-11 h-6 rounded-full transition-colors cursor-pointer relative {localSettings.enableLogs ? 'bg-sky-500' : 'bg-white/10'}"
               onclick={() => {
                 localSettings.enableLogs = !localSettings.enableLogs;
                 handleSave();
@@ -1463,27 +1463,26 @@
                 }
               }}
             >
-              <span class="w-4 h-4 rounded-none bg-white transition-transform absolute top-1 {localSettings.enableLogs ? 'left-7' : 'left-1'}"></span>
+              <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {localSettings.enableLogs ? 'left-6' : 'left-1'}"></span>
             </button>
           </div>
 
           <div class="flex items-center justify-between py-2 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#cbd5e1] font-mono block">Распаковка архивов</span>
-              <span class="text-[11px] text-[#64748b] font-mono">Автоматически распаковывать многотомные архивы (.rar, .zip, .7z) после загрузки</span>
+              <span class="text-[#cbd5e1] font-medium block">Распаковка архивов</span>
+              <span class="text-[11px] text-[#64748b]">Автораспаковка .rar, .zip, .7z после загрузки</span>
             </div>
             <button
               data-nav-item
               type="button"
-              aria-label="Автоматическая распаковка архивов"
-              title="Автоматическая распаковка архивов"
-              class="w-12 h-6 rounded-none transition-colors cursor-pointer relative {localSettings.autoExtractArchives ? 'bg-sky-500' : 'bg-white/10'}"
+              aria-label="Распаковка архивов"
+              class="w-11 h-6 rounded-full transition-colors cursor-pointer relative {localSettings.autoExtractArchives ? 'bg-sky-500' : 'bg-white/10'}"
               onclick={() => {
                 localSettings.autoExtractArchives = !localSettings.autoExtractArchives;
                 handleSave();
               }}
             >
-              <span class="w-4 h-4 rounded-none bg-white transition-transform absolute top-1 {localSettings.autoExtractArchives ? 'left-7' : 'left-1'}"></span>
+              <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {localSettings.autoExtractArchives ? 'left-6' : 'left-1'}"></span>
             </button>
           </div>
         </div>
@@ -1496,19 +1495,15 @@
           <div>
             <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] flex items-center gap-2">
               <Terminal class="w-4 h-4 text-sky-400" />
-              <span>Журнал работы (Логи)</span>
+              <span>Журнал логов</span>
             </h2>
-            <p class="text-[11px] text-[#64748b] font-mono mt-0.5">
-              Диагностика сети, загрузчика, метаданных и системы
-            </p>
           </div>
 
           <div class="flex items-center gap-2 flex-wrap">
             <button
               data-nav-item
-              class="px-3.5 py-1.5 rounded-none bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 cursor-pointer flex items-center gap-1.5 transition-colors font-medium"
+              class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 text-xs text-white border border-white/10 cursor-pointer flex items-center gap-1.5 transition-colors font-medium"
               onclick={handleClearLogs}
-              title="Очистить буфер логов"
             >
               <X class="w-3.5 h-3.5 text-rose-400" />
               <span>Очистить</span>
@@ -1516,18 +1511,17 @@
 
             <button
               data-nav-item
-              class="px-3.5 py-1.5 rounded-none bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
+              class="px-3.5 py-1.5 rounded-[6px] bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
               onclick={handleExportLogs}
-              title="Экспорт в текстовый файл"
             >
               <Download class="w-3.5 h-3.5" />
-              <span>Экспорт в файл</span>
+              <span>Экспорт</span>
             </button>
           </div>
         </div>
 
         {#if exportMessage}
-          <div class="p-3 rounded-none bg-white/5 border border-sky-500/30 text-xs font-mono text-sky-300 flex items-center justify-between">
+          <div class="p-3 rounded-[6px] bg-white/5 border border-sky-500/30 text-xs font-mono text-sky-300 flex items-center justify-between">
             <span>{exportMessage}</span>
             <button onclick={() => (exportMessage = null)} class="text-white/40 hover:text-white">
               <X class="w-3.5 h-3.5" />
@@ -1536,13 +1530,12 @@
         {/if}
 
         <!-- Filter bar -->
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-[#0d1117] p-2.5 rounded-none border border-white/[0.06]">
-          <!-- Level filters -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pb-1">
           <div class="flex items-center gap-1 overflow-x-auto">
             {#each ['ALL', 'INFO', 'WARN', 'ERROR', 'DEBUG'] as lvl}
               <button
                 data-nav-item
-                class="px-3 py-1 rounded-none text-[11px] font-mono font-medium uppercase transition-colors cursor-pointer {selectedLogLevel === lvl ? 'bg-white/15 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/5'}"
+                class="px-3 py-1 rounded-[5px] text-[11px] font-mono font-medium uppercase transition-colors cursor-pointer {selectedLogLevel === lvl ? 'bg-white/15 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/5'}"
                 onclick={() => (selectedLogLevel = lvl)}
               >
                 {lvl}
@@ -1550,15 +1543,14 @@
             {/each}
           </div>
 
-          <!-- Search & Auto-scroll -->
           <div class="flex items-center gap-2 flex-1 sm:max-w-xs">
             <div class="relative flex-1">
               <input
                 data-nav-item
                 type="text"
                 bind:value={logSearchQuery}
-                placeholder="Поиск по логам..."
-                class="w-full bg-[#07080a] border border-white/10 px-3 py-1.5 text-[11px] font-mono text-white rounded-none placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+                placeholder="Поиск..."
+                class="w-full bg-[#07080a] border border-white/10 px-3 py-1.5 text-[11px] text-white rounded-[6px] placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
               />
               {#if logSearchQuery}
                 <button
@@ -1570,11 +1562,11 @@
               {/if}
             </div>
 
-            <label class="flex items-center gap-1.5 text-[11px] font-mono text-[#8e95a2] cursor-pointer whitespace-nowrap select-none">
+            <label class="flex items-center gap-1.5 text-[11px] text-[#8e95a2] cursor-pointer whitespace-nowrap select-none">
               <input
                 type="checkbox"
                 bind:checked={autoScrollLogs}
-                class="rounded-none border-white/20 bg-white/5 text-sky-500 focus:ring-0 cursor-pointer"
+                class="rounded border-white/20 bg-white/5 text-sky-500 focus:ring-0 cursor-pointer"
               />
               <span>Автоскролл</span>
             </label>
@@ -1584,15 +1576,15 @@
         <!-- Terminal Log Viewer -->
         <div
           bind:this={logContainerEl}
-          class="flex-1 min-h-[320px] max-h-[calc(100vh-280px)] overflow-y-auto bg-[#040507] border border-white/[0.08] rounded-none p-3.5 font-mono text-xs select-text space-y-1"
+          class="flex-1 min-h-[320px] max-h-[calc(100vh-280px)] overflow-y-auto bg-[#040507] border border-white/[0.08] rounded-[8px] p-3.5 font-mono text-xs select-text space-y-1"
         >
           {#if displayedLogs.length === 0}
             <div class="h-full min-h-[200px] flex flex-col items-center justify-center text-center text-[#64748b]">
               <Terminal class="w-8 h-8 stroke-1 mb-2 opacity-40" />
-              <p class="text-xs">Записей в журнале не обнаружено</p>
+              <p class="text-xs font-sans">Записей нет</p>
               {#if logSearchQuery || selectedLogLevel !== 'ALL'}
                 <button
-                  class="mt-2 text-[11px] text-sky-400 hover:underline cursor-pointer"
+                  class="mt-2 text-[11px] font-sans text-sky-400 hover:underline cursor-pointer"
                   onclick={() => {
                     logSearchQuery = '';
                     selectedLogLevel = 'ALL';
@@ -1604,9 +1596,9 @@
             </div>
           {:else}
             {#each displayedLogs as entry (entry.id)}
-              <div class="flex items-start gap-2 py-0.5 px-1.5 rounded-none hover:bg-white/[0.03] transition-colors leading-relaxed break-all">
+              <div class="flex items-start gap-2 py-0.5 px-1.5 rounded-[4px] hover:bg-white/[0.03] transition-colors leading-relaxed break-all">
                 <span class="text-[#64748b] text-[11px] flex-shrink-0 select-none">{entry.timestamp}</span>
-                <span class="px-1.5 py-0.5 rounded-none text-[10px] font-bold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300 border border-rose-500/20' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/20' : entry.level === 'DEBUG' ? 'bg-slate-500/15 text-slate-300 border border-slate-500/20' : 'bg-sky-500/15 text-sky-300 border border-sky-500/20'}">
+                <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-bold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300 border border-rose-500/20' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/20' : entry.level === 'DEBUG' ? 'bg-slate-500/15 text-slate-300 border border-slate-500/20' : 'bg-sky-500/15 text-sky-300 border border-sky-500/20'}">
                   {entry.level}
                 </span>
                 <span class="text-slate-400 text-[11px] font-bold flex-shrink-0 select-none">[{entry.source}]</span>
@@ -1616,9 +1608,9 @@
           {/if}
         </div>
 
-        <div class="flex items-center justify-between text-[11px] font-mono text-[#64748b] pt-1">
-          <span>Всего записей: {logEntries.length} (показано: {displayedLogs.length})</span>
-          <span>Буфер: макс. 2000 записей</span>
+        <div class="flex items-center justify-between text-[11px] font-mono text-[#64748b] pt-1 tabular-nums">
+          <span>Записей: {displayedLogs.length} / {logEntries.length}</span>
+          <span>Лимит: 2000</span>
         </div>
       </div>
 
@@ -1632,21 +1624,21 @@
         <h2 class="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] border-b border-white/[0.06] pb-3.5">О программе</h2>
 
         <div class="space-y-3 pt-1">
-          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs font-mono">
+          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs">
             <span class="text-[#8e95a2]">Приложение</span>
             <span class="font-bold text-white">{appInfo.name}</span>
           </div>
 
-          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs font-mono">
+          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs">
             <div>
               <span class="text-[#8e95a2] block">Версия</span>
-              <span class="text-white font-semibold">v{appInfo.version}</span>
+              <span class="text-white font-mono font-semibold">v{appInfo.version}</span>
             </div>
             <button
               data-nav-item
               type="button"
               disabled={isCheckingUpdate || isDownloadingUpdate}
-              class="px-3.5 py-1.5 rounded-none bg-white/10 hover:bg-white/15 text-white text-xs font-mono font-medium border border-white/10 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50"
               onclick={handleCheckUpdates}
             >
               <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin' : ''}" />
@@ -1655,7 +1647,7 @@
           </div>
 
           {#if updateCheckMessage}
-            <div class="p-3 rounded-none bg-white/[0.04] border border-white/10 text-xs font-mono text-[#cbd5e1] flex items-center justify-between">
+            <div class="p-3 rounded-[6px] bg-white/[0.04] border border-white/10 text-xs text-[#cbd5e1] flex items-center justify-between">
               <span>{updateCheckMessage}</span>
               <button onclick={() => (updateCheckMessage = null)} class="text-white/40 hover:text-white p-1">
                 <X class="w-3.5 h-3.5" />
@@ -1664,7 +1656,7 @@
           {/if}
 
           {#if updateErrorMessage}
-            <div class="p-3 rounded-none bg-rose-500/10 border border-rose-500/30 text-xs font-mono text-rose-300 flex items-center justify-between">
+            <div class="p-3 rounded-[6px] bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between">
               <span>{updateErrorMessage}</span>
               <button onclick={() => (updateErrorMessage = null)} class="text-rose-400 hover:text-white p-1">
                 <X class="w-3.5 h-3.5" />
@@ -1674,14 +1666,14 @@
 
           <!-- Update Available Card -->
           {#if updateCheckResult?.hasUpdate}
-            <div class="p-4 rounded-none bg-[#0c1017] border border-sky-500/30 space-y-3 shadow-lg">
+            <div class="p-4 rounded-[8px] bg-[#0d1117] border border-sky-500/30 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 rounded-none bg-sky-500/20 text-sky-400 text-xs font-mono font-bold">
-                    Доступно обновление: {updateCheckResult.latestVersion}
+                  <span class="px-2 py-0.5 rounded-[4px] bg-sky-500/20 text-sky-400 text-xs font-mono font-bold">
+                    v{String(updateCheckResult.latestVersion).replace(/^v/i, '')}
                   </span>
                   {#if updateCheckResult.assetSize}
-                    <span class="text-xs font-mono text-[#8e95a2]">
+                    <span class="text-xs font-mono text-[#8e95a2] tabular-nums">
                       ({(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} МБ)
                     </span>
                   {/if}
@@ -1691,43 +1683,41 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="px-4 py-2 rounded-none bg-sky-500 hover:bg-sky-400 text-black text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-2 shadow-md"
+                    class="px-4 py-2 rounded-[6px] bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer transition-colors flex items-center gap-2"
                     onclick={handleStartDownloadUpdate}
                   >
                     <Download class="w-4 h-4 stroke-[2.5]" />
-                    <span>Скачать обновление</span>
+                    <span>Скачать</span>
                   </button>
                 {:else if isUpdateReadyToInstall}
                   <button
                     data-nav-item
                     type="button"
-                    class="px-4 py-2 rounded-none bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-2 shadow-lg"
+                    class="px-4 py-2 rounded-[6px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer transition-colors flex items-center gap-2"
                     onclick={handleApplyUpdate}
                   >
                     <Check class="w-4 h-4 stroke-[3]" />
-                    <span>Перезапустить и обновить</span>
+                    <span>Обновить</span>
                   </button>
                 {/if}
               </div>
 
-              <!-- Download Progress Bar -->
               {#if isDownloadingUpdate && updateProgress}
                 <div class="space-y-1.5 pt-1">
-                  <div class="flex items-center justify-between text-xs font-mono text-[#cbd5e1]">
+                  <div class="flex items-center justify-between text-xs font-mono text-[#cbd5e1] tabular-nums">
                     <span>Загрузка...</span>
                     <span>{updateProgress.percent.toFixed(0)}% ({((updateProgress.speedBytesPerSec || 0) / (1024 * 1024)).toFixed(1)} МБ/с)</span>
                   </div>
-                  <div class="h-2 w-full bg-white/10 rounded-none overflow-hidden">
+                  <div class="h-2 w-full bg-white/10 rounded-full overflow-hidden">
                     <div class="h-full bg-sky-400 transition-all duration-200" style="width: {updateProgress.percent}%"></div>
                   </div>
                 </div>
               {/if}
 
-              <!-- Release Notes Preview -->
               {#if updateCheckResult.releaseNotes}
                 <div class="pt-2 border-t border-white/[0.06]">
-                  <div class="text-[11px] font-mono text-[#8e95a2] uppercase tracking-wider mb-1">Список изменений:</div>
-                  <div class="max-h-36 overflow-y-auto text-xs font-mono text-[#94a3b8] whitespace-pre-wrap leading-relaxed p-2.5 rounded-none bg-black/40 border border-white/[0.04]">
+                  <div class="text-[11px] text-[#8e95a2] uppercase tracking-wider mb-1">Изменения</div>
+                  <div class="max-h-36 overflow-y-auto text-xs text-[#94a3b8] whitespace-pre-wrap leading-relaxed">
                     {updateCheckResult.releaseNotes}
                   </div>
                 </div>
@@ -1735,10 +1725,10 @@
             </div>
           {/if}
 
-          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs font-mono">
+          <div class="flex items-center justify-between py-2.5 border-b border-white/[0.06] text-xs">
             <div>
-              <span class="text-[#8e95a2] block">Папка конфигурации и БД</span>
-              <span class="text-[11px] text-[#64748b]">Настройки config.json и база данных ducke.db</span>
+              <span class="text-[#8e95a2] block">Папка настроек</span>
+              <span class="text-[11px] font-mono text-[#64748b]">config.json · ducke.db</span>
             </div>
             <button
               data-nav-item
@@ -1746,7 +1736,7 @@
               onclick={() => onOpenConfigFolder()}
             >
               <FolderOpen class="w-3.5 h-3.5" />
-              <span>Открыть папку</span>
+              <span>Открыть</span>
             </button>
           </div>
         </div>

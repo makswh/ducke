@@ -11,8 +11,12 @@
   import StorefrontView from './lib/components/StorefrontView.svelte';
   import GamepadHUD from './lib/components/GamepadHUD.svelte';
   import ShortcutsHelpModal from './lib/components/ShortcutsHelpModal.svelte';
+  import StatusBar from './lib/components/StatusBar.svelte';
   import { gamepad } from './lib/navigation/gamepad';
   import { downloadsStore } from './lib/stores/downloads.svelte';
+  import { catalogStore } from './lib/stores/catalog.svelte';
+  import ErrorBoundary from './lib/components/ErrorBoundary.svelte';
+  import WelcomeWizardView from './lib/components/WelcomeWizardView.svelte';
 
   import {
     GetCatalog,
@@ -43,18 +47,24 @@
     GetFavorites,
     LogMessage,
     CheckForUpdates,
-    ExportLogs
+    ExportLogs,
+    GetAppInfo,
+    UpdateSpeedLimit
   } from '../wailsjs/go/main/App';
 
   import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen } from '../wailsjs/runtime/runtime';
 
   // Application State (Svelte 5 Runes)
   let displayMode = $state<'desktop' | 'bigpicture'>('desktop');
-  let activeTab = $state<'home' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings'>('storefront');
+  let activeTab = $state<'home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings'>('storefront');
 
   function switchToBigPicture() {
     displayMode = 'bigpicture';
-    activeTab = 'home';
+    if (activeTab === 'catalog' || activeTab === 'torrents' || activeTab === 'favorites') {
+      activeTab = 'library';
+    } else if (activeTab !== 'downloads' && activeTab !== 'settings') {
+      activeTab = 'home';
+    }
     try {
       WindowFullscreen();
     } catch (e) {
@@ -64,7 +74,7 @@
 
   function switchToDesktop() {
     displayMode = 'desktop';
-    if (activeTab === 'home') {
+    if (activeTab === 'home' || activeTab === 'library') {
       activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'settings');
     }
     try {
@@ -74,20 +84,24 @@
     }
   }
   let searchQuery = $state<string>('');
-  let games = $state.raw<any[]>([]);
-  let torrentGames = $state.raw<any[]>([]);
+  let games = $derived(catalogStore.ftpGames);
+  let torrentGames = $derived(catalogStore.torrentGames);
   let activeDownloads = $derived(downloadsStore.activeDownloads);
   let downloadHistory = $derived(downloadsStore.downloadHistory);
   let settings = $state<any | null>(null);
   let isRefreshing = $state<boolean>(false);
-  let isCatalogLoading = $state<boolean>(true);
-  let isTorrentsLoading = $state<boolean>(true);
-  let catalogStatusText = $state<string>('');
+  let isCatalogLoading = $derived(catalogStore.isFtpLoading);
+  let isTorrentsLoading = $derived(catalogStore.isTorrentsLoading);
+  let catalogStatusText = $derived(catalogStore.catalogStatusText);
   let isGamepadConnected = $state<boolean>(false);
   let toastMessage = $state<string>('');
   let activeSettingsSubTab = $state<string>('storage');
   let activeFavoritesTab = $state<string>('all');
   let isShortcutsHelpOpen = $state<boolean>(false);
+  let isWelcomeWizardOpen = $state<boolean>(false);
+  let hasDismissedWizard = $state<boolean>(false);
+  let appVersion = $state<string>('1.2.3');
+  let availableUpdateVersion = $state<string>('');
   let metadataProgress = $state<{
     isSyncing: boolean;
     current: number;
@@ -122,90 +136,7 @@
     pendingReviews.clear();
     pendingIcons.clear();
 
-    const applyUpdates = (list: any[]) => {
-      if (!list || list.length === 0) return list;
-
-      let hasTarget = false;
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i];
-        if (!item) continue;
-        if (enrichments.has(item.id) || reviews.has(item.id) || icons.has(item.id)) {
-          hasTarget = true;
-          break;
-        }
-        if (item.steamAppId) {
-          const sKey = `steam:${item.steamAppId}`;
-          if (enrichments.has(sKey) || reviews.has(sKey) || icons.has(sKey)) {
-            hasTarget = true;
-            break;
-          }
-        }
-      }
-      if (!hasTarget) return list;
-
-      let modified = false;
-      const next = list.map((g) => {
-        if (!g) return g;
-        let itemModified = false;
-        let updated = g;
-
-        // Check enrichments
-        const enr = enrichments.get(g.id) || (g.steamAppId ? enrichments.get(`steam:${g.steamAppId}`) : null);
-        if (enr) {
-          itemModified = true;
-          updated = {
-            ...updated,
-            steamTitle: enr.steamTitle || updated.steamTitle,
-            iconUrl: enr.iconUrl || updated.iconUrl,
-            shortDescription: enr.shortDescription || updated.shortDescription,
-            headerImage: enr.headerImage || updated.headerImage,
-            capsuleImage: enr.capsuleImage || updated.capsuleImage,
-            backgroundImage: enr.backgroundImage || updated.backgroundImage,
-            screenshots: (enr.screenshots && enr.screenshots.length > 0) ? enr.screenshots : updated.screenshots,
-            genres: (enr.genres && enr.genres.length > 0) ? enr.genres : updated.genres,
-            tags: (enr.tags && enr.tags.length > 0) ? enr.tags : updated.tags,
-            developers: (enr.developers && enr.developers.length > 0) ? enr.developers : updated.developers,
-            publishers: (enr.publishers && enr.publishers.length > 0) ? enr.publishers : updated.publishers,
-            releaseDate: enr.releaseDate || updated.releaseDate,
-            controllerSupport: enr.controllerSupport || updated.controllerSupport,
-            metacriticScore: enr.metacriticScore || updated.metacriticScore,
-            reviewScoreDesc: enr.reviewScoreDesc || updated.reviewScoreDesc,
-            reviewPercent: enr.reviewPercent || updated.reviewPercent,
-            totalReviews: enr.totalReviews || updated.totalReviews,
-          };
-        }
-
-        // Check reviews
-        const rev = reviews.get(g.id) || (g.steamAppId ? reviews.get(`steam:${g.steamAppId}`) : null);
-        if (rev) {
-          itemModified = true;
-          updated = {
-            ...updated,
-            reviewScoreDesc: rev.reviewScoreDesc,
-            reviewPercent: rev.reviewPercent,
-            totalReviews: rev.totalReviews,
-          };
-        }
-
-        // Check icons
-        const ic = icons.get(g.id) || (g.steamAppId ? icons.get(`steam:${g.steamAppId}`) : null);
-        if (ic && ic !== updated.iconUrl) {
-          itemModified = true;
-          updated = { ...updated, iconUrl: ic };
-        }
-
-        if (itemModified) {
-          modified = true;
-          return updated;
-        }
-        return g;
-      });
-
-      return modified ? next : list;
-    };
-
-    games = applyUpdates(games);
-    torrentGames = applyUpdates(torrentGames);
+    catalogStore.applyMetadataUpdates(enrichments, reviews, icons);
   }
 
   function scheduleBatchFlush() {
@@ -228,6 +159,12 @@
       return settings.torrentSources.some((s: any) => s && s.enabled);
     }
     return Array.isArray(torrentGames) && torrentGames.length > 0;
+  });
+
+  let statusGamesCount = $derived.by(() => {
+    const torrentsCount = catalogStore.torrentTotalCount > 0 ? catalogStore.torrentTotalCount : torrentGames.length;
+    const ftpCount = hasFtpServers ? games.length : 0;
+    return torrentsCount + ftpCount;
   });
 
   let activeDownloadProgress = $derived.by(() => {
@@ -260,6 +197,12 @@
     }
     if (!hasTorrentSources && activeTab === 'torrents') {
       activeTab = hasFtpServers ? 'catalog' : 'settings';
+    }
+  });
+
+  $effect(() => {
+    if (activeTab !== 'storefront' && isWelcomeWizardOpen) {
+      isWelcomeWizardOpen = false;
     }
   });
 
@@ -316,111 +259,8 @@
     });
   }
 
-  let catalogLoadPromise: Promise<void> | null = null;
-
-  async function handleLoadTorrentCatalog(forceRefresh: boolean = false): Promise<void> {
-    if (catalogLoadPromise && !forceRefresh) {
-      return catalogLoadPromise;
-    }
-
-    const tStart = Date.now();
-    logApp('INFO', `Starting handleLoadTorrentCatalog(forceRefresh=${forceRefresh})`);
-
-    catalogLoadPromise = (async () => {
-      isTorrentsLoading = true;
-      try {
-        let total = 0;
-        try {
-          if (typeof GetTorrentCatalogCount === 'function') {
-            total = await withTimeout(GetTorrentCatalogCount(), 10000, 0, 'GetTorrentCatalogCount');
-          }
-        } catch (e: any) {
-          logApp('WARN', `GetTorrentCatalogCount exception: ${e?.message || e}`);
-        }
-
-        logApp('INFO', `Torrent catalog total games count: ${total} (took ${Date.now() - tStart}ms)`);
-
-        if (total > 0) {
-          const CHUNK_SIZE = 2000;
-          const chunkStart = Date.now();
-          // Step 1: Fetch first chunk and render IMMEDIATELY (< 200ms)
-          const firstChunk = await withTimeout(
-            GetTorrentCatalogChunk(0, CHUNK_SIZE),
-            10000,
-            [],
-            'GetTorrentCatalogChunk(0)'
-          );
-
-          if (Array.isArray(firstChunk) && firstChunk.length > 0) {
-            torrentGames = firstChunk;
-            // Instantly clear loader so user sees games right away
-            isTorrentsLoading = false;
-            logApp('INFO', `First chunk displayed immediately: ${firstChunk.length} games (took ${Date.now() - chunkStart}ms)`);
-          } else {
-            torrentGames = [];
-            logApp('WARN', `First chunk was empty or invalid (total was ${total})`);
-          }
-
-          // Step 2: Stream remaining chunks gently in the background without blocking the UI
-          if (total > CHUNK_SIZE) {
-            const allGames = Array.isArray(firstChunk) ? [...firstChunk] : [];
-            const remainingOffsets: number[] = [];
-            for (let offset = CHUNK_SIZE; offset < total; offset += CHUNK_SIZE) {
-              remainingOffsets.push(offset);
-            }
-
-            // Background async loader - does not block initial load completion
-            (async () => {
-              const bgStart = Date.now();
-              const BATCH_SIZE = 4; // Stream 4 chunks at a time to minimize reactive layout sweeps
-              const seenIds = new Set<number>(allGames.map((g) => g.id));
-
-              for (let i = 0; i < remainingOffsets.length; i += BATCH_SIZE) {
-                const batchOffsets = remainingOffsets.slice(i, i + BATCH_SIZE);
-                const chunks = await Promise.all(
-                  batchOffsets.map((off) =>
-                    withTimeout(GetTorrentCatalogChunk(off, CHUNK_SIZE), 10000, [], `GetTorrentCatalogChunk(${off})`)
-                  )
-                );
-
-                let batchNewCount = 0;
-                for (const ch of chunks) {
-                  if (Array.isArray(ch) && ch.length > 0) {
-                    for (const g of ch) {
-                      if (g && !seenIds.has(g.id)) {
-                        seenIds.add(g.id);
-                        allGames.push(g);
-                        batchNewCount++;
-                      }
-                    }
-                  }
-                }
-
-                if (batchNewCount > 0) {
-                  torrentGames = allGames;
-                }
-
-                // Yield to browser event loop so UI stays fluid at 60fps
-                await new Promise((r) => setTimeout(r, 40));
-              }
-
-              logApp('INFO', `Background chunk streaming completed: total ${allGames.length} games (took ${Date.now() - bgStart}ms)`);
-            })();
-          }
-        } else {
-          torrentGames = [];
-          logApp('INFO', 'Torrent catalog is empty (0 games), cleared torrentGames');
-        }
-      } catch (e: any) {
-        logApp('ERROR', `Failed to load torrent catalog: ${e?.message || e}`);
-      } finally {
-        isTorrentsLoading = false;
-        catalogLoadPromise = null;
-        logApp('INFO', `handleLoadTorrentCatalog complete: isTorrentsLoading=false, torrentGames=${torrentGames?.length || 0} (total ${Date.now() - tStart}ms)`);
-      }
-    })();
-
-    return catalogLoadPromise;
+  function handleLoadTorrentCatalog(forceRefresh: boolean = false) {
+    return catalogStore.loadTorrentCatalog(forceRefresh);
   }
 
   async function ensureWailsReady(timeoutMs = 4000): Promise<boolean> {
@@ -438,8 +278,6 @@
   }
 
   async function loadInitialData() {
-    isCatalogLoading = true;
-    isTorrentsLoading = true;
     const startInit = Date.now();
     logApp('INFO', 'Starting loadInitialData');
     try {
@@ -450,19 +288,23 @@
       let fetchedSettings: any = null;
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
-          fetchedSettings = await withTimeout(GetSettings(), 3000, null, `GetSettings(attempt ${attempt + 1})`);
+          fetchedSettings = await withTimeout(GetSettings(), 10000, null, `GetSettings(attempt ${attempt + 1})`);
           if (fetchedSettings) break;
         } catch (err: any) {
           logApp('WARN', `GetSettings attempt ${attempt + 1} failed: ${err?.message || err}`);
-          await new Promise((r) => setTimeout(r, 75 * (attempt + 1)));
+          await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
         }
       }
 
-      // 1. Fetch torrent sources and initialize downloadsStore
-      const [_, fetchedSources] = await Promise.all([
+      // 1. Fetch torrent sources, app info and initialize downloadsStore
+      const [_, fetchedSources, appInfo] = await Promise.all([
         downloadsStore.refresh(),
-        withTimeout(GetTorrentSources(), 5000, [], 'GetTorrentSources')
+        withTimeout(GetTorrentSources(), 15000, [], 'GetTorrentSources'),
+        withTimeout(GetAppInfo(), 5000, null as any, 'GetAppInfo')
       ]);
+      if (appInfo?.version) {
+        appVersion = String(appInfo.version).replace(/^v/i, '');
+      }
 
       if (fetchedSettings) {
         if ((!fetchedSettings.torrentSources || fetchedSettings.torrentSources.length === 0) && Array.isArray(fetchedSources) && fetchedSources.length > 0) {
@@ -486,7 +328,8 @@
         (Array.isArray(fetchedSources) && fetchedSources.some((s: any) => s && s.enabled));
 
       if (!ftpAvailable && !torrentAvailable) {
-        activeTab = 'settings';
+        isWelcomeWizardOpen = true;
+        activeTab = 'storefront';
       } else {
         activeTab = 'storefront';
       }
@@ -494,28 +337,13 @@
 
       // 2. Fetch game catalog and torrent catalog concurrently and independently
       if (ftpAvailable) {
-        withTimeout(GetCatalog(false), 45000, [], 'GetCatalog')
-          .then((res) => {
-            games = Array.isArray(res) ? res : [];
-            logApp('INFO', `Catalog loaded: ${games.length} games`);
-          })
-          .catch((err) => {
-            logApp('ERROR', `Failed to load catalog: ${err?.message || err}`);
-          })
-          .finally(() => {
-            isCatalogLoading = false;
-          });
-      } else {
-        isCatalogLoading = false;
-        games = [];
+        catalogStore.loadFtpCatalog(false);
       }
 
       // Load torrent catalog via streaming/chunked loader and await first chunk display
-      await handleLoadTorrentCatalog(false);
+      await catalogStore.loadTorrentCatalog(false);
     } catch (e: any) {
       logApp('ERROR', `loadInitialData uncaught exception: ${e?.message || e}`);
-      isCatalogLoading = false;
-      isTorrentsLoading = false;
     } finally {
       isInitialLoadComplete = true;
       logApp('INFO', `loadInitialData completed (total ${Date.now() - startInit}ms)`);
@@ -528,20 +356,16 @@
     try {
       if (activeTab === 'torrents') {
         await SyncTorrentSources();
-        await handleLoadTorrentCatalog(true);
+        await catalogStore.loadTorrentCatalog(true);
         showToast('Каталог торрентов обновлен');
       } else {
-        isCatalogLoading = true;
-        const res = await GetCatalog(true);
-        games = Array.isArray(res) ? res : [];
+        await catalogStore.loadFtpCatalog(true);
         showToast('Каталог обновлен');
       }
     } catch (e: any) {
       showToast('Ошибка обновления: ' + (e?.message || e));
     } finally {
       isRefreshing = false;
-      isCatalogLoading = false;
-      isTorrentsLoading = false;
     }
   }
 
@@ -674,6 +498,22 @@
     }
   }
 
+  async function handleFinishWizard(newDownloadPath: string) {
+    isWelcomeWizardOpen = false;
+    showToast('Настройки применены, обновляем каталог...');
+    try {
+      const fresh = await GetSettings();
+      if (fresh) settings = fresh;
+      if (newDownloadPath) {
+        await handleUpdateDownloadPath(newDownloadPath);
+      }
+      await handleRefreshCatalog();
+      activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : 'storefront');
+    } catch (e: any) {
+      console.warn('Error completing wizard:', e);
+    }
+  }
+
   async function handleImportXML(xml: string) {
     try {
       const servers = await ImportFileZillaXML(xml);
@@ -742,11 +582,13 @@
     showToast('Проверка обновлений...');
     try {
       const res = await CheckForUpdates();
-      if (res && res.updateAvailable) {
-        showToast(`Доступно обновление: v${res.latestVersion || res.version}`);
+      if (res && (res.hasUpdate || (res as any).updateAvailable)) {
+        const cleanVer = String(res.latestVersion || '').replace(/^v/i, '');
+        showToast(`Доступно обновление: v${cleanVer}`);
         handleOpenSettingsSubTab('about');
       } else {
-        showToast(`Установлена последняя версия (v${res?.currentVersion || '1.2.1'})`);
+        const curVer = String(res?.currentVersion || '1.2.3').replace(/^v/i, '');
+        showToast(`Установлена последняя версия (v${curVer})`);
       }
     } catch (e: any) {
       showToast('Ошибка проверки обновлений: ' + (e?.message || e));
@@ -784,8 +626,18 @@
   }
 
   let handleGlobalShortcuts: ((e: KeyboardEvent) => void) | null = null;
+  let handleAppNavigate: ((e: any) => void) | null = null;
+  let torrentsUpdatedDebounce: any = null;
+  const eventUnsubscribers: Array<() => void> = [];
 
   onMount(() => {
+    handleAppNavigate = (e: any) => {
+      if (e?.detail?.tab) {
+        activeTab = e.detail.tab;
+      }
+    };
+    window.addEventListener('app:navigate', handleAppNavigate);
+
     handleGlobalShortcuts = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
@@ -815,6 +667,26 @@
         return;
       }
 
+      // Ctrl + F : Focus catalog search
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А')) {
+        e.preventDefault();
+        if (displayMode === 'bigpicture') {
+          window.dispatchEvent(new CustomEvent('app:toggle-search'));
+          return;
+        }
+        if (activeTab !== 'catalog' && activeTab !== 'torrents' && activeTab !== 'favorites') {
+          activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : activeTab);
+        }
+        setTimeout(() => {
+          const searchEl = document.querySelector('[data-nav-search]') as HTMLInputElement | null;
+          if (searchEl) {
+            searchEl.focus();
+            searchEl.select();
+          }
+        }, 40);
+        return;
+      }
+
       if (isInput) return;
 
       // F5: Refresh catalogs
@@ -827,38 +699,50 @@
     window.addEventListener('keydown', handleGlobalShortcuts);
 
     // Listen to real-time settings updates
-    EventsOn('settings:updated', (updated: any) => {
+    eventUnsubscribers.push(EventsOn('settings:updated', (updated: any) => {
       if (updated) {
         settings = updated;
       }
-    });
+    }));
 
-    // Listen to real-time torrent catalog updates
-    EventsOn('torrents:updated', async () => {
-      try {
-        const freshSettings = await GetSettings();
-        if (freshSettings) settings = freshSettings;
-      } catch (e) {
-        console.error('Failed to reload settings on torrents:updated:', e);
+    // Listen to background update notifications
+    eventUnsubscribers.push(EventsOn('update:available', (info: any) => {
+      if (info && info.hasUpdate) {
+        const cleanVer = String(info.latestVersion || '').replace(/^v/i, '');
+        availableUpdateVersion = cleanVer;
+        showToast(`Доступна новая версия Ducke v${cleanVer}`);
       }
-      await handleLoadTorrentCatalog(true);
-    });
+    }));
+
+    // Listen to real-time torrent catalog updates with debouncing
+    eventUnsubscribers.push(EventsOn('torrents:updated', () => {
+      if (torrentsUpdatedDebounce) clearTimeout(torrentsUpdatedDebounce);
+      torrentsUpdatedDebounce = setTimeout(async () => {
+        try {
+          const freshSettings = await GetSettings();
+          if (freshSettings) settings = freshSettings;
+        } catch (e) {
+          console.error('Failed to reload settings on torrents:updated:', e);
+        }
+        await catalogStore.loadTorrentCatalog(true);
+      }, 250);
+    }));
 
     loadInitialData();
     downloadsStore.init();
 
     // Listen to progressive Steam enrichment events
-    EventsOn('game:enriched', (enrichedGame: any) => {
+    eventUnsubscribers.push(EventsOn('game:enriched', (enrichedGame: any) => {
       if (!enrichedGame) return;
       pendingEnrichments.set(enrichedGame.id, enrichedGame);
       if (enrichedGame.steamAppId) {
         pendingEnrichments.set(`steam:${enrichedGame.steamAppId}`, enrichedGame);
       }
       scheduleBatchFlush();
-    });
+    }));
 
     // Listen to background Steam metadata enrichment progress
-    EventsOn('metadata:progress', (progress: any) => {
+    eventUnsubscribers.push(EventsOn('metadata:progress', (progress: any) => {
       if (!progress) return;
       metadataProgress = {
         isSyncing: !!progress.isSyncing,
@@ -866,61 +750,60 @@
         total: progress.total || 0,
         currentGame: progress.currentGame || ''
       };
-    });
+    }));
 
     // Listen to real-time Steam review summary updates
-    EventsOn('game:reviews-updated', (event: any) => {
+    eventUnsubscribers.push(EventsOn('game:reviews-updated', (event: any) => {
       if (!event) return;
       if (event.gameId) pendingReviews.set(event.gameId, event);
       if (event.steamAppId) pendingReviews.set(`steam:${event.steamAppId}`, event);
       scheduleBatchFlush();
-    });
+    }));
 
     // Listen to remote catalog scan status
-    EventsOn('catalog:status', (data: any) => {
+    eventUnsubscribers.push(EventsOn('catalog:status', (data: any) => {
       if (!data) return;
       if (data.status === 'connecting' || data.status === 'scanning') {
-        catalogStatusText = data.message || '';
+        catalogStore.setStatusText(data.message || '');
       } else if (data.status === 'ready' && data.message) {
-        catalogStatusText = data.message;
+        catalogStore.setStatusText(data.message);
         setTimeout(() => {
-          if (catalogStatusText === data.message) catalogStatusText = '';
+          if (catalogStore.catalogStatusText === data.message) catalogStore.setStatusText('');
         }, 3500);
       } else {
-        catalogStatusText = '';
+        catalogStore.setStatusText('');
       }
-    });
+    }));
 
     // Listen to real-time catalog list updates
-    EventsOn('catalog:updated', (updatedGames: any) => {
+    eventUnsubscribers.push(EventsOn('catalog:updated', (updatedGames: any) => {
       if (Array.isArray(updatedGames)) {
-        games = updatedGames;
-        logApp('INFO', `Catalog updated via event: ${games.length} games`);
+        catalogStore.setFtpGames(updatedGames);
+        logApp('INFO', `Catalog updated via event: ${updatedGames.length} games`);
       }
-    });
+    }));
 
     // Listen to fast real-time icon updates
-    EventsOn('game:icon-updated', (event: any) => {
+    eventUnsubscribers.push(EventsOn('game:icon-updated', (event: any) => {
       if (!event || (!event.appId && !event.gameId) || !event.iconUrl) return;
       if (event.gameId) pendingIcons.set(event.gameId, event.iconUrl);
       if (event.appId) pendingIcons.set(`steam:${event.appId}`, event.iconUrl);
       scheduleBatchFlush();
-    });
+    }));
 
     // Setup Gamepad Navigation
     gamepad.onTabChange = (dir) => {
-      const tabs: ('home' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings')[] = [];
-      if (displayMode === 'bigpicture') {
-        tabs.push('home');
-      } else {
-        tabs.push('storefront');
-      }
-      if (hasFtpServers) tabs.push('catalog');
-      if (hasTorrentSources) tabs.push('torrents');
-      if (displayMode !== 'bigpicture') {
-        tabs.push('collections');
-      }
-      tabs.push('favorites', 'downloads', 'settings');
+      const tabs: ('home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings')[] =
+        displayMode === 'bigpicture'
+          ? ['home', 'library', 'downloads', 'settings']
+          : (() => {
+              const list: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings')[] = ['storefront'];
+              if (hasFtpServers) list.push('catalog');
+              if (hasTorrentSources) list.push('torrents');
+              list.push('collections', 'favorites', 'downloads', 'settings');
+              return list;
+            })();
+
       const curIdx = tabs.indexOf(activeTab);
       if (curIdx === -1) {
         activeTab = tabs[0] || 'settings';
@@ -935,6 +818,10 @@
     };
 
     gamepad.onSearch = () => {
+      if (displayMode === 'bigpicture') {
+        window.dispatchEvent(new CustomEvent('app:toggle-search'));
+        return;
+      }
       if (hasFtpServers) {
         activeTab = 'catalog';
       } else if (hasTorrentSources) {
@@ -961,6 +848,9 @@
   });
 
   onDestroy(() => {
+    if (handleAppNavigate) {
+      window.removeEventListener('app:navigate', handleAppNavigate);
+    }
     if (handleGlobalShortcuts) {
       window.removeEventListener('keydown', handleGlobalShortcuts);
     }
@@ -968,18 +858,20 @@
       clearTimeout(batchFlushTimer);
       batchFlushTimer = null;
     }
+    if (torrentsUpdatedDebounce) {
+      clearTimeout(torrentsUpdatedDebounce);
+      torrentsUpdatedDebounce = null;
+    }
     gamepad.stop();
     downloadsStore.destroy();
-    EventsOff('game:enriched');
-    EventsOff('metadata:progress');
-    EventsOff('torrents:updated');
-    EventsOff('catalog:status');
-    EventsOff('catalog:updated');
-    EventsOff('game:icon-updated');
-    EventsOff('game:reviews-updated');
+    for (const unsub of eventUnsubscribers) {
+      if (typeof unsub === 'function') unsub();
+    }
+    eventUnsubscribers.length = 0;
   });
 </script>
 
+<ErrorBoundary>
 {#if displayMode === 'bigpicture'}
   <BigPictureShell
     bind:activeTab
@@ -1015,7 +907,7 @@
   />
 {:else}
   <!-- Full-viewport Master-Detail Application Shell (Desktop View) -->
-  <div class="h-screen w-screen flex flex-col overflow-hidden bg-[#0F1218] text-white selection:bg-[#3b82f6] selection:text-white font-sans-ui">
+  <div class="h-screen w-screen flex flex-col overflow-hidden bg-[#07080a] text-white selection:bg-[#38bdf8] selection:text-black font-sans-ui">
     <!-- Custom Window Control Bar with Steam Top Menu Bar -->
     <TitleBar
       onToggleBigPicture={switchToBigPicture}
@@ -1037,29 +929,41 @@
       onCheckForUpdates={handleCheckForUpdates}
       onExportLogs={handleExportLogs}
       onOpenShortcutsHelp={() => (isShortcutsHelpOpen = true)}
+      onOpenWizard={() => {
+        hasDismissedWizard = false;
+        isWelcomeWizardOpen = true;
+        activeTab = 'storefront';
+      }}
     />
 
     <!-- Main Application Body: Left NavRail + Content Stage -->
     <div class="flex-1 flex overflow-hidden min-h-0">
-      <!-- Left Thin Navigation Rail (64px) -->
+      <!-- Left Thin Navigation Rail (56px) -->
       <NavRail
         bind:activeTab
         {hasFtpServers}
         {hasTorrentSources}
         activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
-        downloadProgress={activeDownloadProgress}
-        {isGamepadConnected}
-        isConnected={!!settings?.activeServer?.host}
-        serverName={settings?.activeServer?.name || ''}
-        onRefresh={handleRefreshCatalog}
-        {isRefreshing}
-        {metadataProgress}
         isCatalogLoading={isCatalogLoading || isTorrentsLoading}
-        onToggleBigPicture={switchToBigPicture}
       />
 
       <!-- Main Content Stage -->
       <div class="flex-1 flex overflow-hidden">
+      {#if isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard)}
+        <WelcomeWizardView
+          initialDownloadPath={settings?.downloadPath || 'C:\\Ducke'}
+          initialServer={settings?.activeServer || null}
+          onComplete={handleFinishWizard}
+          onDismiss={() => {
+            hasDismissedWizard = true;
+            isWelcomeWizardOpen = false;
+          }}
+          onOpenHelp={() => {
+            isWelcomeWizardOpen = false;
+            handleOpenSettingsSubTab('help');
+          }}
+        />
+      {:else}
       {#key activeTab}
       {#if activeTab === 'storefront'}
         <StorefrontView
@@ -1072,6 +976,10 @@
           onSearchInCatalog={(query: string) => {
             searchQuery = query;
             activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : 'settings');
+          }}
+          onOpenWizard={() => {
+            hasDismissedWizard = false;
+            isWelcomeWizardOpen = true;
           }}
         />
       {:else if activeTab === 'catalog'}
@@ -1135,7 +1043,6 @@
           onClearCompleted={handleClearCompleted}
           onDeleteRecord={handleDeleteRecord}
           onOpenFolder={handleOpenFolder}
-          onLaunchGame={handleLaunchGame}
           onGoToCatalog={() => (activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'settings'))}
           onGoToSettings={() => (activeTab = 'settings')}
           onUpdateSpeedLimit={async (kbps: number) => {
@@ -1166,13 +1073,51 @@
         />
       {/if}
       {/key}
+      {/if}
       </div>
     </div>
 
+    <!-- Bottom Desktop Status Bar -->
+    <StatusBar
+      gamesCount={statusGamesCount}
+      hasSources={hasFtpServers || hasTorrentSources}
+      activeServerName={settings?.activeServer?.name || ''}
+      isCatalogLoading={isCatalogLoading || isTorrentsLoading}
+      {isRefreshing}
+      {catalogStatusText}
+      {metadataProgress}
+      downloadPath={settings?.downloadPath || 'C:\\Ducke'}
+      maxSpeedKBps={settings?.maxSpeedKBps || 0}
+      {isGamepadConnected}
+      {appVersion}
+      {availableUpdateVersion}
+      onNavigateDownloads={() => (activeTab = 'downloads')}
+      onOpenSources={() => handleOpenSettingsSubTab('torrents')}
+      onOpenStorageSettings={() => handleOpenSettingsSubTab('storage')}
+      onOpenCacheSettings={() => handleOpenSettingsSubTab('cache')}
+      onOpenAbout={() => handleOpenSettingsSubTab('about')}
+      onRefreshCatalog={handleRefreshCatalog}
+      onPauseAll={handlePauseAll}
+      onResumeAll={handleResumeAll}
+      onUpdateSpeedLimit={async (kbps: number) => {
+        try {
+          await UpdateSpeedLimit(kbps);
+          showToast(kbps > 0 ? `Лимит скорости: ${kbps >= 1024 ? `${(kbps / 1024).toFixed(kbps % 1024 === 0 ? 0 : 1)} МБ/с` : `${kbps} КБ/с`}` : 'Лимит скорости снят');
+        } catch (e: any) {
+          showToast('Ошибка изменения лимита: ' + (e?.message || e));
+        }
+      }}
+      onUpdateDownloadPath={handleUpdateDownloadPath}
+      onOpenFolder={handleOpenFolder}
+      onCheckForUpdates={handleCheckForUpdates}
+      onOpenShortcutsHelp={() => (isShortcutsHelpOpen = true)}
+      onToggleBigPicture={switchToBigPicture}
+    />
+
     <!-- Toast Notification (Steam Style) -->
     {#if toastMessage}
-      <div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-[14px] bg-[#1a1e27] border border-white/10 text-white text-xs font-semibold shadow-2xl animate-fade-in flex items-center gap-2">
-        <span class="w-2 h-2 rounded-full bg-[#3b82f6]"></span>
+      <div class="fixed bottom-11 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#0d1117] border border-white/10 text-white text-xs font-medium shadow-xl animate-fade-in flex items-center gap-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
         <span>{toastMessage}</span>
       </div>
     {/if}
@@ -1187,3 +1132,4 @@
     <GamepadHUD isVisible={isGamepadConnected} />
   </div>
 {/if}
+</ErrorBoundary>

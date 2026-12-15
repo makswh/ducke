@@ -1,8 +1,63 @@
 package remote
 
 import (
+	"context"
+	"io"
 	"testing"
+
+	"gamevault/pkg/config"
 )
+
+type mockRemoteClient struct {
+	dirs map[string][]RemoteItem
+}
+
+func (m *mockRemoteClient) Connect(cfg config.ServerConfig) error { return nil }
+func (m *mockRemoteClient) Close() error                          { return nil }
+func (m *mockRemoteClient) ScanRepository(rootPath string) ([]RemoteItem, error) {
+	return scanClientRepository(m, rootPath, nil)
+}
+func (m *mockRemoteClient) ScanRepositoryProgress(rootPath string, cb ScanProgressCallback) ([]RemoteItem, error) {
+	return scanClientRepository(m, rootPath, cb)
+}
+func (m *mockRemoteClient) ListDirectory(dirPath string) ([]RemoteItem, error) {
+	return m.dirs[dirPath], nil
+}
+func (m *mockRemoteClient) OpenRead(remoteFilePath string, offset int64) (io.ReadCloser, int64, error) {
+	return nil, 0, nil
+}
+func (m *mockRemoteClient) GetFileSize(remoteFilePath string) (int64, error) { return 0, nil }
+func (m *mockRemoteClient) ListFilesRecursive(dirPath string) ([]RemoteFileEntry, error) {
+	return nil, nil
+}
+
+func TestScanClientRepositoryWithDepth(t *testing.T) {
+	mock := &mockRemoteClient{
+		dirs: map[string][]RemoteItem{
+			"/": {
+				ParseFolderName("Игры", "/Игры", true),
+			},
+			"/Игры": {
+				ParseFolderName("RPG", "/Игры/RPG", true),
+				ParseFolderName("Hades_5.2GiB", "/Игры/Hades_5.2GiB", true),
+			},
+			"/Игры/RPG": {
+				ParseFolderName("Антология Ведьмак", "/Игры/RPG/Антология Ведьмак", true),
+			},
+			"/Игры/RPG/Антология Ведьмак": {
+				ParseFolderName("The Witcher 3_55GB", "/Игры/RPG/Антология Ведьмак/The Witcher 3_55GB", true),
+			},
+		},
+	}
+
+	items, err := scanClientRepositoryWithDepth(context.Background(), mock, "/", 3, nil)
+	if err != nil {
+		t.Fatalf("scanClientRepositoryWithDepth returned error: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 games across 3 levels, got %d: %+v", len(items), items)
+	}
+}
 
 func TestParseFolderName(t *testing.T) {
 	tests := []struct {
@@ -189,3 +244,57 @@ func TestCleanDisplayTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanCanonicalKey(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"Cyberpunk 2077 v2.0 Deluxe Edition [GOG]", "cyberpunk 2077"},
+		{"Sid Meier’s Civilization® VI", "sid meier civilization vi"},
+		{"BioShock Remastered [FitGirl Repack]", "bio shock"},
+		{"Being a DIK - Season 1 & 2", "being dik 1 and 2"},
+		{"Half-Life 2: Complete Edition", "half life 2"},
+		{"God of War Ragnarök", "god of war ragnarok"},
+	}
+
+	for _, tt := range tests {
+		got := CleanCanonicalKey(tt.input)
+		if got != tt.expected {
+			t.Errorf("CleanCanonicalKey(%q) = %q, want %q", tt.input, got, tt.expected)
+		}
+	}
+}
+
+func BenchmarkCleanDisplayTitle(b *testing.B) {
+	titles := []string{
+		"Cyberpunk 2077 v2.0 Deluxe Edition [FitGirl Repack]",
+		"The Witcher 3: Wild Hunt - GOTY Edition | от xatab",
+		"Breathedge 2.7.5GB {LINUX}",
+		"Resident Evil Village HardwareMining Scene Rune",
+		"EndlessJourney 无休之途 (2023) [Portable]",
+		"Half-Life 2: Episode Two",
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		t := titles[i%len(titles)]
+		_ = CleanDisplayTitle(t)
+	}
+}
+
+func BenchmarkCleanCanonicalKey(b *testing.B) {
+	titles := []string{
+		"Cyberpunk 2077 v2.0 Deluxe Edition",
+		"The Witcher 3: Wild Hunt",
+		"Breathedge",
+		"Resident Evil Village",
+		"EndlessJourney 无休之途",
+		"Half-Life 2: Episode Two",
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		t := titles[i%len(titles)]
+		_ = CleanCanonicalKey(t)
+	}
+}
+

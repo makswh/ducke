@@ -83,100 +83,120 @@ func (r *DirectResolver) Resolve(ctx context.Context, rawURL string) (*ResolvedI
 		lastErr = err
 	}
 
-	// If probe failed on all candidates (server offline/purged), return item with filename parsed from URL
-	// so that failover/next mirrors can still proceed or report descriptive status
-	parsed, err := url.Parse(rawURL)
-	defaultFilename := "download.bin"
-	if err == nil {
-		defaultFilename = path.Base(parsed.Path)
+	return nil, lastErr
+}
+
+func (r *DirectResolver) buildHeaders(rawURL, userAgent string) map[string]string {
+	headers := map[string]string{
+		"User-Agent": userAgent,
+	}
+	if fileditchRegex.MatchString(rawURL) {
+		headers["Referer"] = "https://fileditch.com/"
+	}
+	return headers
+}
+
+func extractMetadataFromResponse(resp *http.Response) (sizeBytes int64, filename string) {
+	if cr := resp.Header.Get("Content-Range"); cr != "" {
+		if slashIdx := strings.LastIndex(cr, "/"); slashIdx != -1 {
+			totalStr := strings.TrimSpace(cr[slashIdx+1:])
+			sizeBytes, _ = strconv.ParseInt(totalStr, 10, 64)
+		}
+	}
+	if sizeBytes <= 0 {
+		if cl := resp.Header.Get("Content-Length"); cl != "" {
+			sizeBytes, _ = strconv.ParseInt(cl, 10, 64)
+		}
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+		if _, params, err := mime.ParseMediaType(cd); err == nil {
+			filename = strings.TrimSpace(params["filename"])
+		}
+	}
+	return sizeBytes, filename
+}
+
+func (r *DirectResolver) doProbe(ctx context.Context, method, targetURL string, headers map[string]string, rangeHeader string) (int, int64, string) {
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, nil)
+	if err != nil {
+		return 0, 0, ""
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Accept", "*/*")
+	if rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
 	}
 
-	return &ResolvedItem{
-		DirectURL:   rawURL,
-		Filename:    defaultFilename,
-		SizeBytes:   0,
-		Headers:     map[string]string{"User-Agent": userAgent, "Referer": "https://fileditch.com/"},
-		Hoster:      r.determineHoster(rawURL),
-		OriginalURL: rawURL,
-	}, lastErr
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return 0, 0, ""
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return resp.StatusCode, 0, ""
+	}
+	sz, fn := extractMetadataFromResponse(resp)
+	return resp.StatusCode, sz, fn
 }
 
 func (r *DirectResolver) probeSingleURL(ctx context.Context, targetURL, originalURL, userAgent string) (*ResolvedItem, error) {
-	var sizeBytes int64 = 0
+	headers := r.buildHeaders(targetURL, userAgent)
+	var sizeBytes int64
 	filename := ""
 
 	// 1. Try fast HEAD probe with 2.5s sub-timeout
 	headCtx, headCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	req, err := http.NewRequestWithContext(headCtx, http.MethodHead, targetURL, nil)
-	if err == nil {
-		req.Header.Set("User-Agent", userAgent)
-		req.Header.Set("Referer", "https://fileditch.com/")
-		req.Header.Set("Accept", "*/*")
-		resp, err := r.client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
-				if cl := resp.Header.Get("Content-Length"); cl != "" {
-					sizeBytes, _ = strconv.ParseInt(cl, 10, 64)
-				}
-				if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-					if _, params, err := mime.ParseMediaType(cd); err == nil {
-						filename = params["filename"]
-					}
-				}
-			}
-		}
-	}
+	statusCode, headSize, headName := r.doProbe(headCtx, http.MethodHead, targetURL, headers, "")
 	headCancel()
+	if statusCode == http.StatusOK || statusCode == http.StatusPartialContent {
+		sizeBytes = headSize
+		filename = headName
+	}
 
-	// 2. If HEAD failed or gave 0 bytes, try a range probe (Range: bytes=0-0)
+	// 2. If HEAD failed or returned 0 bytes, try a Range probe (bytes=0-0)
 	if sizeBytes <= 0 {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 4*time.Second)
-		defer probeCancel()
-		probeReq, err := http.NewRequestWithContext(probeCtx, http.MethodGet, targetURL, nil)
-		if err == nil {
-			probeReq.Header.Set("User-Agent", userAgent)
-			probeReq.Header.Set("Referer", "https://fileditch.com/")
-			probeReq.Header.Set("Accept", "*/*")
-			probeReq.Header.Set("Range", "bytes=0-0")
-			if probeResp, err := r.client.Do(probeReq); err == nil {
-				defer probeResp.Body.Close()
-				if probeResp.StatusCode == http.StatusOK || probeResp.StatusCode == http.StatusPartialContent {
-					if cr := probeResp.Header.Get("Content-Range"); cr != "" {
-						if slashIdx := strings.LastIndex(cr, "/"); slashIdx != -1 {
-							totalStr := strings.TrimSpace(cr[slashIdx+1:])
-							sizeBytes, _ = strconv.ParseInt(totalStr, 10, 64)
-						}
-					} else if cl := probeResp.Header.Get("Content-Length"); cl != "" {
-						sizeBytes, _ = strconv.ParseInt(cl, 10, 64)
-					}
-					if filename == "" {
-						if cd := probeResp.Header.Get("Content-Disposition"); cd != "" {
-							if _, params, err := mime.ParseMediaType(cd); err == nil {
-								filename = params["filename"]
-							}
-						}
-					}
-				}
+		rStatus, rSize, rName := r.doProbe(probeCtx, http.MethodGet, targetURL, headers, "bytes=0-0")
+		probeCancel()
+		if rStatus == http.StatusOK || rStatus == http.StatusPartialContent {
+			if rSize > 0 {
+				sizeBytes = rSize
 			}
+			if filename == "" {
+				filename = rName
+			}
+			if statusCode == 0 {
+				statusCode = rStatus
+			}
+		} else if statusCode == 0 {
+			statusCode = rStatus
 		}
 	}
 
 	if sizeBytes <= 0 && filename == "" {
+		if statusCode >= 400 {
+			return nil, fmt.Errorf("probe failed with HTTP %d from %s", statusCode, targetURL)
+		}
 		return nil, fmt.Errorf("probe failed to retrieve file metadata from %s", targetURL)
 	}
 
 	if filename == "" {
 		if parsed, err := url.Parse(targetURL); err == nil {
-			filename = path.Base(parsed.Path)
+			base := path.Base(parsed.Path)
+			if base != "" && base != "/" && base != "." {
+				filename = base
+			}
 		}
 	}
 
 	return &ResolvedItem{
 		DirectURL:   targetURL,
-		Filename:    filename,
+		Filename:    SanitizeFilename(filename),
 		SizeBytes:   sizeBytes,
-		Headers:     map[string]string{"User-Agent": userAgent, "Referer": "https://fileditch.com/"},
+		Headers:     headers,
 		Hoster:      r.determineHoster(originalURL),
 		OriginalURL: originalURL,
 	}, nil

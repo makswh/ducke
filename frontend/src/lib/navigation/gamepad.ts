@@ -372,6 +372,10 @@ export class GamepadEngine {
     this.lastButtonsState[index] = isPressed;
   }
 
+  public getFocusedElement(): HTMLElement | null {
+    return this.currentFocusedEl;
+  }
+
   public isModalActive(): boolean {
     const modalItems = document.querySelectorAll<HTMLElement>('[data-nav-zone="modal"] [data-nav-item]');
     return modalItems.length > 0;

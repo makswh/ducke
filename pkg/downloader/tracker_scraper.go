@@ -46,39 +46,9 @@ func NewTrackerScraper() *TrackerScraper {
 	}
 }
 
-// DefaultScrapeTrackers are top reliable public trackers to supplement magnet trackers
-var DefaultScrapeTrackers = []string{
-	"http://bt2.t-ru.org/ann",
-	"udp://zer0day.ch:1337/announce",
-	"udp://tracker2.dler.org:80/announce",
-	"udp://tracker.wildkat.net:6969/announce",
-	"udp://tracker.torrent.eu.org:451/announce",
-	"udp://tracker.qu.ax:6969/announce",
-	"udp://tracker.publictracker.xyz:6969/announce",
-	"udp://tracker.peerfect.org:6969/announce",
-	"udp://tracker.opentrackr.org:1337/announce",
-	"udp://tracker.opentrackr.com:6969/announce",
-	"udp://tracker.ilibr.org:6969/announce",
-	"udp://tracker.gmi.gd:6969/announce",
-	"udp://tracker.ducks.party:1984/announce",
-	"udp://tracker.dler.org:6969/announce",
-	"udp://tracker.corpscorp.online:80/announce",
-	"udp://tracker.bittor.pw:1337/announce",
-	"udp://tracker.auctor.tv:6969/announce",
-	"udp://tracker.0x7c0.com:6969/announce",
-	"udp://tracker-udp.gbitt.info:80/announce",
-	"udp://tr4ck3r.duckdns.org:6969/announce",
-	"udp://torrentclub.online:54123/announce",
-	"udp://open.tracker.cl:1337/announce",
-	"udp://open.stealth.si:80/announce",
-	"udp://open.demonii.com:1337/announce",
-	"http://tracker.opentrackr.org:1337/announce",
-	"http://open.tracker.cl:1337/announce",
-	"udp://opentor.net:6969/announce",
-	"udp://explodie.org:6969/announce",
-	"udp://tracker.openbittorrent.com:6969/announce",
-	"udp://retracker.lanta-net.ru:2710/announce",
-}
+// DefaultScrapeTrackers are top reliable public trackers to supplement magnet trackers.
+// Derived from DefaultPublicTrackers to maintain a single source of truth.
+var DefaultScrapeTrackers = DefaultPublicTrackers[:30]
 
 // ScrapeMagnet performs a non-blocking tracker scrape for the given magnet URI
 func (ts *TrackerScraper) ScrapeMagnet(ctx context.Context, magnetURI string) TorrentSeedResult {
@@ -212,7 +182,8 @@ func (ts *TrackerScraper) ScrapeBatch(ctx context.Context, queries []TorrentSeed
 	batchCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	defer cancel()
 
-	// Deduplicate by MagnetURI to avoid duplicate tracker scrapes for same hash
+	// Deduplicate by parsed InfoHash (fallback to trimmed magnet string) to avoid duplicate
+	// tracker scrapes for identical torrents differing only in &dn= or &tr= query parameters.
 	type hashGroup struct {
 		magnet string
 		ids    []int64
@@ -224,10 +195,17 @@ func (ts *TrackerScraper) ScrapeBatch(ctx context.Context, queries []TorrentSeed
 			results[q.ID] = TorrentSeedResult{Seeders: 0, Leechers: 0, Success: false}
 			continue
 		}
-		if g, exists := grouped[mag]; exists {
+		groupKey := mag
+		if parsed, err := metainfo.ParseMagnetUri(mag); err == nil {
+			ih := infohash.T(parsed.InfoHash)
+			if !ih.IsZero() {
+				groupKey = ih.HexString()
+			}
+		}
+		if g, exists := grouped[groupKey]; exists {
 			g.ids = append(g.ids, q.ID)
 		} else {
-			grouped[mag] = &hashGroup{
+			grouped[groupKey] = &hashGroup{
 				magnet: mag,
 				ids:    []int64{q.ID},
 			}

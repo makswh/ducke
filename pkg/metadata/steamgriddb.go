@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gamevault/pkg/remote"
+	"gamevault/pkg/title"
 )
 
 const (
@@ -104,12 +105,22 @@ type SteamGridDBAssets struct {
 	ReleaseDate   string `json:"releaseDate"`
 }
 
+type sgdbSearchCacheEntry struct {
+	item      *SteamGridDBSearchItem
+	expiresAt time.Time
+}
+
+type sgdbAssetCacheEntry struct {
+	assets    *SteamGridDBAssets
+	expiresAt time.Time
+}
+
 // SteamGridDBService handles searching and fetching assets from SteamGridDB
 type SteamGridDBService struct {
 	httpClient  *http.Client
 	apiKey      string
-	assetCache  sync.Map // cleanTitle string -> *SteamGridDBAssets
-	searchCache sync.Map // cleanTitle string -> *SteamGridDBSearchItem
+	assetCache  sync.Map // cleanTitle string -> sgdbAssetCacheEntry
+	searchCache sync.Map // cleanTitle string -> sgdbSearchCacheEntry
 }
 
 // NewSteamGridDBService creates a new SteamGridDB service
@@ -130,21 +141,23 @@ func NewSteamGridDBService(apiKey string) *SteamGridDBService {
 }
 
 // SearchGame searches SteamGridDB for the best matching game
-func (s *SteamGridDBService) SearchGame(title string) (*SteamGridDBSearchItem, error) {
-	clean := remote.SanitizeForSteamSearch(title)
+func (s *SteamGridDBService) SearchGame(gameTitle string) (*SteamGridDBSearchItem, error) {
+	clean := remote.SanitizeForSteamSearch(gameTitle)
 	if clean == "" {
-		clean = strings.TrimSpace(title)
+		clean = strings.TrimSpace(gameTitle)
 	}
 	if clean == "" {
 		return nil, fmt.Errorf("empty search title")
 	}
 
 	if val, ok := s.searchCache.Load(clean); ok {
-		item := val.(*SteamGridDBSearchItem)
-		if item == nil {
-			return nil, fmt.Errorf("no games found on steamgriddb for %q", title)
+		entry := val.(sgdbSearchCacheEntry)
+		if time.Now().Before(entry.expiresAt) {
+			if entry.item == nil {
+				return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
+			}
+			return entry.item, nil
 		}
-		return item, nil
 	}
 
 	endpoint := fmt.Sprintf("%s/api/public/search/autocomplete?term=%s", sgdbBaseURL, url.QueryEscape(clean))
@@ -178,18 +191,25 @@ func (s *SteamGridDBService) SearchGame(title string) (*SteamGridDBSearchItem, e
 	}
 
 	if !autoResp.Success || len(autoResp.Data) == 0 {
-		return nil, fmt.Errorf("no games found on steamgriddb for %q", title)
+		s.searchCache.Store(clean, sgdbSearchCacheEntry{item: nil, expiresAt: time.Now().Add(6 * time.Hour)})
+		return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
 	}
 
-	// Score candidates using title similarity
+	// Score candidates against both original and base title (without unsafe 1-word fallback)
 	type scoredItem struct {
 		item  SteamGridDBSearchItem
 		score float64
 	}
 	var scored []scoredItem
+	baseTitle := title.SanitizeBaseTitle(gameTitle)
 
 	for _, item := range autoResp.Data {
-		sc := CalculateTitleSimilarity(title, item.Name)
+		sc := CalculateTitleSimilarity(gameTitle, item.Name)
+		if baseTitle != "" && baseTitle != gameTitle {
+			if scBase := CalculateTitleSimilarity(baseTitle, item.Name) * 0.95; scBase > sc {
+				sc = scBase
+			}
+		}
 		scored = append(scored, scoredItem{item: item, score: sc})
 	}
 
@@ -198,19 +218,14 @@ func (s *SteamGridDBService) SearchGame(title string) (*SteamGridDBSearchItem, e
 	})
 
 	best := scored[0]
-	if best.score < 0.35 {
-		// Even if similarity is slightly lower, if first word matches, accept
-		f1 := strings.Fields(strings.ToLower(title))
-		f2 := strings.Fields(strings.ToLower(best.item.Name))
-		if len(f1) > 0 && len(f2) > 0 && f1[0] == f2[0] {
-			s.searchCache.Store(clean, &best.item)
-			return &best.item, nil
-		}
-		return nil, fmt.Errorf("similarity too low (%.2f) for %q vs %q", best.score, title, best.item.Name)
+	if best.score < 0.60 {
+		s.searchCache.Store(clean, sgdbSearchCacheEntry{item: nil, expiresAt: time.Now().Add(6 * time.Hour)})
+		return nil, fmt.Errorf("similarity too low (%.2f) for %q vs %q", best.score, gameTitle, best.item.Name)
 	}
 
-	s.searchCache.Store(clean, &best.item)
-	return &best.item, nil
+	matched := best.item
+	s.searchCache.Store(clean, sgdbSearchCacheEntry{item: &matched, expiresAt: time.Now().Add(12 * time.Hour)})
+	return &matched, nil
 }
 
 // FetchGameAssets fetches covers, heroes, and logos for a given SteamGridDB game ID
@@ -335,21 +350,24 @@ func (s *SteamGridDBService) FindAssetsForGame(title string) (*SteamGridDBAssets
 	}
 
 	if val, ok := s.assetCache.Load(clean); ok {
-		assets := val.(*SteamGridDBAssets)
-		if assets == nil {
-			return nil, fmt.Errorf("no assets found on steamgriddb for %q", title)
+		entry := val.(sgdbAssetCacheEntry)
+		if time.Now().Before(entry.expiresAt) {
+			if entry.assets == nil {
+				return nil, fmt.Errorf("no assets found on steamgriddb for %q", title)
+			}
+			return entry.assets, nil
 		}
-		return assets, nil
 	}
 
 	item, err := s.SearchGame(title)
 	if err != nil {
+		s.assetCache.Store(clean, sgdbAssetCacheEntry{assets: nil, expiresAt: time.Now().Add(6 * time.Hour)})
 		return nil, err
 	}
 
 	assets, err := s.FetchGameAssets(item.ID)
 	if err == nil && assets != nil {
-		s.assetCache.Store(clean, assets)
+		s.assetCache.Store(clean, sgdbAssetCacheEntry{assets: assets, expiresAt: time.Now().Add(12 * time.Hour)})
 	}
 	return assets, err
 }

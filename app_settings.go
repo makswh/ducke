@@ -1,0 +1,239 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gamevault/pkg/config"
+	"gamevault/pkg/logger"
+	"gamevault/pkg/remote"
+
+	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+func (a *App) GetSettings() config.AppSettings {
+	return a.cfgManager.GetSettings()
+}
+
+func (a *App) SaveSettings(settings config.AppSettings) error {
+	oldSettings := a.cfgManager.GetSettings()
+	if err := a.cfgManager.SaveSettings(settings); err != nil {
+		return err
+	}
+	newSettings := a.cfgManager.GetSettings()
+
+	// If speed limit changed, dynamically update active download tasks
+	if oldSettings.MaxSpeedKBps != newSettings.MaxSpeedKBps && a.downloader != nil {
+		a.downloader.UpdateSpeedLimit(newSettings.MaxSpeedKBps)
+	}
+
+	// Update logger state if logging setting changed
+	if oldSettings.EnableLogs != newSettings.EnableLogs {
+		logger.GetLogger().SetEnabled(newSettings.EnableLogs)
+		if newSettings.EnableLogs {
+			log.Println("[System] Diagnostics logging enabled by user")
+		} else {
+			log.Println("[System] Diagnostics logging disabled by user")
+		}
+	}
+
+	// Invalidate catalog cache if active server changed
+	if oldSettings.ActiveServer != nil && newSettings.ActiveServer != nil {
+		if oldSettings.ActiveServer.ID != newSettings.ActiveServer.ID ||
+			oldSettings.ActiveServer.Host != newSettings.ActiveServer.Host ||
+			oldSettings.ActiveServer.Protocol != newSettings.ActiveServer.Protocol ||
+			oldSettings.ActiveServer.Port != newSettings.ActiveServer.Port ||
+			oldSettings.ActiveServer.RemoteDir != newSettings.ActiveServer.RemoteDir {
+			a.invalidateCatalogCache()
+		}
+	} else if (oldSettings.ActiveServer == nil) != (newSettings.ActiveServer == nil) {
+		a.invalidateCatalogCache()
+	}
+
+	// Invalidate torrent catalog cache and prune games if torrent sources were modified
+	torrentSourcesChanged := len(oldSettings.TorrentSources) != len(newSettings.TorrentSources)
+	if !torrentSourcesChanged {
+		for i := range oldSettings.TorrentSources {
+			if oldSettings.TorrentSources[i].ID != newSettings.TorrentSources[i].ID ||
+				oldSettings.TorrentSources[i].Enabled != newSettings.TorrentSources[i].Enabled ||
+				oldSettings.TorrentSources[i].URL != newSettings.TorrentSources[i].URL {
+				torrentSourcesChanged = true
+				break
+			}
+		}
+	}
+	if torrentSourcesChanged {
+		validIDs := make([]string, 0, len(newSettings.TorrentSources))
+		for _, s := range newSettings.TorrentSources {
+			validIDs = append(validIDs, s.ID)
+		}
+		if err := a.db.PruneOrphanTorrentGames(validIDs); err != nil {
+			log.Printf("[Torrent] Error pruning orphan torrent games in SaveSettings: %v", err)
+		}
+		a.invalidateTorrentCache()
+		a.emitEvent("torrents:updated", nil)
+	}
+
+	a.emitEvent("settings:updated", newSettings)
+	return nil
+}
+
+// UpdateSpeedLimit adjusts speed limit dynamically in config and active downloader
+func (a *App) UpdateSpeedLimit(kbps int) error {
+	settings := a.cfgManager.GetSettings()
+	settings.MaxSpeedKBps = kbps
+	return a.SaveSettings(settings)
+}
+
+// UpdateDownloadPath updates default game download directory and emits settings:updated
+func (a *App) UpdateDownloadPath(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = config.GetDefaultDownloadPath()
+	}
+	settings := a.cfgManager.GetSettings()
+	settings.DownloadPath = path
+	settings.Sanitize()
+	return a.SaveSettings(settings)
+}
+
+// SetActiveServer switches active server by ID
+func (a *App) SetActiveServer(serverID string) error {
+	if err := a.cfgManager.SetActiveServer(serverID); err != nil {
+		return err
+	}
+	a.invalidateCatalogCache()
+	settings := a.cfgManager.GetSettings()
+	a.emitEvent("settings:updated", settings)
+	return nil
+}
+
+// UpsertServer creates or updates a server entry
+func (a *App) UpsertServer(srv config.ServerConfig) error {
+	srv = config.SanitizeServerConfig(srv)
+	if err := a.cfgManager.UpsertServer(srv); err != nil {
+		return err
+	}
+	a.invalidateCatalogCache()
+	settings := a.cfgManager.GetSettings()
+	a.emitEvent("settings:updated", settings)
+	return nil
+}
+
+// DeleteServer removes a server from saved list
+func (a *App) DeleteServer(serverID string) error {
+	if err := a.cfgManager.DeleteServer(serverID); err != nil {
+		return err
+	}
+	a.invalidateCatalogCache()
+	settings := a.cfgManager.GetSettings()
+	a.emitEvent("settings:updated", settings)
+	return nil
+}
+
+// OpenConfigFolder opens the Ducke configuration/data directory in native explorer
+func (a *App) OpenConfigFolder() error {
+	path := a.appDataDir
+	if path == "" {
+		appDir, _ := os.UserConfigDir()
+		path = filepath.Join(appDir, "Ducke")
+	}
+	return a.OpenLocalFolder(path)
+}
+
+func (a *App) ImportFileZillaXML(xmlContent string) ([]config.ServerConfig, error) {
+	servers, err := config.ParseFileZillaXML([]byte(xmlContent))
+	if err != nil {
+		return nil, err
+	}
+
+	settings := a.cfgManager.GetSettings()
+	settings.SavedServers = servers
+	if len(servers) > 0 {
+		settings.ActiveServer = &servers[0]
+	}
+	_ = a.SaveSettings(settings)
+
+	return servers, nil
+}
+
+// ImportFileZillaFile opens native file dialog to select FileZilla XML and imports it
+func (a *App) ImportFileZillaFile() ([]config.ServerConfig, error) {
+	filePath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title: "Выберите XML файл FileZilla",
+		Filters: []wailsRuntime.FileFilter{
+			{
+				DisplayName: "XML Files (*.xml)",
+				Pattern:     "*.xml",
+			},
+			{
+				DisplayName: "All Files (*.*)",
+				Pattern:     "*.*",
+			},
+		},
+	})
+	if err != nil || filePath == "" {
+		return nil, err
+	}
+
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file: %w", err)
+	}
+
+	return a.ImportFileZillaXML(string(content))
+}
+
+type ConnectionTestResult struct {
+	Success      bool   `json:"success"`
+	ProtocolUsed string `json:"protocolUsed"`
+	ErrorMessage string `json:"errorMessage"`
+	CleanedHost  string `json:"cleanedHost,omitempty"`
+	CleanedDir   string `json:"cleanedDir,omitempty"`
+	CleanedPort  int    `json:"cleanedPort,omitempty"`
+}
+
+func (a *App) TestConnection(cfg config.ServerConfig) ConnectionTestResult {
+	cfg = config.SanitizeServerConfig(cfg)
+	log.Printf("[Remote] Testing %s connection to %s:%d (user: \"%s\")...",
+		strings.ToUpper(cfg.Protocol), cfg.Host, cfg.Port, cfg.User)
+	protocol, err := remote.TestServerConnection(cfg)
+	if err != nil {
+		log.Printf("[Remote] ERROR: Connection test failed: %v", err)
+		return ConnectionTestResult{
+			Success:      false,
+			ErrorMessage: err.Error(),
+			CleanedHost:  cfg.Host,
+			CleanedDir:   cfg.RemoteDir,
+			CleanedPort:  cfg.Port,
+		}
+	}
+	log.Printf("[Remote] Connection test successful via %s", strings.ToUpper(protocol))
+	return ConnectionTestResult{
+		Success:      true,
+		ProtocolUsed: protocol,
+		CleanedHost:  cfg.Host,
+		CleanedDir:   cfg.RemoteDir,
+		CleanedPort:  cfg.Port,
+	}
+}
+
+// SelectDirectory opens native file explorer dialog to select a folder
+func (a *App) SelectDirectory() (string, error) {
+	selected, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title: "Select Game Download Folder",
+	})
+	return selected, err
+}
+
+// OpenURL opens the specified URL in the system default browser
+func (a *App) OpenURL(rawURL string) error {
+	if rawURL == "" {
+		return fmt.Errorf("empty URL")
+	}
+	wailsRuntime.BrowserOpenURL(a.ctx, rawURL)
+	return nil
+}

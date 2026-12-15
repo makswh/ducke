@@ -21,6 +21,9 @@ import (
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// AppVersion is the single source of truth for application version
+const AppVersion = "1.2.3"
+
 // App struct
 type App struct {
 	ctx                context.Context
@@ -51,6 +54,12 @@ type App struct {
 // NewApp creates a new App application struct
 func NewApp() *App {
 	return &App{}
+}
+
+func (a *App) emitEvent(eventName string, optionalData ...interface{}) {
+	if a.ctx != nil {
+		wailsRuntime.EventsEmit(a.ctx, eventName, optionalData...)
+	}
 }
 
 // startup is called when the app starts. The context is saved
@@ -99,7 +108,7 @@ func (a *App) startup(ctx context.Context) {
 
 	appLogger.SetEnabled(cfgMgr.GetSettings().EnableLogs)
 	log.Printf("[System] ===========================================")
-	log.Printf("[System] Ducke v1.2.3 starting up")
+	log.Printf("[System] Ducke v%s starting up", AppVersion)
 	log.Printf("[System] AppData: %s", appDataDir)
 	log.Printf("[System] LogFile: %s", logFile)
 	log.Printf("[System] Runtime: %s %s (%d CPUs)", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
@@ -120,17 +129,16 @@ func (a *App) startup(ctx context.Context) {
 	a.steamService = metadata.NewSteamService(db)
 	a.collectionsService = collections.NewStopGameService(db)
 	a.steamManager = steam.NewManager()
-	a.updater = updater.NewUpdater("makswh/ducke", "1.2.0", appDataDir)
+	a.updater = updater.NewUpdater("makswh/ducke", AppVersion, appDataDir)
+	a.updater.BeforeExit = func() {
+		a.shutdown(a.ctx)
+	}
 
 	// Initialize downloader and stream progress via Wails Events
 	a.downloader = downloader.NewDownloadManager(db, cfgMgr, func(event downloader.DownloadProgressEvent) {
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "download:progress", event)
-		}
+		a.emitEvent("download:progress", event)
 	}, func() {
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "downloads:updated", nil)
-		}
+		a.emitEvent("downloads:updated", nil)
 	})
 
 	// Background check for updates after interface finishes initial load
@@ -147,9 +155,7 @@ func (a *App) startup(ctx context.Context) {
 			info, err := a.updater.CheckForUpdates(ctx)
 			if err == nil && info != nil && info.HasUpdate {
 				log.Printf("[Updater] New version available: %s (current: %s)", info.LatestVersion, info.CurrentVersion)
-				if a.ctx != nil {
-					wailsRuntime.EventsEmit(a.ctx, "update:available", info)
-				}
+				a.emitEvent("update:available", info)
 			}
 		}
 	}()
@@ -163,11 +169,12 @@ func (a *App) startup(ctx context.Context) {
 		}()
 		log.Printf("[Torrent] Starting background catalog pre-warming...")
 		pwStart := time.Now()
-		games, err := a.GetTorrentCatalog(false)
-		log.Printf("[Torrent] Background catalog pre-warming finished (games=%d, err=%v, took %v)", len(games), err, time.Since(pwStart))
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
-		}
+		a.torrentMu.Lock()
+		err := a.ensureTorrentCacheLocked(false)
+		count := len(a.torrentCache)
+		a.torrentMu.Unlock()
+		log.Printf("[Torrent] Background catalog pre-warming finished (games=%d, err=%v, took %v)", count, err, time.Since(pwStart))
+		a.emitEvent("torrents:updated", nil)
 	}()
 
 	// Start background enrichment without blocking SQLite startup queries

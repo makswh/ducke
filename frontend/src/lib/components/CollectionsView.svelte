@@ -221,26 +221,26 @@
   }
 </script>
 
-<div class="flex-1 flex flex-col h-full bg-gradient-to-b from-[#0F1218] to-[#0B0F1E] text-slate-200 select-none overflow-hidden">
+<div class="flex-1 flex flex-col h-full bg-[#07080a] text-slate-200 select-none overflow-hidden font-sans">
   {#if selectedGame}
     <!-- ========================================== -->
     <!-- VIEW 3: NATIVE FULL GAME PAGE (NO MODAL)   -->
     <!-- ========================================== -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
       <!-- Breadcrumb Navigation Bar -->
-      <header class="px-6 py-3 bg-[#0F1218] flex items-center justify-between gap-4 flex-shrink-0">
+      <header class="px-6 py-3 bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between gap-4 flex-shrink-0">
         <button
           type="button"
           onclick={() => (selectedGame = null)}
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] hover:bg-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+          class="flex items-center gap-2 px-3 py-1.5 rounded-[6px] bg-[#0d1117] border border-white/[0.06] hover:bg-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
-          <span>Назад к подборке: <strong class="text-white font-semibold">{cleanCompilationTitle(detail?.title || 'Подборка')}</strong></span>
+          <span class="truncate max-w-[340px]">{cleanCompilationTitle(detail?.title || 'Назад')}</span>
         </button>
 
         <div class="flex items-center gap-2 text-xs text-[#8e95a2]">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <span>В библиотеке Ducke</span>
+          <span>В библиотеке</span>
         </div>
       </header>
 
@@ -261,7 +261,7 @@
     <!-- ========================================== -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
       <!-- Sub-header bar with tabs and search -->
-      <header class="px-6 py-3.5 bg-[#0F1218] flex flex-col gap-2.5 flex-shrink-0">
+      <header class="px-6 py-3.5 bg-[#07080a] border-b border-white/[0.06] flex flex-col gap-2.5 flex-shrink-0">
         <div class="flex items-center justify-between gap-4 flex-wrap">
           <div class="flex items-center gap-2.5">
             <Compass size={16} weight="bold" class="text-sky-400" />
@@ -275,7 +275,7 @@
               type="text"
               placeholder="Поиск по подборкам..."
               bind:value={catalogSearch}
-              class="w-full h-9 pl-9 pr-3 text-xs bg-[#0d1117] border border-white/10 rounded-[12px] text-white placeholder-[#64748b] focus:outline-none focus:border-white/25 transition-colors"
+              class="w-full h-9 pl-9 pr-3 text-xs bg-[#0d1117] border border-white/10 rounded-[6px] text-white placeholder-[#64748b] focus:outline-none focus:border-white/25 transition-colors"
             />
             {#if catalogSearch}
               <button
@@ -295,7 +295,7 @@
             <button
               type="button"
               onclick={() => loadCompilations(1, tab.id)}
-              class="px-3.5 py-1.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer {sortOption === tab.id ? 'bg-white/10 text-white font-semibold border border-white/10 shadow-sm' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04] border border-transparent'}"
+              class="px-3.5 py-1.5 rounded-[6px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer {sortOption === tab.id ? 'bg-white/10 text-white font-semibold border border-white/10 shadow-sm' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04] border border-transparent'}"
             >
               {tab.label}
             </button>
@@ -309,27 +309,27 @@
           <!-- Loading skeleton grid -->
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {#each Array(8) as _}
-              <div class="bg-[#0d1117] border border-white/[0.06] rounded-[18px] p-4 flex flex-col gap-3 animate-pulse">
-                <div class="w-full h-28 bg-white/[0.04] rounded-[10px]"></div>
-                <div class="h-4 bg-white/[0.06] rounded-[6px] w-3/4"></div>
-                <div class="h-3 bg-white/[0.04] rounded-[6px] w-1/2"></div>
-                <div class="h-10 bg-white/[0.02] rounded-[8px] w-full mt-1"></div>
+              <div class="bg-[#0d1117] border border-white/[0.06] rounded-[8px] p-4 flex flex-col gap-3 animate-pulse">
+                <div class="w-full h-28 bg-white/[0.04] rounded-[6px]"></div>
+                <div class="h-4 bg-white/[0.06] rounded-[4px] w-3/4"></div>
+                <div class="h-3 bg-white/[0.04] rounded-[4px] w-1/2"></div>
+                <div class="h-10 bg-white/[0.02] rounded-[4px] w-full mt-1"></div>
               </div>
             {/each}
           </div>
         {:else if catalogError}
           <div class="h-full flex flex-col items-center justify-center text-center p-6 gap-3">
-            <div class="w-12 h-12 rounded-[14px] bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400">
+            <div class="w-12 h-12 rounded-[8px] bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
               <Compass size={24} />
             </div>
             <p class="text-sm text-slate-300 font-medium max-w-md">{catalogError}</p>
             <button
               type="button"
               onclick={() => loadCompilations(currentPage, sortOption)}
-              class="mt-2 px-4 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-medium rounded-[10px] border border-white/10 flex items-center gap-2 transition-colors cursor-pointer"
+              class="mt-2 px-4 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-medium rounded-[6px] border border-white/10 flex items-center gap-2 transition-colors cursor-pointer"
             >
               <ArrowClockwise size={14} />
-              Повторить попытку
+              Повторить
             </button>
           </div>
         {:else if filteredCompilations.length === 0}
@@ -355,7 +355,7 @@
                 tabindex="0"
                 onclick={() => openCompilation(comp.id)}
                 onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') openCompilation(comp.id); }}
-                class="group relative h-48 sm:h-52 rounded-[18px] overflow-hidden bg-[#0d1117] border border-white/[0.06] hover:border-white/20 transition-all duration-200 cursor-pointer shadow-sm hover:shadow-md flex flex-col justify-between p-4"
+                class="group relative h-48 sm:h-52 rounded-[8px] overflow-hidden bg-[#0d1117] border border-white/[0.06] hover:border-white/20 transition-all duration-200 cursor-pointer shadow-sm hover:shadow-md flex flex-col justify-between p-4"
               >
                 <!-- 45-degree diagonal background grid of covers -->
                 <div class="absolute -inset-20 flex items-center justify-center pointer-events-none overflow-hidden select-none">
@@ -364,7 +364,7 @@
                       class="grid grid-cols-4 gap-2 w-[180%] h-[180%] rotate-[-45deg] opacity-20 group-hover:opacity-30 grayscale-[25%] transition-opacity duration-300"
                     >
                       {#each getBackgroundCovers(comp.previewImages) as imgUrl}
-                        <div class="aspect-[2/3] rounded-[6px] overflow-hidden bg-black/40 border border-white/[0.04]">
+                        <div class="aspect-[2/3] rounded-[4px] overflow-hidden bg-black/40">
                           <img
                             src={imgUrl}
                             alt=""
@@ -415,23 +415,23 @@
                 type="button"
                 disabled={currentPage <= 1}
                 onclick={() => loadCompilations(currentPage - 1, sortOption)}
-                class="px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] border border-white/10 text-[#8e95a2] hover:text-white hover:bg-white/[0.05] disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] border border-white/10 text-[#8e95a2] hover:text-white hover:bg-white/[0.05] disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <ChevronLeft class="w-3.5 h-3.5" />
                 Назад
               </button>
 
-              <span class="text-[#8e95a2] font-mono text-[11px]">
-                Страница <strong class="text-white">{currentPage}</strong> из <strong class="text-white">{totalPages}</strong>
+              <span class="text-[#8e95a2] font-mono text-[11px] tabular-nums">
+                <strong class="text-white">{currentPage}</strong> / {totalPages}
               </span>
 
               <button
                 type="button"
                 disabled={currentPage >= totalPages}
                 onclick={() => loadCompilations(currentPage + 1, sortOption)}
-                class="px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] border border-white/10 text-[#8e95a2] hover:text-white hover:bg-white/[0.05] disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] border border-white/10 text-[#8e95a2] hover:text-white hover:bg-white/[0.05] disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                Вперед
+                Вперёд
                 <ChevronRight class="w-3.5 h-3.5" />
               </button>
             </div>
@@ -445,11 +445,11 @@
     <!-- ========================================== -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
       <!-- Top Action Navigation Bar -->
-      <header class="px-6 py-3 bg-[#0F1218] flex items-center justify-between gap-4 flex-shrink-0">
+      <header class="px-6 py-3 bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between gap-4 flex-shrink-0">
         <button
           type="button"
           onclick={backToCatalog}
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] hover:bg-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] border border-white/[0.06] hover:bg-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
         >
           <ArrowLeft class="w-3.5 h-3.5" />
           Все подборки
@@ -466,7 +466,7 @@
               <button
                 type="button"
                 onclick={() => openExternalUrl(`https://stopgame.ru/games/compilation/${detail?.id}`)}
-                class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#8e95a2] hover:text-white transition-colors cursor-pointer"
+                class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#8e95a2] hover:text-white transition-colors cursor-pointer"
                 title="Перейти к оригинальной подборке на StopGame.ru"
               >
                 <span>Оригинал на StopGame</span>
@@ -477,7 +477,7 @@
               type="button"
               onclick={() => selectedCompId && openCompilation(selectedCompId, true)}
               title="Обновить подборку с сайта StopGame"
-              class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#0d1117] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#8e95a2] hover:text-white transition-colors cursor-pointer"
+              class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] hover:bg-white/10 border border-white/10 text-xs font-medium text-[#8e95a2] hover:text-white transition-colors cursor-pointer"
             >
               <RefreshCw class="w-3.5 h-3.5" />
               Обновить
@@ -491,15 +491,15 @@
         {#if isDetailLoading && !detail}
           <div class="h-full flex items-center justify-center text-xs text-[#8e95a2] gap-2">
             <RefreshCw class="w-4 h-4 animate-spin text-sky-400" />
-            <span>Загрузка данных подборки и сопоставление с библиотекой...</span>
+            <span>Загрузка подборки...</span>
           </div>
         {:else if detailError}
           <div class="h-full flex flex-col items-center justify-center text-center p-6 gap-3">
-            <p class="text-sm text-red-400 font-medium">{detailError}</p>
+            <p class="text-sm text-rose-400 font-medium">{detailError}</p>
             <button
               type="button"
               onclick={() => selectedCompId && openCompilation(selectedCompId, true)}
-              class="px-4 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-medium rounded-[10px] border border-white/10 transition-colors cursor-pointer"
+              class="px-4 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-medium rounded-[6px] border border-white/10 transition-colors cursor-pointer"
             >
               Повторить
             </button>
@@ -520,7 +520,7 @@
                     </span>
                   {/if}
                   {#if detail.lastUpdated}
-                    <span class="text-white/20">•</span>
+                    <span class="text-white/20">·</span>
                     <span class="flex items-center gap-1 text-xs">
                       <Clock class="w-3 h-3 text-[#8e95a2]" />
                       {detail.lastUpdated}
@@ -530,14 +530,14 @@
               </div>
 
               <!-- Compact Library Match Status -->
-              <div class="flex items-center gap-3 px-3.5 py-2 rounded-[12px] bg-white/[0.03] border border-white/[0.08] text-xs self-start">
-                <span class="text-[#8e95a2]">В библиотеке:</span>
-                <span class="font-mono text-white">
+              <div class="flex items-center gap-2.5 text-xs self-start">
+                <span class="text-[#8e95a2]">В библиотеке</span>
+                <span class="font-mono text-white tabular-nums">
                   <strong class="text-emerald-400 font-semibold">{inLibraryCount}</strong>
                   <span class="text-[#8e95a2]"> / {detail.games.length}</span>
                 </span>
-                <span class="text-[11px] font-mono text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded-[6px]">
-                  {matchPercent}%
+                <span class="text-[11px] font-mono text-emerald-400/80 tabular-nums">
+                  ({matchPercent}%)
                 </span>
               </div>
             </div>
@@ -563,18 +563,18 @@
 
           <!-- Search & Filter Controls -->
           <div class="flex items-center justify-between gap-3 mb-4 flex-wrap">
-            <div class="flex items-center gap-1.5 bg-[#0d1117] p-1 rounded-[12px] border border-white/[0.06]">
+            <div class="flex items-center gap-1">
               <button
                 type="button"
                 onclick={() => (detailFilter = 'all')}
-                class="px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer {detailFilter === 'all' ? 'bg-white/10 text-white shadow-sm' : 'text-[#8e95a2] hover:text-white'}"
+                class="px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer {detailFilter === 'all' ? 'bg-white/12 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
               >
                 Все ({detail.games.length})
               </button>
               <button
                 type="button"
                 onclick={() => (detailFilter = 'in_library')}
-                class="px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 {detailFilter === 'in_library' ? 'bg-white/10 text-white shadow-sm' : 'text-[#8e95a2] hover:text-white'}"
+                class="px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 {detailFilter === 'in_library' ? 'bg-white/12 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
               >
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                 В библиотеке ({inLibraryCount})
@@ -582,7 +582,7 @@
               <button
                 type="button"
                 onclick={() => (detailFilter = 'missing')}
-                class="px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer {detailFilter === 'missing' ? 'bg-white/10 text-white shadow-sm' : 'text-[#8e95a2] hover:text-white'}"
+                class="px-3 py-1.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer {detailFilter === 'missing' ? 'bg-white/12 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
               >
                 Отсутствуют ({missingCount})
               </button>
@@ -591,7 +591,7 @@
             <div class="flex items-center gap-2.5">
               <select
                 bind:value={detailSort}
-                class="h-9 bg-[#0d1117] text-[#9ca3af] hover:text-white text-xs font-medium px-2.5 rounded-[12px] border border-white/10 focus:outline-none focus:border-white/25 cursor-pointer transition-colors"
+                class="h-9 bg-[#0d1117] text-[#9ca3af] hover:text-white text-xs font-medium px-2.5 rounded-[6px] border border-white/10 focus:outline-none focus:border-white/25 cursor-pointer transition-colors"
               >
                 <option value="default">По порядку автора</option>
                 <option value="year_desc">По дате / году</option>
@@ -604,7 +604,7 @@
                   type="text"
                   placeholder="Поиск по играм подборки..."
                   bind:value={detailSearch}
-                  class="w-full h-9 pl-9 pr-3 text-xs bg-[#0d1117] border border-white/10 rounded-[12px] text-white placeholder-[#8e95a2] focus:outline-none focus:border-white/25 transition-colors"
+                  class="w-full h-9 pl-9 pr-3 text-xs bg-[#0d1117] border border-white/10 rounded-[6px] text-white placeholder-[#8e95a2] focus:outline-none focus:border-white/25 transition-colors"
                 />
                 {#if detailSearch}
                   <button
@@ -649,7 +649,7 @@
                       }
                     }
                   }}
-                  class="group relative bg-[#0d1117] hover:bg-[#131826] border border-white/[0.06] hover:border-white/20 rounded-[16px] overflow-hidden flex flex-col transition-all duration-150 cursor-pointer select-none text-left focus:outline-none focus:border-sky-500 active:scale-[0.99] shadow-md"
+                  class="group relative bg-[#0d1117] hover:bg-[#141720] border border-white/[0.06] hover:border-white/20 rounded-[8px] overflow-hidden flex flex-col transition-all duration-150 cursor-pointer select-none text-left focus:outline-none focus:border-sky-500 active:scale-[0.99] shadow-md"
                 >
                   <!-- Poster image container -->
                   <div class="relative w-full aspect-[3/4] bg-white/[0.025] overflow-hidden">
@@ -661,8 +661,7 @@
                         decoding="async"
                         class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                         onerror={(e) => {
-                          const target = e.currentTarget as HTMLImageElement;
-                          target.src = 'https://images.stopgame.ru/games/logos/empty.jpg';
+                          (e.currentTarget as HTMLElement).style.display = 'none';
                         }}
                       />
                     {:else}
@@ -685,7 +684,7 @@
                             const fullUrl = game.url.startsWith('http') ? game.url : `https://stopgame.ru${game.url}`;
                             openExternalUrl(fullUrl);
                           }}
-                          class="pointer-events-auto p-1.5 rounded-[6px] bg-[#0F1218]/90 hover:bg-black border border-white/10 text-[#8e95a2] hover:text-white transition-all"
+                          class="pointer-events-auto p-1.5 rounded-[4px] bg-[#07080a]/90 hover:bg-black border border-white/10 text-[#8e95a2] hover:text-white transition-all"
                           title="Открыть статью об игре на StopGame.ru"
                         >
                           <ExternalLink class="w-3 h-3" />
@@ -696,7 +695,7 @@
 
                       <!-- Right: StopGame score chip -->
                       {#if game.stopGameScore && game.stopGameScore !== '-'}
-                        <div class="px-1.5 py-0.5 rounded-[6px] bg-[#0F1218]/90 border border-white/10 text-slate-200 font-mono text-[10px] flex items-center gap-1 shadow">
+                        <div class="px-1.5 py-0.5 rounded-[4px] bg-[#07080a]/90 border border-white/10 text-slate-200 font-mono text-[10px] flex items-center gap-1 shadow">
                           <Star class="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                           <span>{game.stopGameScore}</span>
                         </div>

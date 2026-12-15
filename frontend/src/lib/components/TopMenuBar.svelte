@@ -20,7 +20,9 @@
     Command,
     HardDrive,
     Database,
-    Magnet
+    Magnet,
+    BookOpen,
+    Compass
   } from 'phosphor-svelte';
 
   let {
@@ -42,12 +44,13 @@
     onCheckForUpdates = () => {},
     onExportLogs = () => {},
     onOpenShortcutsHelp = () => {},
+    onOpenWizard = () => {},
     onQuit = () => {}
   } = $props();
 
   type MenuId = 'ducke' | 'view' | 'tools' | 'help' | null;
   let activeMenu = $state<MenuId>(null);
-  let menuBarContainer: HTMLDivElement | null = null;
+  let menuBarContainer: HTMLElement | null = null;
 
   function toggleMenu(id: MenuId) {
     activeMenu = activeMenu === id ? null : id;
@@ -101,7 +104,7 @@
   <div class="relative">
     <button
       type="button"
-      class="flex items-center gap-2 px-2 py-1 rounded-[10px] transition-colors cursor-pointer {activeMenu === 'ducke' ? 'bg-white/10 text-white shadow-sm' : 'hover:bg-white/[0.06] text-[#cbd5e1]'}"
+      class="flex items-center gap-2 px-2 py-1 rounded-[6px] transition-colors cursor-pointer {activeMenu === 'ducke' ? 'bg-white/10 text-white' : 'hover:bg-white/[0.06] text-[#cbd5e1]'}"
       onclick={(e) => {
         e.stopPropagation();
         toggleMenu('ducke');
@@ -109,59 +112,59 @@
       onmouseenter={() => handleMenuHover('ducke')}
       title="Меню Ducke"
     >
-      <div class="w-6 h-6 rounded-[8px] bg-white/[0.04] flex items-center justify-center overflow-hidden">
-        <img src="/appicon.png" alt="Ducke" class="w-4.5 h-4.5 object-contain" />
+      <div class="w-5 h-5 rounded-[5px] bg-white/[0.04] flex items-center justify-center overflow-hidden">
+        <img src="/appicon.png" alt="Ducke" class="w-4 h-4 object-contain" />
       </div>
       <span class="font-bold font-mono text-[11px] tracking-wider uppercase text-white">DUCKE</span>
     </button>
 
     {#if activeMenu === 'ducke'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-64 rounded-[14px] bg-[#0d1117] border border-white/10 shadow-2xl py-1.5 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl py-1 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
       >
         <div class="py-1">
-          <div class="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#64748b] font-semibold">
-            Настройки приложения
+          <div class="px-3 py-1 text-[10px] uppercase tracking-wider text-[#64748b] font-semibold">
+            Настройки
           </div>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('storage'))}
           >
             <div class="flex items-center gap-2">
-              <HardDrive size={14} class="text-sky-400" />
-              <span>Хранилище игр</span>
+              <HardDrive size={14} class="text-[#8e95a2]" />
+              <span>Хранилище</span>
             </div>
             <kbd class="text-[10px] font-mono text-[#64748b]">Ctrl+,</kbd>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('server'))}
           >
             <div class="flex items-center gap-2">
-              <Database size={14} class="text-sky-400" />
-              <span>FTP-серверы</span>
+              <Database size={14} class="text-[#8e95a2]" />
+              <span>Серверы</span>
             </div>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('torrents'))}
           >
             <div class="flex items-center gap-2">
-              <Magnet size={14} class="text-sky-400" />
-              <span>Источники торрентов</span>
+              <Magnet size={14} class="text-[#8e95a2]" />
+              <span>Торренты</span>
             </div>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('downloads'))}
           >
             <div class="flex items-center gap-2">
-              <Sliders size={14} class="text-sky-400" />
-              <span>Сеть и загрузки</span>
+              <Sliders size={14} class="text-[#8e95a2]" />
+              <span>Загрузки</span>
             </div>
           </button>
         </div>
@@ -169,32 +172,32 @@
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenFolder(downloadPath))}
             title={downloadPath}
           >
             <FolderOpen size={14} class="text-[#8e95a2]" />
-            <span>Папка загрузок игры</span>
+            <span>Папка загрузок</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenConfigFolder())}
           >
             <Folder size={14} class="text-[#8e95a2]" />
-            <span>Папка конфигурации Ducke</span>
+            <span>Папка настроек</span>
           </button>
         </div>
 
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onToggleBigPicture())}
           >
             <div class="flex items-center gap-2">
               <TelevisionSimple size={14} class="text-sky-400" />
-              <span>Режим Big Picture</span>
+              <span>Big Picture</span>
             </div>
             <kbd class="text-[10px] font-mono text-[#64748b]">F11</kbd>
           </button>
@@ -203,12 +206,12 @@
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-rose-500/15 text-rose-300 hover:text-rose-200 transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-rose-500/15 text-rose-300 hover:text-rose-200 transition-colors cursor-pointer"
             onclick={() => handleAction(() => onQuit())}
           >
             <div class="flex items-center gap-2">
               <SignOut size={14} />
-              <span>Выход из Ducke</span>
+              <span>Выход</span>
             </div>
             <kbd class="text-[10px] font-mono text-rose-400/60">Alt+F4</kbd>
           </button>
@@ -221,7 +224,7 @@
   <div class="relative">
     <button
       type="button"
-      class="px-2.5 py-1 rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'view' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+      class="px-2.5 py-1 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'view' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
       onclick={(e) => {
         e.stopPropagation();
         toggleMenu('view');
@@ -233,68 +236,68 @@
 
     {#if activeMenu === 'view'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-60 rounded-[14px] bg-[#0d1117] border border-white/10 shadow-2xl py-1.5 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl py-1 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
       >
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onRefreshCatalog())}
           >
             <div class="flex items-center gap-2">
-              <ArrowClockwise size={14} class="text-sky-400" />
-              <span>Обновить каталоги</span>
+              <ArrowClockwise size={14} class="text-[#8e95a2]" />
+              <span>Обновить каталог</span>
             </div>
             <kbd class="text-[10px] font-mono text-[#64748b]">F5</kbd>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onClearMetadataCache())}
           >
             <Trash size={14} class="text-[#8e95a2]" />
-            <span>Очистить кэш обложек...</span>
+            <span>Очистить кэш</span>
           </button>
         </div>
 
         <div class="py-1">
-          <div class="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#64748b] font-semibold">
-            Быстрый переход в Избранное
+          <div class="px-3 py-1 text-[10px] uppercase tracking-wider text-[#64748b] font-semibold">
+            Избранное
           </div>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenFavoritesFilter('planned'))}
           >
-            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-white/40"></span>
             <span>В планах</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenFavoritesFilter('playing'))}
           >
-            <span class="w-2 h-2 rounded-full bg-sky-400"></span>
-            <span>Прохожу сейчас</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+            <span>Прохожу</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenFavoritesFilter('completed'))}
           >
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-            <span>Пройденные игры</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span>Пройдено</span>
           </button>
         </div>
 
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('logs'))}
           >
             <Terminal size={14} class="text-[#8e95a2]" />
-            <span>Журнал событий (Логи)</span>
+            <span>Журнал логов</span>
           </button>
         </div>
       </div>
@@ -305,7 +308,7 @@
   <div class="relative">
     <button
       type="button"
-      class="px-2.5 py-1 rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'tools' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+      class="px-2.5 py-1 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'tools' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
       onclick={(e) => {
         e.stopPropagation();
         toggleMenu('tools');
@@ -317,56 +320,64 @@
 
     {#if activeMenu === 'tools'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-64 rounded-[14px] bg-[#0d1117] border border-white/10 shadow-2xl py-1.5 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl py-1 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
       >
         <div class="py-1">
-          <div class="px-3.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#64748b] font-semibold">
-            Управление очередью загрузок
+          <div class="px-3 py-1 text-[10px] uppercase tracking-wider text-[#64748b] font-semibold">
+            Очередь загрузок
           </div>
           <button
             type="button"
             disabled={!hasActiveDownloads}
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             onclick={() => handleAction(() => onPauseAllDownloads())}
           >
-            <Pause size={14} class="text-amber-400" />
+            <Pause size={14} class="text-[#8e95a2]" />
             <span>Приостановить всё</span>
           </button>
           <button
             type="button"
             disabled={!hasPausedDownloads}
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             onclick={() => handleAction(() => onResumeAllDownloads())}
           >
-            <Play size={14} class="text-emerald-400" />
+            <Play size={14} class="text-[#8e95a2]" />
             <span>Возобновить всё</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onClearCompletedDownloads())}
           >
             <Trash size={14} class="text-[#8e95a2]" />
-            <span>Очистить завершенные</span>
+            <span>Очистить завершённые</span>
           </button>
         </div>
 
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
-            onclick={() => handleAction(() => onImportFileZilla())}
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            onclick={() => handleAction(() => onOpenWizard())}
           >
-            <FileText size={14} class="text-sky-400" />
-            <span>Импорт FileZilla (XML)...</span>
+            <Compass size={14} class="text-[#8e95a2]" />
+            <span>Мастер настройки...</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            onclick={() => handleAction(() => onImportFileZilla())}
+          >
+            <FileText size={14} class="text-[#8e95a2]" />
+            <span>Импорт FileZilla...</span>
+          </button>
+          <button
+            type="button"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onTestConnection())}
           >
-            <CheckCircle size={14} class="text-emerald-400" />
-            <span>Проверить FTP соединение</span>
+            <CheckCircle size={14} class="text-[#8e95a2]" />
+            <span>Проверить FTP</span>
           </button>
         </div>
       </div>
@@ -377,7 +388,7 @@
   <div class="relative">
     <button
       type="button"
-      class="px-2.5 py-1 rounded-[8px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'help' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+      class="px-2.5 py-1 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer {activeMenu === 'help' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
       onclick={(e) => {
         e.stopPropagation();
         toggleMenu('help');
@@ -389,46 +400,54 @@
 
     {#if activeMenu === 'help'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-60 rounded-[14px] bg-[#0d1117] border border-white/10 shadow-2xl py-1.5 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#0d1117] border border-white/10 shadow-xl py-1 text-xs text-[#cbd5e1] font-sans divide-y divide-white/[0.06] animate-fade-in"
       >
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            onclick={() => handleAction(() => onOpenSettingsSubTab('help'))}
+          >
+            <BookOpen size={14} class="text-[#8e95a2]" />
+            <span>Справка</span>
+          </button>
+          <button
+            type="button"
+            class="w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenShortcutsHelp())}
           >
             <div class="flex items-center gap-2">
-              <Command size={14} class="text-sky-400" />
+              <Command size={14} class="text-[#8e95a2]" />
               <span>Горячие клавиши</span>
             </div>
             <kbd class="text-[10px] font-mono text-[#64748b]">F1</kbd>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onCheckForUpdates())}
           >
             <ArrowClockwise size={14} class="text-[#8e95a2]" />
-            <span>Проверить обновления...</span>
+            <span>Проверить обновления</span>
           </button>
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onExportLogs())}
           >
             <DownloadSimple size={14} class="text-[#8e95a2]" />
-            <span>Экспорт журнала логов...</span>
+            <span>Экспорт логов...</span>
           </button>
         </div>
 
         <div class="py-1">
           <button
             type="button"
-            class="w-full text-left px-3.5 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
+            class="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-white/[0.08] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleAction(() => onOpenSettingsSubTab('about'))}
           >
             <Info size={14} class="text-[#8e95a2]" />
-            <span>О программе Ducke</span>
+            <span>О программе</span>
           </button>
         </div>
       </div>

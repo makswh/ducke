@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { fly } from 'svelte/transition';
   import {
     GameController,
     GameController as Gamepad2,
@@ -23,7 +24,13 @@
   import type { GameEntity } from '../types/game';
   import { deduplicateGames } from '../utils/gameDeduplication';
   import { getDisplayTitle } from '../utils/titleUtils';
-  import { getGameAddedTime, getGameUpdatedTime } from '../utils/dateUtils';
+  import { getGameAddedTime, getGameUpdatedTime, parseDateToMs } from '../utils/dateUtils';
+  import {
+    buildGameSearchIndex,
+    prepareSearchQuery,
+    scoreGameSearch,
+    type GameSearchIndex
+  } from '../utils/searchEngine';
   import { downloadsStore } from '../stores/downloads.svelte';
   import GameDetailView from './GameDetailView.svelte';
   import GameListSidebar from './GameListSidebar.svelte';
@@ -70,7 +77,7 @@
     getStoredFilter(SAVED_SOURCE_KEY, 'all') as SourceFilterType
   );
   let selectedGenre = $state<string>(getStoredFilter(SAVED_GENRE_KEY, 'all'));
-  let selectedTags = $state<string[]>(() => {
+  let selectedTags = $state<string[]>((() => {
     try {
       const v = localStorage.getItem(SAVED_TAGS_KEY);
       if (v) {
@@ -79,7 +86,7 @@
       }
     } catch {}
     return [];
-  });
+  })());
   let selectedRating = $state<string>(getStoredFilter(SAVED_RATING_KEY, 'all'));
   let selectedSize = $state<string>(getStoredFilter(SAVED_SIZE_KEY, 'all'));
   let selectedYear = $state<string>(getStoredFilter(SAVED_YEAR_KEY, 'all'));
@@ -100,27 +107,27 @@
   let tagSearchQuery = $state<string>('');
 
   const ratingOptions = [
-    { id: 'all', label: 'Любая оценка' },
-    { id: '95', label: 'Крайне положительные (95%+)' },
-    { id: '80', label: 'Очень положительные (80%+)' },
-    { id: '70', label: 'В основном положительные (70%+)' },
-    { id: 'mixed', label: 'Смешанные (40–69%)' },
-    { id: 'negative', label: 'Отрицательные (< 40%)' }
+    { id: 'all', label: 'Любая' },
+    { id: '95', label: 'От 95%' },
+    { id: '80', label: 'От 80%' },
+    { id: '70', label: 'От 70%' },
+    { id: 'mixed', label: '40–69%' },
+    { id: 'negative', label: '< 40%' }
   ];
 
   const sizeOptions = [
-    { id: 'all', label: 'Любой размер' },
+    { id: 'all', label: 'Любой' },
     { id: 'under5gb', label: 'До 5 ГБ' },
-    { id: '5to20gb', label: '5 — 20 ГБ' },
-    { id: '20to50gb', label: '20 — 50 ГБ' },
+    { id: '5to20gb', label: '5–20 ГБ' },
+    { id: '20to50gb', label: '20–50 ГБ' },
     { id: 'over50gb', label: 'Более 50 ГБ' }
   ];
 
   const yearOptions = [
-    { id: 'all', label: 'Любой год' },
-    { id: '2024_plus', label: '2024 — 2025' },
-    { id: '2020_2023', label: '2020 — 2023' },
-    { id: '2015_2019', label: '2015 — 2019' },
+    { id: 'all', label: 'Любой' },
+    { id: '2024_plus', label: '2024 и новее' },
+    { id: '2020_2023', label: '2020–2023' },
+    { id: '2015_2019', label: '2015–2019' },
     { id: 'before_2015', label: 'До 2015' }
   ];
 
@@ -219,39 +226,91 @@
     }
   });
 
-  // Deduplicate only when raw 'games' array reference changes and precompute search corpus & flags
+  // Cached Intl.Collator for fast localized sorting across 35k titles without creating regex/locale overhead
+  const nameCollator = new Intl.Collator(['ru', 'en'], { sensitivity: 'base', numeric: true });
+
+  function compareGamesBySort(a: any, b: any, sortKey: CatalogSortType): number {
+    if (sortKey === 'added_desc') {
+      const da = getGameAddedTime(a);
+      const db = getGameAddedTime(b);
+      if (da !== db) return db - da;
+      return (b.id || 0) - (a.id || 0);
+    }
+    if (sortKey === 'updated_desc') {
+      const da = getGameUpdatedTime(a);
+      const db = getGameUpdatedTime(b);
+      if (da !== db) return db - da;
+      return (b.id || 0) - (a.id || 0);
+    }
+    if (sortKey === 'size_desc') {
+      return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+    }
+    if (sortKey === 'size_asc') {
+      const sa = a.sizeBytes || 0;
+      const sb = b.sizeBytes || 0;
+      if (sa <= 0 && sb <= 0) return (b.id || 0) - (a.id || 0);
+      if (sa <= 0) return 1;
+      if (sb <= 0) return -1;
+      return sa - sb;
+    }
+    if (sortKey === 'name') {
+      return nameCollator.compare(getDisplayTitle(a), getDisplayTitle(b));
+    }
+    if (sortKey === 'rating_desc') {
+      const diff = (b.reviewPercent || 0) - (a.reviewPercent || 0);
+      if (diff !== 0) return diff;
+      return (b.totalReviews || 0) - (a.totalReviews || 0);
+    }
+    if (sortKey === 'popular_desc') {
+      const scoreA = Math.log10((a.totalReviews || 0) + 1) * ((a.reviewPercent || 0) / 100);
+      const scoreB = Math.log10((b.totalReviews || 0) + 1) * ((b.reviewPercent || 0) / 100);
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return (b.id || 0) - (a.id || 0);
+    }
+    const at = a._releaseTimeMs || 0;
+    const bt = b._releaseTimeMs || 0;
+    if (at > 0 && bt > 0 && at !== bt) return bt - at;
+    if (at > 0 && bt === 0) return -1;
+    if (bt > 0 && at === 0) return 1;
+    return (b.id || 0) - (a.id || 0);
+  }
+
+  // Deduplicate only when raw 'games' array reference changes and precompute search index & flags with lazy memoization
   let deduplicatedList = $derived.by(() => {
     const rawGames = Array.isArray(games) ? games : [];
     // If games are already deduplicated from backend (variants field is populated), skip redundant 20k DSU pass
     const isAlreadyDeduplicated = rawGames.length > 0 && Array.isArray(rawGames[0]?.variants);
     const list = isAlreadyDeduplicated ? rawGames : deduplicateGames(rawGames);
-    return list.map((g) => {
+    return list.map((g: any) => {
+      if (g._searchIndex !== undefined && g._releaseTimeMs !== undefined) {
+        return g;
+      }
       const gList = (Array.isArray(g.genres) ? g.genres : []).map((x: any) => typeof x === 'string' ? x.toLowerCase().trim() : '').filter(Boolean);
       const tList = (Array.isArray(g.tags) ? g.tags : []).map((x: any) => typeof x === 'string' ? x.toLowerCase().trim() : '').filter(Boolean);
-      const pList = (Array.isArray(g.publishers) ? g.publishers : []).map((x: any) => typeof x === 'string' ? x.toLowerCase().trim() : '').filter(Boolean);
-      const vList = (Array.isArray(g.variants) ? g.variants : []).map((v: any) => `${v?.rawName || ''} ${v?.torrentSource || ''}`.toLowerCase().trim()).filter(Boolean);
-      const searchCorpus = `${g.cleanTitle || ''} ${g.steamTitle || ''} ${gList.join(' ')} ${tList.join(' ')} ${pList.join(' ')} ${vList.join(' ')}`.toLowerCase();
 
       const hasController = g.controllerSupport === 'full' || g.controllerSupport === 'partial';
-      const isCollection = !!(g.isCollection || (g.parentPath && g.parentPath !== ''));
-      
+      const isCollection = !!(
+        g.isCollection ||
+        (g.sourceType === 'ftp' && /series|collection|anthology|trilogy|антология|трилогия|сборник/i.test(g.parentPath || ''))
+      );
+
       let releaseYear: number | null = null;
       if (g.releaseDate) {
         const m = g.releaseDate.match(/\b(19\d\d|20\d\d)\b/);
         if (m) releaseYear = parseInt(m[1], 10);
       }
 
-      return {
-        ...g,
-        _searchCorpus: searchCorpus,
-        _genreLowerSet: new Set(gList),
-        _tagLowerSet: new Set(tList),
-        _hasController: hasController,
-        _isCollection: isCollection,
-        _releaseYear: releaseYear,
-        _reviewPercent: g.reviewPercent || 0,
-        _sizeBytes: g.sizeBytes || 0
-      };
+      g._searchIndex = buildGameSearchIndex(g);
+      g._genreLowerSet = new Set(gList);
+      g._tagLowerSet = new Set(tList);
+      g._hasController = hasController;
+      g._isCollection = isCollection;
+      g._releaseYear = releaseYear;
+      g._releaseTimeMs = parseDateToMs(g.releaseDate);
+      g._reviewPercent = g.reviewPercent || 0;
+      g._sizeBytes = g.sizeBytes || 0;
+
+      return g;
     });
   });
 
@@ -303,9 +362,10 @@
     return availableTags.filter((item) => item.name.toLowerCase().includes(q)).slice(0, 50);
   });
 
-  // Single-pass filter over deduplicated list
+  // Single-pass filter over deduplicated list with smart token/translit/typo search & relevance ranking
   let filteredGames = $derived.by(() => {
-    const q = debouncedSearchQuery.trim().toLowerCase();
+    const pq = prepareSearchQuery(debouncedSearchQuery);
+    const relevanceScores = pq ? new Map<number, number>() : null;
     const selSource = selectedSource;
     const selGenre = selectedGenre && selectedGenre !== 'all' ? selectedGenre.toLowerCase() : null;
     const rawTags = Array.isArray(selectedTags) ? selectedTags : [];
@@ -322,9 +382,11 @@
         return false;
       }
 
-      // 1. Fast search match using precomputed corpus
-      if (q && !g._searchCorpus.includes(q)) {
-        return false;
+      // 1. Smart search match using precomputed search index
+      if (pq) {
+        const sc = scoreGameSearch(g._searchIndex as GameSearchIndex, pq);
+        if (sc <= 0) return false;
+        relevanceScores!.set(g.id, sc);
       }
 
       // 2. Genre match using Set O(1)
@@ -352,15 +414,18 @@
         if (g._reviewPercent >= 40 || (g.totalReviews || 0) === 0) return false;
       }
 
-      // 5. Size Range match
+      // 5. Size Range match (mutually exclusive GB buckets)
+      const gb5 = 5 * 1024 * 1024 * 1024;
+      const gb20 = 20 * 1024 * 1024 * 1024;
+      const gb50 = 50 * 1024 * 1024 * 1024;
       if (selSize === 'under5gb') {
-        if (g._sizeBytes <= 0 || g._sizeBytes > 5 * 1024 * 1024 * 1024) return false;
+        if (g._sizeBytes <= 0 || g._sizeBytes >= gb5) return false;
       } else if (selSize === '5to20gb') {
-        if (g._sizeBytes < 5 * 1024 * 1024 * 1024 || g._sizeBytes > 20 * 1024 * 1024 * 1024) return false;
+        if (g._sizeBytes < gb5 || g._sizeBytes >= gb20) return false;
       } else if (selSize === '20to50gb') {
-        if (g._sizeBytes < 20 * 1024 * 1024 * 1024 || g._sizeBytes > 50 * 1024 * 1024 * 1024) return false;
+        if (g._sizeBytes < gb20 || g._sizeBytes >= gb50) return false;
       } else if (selSize === 'over50gb') {
-        if (g._sizeBytes < 50 * 1024 * 1024 * 1024) return false;
+        if (g._sizeBytes < gb50) return false;
       }
 
       // 6. Release Year match
@@ -381,49 +446,13 @@
       return true;
     });
 
-    if (selectedSort === 'added_desc') {
-      result.sort((a, b) => {
-        const da = getGameAddedTime(a);
-        const db = getGameAddedTime(b);
-        if (da !== db) return db - da;
-        return (b.id || 0) - (a.id || 0);
-      });
-    } else if (selectedSort === 'updated_desc') {
-      result.sort((a, b) => {
-        const da = getGameUpdatedTime(a);
-        const db = getGameUpdatedTime(b);
-        if (da !== db) return db - da;
-        return (b.id || 0) - (a.id || 0);
-      });
-    } else if (selectedSort === 'size_desc') {
-      result.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
-    } else if (selectedSort === 'size_asc') {
-      result.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
-    } else if (selectedSort === 'name') {
-      result.sort((a, b) => (a.cleanTitle || '').localeCompare(b.cleanTitle || ''));
-    } else if (selectedSort === 'rating_desc') {
-      result.sort((a, b) => {
-        const diff = (b.reviewPercent || 0) - (a.reviewPercent || 0);
+    result.sort((a, b) => {
+      if (relevanceScores) {
+        const diff = (relevanceScores.get(b.id) || 0) - (relevanceScores.get(a.id) || 0);
         if (diff !== 0) return diff;
-        return (b.totalReviews || 0) - (a.totalReviews || 0);
-      });
-    } else if (selectedSort === 'popular_desc') {
-      result.sort((a, b) => {
-        const scoreA = Math.log10((a.totalReviews || 0) + 1) * ((a.reviewPercent || 0) / 100);
-        const scoreB = Math.log10((b.totalReviews || 0) + 1) * ((b.reviewPercent || 0) / 100);
-        return scoreB - scoreA;
-      });
-    } else {
-      // date_desc: sort by Steam release year descending; games without year go to the end
-      result.sort((a, b) => {
-        const ay = a._releaseYear;
-        const by_ = b._releaseYear;
-        if (ay !== null && by_ !== null) return by_ - ay;
-        if (ay !== null) return -1;
-        if (by_ !== null) return 1;
-        return (b.id || 0) - (a.id || 0);
-      });
-    }
+      }
+      return compareGamesBySort(a, b, selectedSort);
+    });
 
     return result;
   });
@@ -515,7 +544,7 @@
   });
 </script>
 
-<div class="flex-1 flex h-full overflow-hidden bg-gradient-to-b from-[#0F1218] to-[#0B0F1E]">
+<div class="flex-1 flex h-full overflow-hidden bg-[#07080a] font-sans">
   <!-- 1. LEFT SIDEBAR: Reusable Dark Tactile Game List Sidebar -->
   <GameListSidebar
     bind:this={sidebarRef}
@@ -536,7 +565,7 @@
       {#if activeFilterCount > 0}
         <div class="flex flex-wrap items-center gap-[6px] pt-0.5">
           {#if selectedGenre !== 'all'}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span class="truncate max-w-[120px]">{selectedGenre}</span>
               <button
                 type="button"
@@ -550,7 +579,7 @@
           {/if}
 
           {#each (Array.isArray(selectedTags) ? selectedTags : []) as tag}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span class="truncate max-w-[120px]">{tag}</span>
               <button
                 type="button"
@@ -564,7 +593,7 @@
           {/each}
 
           {#if selectedSource !== 'all'}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>{getSourceLabel(selectedSource)}</span>
               <button
                 type="button"
@@ -578,7 +607,7 @@
           {/if}
 
           {#if selectedRating !== 'all'}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>{getRatingLabel(selectedRating)}</span>
               <button
                 type="button"
@@ -592,7 +621,7 @@
           {/if}
 
           {#if selectedSize !== 'all'}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>{getSizeLabel(selectedSize)}</span>
               <button
                 type="button"
@@ -606,7 +635,7 @@
           {/if}
 
           {#if selectedYear !== 'all'}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>{getYearLabel(selectedYear)}</span>
               <button
                 type="button"
@@ -620,7 +649,7 @@
           {/if}
 
           {#if filterController}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>Геймпад</span>
               <button
                 type="button"
@@ -634,7 +663,7 @@
           {/if}
 
           {#if filterCollections}
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[12px] bg-white/[0.05] border border-white/10 text-[11px] font-light text-white/70">
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] bg-white/[0.05] border border-white/10 text-[11px] font-normal text-white/70">
               <span>Сборники</span>
               <button
                 type="button"
@@ -649,7 +678,7 @@
 
           <button
             type="button"
-            class="text-[10px] text-white/40 hover:text-white underline transition-colors cursor-pointer ml-1 font-light"
+            class="text-[10px] text-white/40 hover:text-white underline transition-colors cursor-pointer ml-1 font-normal"
             onclick={resetAllFilters}
           >
             Сбросить всё
@@ -662,15 +691,16 @@
       <!-- Offcanvas Filter Panel (Exact same width as sidebar, slides over) -->
       {#if isFilterHubOpen}
         <div
-          class="absolute inset-0 z-40 bg-gradient-to-b from-[#0F1218] to-[#0B0F1E] flex flex-col animate-in fade-in slide-in-from-left-2 duration-150"
+          transition:fly={{ x: -16, duration: 160 }}
+          class="absolute inset-0 z-40 bg-[#0d1117] border-r border-white/10 flex flex-col font-sans"
         >
           <!-- Offcanvas Header -->
-          <div class="px-4 py-3 flex items-center justify-between bg-transparent flex-shrink-0">
+          <div class="px-4 py-3 flex items-center justify-between border-b border-white/[0.06] flex-shrink-0">
             <div class="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onclick={() => (isFilterHubOpen = false)}
-                class="flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-sm text-xs text-[#8e95a2] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                class="flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-[6px] text-xs text-[#8e95a2] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <ArrowLeft class="w-3.5 h-3.5" />
                 <span>Назад</span>
@@ -678,7 +708,7 @@
               <span class="text-white/20">/</span>
               <span class="text-xs font-semibold text-white truncate">Фильтры</span>
               {#if activeFilterCount > 0}
-                <span class="px-1.5 py-0.5 rounded-[6px] bg-white/10 text-white font-mono text-[10px]">
+                <span class="px-1.5 py-0.5 rounded-[5px] bg-white/10 text-white font-mono text-[10px] tabular-nums">
                   {activeFilterCount}
                 </span>
               {/if}
@@ -695,29 +725,20 @@
             {/if}
           </div>
 
-          <!-- Offcanvas Scrollable Content (No horizontal scroll, clean Steam aesthetic) -->
+          <!-- Offcanvas Scrollable Content -->
           <div class="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-5 text-xs select-none">
             
-            <!-- 0. Источник загрузки -->
+            <!-- 0. Источник -->
             <div>
-              <div class="flex items-center justify-between mb-2">
+              <div class="mb-2">
                 <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Источник</span>
-                {#if selectedSource !== 'all'}
-                  <button
-                    type="button"
-                    onclick={() => (selectedSource = 'all')}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer"
-                  >
-                    Сброс
-                  </button>
-                {/if}
               </div>
               <div class="space-y-1">
                 {#each SOURCE_FILTER_OPTIONS as opt}
                   <button
                     type="button"
                     onclick={() => (selectedSource = opt.id)}
-                    class="w-full flex items-center justify-between px-3 py-1.5 rounded-sm text-left transition-colors cursor-pointer {selectedSource === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-transparent'}"
+                    class="w-full flex items-center justify-between px-3 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedSource === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-transparent'}"
                   >
                     <span>{opt.label}</span>
                     {#if selectedSource === opt.id}
@@ -730,54 +751,15 @@
 
             <!-- 1. Оценка Steam -->
             <div>
-              <div class="flex items-center justify-between mb-2">
+              <div class="mb-2">
                 <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Оценка Steam</span>
-                {#if selectedRating !== 'all'}
-                  <button
-                    type="button"
-                    onclick={() => (selectedRating = 'all')}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer"
-                  >
-                    Сброс
-                  </button>
-                {/if}
               </div>
-              <div class="space-y-1">
+              <div class="grid grid-cols-2 gap-1.5">
                 {#each ratingOptions as opt}
                   <button
                     type="button"
                     onclick={() => (selectedRating = opt.id)}
-                    class="w-full flex items-center justify-between px-3 py-1.5 rounded-sm text-left transition-colors cursor-pointer {selectedRating === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-transparent'}"
-                  >
-                    <span>{opt.label}</span>
-                    {#if selectedRating === opt.id}
-                      <Check class="w-3.5 h-3.5 text-white" />
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <!-- 2. Размер на диске -->
-            <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Размер на диске</span>
-                {#if selectedSize !== 'all'}
-                  <button
-                    type="button"
-                    onclick={() => (selectedSize = 'all')}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer"
-                  >
-                    Сброс
-                  </button>
-                {/if}
-              </div>
-              <div class="grid grid-cols-2 gap-1.5">
-                {#each sizeOptions as opt}
-                  <button
-                    type="button"
-                    onclick={() => (selectedSize = opt.id)}
-                    class="px-2.5 py-1.5 rounded-sm text-left transition-colors cursor-pointer truncate {selectedSize === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-white/[0.05]'}"
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedRating === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
                   >
                     <span class="truncate">{opt.label}</span>
                   </button>
@@ -785,26 +767,35 @@
               </div>
             </div>
 
-            <!-- 3. Дата выхода -->
+            <!-- 2. Размер -->
             <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Дата выхода</span>
-                {#if selectedYear !== 'all'}
+              <div class="mb-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Размер</span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                {#each sizeOptions as opt}
                   <button
                     type="button"
-                    onclick={() => (selectedYear = 'all')}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer"
+                    onclick={() => (selectedSize = opt.id)}
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedSize === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
                   >
-                    Сброс
+                    <span class="truncate">{opt.label}</span>
                   </button>
-                {/if}
+                {/each}
+              </div>
+            </div>
+
+            <!-- 3. Год выхода -->
+            <div>
+              <div class="mb-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Год</span>
               </div>
               <div class="grid grid-cols-2 gap-1.5">
                 {#each yearOptions as opt}
                   <button
                     type="button"
                     onclick={() => (selectedYear = opt.id)}
-                    class="px-2.5 py-1.5 rounded-sm text-left transition-colors cursor-pointer truncate {selectedYear === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-white/[0.05]'}"
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedYear === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
                   >
                     <span class="truncate">{opt.label}</span>
                   </button>
@@ -817,13 +808,7 @@
               <div class="flex items-center justify-between mb-2">
                 <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Жанры</span>
                 {#if selectedGenre !== 'all'}
-                  <button
-                    type="button"
-                    onclick={() => (selectedGenre = 'all')}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer truncate max-w-[150px]"
-                  >
-                    Сброс ({selectedGenre})
-                  </button>
+                  <span class="text-[10px] text-sky-400 truncate max-w-[150px]">{selectedGenre}</span>
                 {/if}
               </div>
 
@@ -834,7 +819,7 @@
                   type="text"
                   bind:value={genreSearchQuery}
                   placeholder="Поиск жанра..."
-                  class="w-full bg-[#0d1117] text-white text-xs placeholder-[#5a6170] rounded pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/20 focus:outline-none"
+                  class="w-full bg-[#07080a] text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
                 />
                 {#if genreSearchQuery}
                   <button
@@ -852,17 +837,17 @@
                 <button
                   type="button"
                   onclick={() => (selectedGenre = 'all')}
-                  class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-left transition-colors cursor-pointer {selectedGenre === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03]'}"
+                  class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedGenre === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03]'}"
                 >
-                  <span>Все жанры</span>
-                  <span class="text-[10px] font-mono text-[#64748b]">{deduplicatedList.length}</span>
+                  <span>Все</span>
+                  <span class="text-[10px] font-mono text-[#64748b] tabular-nums">{deduplicatedList.length}</span>
                 </button>
                 {#each filteredGenreList as item}
                   {@const isCurrent = selectedGenre.toLowerCase() === item.name.toLowerCase()}
                   <button
                     type="button"
                     onclick={() => (selectedGenre = item.name)}
-                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-left transition-colors cursor-pointer {isCurrent ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03]'}"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isCurrent ? 'bg-white/[0.12] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
                   >
                     <div class="flex items-center gap-2 truncate">
                       {#if isCurrent}
@@ -870,7 +855,7 @@
                       {/if}
                       <span class="truncate">{item.name}</span>
                     </div>
-                    <span class="text-[10px] font-mono text-[#64748b] ml-1 flex-shrink-0">{item.count}</span>
+                    <span class="text-[10px] font-mono text-[#64748b] ml-1 flex-shrink-0 tabular-nums">{item.count}</span>
                   </button>
                 {/each}
               </div>
@@ -879,15 +864,9 @@
             <!-- 5. Теги Steam -->
             <div>
               <div class="flex items-center justify-between mb-2">
-                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Теги Steam</span>
+                <span class="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Метки</span>
                 {#if Array.isArray(selectedTags) && selectedTags.length > 0}
-                  <button
-                    type="button"
-                    onclick={() => (selectedTags = [])}
-                    class="text-[10px] text-[#8e95a2] hover:text-white cursor-pointer"
-                  >
-                    Сброс ({selectedTags.length})
-                  </button>
+                  <span class="text-[10px] font-mono text-sky-400 tabular-nums">{selectedTags.length}</span>
                 {/if}
               </div>
 
@@ -897,8 +876,8 @@
                 <input
                   type="text"
                   bind:value={tagSearchQuery}
-                  placeholder="Поиск тега..."
-                  class="w-full bg-[#0d1117] text-white text-xs placeholder-[#5a6170] rounded pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/20 focus:outline-none"
+                  placeholder="Поиск метки..."
+                  class="w-full bg-[#07080a] text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
                 />
                 {#if tagSearchQuery}
                   <button
@@ -918,17 +897,17 @@
                   <button
                     type="button"
                     onclick={() => toggleTag(item.name)}
-                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-left transition-colors cursor-pointer {isSelected ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03]'}"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isSelected ? 'bg-white/[0.12] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
                   >
                     <div class="flex items-center gap-2 truncate">
-                      <span class="w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 {isSelected ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                      <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {isSelected ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
                         {#if isSelected}
                           <Check class="w-2.5 h-2.5" />
                         {/if}
                       </span>
                       <span class="truncate">{item.name}</span>
                     </div>
-                    <span class="text-[10px] font-mono text-[#64748b] ml-1 flex-shrink-0">{item.count}</span>
+                    <span class="text-[10px] font-mono text-[#64748b] ml-1 flex-shrink-0 tabular-nums">{item.count}</span>
                   </button>
                 {/each}
               </div>
@@ -937,19 +916,19 @@
             <!-- 6. Особенности -->
             <div>
               <div class="text-[10px] font-bold uppercase tracking-wider text-[#64748b] mb-2">
-                Особенности
+                Дополнительно
               </div>
               <div class="space-y-1.5">
                 <button
                   type="button"
                   onclick={() => (filterController = !filterController)}
-                  class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors cursor-pointer {filterController ? 'bg-white/10 border border-white/15 text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-white/[0.04]'}"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterController ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
                 >
                   <div class="flex items-center gap-2">
                     <Gamepad2 class="w-3.5 h-3.5 text-[#8e95a2]" />
-                    <span>С поддержкой геймпада</span>
+                    <span>Геймпад</span>
                   </div>
-                  <span class="w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 {filterController ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterController ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
                     {#if filterController}
                       <Check class="w-2.5 h-2.5" />
                     {/if}
@@ -959,13 +938,13 @@
                 <button
                   type="button"
                   onclick={() => (filterCollections = !filterCollections)}
-                  class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors cursor-pointer {filterCollections ? 'bg-white/10 border border-white/15 text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-white/[0.04]'}"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterCollections ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
                 >
                   <div class="flex items-center gap-2">
                     <FolderOpen class="w-3.5 h-3.5 text-[#8e95a2]" />
-                    <span>Саги и сборники</span>
+                    <span>Сборники</span>
                   </div>
-                  <span class="w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 {filterCollections ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterCollections ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
                     {#if filterCollections}
                       <Check class="w-2.5 h-2.5" />
                     {/if}
@@ -977,13 +956,13 @@
           </div>
 
           <!-- Offcanvas Sticky Footer -->
-          <div class="p-3 bg-transparent flex items-center gap-2 flex-shrink-0">
+          <div class="p-3 border-t border-white/[0.06] flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
               onclick={() => (isFilterHubOpen = false)}
-              class="w-full h-11 rounded-[16px] bg-gradient-to-b from-white/[0.16] to-white/[0.08] hover:from-white/[0.22] hover:to-white/[0.12] text-white text-xs font-normal text-center transition-colors cursor-pointer"
+              class="w-full h-10 rounded-[6px] bg-white hover:bg-white/90 text-slate-950 font-semibold text-xs text-center transition-colors cursor-pointer"
             >
-              Показать {filteredGames.length} игр
+              Показать: {filteredGames.length}
             </button>
           </div>
         </div>

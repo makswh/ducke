@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -212,5 +213,32 @@ func TestAdaptiveLimiter_Basic(t *testing.T) {
 	elapsed = time.Since(start)
 	if elapsed < 80*time.Millisecond {
 		t.Errorf("limiter did not respect 429 cooldown, elapsed: %v", elapsed)
+	}
+}
+
+func TestAdaptiveLimiter_ContextCancellation(t *testing.T) {
+	limiter := NewAdaptiveLimiter()
+	limiter.TriggerCooldown(10 * time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err := limiter.TakeHeavyCtx(ctx, false)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Errorf("expected context cancellation error, got nil")
+	}
+	if elapsed > 300*time.Millisecond {
+		t.Errorf("expected immediate return upon context cancellation, took %v", elapsed)
+	}
+
+	ctxFast, cancelFast := context.WithCancel(context.Background())
+	cancelFast()
+
+	errFast := limiter.TakeFastCtx(ctxFast, false)
+	if errFast == nil {
+		t.Errorf("expected fast context error, got nil")
 	}
 }

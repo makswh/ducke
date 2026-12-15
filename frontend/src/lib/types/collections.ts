@@ -1,4 +1,4 @@
-﻿import type { GameEntity } from './game';
+import type { GameEntity } from './game';
 
 export interface CompilationSummary {
   id: string;
@@ -30,6 +30,7 @@ export interface CompilationGame {
   stopGameScore: string;
   inLibrary: boolean;
   duckeGame?: GameEntity;
+  year?: number;
 }
 
 export interface CompilationDetail {

@@ -7,33 +7,52 @@ function isPlaceholderTitle(title: string | undefined | null): boolean {
 }
 
 /**
- * Normalizes title for deduplication: lowercase, strips tags, brackets, versions, articles, junk.
+ * Normalizes title for deduplication aligned with pkg/title.CanonicalKey:
+ * preserves distinctive tokens like "remake", "origins", "world", "legacy".
  */
 export function cleanCanonicalKey(raw: string | undefined | null): string {
   if (!raw) return '';
-  let s = raw.toLowerCase();
+  let s = raw
+    .replace(/\b([A-Z]?[a-z]+)A([A-Z]{2,})\b/g, '$1 a $2')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’]s\b/g, '')
+    .replace(/&/g, ' and ');
 
   // Strip brackets: [repack], (2020), {pc}, etc.
-  s = s.replace(/\[.*?\]|\(.*?\)|[\{\}]/g, ' ');
+  const withoutBrackets = s.replace(/\[.*?\]|\(.*?\)|[\{\}]/g, ' ');
+  if (withoutBrackets.trim() !== '') {
+    s = withoutBrackets;
+  }
 
   // Strip dates: 2020, 2015-2025, 2008-2010
   s = s.replace(/\b\d{4}(?:[-/.]\d{4})?\b/g, ' ');
 
-  // Strip versions: vv.1.0.7.0, v1.2.0.43, v.1.0.1868/1.50, ver.1.2, build 1234, patch 2, update 5
+  // Strip versions: vv.1.0.7.0, v1.2.0.43, ver.1.2, build 1234, patch 2, update 5
   s = s.replace(/\b(v+[._\s]*\d+([._\s\-/]\d+)*[a-z]?|ver[._\s]*\d+|build\s*\d+|patch\s*\d+|update\s*\d*|hotfix)\b/gi, ' ');
 
-  // Strip editions: complete edition, deluxe edition, repack, etc.
-  s = s.replace(/\b(remake|deluxe(\s+edition)?|ultimate(\s+edition)?|goty(\s+edition)?|game\s+of\s+the\s+year(\s+edition)?|collector('s)?\s+edition|remastered|enhanced(\s+edition)?|gold\s+edition|director('s)?\s+cut|complete(\s+edition)?|definitive(\s+edition)?|special\s+edition|anniversary(\s+edition)?|repack|portable|multi\d*|selective\s+download|unpacked|rip|steamrip|bundle|bonus|digital|legacy)\b/gi, ' ');
+  // Strip editions (keeping "remake" intact so remakes stay distinguishable from originals)
+  s = s.replace(/\b(deluxe(\s+edition)?|ultimate(\s+edition)?|goty(\s+edition)?|game\s+of\s+the\s+year(\s+edition)?|collector('s)?\s+edition|remastered|enhanced(\s+edition)?|gold\s+edition|director('s)?\s+cut|complete(\s+edition)?|definitive(\s+edition)?|special(\s+edition)?|anniversary(\s+edition)?|repack|portable|multi\d*|selective\s+download|unpacked|rip|steamrip|bundle|bonus)\b/gi, ' ');
 
-  // Strip release groups & junk words
+  // Collapse dotted initialisms (e.g. "s.t.a.l.k.e.r." -> "stalker") before punctuation removal
+  s = s.replace(/\b(?:[a-zа-яё]\.){2,}[a-zа-яё]?\.?/gi, (m) => {
+    const compact = m.replace(/\./g, '');
+    return compact.length >= 3 ? compact : m.replace(/\./g, ' ');
+  });
+
+  // Strip release groups & wrapper junk words
   const junkWords = new Set([
     'the', 'a', 'an', 'repack', 'репак', 'rip', 'рип', 'steamrip', 'xatab', 'хатаб',
     'fitgirl', 'dodi', 'decepticon', 'механики', 'choptik', 'elamigos', 'codex',
     'empress', 'gog', 'rus', 'eng', 'linux', 'win', 'windows', 'mac', 'macos', 'pc',
     'native', 'portable', 'unpacked', 'лицензия', 'пиратка', 'сборка', 'папка', 'игры',
     'таблетка', 'вшита', 'русификатор', 'озвучка', 'текст', 'от', 'by', 'версия',
-    'dlc', 'dlcs', 'fix', 'hotfix', 'pack', 'bundle', 'bonus', 'update', 'patch',
-    'v', 'vv', 'ver', 'legacy', 'remake'
+    'dlc', 'dlcs', 'fix', 'hotfix', 'bundle', 'bonus', 'update', 'patch', 'build',
+    'v', 'vv', 'ver', 'rune', 'tenoke', 'skidrow', 'plaza', 'razor1911', 'fairlight',
+    'hardwaremining', 'wanterlude', 'selezen', 'necros', 'exrow', 'pioneer', 'cdman',
+    'fenixx', 'alteriwnet', 'serega', 'lus', 'chupacabra', 'архив', 'archive'
   ]);
 
   // Replace punctuation with spaces
