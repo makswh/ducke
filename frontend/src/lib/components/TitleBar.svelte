@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Minus, Square, Copy, X, TelevisionSimple } from 'phosphor-svelte';
+  import { Minus, Square, Copy, X, TelevisionSimple, MagnifyingGlass } from 'phosphor-svelte';
   import TopMenuBar from './TopMenuBar.svelte';
   import {
     WindowMinimise,
@@ -11,6 +11,7 @@
 
   let {
     onToggleBigPicture = () => {},
+    onFocusSearch = () => {},
     activeTab = 'catalog',
     downloadPath = 'C:\\Ducke',
     hasActiveDownloads = false,
@@ -76,15 +77,15 @@
   });
 </script>
 
-<!-- Custom Seamless Window Titlebar (Modern 48px TopBar) -->
+<!-- Lightweight Seamless Window Titlebar (40px, no bottom border) -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
-  class="h-12 w-full bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
+  class="h-10 w-full bg-[#07080a] flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
   style="--wails-draggable: drag;"
   ondblclick={handleToggleMaximise}
 >
-  <!-- Left: Steam Menu Bar with Integrated Logo & Breadcrumb -->
-  <div class="flex items-center gap-2">
+  <!-- Left: Menu Bar -->
+  <div class="flex items-center">
     <TopMenuBar
       {downloadPath}
       {hasActiveDownloads}
@@ -112,24 +113,37 @@
   <!-- Center: Draggable Area -->
   <div class="flex-1 h-full" style="--wails-draggable: drag;"></div>
 
-  <!-- Right: Window Action Buttons & Big Picture Switcher -->
-  <div class="flex items-center h-full gap-1.5" style="--wails-draggable: no-drag;">
-    <!-- Big Picture Console Mode Button -->
+  <!-- Right: Search, Big Picture & Window Controls -->
+  <div class="flex items-center h-full gap-1" style="--wails-draggable: no-drag;">
+    <!-- Quiet Search Trigger -->
     <button
       type="button"
-      class="h-8 px-2.5 rounded-[6px] flex items-center gap-1.5 text-[11px] font-medium text-[#94a3b8] hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] transition-colors cursor-pointer mr-1"
+      class="h-7 px-2.5 rounded-[6px] flex items-center gap-2 text-[11.5px] text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
+      onclick={() => onFocusSearch()}
+      title="Поиск по каталогу (Ctrl+F)"
+      aria-label="Поиск"
+    >
+      <MagnifyingGlass size={13} weight="regular" />
+      <span class="hidden md:inline">Поиск</span>
+      <kbd class="hidden lg:inline text-[10px] font-mono text-white/30">Ctrl+F</kbd>
+    </button>
+
+    <!-- Big Picture Switcher (no border, no idle box) -->
+    <button
+      type="button"
+      class="h-7 px-2.5 rounded-[6px] flex items-center gap-1.5 text-[11.5px] font-medium text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer mr-1"
       onclick={() => onToggleBigPicture()}
       title="Big Picture (F11)"
       aria-label="Big Picture"
     >
-      <TelevisionSimple size={14} weight="bold" class="text-sky-400" />
+      <TelevisionSimple size={14} weight="regular" class="text-[#66c0f4]/85" />
       <span class="hidden sm:inline">Big Picture</span>
     </button>
 
     <!-- Minimize -->
     <button
       type="button"
-      class="h-8 w-8 rounded-[6px] flex items-center justify-center text-[#8e95a2] hover:text-white hover:bg-white/[0.08] active:bg-white/[0.12] transition-colors cursor-pointer"
+      class="h-7 w-7 rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.07] transition-colors duration-150 cursor-pointer"
       onclick={handleMinimise}
       title="Свернуть"
       aria-label="Свернуть"
@@ -140,22 +154,22 @@
     <!-- Maximize / Restore -->
     <button
       type="button"
-      class="h-8 w-8 rounded-[6px] flex items-center justify-center text-[#8e95a2] hover:text-white hover:bg-white/[0.08] active:bg-white/[0.12] transition-colors cursor-pointer"
+      class="h-7 w-7 rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.07] transition-colors duration-150 cursor-pointer"
       onclick={handleToggleMaximise}
-      title={isMaximised ? "Восстановить" : "Развернуть"}
-      aria-label={isMaximised ? "Восстановить" : "Развернуть"}
+      title={isMaximised ? 'Восстановить' : 'Развернуть'}
+      aria-label={isMaximised ? 'Восстановить' : 'Развернуть'}
     >
       {#if isMaximised}
-        <Copy size={13} weight="regular" class="rotate-180" />
+        <Copy size={12} weight="regular" class="rotate-180" />
       {:else}
-        <Square size={13} weight="regular" />
+        <Square size={12} weight="regular" />
       {/if}
     </button>
 
     <!-- Close -->
     <button
       type="button"
-      class="h-8 w-8 rounded-[6px] flex items-center justify-center text-[#8e95a2] hover:text-white hover:bg-[#e81123] active:bg-[#c4101f] transition-colors cursor-pointer"
+      class="h-7 w-7 rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-rose-500/80 transition-colors duration-150 cursor-pointer"
       onclick={handleClose}
       title="Закрыть"
       aria-label="Закрыть"

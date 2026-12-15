@@ -1,0 +1,125 @@
+<script lang="ts">
+  import { BookmarkSimple, EyeSlash, GameController } from 'phosphor-svelte';
+  import type { GameEntity } from '../../types/game';
+  import { getDisplayTitle } from '../../utils/titleUtils';
+  import { sanitizeMediaUrl } from '../../utils/mediaUtils';
+
+  let {
+    game,
+    reason = '',
+    isFavorite = false,
+    onSelect = (g: GameEntity) => {},
+    onToggleFavorite = (g: GameEntity) => {},
+    onDismiss = (g: GameEntity) => {},
+    onHoverStart = undefined as ((g: GameEntity, el: HTMLElement, reason?: string) => void) | undefined,
+    onHoverEnd = undefined as (() => void) | undefined
+  }: {
+    game: GameEntity;
+    reason?: string;
+    isFavorite?: boolean;
+    onSelect?: (g: GameEntity) => void;
+    onToggleFavorite?: (g: GameEntity) => void;
+    onDismiss?: (g: GameEntity) => void;
+    onHoverStart?: ((g: GameEntity, el: HTMLElement, reason?: string) => void) | undefined;
+    onHoverEnd?: (() => void) | undefined;
+  } = $props();
+
+  let cardEl: HTMLDivElement | null = $state(null);
+  let imgFailed = $state<boolean>(false);
+
+  let displayTitle = $derived(getDisplayTitle(game));
+  let artUrl = $derived(
+    sanitizeMediaUrl(
+      game.headerImage || game.backgroundImage || game.screenshots?.[0] || game.capsuleImage || ''
+    )
+  );
+</script>
+
+<div
+  bind:this={cardEl}
+  data-nav-item
+  role="button"
+  tabindex="0"
+  onclick={() => {
+    onHoverEnd?.();
+    onSelect(game);
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Enter') {
+      onHoverEnd?.();
+      onSelect(game);
+    }
+  }}
+  onmouseenter={() => cardEl && onHoverStart?.(game, cardEl, reason)}
+  onmouseleave={() => onHoverEnd?.()}
+  onmousedown={() => onHoverEnd?.()}
+  class="group flex-shrink-0 w-[290px] sm:w-[324px] cursor-pointer select-none text-left"
+>
+  <!-- 16:9 Art (no border, no shadow, no scale) -->
+  <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
+    {#if artUrl && !imgFailed}
+      <img
+        src={artUrl}
+        alt={displayTitle}
+        loading="lazy"
+        decoding="async"
+        onerror={() => (imgFailed = true)}
+        class="w-full h-full object-cover brightness-[0.92] group-hover:brightness-100 transition-[filter] duration-150"
+      />
+    {:else}
+      <div class="w-full h-full flex items-center justify-center bg-[#111520] text-white/20">
+        <GameController size={30} weight="regular" />
+      </div>
+    {/if}
+
+    {#if isFavorite}
+      <div class="absolute top-2.5 right-2.5 pointer-events-none group-hover:opacity-0 transition-opacity duration-150">
+        <span class="w-6 h-6 rounded-[6px] bg-black/60 flex items-center justify-center text-[#66c0f4]">
+          <BookmarkSimple size={13} weight="fill" />
+        </span>
+      </div>
+    {/if}
+
+    <div class="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 z-10">
+      <button
+        type="button"
+        title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
+        aria-label={isFavorite ? 'Убрать из избранного' : 'В избранное'}
+        onclick={(e) => {
+          e.stopPropagation();
+          onToggleFavorite(game);
+        }}
+        class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-[#66c0f4]' : 'text-white/80 hover:text-white'}"
+      >
+        <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
+      </button>
+
+      <button
+        type="button"
+        title="Не интересно"
+        aria-label="Не интересно"
+        onclick={(e) => {
+          e.stopPropagation();
+          onHoverEnd?.();
+          onDismiss(game);
+        }}
+        class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+      >
+        <EyeSlash size={14} weight="regular" />
+      </button>
+    </div>
+  </div>
+
+  <!-- Clean Open Caption Below -->
+  <div class="pt-2.5 px-0.5 space-y-0.5">
+    <h4 class="text-[13.5px] font-medium text-white/90 group-hover:text-white truncate transition-colors">
+      {displayTitle}
+    </h4>
+    <div class="flex items-center justify-between gap-2 text-[11.5px]">
+      <span class="text-white/45 truncate">{reason || (game.genres?.[0] ?? '')}</span>
+      {#if game.sizeDisplay}
+        <span class="text-white/35 font-mono text-[11px] shrink-0 tabular-nums">{game.sizeDisplay}</span>
+      {/if}
+    </div>
+  </div>
+</div>

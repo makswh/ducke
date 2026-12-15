@@ -625,6 +625,23 @@
     }
   }
 
+  function handleFocusSearch() {
+    if (displayMode === 'bigpicture') {
+      window.dispatchEvent(new CustomEvent('app:toggle-search'));
+      return;
+    }
+    if (activeTab !== 'catalog' && activeTab !== 'torrents' && activeTab !== 'favorites') {
+      activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : activeTab);
+    }
+    setTimeout(() => {
+      const searchEl = document.querySelector('[data-nav-search]') as HTMLInputElement | null;
+      if (searchEl) {
+        searchEl.focus();
+        searchEl.select();
+      }
+    }, 40);
+  }
+
   let handleGlobalShortcuts: ((e: KeyboardEvent) => void) | null = null;
   let handleAppNavigate: ((e: any) => void) | null = null;
   let torrentsUpdatedDebounce: any = null;
@@ -670,20 +687,7 @@
       // Ctrl + F : Focus catalog search
       if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А')) {
         e.preventDefault();
-        if (displayMode === 'bigpicture') {
-          window.dispatchEvent(new CustomEvent('app:toggle-search'));
-          return;
-        }
-        if (activeTab !== 'catalog' && activeTab !== 'torrents' && activeTab !== 'favorites') {
-          activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : activeTab);
-        }
-        setTimeout(() => {
-          const searchEl = document.querySelector('[data-nav-search]') as HTMLInputElement | null;
-          if (searchEl) {
-            searchEl.focus();
-            searchEl.select();
-          }
-        }, 40);
+        handleFocusSearch();
         return;
       }
 
@@ -911,6 +915,7 @@
     <!-- Custom Window Control Bar with Steam Top Menu Bar -->
     <TitleBar
       onToggleBigPicture={switchToBigPicture}
+      onFocusSearch={handleFocusSearch}
       {activeTab}
       downloadPath={settings?.downloadPath || 'C:\\Ducke'}
       hasActiveDownloads={(activeDownloads || []).some((d) => d && (d.status === 'downloading' || d.status === 'queued'))}
@@ -967,7 +972,9 @@
       {#key activeTab}
       {#if activeTab === 'storefront'}
         <StorefrontView
-          games={torrentGames.length > 0 ? torrentGames : games}
+          {games}
+          {torrentGames}
+          {downloadHistory}
           isLoading={isCatalogLoading || isTorrentsLoading}
           downloadPath={settings?.downloadPath || 'C:\\Ducke'}
           onStartDownload={handleStartDownload}
@@ -1114,10 +1121,10 @@
       onToggleBigPicture={switchToBigPicture}
     />
 
-    <!-- Toast Notification (Steam Style) -->
+    <!-- Toast Notification (Lightweight Flat Surface) -->
     {#if toastMessage}
-      <div class="fixed bottom-11 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#0d1117] border border-white/10 text-white text-xs font-medium shadow-xl animate-fade-in flex items-center gap-2">
-        <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+      <div class="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#141821] text-white/90 text-xs font-medium animate-fade-in flex items-center gap-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4]"></span>
         <span>{toastMessage}</span>
       </div>
     {/if}

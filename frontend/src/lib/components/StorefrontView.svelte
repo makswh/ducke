@@ -1,43 +1,75 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import {
-    Flame,
     ArrowLeft,
     CaretLeft,
     CaretRight,
-    Star,
-    DownloadSimple as Download,
-    BookmarkSimple as Bookmark,
-    ArrowSquareOut,
-    MagnifyingGlass,
     GameController,
-    Clock,
-    Tag,
-    Trophy,
-    Check,
     ArrowsClockwise,
-    HardDrive,
-    Folders
+    BookmarkSimple,
+    SlidersHorizontal,
+    Eye,
+    X
   } from 'phosphor-svelte';
 
   import type { GameEntity } from '../types/game';
-  import type { CompilationSummary, CompilationDetail, CompilationGame } from '../types/collections';
+  import type { CompilationDetail, CompilationGame } from '../types/collections';
   import GameDetailView from './GameDetailView.svelte';
-  import { GetStopGameCompilations, GetStopGameCompilationDetail, GetGameDetails } from '../../../wailsjs/go/main/App';
-  import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
   import {
-    getHeroFeaturedGames,
+    GetStopGameCompilations,
+    GetStopGameCompilationDetail,
+    GetGameDetails,
+    GetFavorites,
+    SetFavoriteStatus,
+    RemoveFromFavorites
+  } from '../../../wailsjs/go/main/App';
+  import { EventsOn } from '../../../wailsjs/runtime/runtime';
+  import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
+  import { sanitizeMediaUrl, getFavoriteStatusLabel } from '../utils/mediaUtils';
+  import { buildCatalogIndex, enrichFavoriteEntity, mergeCatalogPools } from '../utils/catalogLookup';
+  import {
+    storefrontStore,
+    type StorefrontCollectionPayload
+  } from '../stores/storefront.svelte';
+  import {
+    STOREFRONT_CATEGORIES,
     getTopRatedGames,
     getRecentGames,
+    getHiddenGems,
+    getGamepadReadyGames,
+    getCompactHits,
     getRpgHighlights,
     getActionHighlights,
     getIndieHighlights,
     getStrategyHighlights,
+    getGenreTileStats,
+    filterGamesByCategory,
     normalizeTitleKey
   } from '../utils/storefrontHelpers';
+  import {
+    buildTasteProfile,
+    getPersonalizedRecommendations,
+    getSimilarGamesForAnchor,
+    buildSmartHeroItems,
+    pickSpotlightGame,
+    type RecommendedGameItem,
+    type SimilarShelfResult,
+    type HeroSlideItem
+  } from '../utils/storefrontRecommendations';
+
+  import StorefrontHero from './storefront/StorefrontHero.svelte';
+  import StorefrontWideCard from './storefront/StorefrontWideCard.svelte';
+  import StorefrontPosterCard from './storefront/StorefrontPosterCard.svelte';
+  import StorefrontCategoryGrid from './storefront/StorefrontCategoryGrid.svelte';
+  import StorefrontSpotlight from './storefront/StorefrontSpotlight.svelte';
+  import StorefrontQuickPicker from './storefront/StorefrontQuickPicker.svelte';
+  import StorefrontCollectionView from './storefront/StorefrontCollectionView.svelte';
+  import StorefrontHoverPreview from './storefront/StorefrontHoverPreview.svelte';
 
   let {
     games = [] as GameEntity[],
+    torrentGames = [] as GameEntity[],
+    downloadHistory = [] as any[],
     isLoading = false,
     downloadPath = 'C:\\Ducke',
     onStartDownload = (gameId: number, targetPath: string) => {},
@@ -47,6 +79,8 @@
     onOpenWizard = () => {}
   }: {
     games?: GameEntity[];
+    torrentGames?: GameEntity[];
+    downloadHistory?: any[];
     isLoading?: boolean;
     downloadPath?: string;
     onStartDownload?: (gameId: number, targetPath: string) => void;
@@ -56,72 +90,503 @@
     onOpenWizard?: () => void;
   } = $props();
 
-  // Navigation state within Storefront
-  let selectedGame = $state<GameEntity | null>(null);
+  // Unified pool across FTP + Torrent catalogs
+  let allGames = $derived.by<GameEntity[]>(() => {
+    if ((!games || games.length === 0) && (!torrentGames || torrentGames.length === 0)) return [];
+    if (!games || games.length === 0) return torrentGames;
+    if (!torrentGames || torrentGames.length === 0) return games;
+    return mergeCatalogPools(games, torrentGames);
+  });
 
-  // StopGame Compilations Data & Infinite Scroll
-  let topCompilations = $state<CompilationDetail[]>([]); // 2-3 initial shelves before Steam shelves
-  let bottomCompilations = $state<CompilationDetail[]>([]); // Infinite scroll shelves loaded below Top-10 tabs
-  let stopGamePage = $state<number>(1);
-  let totalStopGamePages = $state<number>(10);
+  // Navigation within Storefront
+  let selectedGame = $state<GameEntity | null>(null);
+  let activeCollection = $state<StorefrontCollectionPayload | null>(null);
+  let scrollContainerEl: HTMLDivElement | null = $state(null);
+
+  // Favorites & Installed state
+  let favorites = $state<any[]>([]);
+  let isMounted = true;
+
+  async function loadFavorites() {
+    try {
+      const res = await GetFavorites();
+      if (isMounted) {
+        favorites = Array.isArray(res) ? res : [];
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
+
+  let favoriteLookup = $derived.by(() => {
+    const ids = new Set<number>();
+    const keys = new Set<string>();
+    const byId = new Map<number, any>();
+    for (const f of favorites || []) {
+      if (!f) continue;
+      const g = f.game || f;
+      const id = Number(f.gameId || g?.id || 0);
+      if (id > 0) {
+        ids.add(id);
+        byId.set(id, f);
+      }
+      const tk = normalizeTitleKey(getDisplayTitle(g));
+      if (tk) keys.add(tk);
+    }
+    return { ids, keys, byId };
+  });
+
+  let installedLookup = $derived.by(() => {
+    const ids = new Set<number>();
+    const keys = new Set<string>();
+    for (const h of downloadHistory || []) {
+      if (h && (h.status === 'completed' || h.isInstalled)) {
+        if (h.gameId) ids.add(Number(h.gameId));
+        if (h.gameTitle) {
+          const tk = normalizeTitleKey(String(h.gameTitle));
+          if (tk) keys.add(tk);
+        }
+      }
+    }
+    return { ids, keys };
+  });
+
+  function isGameFavorite(g: GameEntity | null | undefined): boolean {
+    if (!g) return false;
+    if (favoriteLookup.ids.has(g.id)) return true;
+    const tk = normalizeTitleKey(getDisplayTitle(g));
+    return !!(tk && favoriteLookup.keys.has(tk));
+  }
+
+  function isGameInstalled(g: GameEntity | null | undefined): boolean {
+    if (!g) return false;
+    if (installedLookup.ids.has(g.id)) return true;
+    const tk = normalizeTitleKey(getDisplayTitle(g));
+    return !!(tk && installedLookup.keys.has(tk));
+  }
+
+  async function handleToggleFavorite(g: GameEntity) {
+    if (!g || !g.id) return;
+    const currentlyFav = isGameFavorite(g);
+    const targetId = Number(g.id);
+    const targetKey = normalizeTitleKey(getDisplayTitle(g));
+
+    if (currentlyFav) {
+      // Optimistic removal
+      favorites = (favorites || []).filter((f: any) => {
+        const fId = Number(f?.gameId || f?.game?.id || 0);
+        const fKey = normalizeTitleKey(getDisplayTitle(f?.game || f));
+        return fId !== targetId && (!targetKey || fKey !== targetKey);
+      });
+      try {
+        await RemoveFromFavorites(targetId);
+      } catch {
+        loadFavorites();
+      }
+    } else {
+      favorites = [{ gameId: targetId, status: 'planned', game: g }, ...(favorites || [])];
+      try {
+        await SetFavoriteStatus(targetId, 'planned');
+      } catch {
+        loadFavorites();
+      }
+    }
+  }
+
+  let backlogGames = $derived.by<Array<{ game: GameEntity; status: string }>>(() => {
+    if (!Array.isArray(favorites) || favorites.length === 0) return [];
+    const out: Array<{ game: GameEntity; status: string }> = [];
+    const seen = new Set<string>();
+    for (const f of favorites) {
+      if (!f) continue;
+      const status = String(f.status || f.game?.favoriteStatus || 'planned');
+      if (status !== 'playing' && status !== 'planned') continue;
+      const enriched = enrichFavoriteEntity(f, catalogIndex);
+      if (!enriched || !enriched.id) continue;
+      const tk = normalizeTitleKey(getDisplayTitle(enriched)) || String(enriched.id);
+      if (seen.has(tk)) continue;
+      seen.add(tk);
+      out.push({ game: enriched, status });
+    }
+    out.sort((a, b) => (a.status === 'playing' ? 0 : 1) - (b.status === 'playing' ? 0 : 1));
+    return out.slice(0, 12);
+  });
+
+  // StopGame multi-category rotation
+  const STOPGAME_SORTS = ['week-top', 'month-top', 'stopgame', 'best', 'default'] as const;
+  const STOPGAME_SORT_LABELS: Record<string, string> = {
+    'week-top': 'Подборка недели',
+    'month-top': 'Лучшее за месяц',
+    stopgame: 'Выбор редакции',
+    best: 'Лучшие подборки',
+    default: 'Свежие подборки'
+  };
+
   let isStopGameLoading = $state<boolean>(false);
   let isLoadingMore = $state<boolean>(false);
-  let seenCompilationIds = new Set<string>();
 
-  // Hero Carousel State
-  let heroCompilation = $state<CompilationDetail | null>(null);
-  let heroCompilationGames = $state<GameEntity[]>([]);
-
-  let heroGames = $derived.by<GameEntity[]>(() => {
-    if (heroCompilationGames.length >= 2) {
-      return heroCompilationGames;
+  function shuffleArray<T>(arr: T[]): T[] {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
     }
-    return getHeroFeaturedGames(games, 8);
-  });
-  let currentHeroIndex = $state<number>(0);
-  let heroPreviewIndex = $state<number>(0); // 0 = default (1st screenshot), 1..4 = screenshot previews
-  let heroTimer: any = null;
-  let isHeroHovered = $state<boolean>(false);
-  let heroScreensCache = $state<Record<number, string[]>>({});
-  let brokenPosterImages = $state<Record<string, boolean>>({});
+    return copy;
+  }
 
-  async function loadHeroScreenshots(gamesList: GameEntity[]) {
-    for (const g of gamesList) {
+  async function loadInitialCompilations(force = false) {
+    if (allGames.length === 0) return;
+    if (storefrontStore.hasLoadedInitialCompilations && !force) return;
+
+    try {
+      isStopGameLoading = true;
+      let res = await GetStopGameCompilations('week-top', 1).catch(() => null);
+      if (!res || !Array.isArray(res.items) || res.items.length === 0) {
+        res = await GetStopGameCompilations('best', 1).catch(() => null);
+      }
+      if (!res || !Array.isArray(res.items) || res.items.length === 0) {
+        storefrontStore.hasLoadedInitialCompilations = true;
+        return;
+      }
+
+      const candidates = shuffleArray(res.items).slice(0, 4);
+      const rawDetails = await Promise.all(
+        candidates.map((item) => GetStopGameCompilationDetail(item.id, false).catch(() => null))
+      );
+
+      const validDetails: CompilationDetail[] = (rawDetails.filter(
+        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
+      ) as unknown) as CompilationDetail[];
+
+      const eligibleHeroComps = validDetails
+        .map((c) => ({
+          comp: c,
+          count: (c.games || []).filter((g) => g.inLibrary && g.duckeGame).length
+        }))
+        .filter((x) => x.count >= 2);
+
+      let chosenHeroId: string | null = null;
+      if (eligibleHeroComps.length > 0) {
+        const chosen = eligibleHeroComps[Math.floor(Math.random() * eligibleHeroComps.length)].comp;
+        chosenHeroId = chosen.id;
+        storefrontStore.seenCompilationIds.add(chosen.id);
+        storefrontStore.heroCompilation = chosen;
+      }
+
+      const remaining = validDetails.filter((d) => d && d.id !== chosenHeroId);
+      const top = remaining.slice(0, 1);
+      const bottom = remaining.slice(1, 3);
+      top.forEach((x) => storefrontStore.seenCompilationIds.add(x.id));
+      bottom.forEach((x) => storefrontStore.seenCompilationIds.add(x.id));
+
+      storefrontStore.topCompilations = top;
+      storefrontStore.bottomCompilations = bottom;
+      storefrontStore.stopGamePages['week-top'] = 1;
+      storefrontStore.stopGameSortIndex = 1;
+      storefrontStore.hasLoadedInitialCompilations = true;
+    } catch (e) {
+      console.warn('Failed to load initial StopGame compilations:', e);
+    } finally {
+      isStopGameLoading = false;
+    }
+  }
+
+  async function loadMoreCompilations() {
+    if (isLoadingMore || isStopGameLoading || allGames.length === 0) return;
+    try {
+      isLoadingMore = true;
+      const sortKey = STOPGAME_SORTS[storefrontStore.stopGameSortIndex % STOPGAME_SORTS.length];
+      storefrontStore.stopGameSortIndex += 1;
+
+      const nextPage = (storefrontStore.stopGamePages[sortKey] || 0) + 1;
+      const res = await GetStopGameCompilations(sortKey, nextPage).catch(() => null);
+      if (!res || !Array.isArray(res.items) || res.items.length === 0) {
+        storefrontStore.stopGamePages[sortKey] = 0;
+        return;
+      }
+
+      const totalPages = res.totalPages || 1;
+      storefrontStore.stopGamePages[sortKey] = nextPage >= totalPages ? 0 : nextPage;
+
+      const unseen = res.items.filter((item) => !storefrontStore.seenCompilationIds.has(item.id));
+      const candidates = shuffleArray(unseen.length > 0 ? unseen : res.items).slice(0, 2);
+      candidates.forEach((c) => storefrontStore.seenCompilationIds.add(c.id));
+
+      const details = await Promise.all(
+        candidates.map((c) => GetStopGameCompilationDetail(c.id, false).catch(() => null))
+      );
+
+      const valid = (details.filter(
+        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
+      ) as unknown) as CompilationDetail[];
+
+      if (valid.length > 0) {
+        const tagged = valid.map((c) => ({
+          ...c,
+          authorName: STOPGAME_SORT_LABELS[sortKey] || c.authorName
+        }));
+        storefrontStore.bottomCompilations = [...storefrontStore.bottomCompilations, ...tagged];
+      }
+    } catch (e) {
+      console.warn('Failed to load more compilations:', e);
+    } finally {
+      isLoadingMore = false;
+    }
+  }
+
+  // Taste profile & Deduplicated Storefront Feed
+  let tasteProfile = $derived.by(() =>
+    buildTasteProfile(
+      allGames,
+      favorites,
+      downloadHistory,
+      storefrontStore.recentlyViewed,
+      storefrontStore.preferredGenres
+    )
+  );
+
+  let feedData = $derived.by(() => {
+    const seed = storefrontStore.shuffleSeed;
+    const isExcluded = storefrontStore.isDismissed;
+    const seenIds = new Set<number>();
+    const seenKeys = new Set<string>();
+
+    // 1. Personalized recommendations (full pool for View All + top 16 for wide shelf)
+    const personalizedFull = getPersonalizedRecommendations(allGames, tasteProfile, {
+      limit: 60,
+      seed,
+      isExcluded,
+      registerSeen: false
+    });
+    const personalized = personalizedFull.slice(0, 14);
+    for (const item of personalized) {
+      seenIds.add(item.game.id);
+      const tk = normalizeTitleKey(getDisplayTitle(item.game));
+      if (tk) seenKeys.add(tk);
+    }
+
+    // 2. Smart Hero slides (uses own mix; register shown hero IDs so shelves below stay fresh)
+    const quickTopForHero = getTopRatedGames(allGames, 10, new Set(), new Set(), isExcluded);
+    const quickRecentForHero = getRecentGames(allGames, 10, new Set(), new Set(), isExcluded);
+    const heroSlides: HeroSlideItem[] = buildSmartHeroItems({
+      allGames,
+      personalized: personalizedFull,
+      hasPersonalSignals: tasteProfile.hasPersonalSignals,
+      heroCompilation: storefrontStore.heroCompilation,
+      recentGames: quickRecentForHero,
+      topRatedGames: quickTopForHero,
+      seed,
+      isExcluded,
+      limit: 8
+    });
+    for (const h of heroSlides) {
+      seenIds.add(h.game.id);
+      const tk = normalizeTitleKey(getDisplayTitle(h.game));
+      if (tk) seenKeys.add(tk);
+    }
+
+    // 3. Similar-to-Anchor Shelf #1
+    const anchors = tasteProfile.anchorGames;
+    let anchorShelf1: SimilarShelfResult | null = null;
+    let anchor1Idx = -1;
+    if (anchors.length > 0) {
+      const startIdx = storefrontStore.anchorOffset % anchors.length;
+      for (let attempt = 0; attempt < anchors.length; attempt++) {
+        const idx = (startIdx + attempt) % anchors.length;
+        const res = getSimilarGamesForAnchor(allGames, anchors[idx], {
+          limit: 16,
+          seed,
+          seenIds,
+          seenKeys,
+          ownedIds: tasteProfile.ownedIds,
+          ownedKeys: tasteProfile.ownedKeys,
+          isExcluded
+        });
+        if (res) {
+          anchorShelf1 = res;
+          anchor1Idx = idx;
+          break;
+        }
+      }
+    }
+
+    // 4. Recent & Hidden Gems
+    const recent = getRecentGames(allGames, 18, seenIds, seenKeys, isExcluded);
+    const hiddenGems = getHiddenGems(allGames, 18, seenIds, seenKeys, isExcluded);
+
+    // 5. Spotlight ("В фокусе")
+    const spotlight = pickSpotlightGame(
+      allGames,
+      tasteProfile,
+      seed + storefrontStore.spotlightOffset,
+      seenIds,
+      seenKeys,
+      isExcluded
+    );
+
+    // 6. Gamepad Ready & Compact Hits <= 10 GB
+    const gamepadReady = getGamepadReadyGames(allGames, 18, seenIds, seenKeys, isExcluded);
+    const compactHits = getCompactHits(allGames, 18, seenIds, seenKeys, isExcluded);
+
+    // 7. Similar-to-Anchor Shelf #2 (different anchor)
+    let anchorShelf2: SimilarShelfResult | null = null;
+    if (anchors.length > 1) {
+      for (let attempt = 1; attempt < anchors.length; attempt++) {
+        const idx = (Math.max(0, anchor1Idx) + attempt) % anchors.length;
+        if (idx === anchor1Idx) continue;
+        const res = getSimilarGamesForAnchor(allGames, anchors[idx], {
+          limit: 16,
+          seed: seed + 7,
+          seenIds,
+          seenKeys,
+          ownedIds: tasteProfile.ownedIds,
+          ownedKeys: tasteProfile.ownedKeys,
+          isExcluded
+        });
+        if (res) {
+          anchorShelf2 = res;
+          break;
+        }
+      }
+    }
+
+    // 8. Genre Category Tiles (always full catalog counts)
+    const genreTiles = getGenreTileStats(allGames, isExcluded);
+
+    // 9. Extended Top-10 Tabbed Lists (independently deduplicated from each other for rich tabs)
+    const topRatedTab = getTopRatedGames(allGames, 10, new Set(), new Set(), isExcluded);
+    const recentTab = getRecentGames(allGames, 10, new Set(), new Set(), isExcluded);
+    const rpgTab = getRpgHighlights(allGames, 10, new Set(), new Set(), isExcluded);
+    const actionTab = getActionHighlights(allGames, 10, new Set(), new Set(), isExcluded);
+    const indieTab = getIndieHighlights(allGames, 10, new Set(), new Set(), isExcluded);
+    const strategyTab = getStrategyHighlights(allGames, 10, new Set(), new Set(), isExcluded);
+    const gamepadTab = getGamepadReadyGames(allGames, 10, new Set(), new Set(), isExcluded);
+
+    // 10. StopGame shelves filtered to library & non-dismissed
+    function filterCompShelf(comp: CompilationDetail) {
+      const list: CompilationGame[] = [];
+      for (const cg of comp.games || []) {
+        if (!cg || !cg.inLibrary || !cg.duckeGame) continue;
+        if (isExcluded(cg.duckeGame)) continue;
+        const tk = normalizeTitleKey(cg.title);
+        if (seenIds.has(cg.duckeGame.id) || (tk && seenKeys.has(tk))) continue;
+        seenIds.add(cg.duckeGame.id);
+        if (tk) seenKeys.add(tk);
+        list.push(cg);
+      }
+      return {
+        id: comp.id,
+        title: cleanCompilationTitle(comp.title),
+        subtitle: comp.authorName && STOPGAME_SORT_LABELS[comp.authorName] ? comp.authorName : undefined,
+        games: list
+      };
+    }
+
+    const topStopGameShelves = storefrontStore.topCompilations
+      .map(filterCompShelf)
+      .filter((s) => s.games.length >= 3);
+    const bottomStopGameShelves = storefrontStore.bottomCompilations
+      .map(filterCompShelf)
+      .filter((s) => s.games.length >= 3);
+
+    return {
+      personalized,
+      personalizedFull,
+      heroSlides,
+      anchorShelf1,
+      anchorShelf2,
+      recent,
+      hiddenGems,
+      spotlight,
+      gamepadReady,
+      compactHits,
+      genreTiles,
+      tabLists: {
+        topRated: topRatedTab,
+        recent: recentTab,
+        rpg: rpgTab,
+        action: actionTab,
+        indie: indieTab,
+        strategy: strategyTab,
+        gamepad: gamepadTab
+      },
+      topStopGameShelves,
+      bottomStopGameShelves
+    };
+  });
+
+  // Hero Carousel State & Screenshot Caching
+  let heroScreensCache = $state<Record<number, string[]>>({});
+  let isHeroHovered = $state<boolean>(false);
+  let heroTimer: ReturnType<typeof setInterval> | null = null;
+
+  async function ensureScreenshotsCached(list: GameEntity[]) {
+    for (const g of list) {
       if (!g || !g.id || heroScreensCache[g.id]) continue;
       if (Array.isArray(g.screenshots) && g.screenshots.length > 0) {
         heroScreensCache[g.id] = g.screenshots;
         continue;
       }
+      const storeCached = storefrontStore.getCachedGameDetails(g.id);
+      if (storeCached?.screenshots && storeCached.screenshots.length > 0) {
+        heroScreensCache[g.id] = storeCached.screenshots;
+        continue;
+      }
       try {
-        const details = await GetGameDetails(g.id);
-        if (details && Array.isArray(details.screenshots) && details.screenshots.length > 0) {
-          heroScreensCache[g.id] = details.screenshots;
+        const det = await GetGameDetails(g.id);
+        if (det && Array.isArray(det.screenshots) && det.screenshots.length > 0) {
+          heroScreensCache[g.id] = det.screenshots;
+          storefrontStore.cacheGameDetails(g.id, {
+            screenshots: det.screenshots,
+            shortDescription: det.shortDescription
+          });
         }
       } catch {
-        // Silently ignore if details could not be loaded
+        // ignore
       }
     }
   }
 
   $effect(() => {
-    if (heroGames.length > 0) {
-      loadHeroScreenshots(heroGames);
+    const slides = feedData.heroSlides;
+    const spot = feedData.spotlight?.game;
+    const list: GameEntity[] = slides.map((s) => s.game);
+    if (spot) list.push(spot);
+    if (list.length > 0) {
+      untrack(() => ensureScreenshotsCached(list));
     }
   });
 
-  // Ambient Dynamic Backdrop State (Random blurred screenshot of current hero game with smooth cross-fade)
+  $effect(() => {
+    if (feedData.heroSlides.length > 0 && storefrontStore.currentHeroIndex >= feedData.heroSlides.length) {
+      storefrontStore.currentHeroIndex = 0;
+    }
+  });
+
+  function nextHero() {
+    const len = feedData.heroSlides.length;
+    if (len <= 1) return;
+    storefrontStore.currentHeroIndex = (storefrontStore.currentHeroIndex + 1) % len;
+  }
+
+  function prevHero() {
+    const len = feedData.heroSlides.length;
+    if (len <= 1) return;
+    storefrontStore.currentHeroIndex = (storefrontStore.currentHeroIndex - 1 + len) % len;
+  }
+
+  // Ambient Dynamic Backdrop (non-reactive tracking prevents reactivity loops)
   let bgLayerA = $state<string>('');
   let bgLayerB = $state<string>('');
   let activeLayer = $state<'A' | 'B'>('A');
-
-  // Non-reactive tracking variables to guarantee zero reactivity loops
   let currentBackdropUrl = '';
   const heroChosenScreens = new Map<number, string>();
 
   function switchBackdrop(url: string) {
     if (!url || url === currentBackdropUrl) return;
     currentBackdropUrl = url;
-
     if (!bgLayerA && !bgLayerB) {
       bgLayerA = url;
       activeLayer = 'A';
@@ -135,157 +600,135 @@
   }
 
   $effect(() => {
-    if (heroGames.length === 0) return;
-    const curIdx = currentHeroIndex;
-    const curHero = heroGames[curIdx];
+    const slides = feedData.heroSlides;
+    if (slides.length === 0) return;
+    const curSlide = slides[storefrontStore.currentHeroIndex] || slides[0];
+    const curHero = curSlide?.game;
     if (!curHero) return;
 
     const cachedScreens = heroScreensCache[curHero.id];
-    const screens = (cachedScreens && cachedScreens.length > 0)
-      ? cachedScreens
-      : (Array.isArray(curHero.screenshots) && curHero.screenshots.length > 0 ? curHero.screenshots : []);
+    const screens =
+      cachedScreens && cachedScreens.length > 0
+        ? cachedScreens
+        : Array.isArray(curHero.screenshots) && curHero.screenshots.length > 0
+          ? curHero.screenshots
+          : [];
 
     let chosenUrl = '';
     if (screens.length > 0) {
       let existing = heroChosenScreens.get(curHero.id);
       if (!existing || !screens.includes(existing)) {
-        const randIdx = Math.floor(Math.random() * screens.length);
-        existing = screens[randIdx];
+        existing = screens[0];
         heroChosenScreens.set(curHero.id, existing);
       }
       chosenUrl = existing;
-    } else if (curHero.backgroundImage) {
-      chosenUrl = curHero.backgroundImage;
-    } else if (curHero.headerImage) {
-      chosenUrl = curHero.headerImage;
+    } else {
+      chosenUrl = curHero.backgroundImage || curHero.headerImage || '';
     }
 
     if (chosenUrl && chosenUrl !== currentBackdropUrl) {
-      switchBackdrop(chosenUrl);
+      switchBackdrop(sanitizeMediaUrl(chosenUrl));
     }
   });
 
-  // Cross-shelf deduplication tracker
-  // We feed seen IDs and titles from Hero -> Top StopGame Shelves -> Top Rated -> Recent -> Tabs -> Bottom StopGame Shelves
-  let deduplicatedData = $derived.by(() => {
-    const seenIds = new Set<number>();
-    const seenKeys = new Set<string>();
+  // Top-10 Tabbed List
+  type TabKey = 'topRated' | 'recent' | 'rpg' | 'action' | 'indie' | 'strategy' | 'gamepad';
+  let activeTabList = $state<TabKey>('topRated');
+  const tabDefs: { id: TabKey; label: string }[] = [
+    { id: 'topRated', label: 'Лидеры рейтинга' },
+    { id: 'recent', label: 'Новинки' },
+    { id: 'rpg', label: 'RPG' },
+    { id: 'action', label: 'Экшен' },
+    { id: 'indie', label: 'Инди' },
+    { id: 'strategy', label: 'Стратегии' },
+    { id: 'gamepad', label: 'Геймпад' }
+  ];
+  let currentTabListGames = $derived(feedData.tabLists[activeTabList] || []);
 
-    // 1. Register Hero games
-    for (const h of heroGames) {
-      if (!h) continue;
-      seenIds.add(h.id);
-      const k = normalizeTitleKey(getDisplayTitle(h));
-      if (k) seenKeys.add(k);
+  // Hover Preview Coordinator (Steam-like popover after 420ms delay)
+  let hoverGame = $state<GameEntity | null>(null);
+  let hoverRect = $state<DOMRect | null>(null);
+  let hoverReason = $state<string>('');
+  let hoverVisible = $state<boolean>(false);
+  let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function handleCardHoverStart(g: GameEntity, el: HTMLElement, reason: string = '') {
+    if (hoverTimer) clearTimeout(hoverTimer);
+    if (!g || !el) return;
+    if (hoverVisible && hoverGame?.id === g.id) {
+      hoverRect = el.getBoundingClientRect();
+      hoverReason = reason;
+      return;
     }
-
-    // Helper to filter compilation shelf games: ONLY games that exist in Ducke database, deduplicated
-    function filterShelfGames(comp: CompilationDetail): CompilationGame[] {
-      if (!comp || !Array.isArray(comp.games) || comp.games.length === 0) return [];
-      const res: CompilationGame[] = [];
-      for (const g of comp.games) {
-        if (!g) continue;
-        // 1. Requirement: Show ONLY games that are in our local database
-        if (!g.inLibrary || !g.duckeGame) continue;
-
-        const normKey = normalizeTitleKey(g.title);
-        const dId = g.duckeGame.id;
-
-        if (dId && seenIds.has(dId)) continue;
-        if (normKey && seenKeys.has(normKey)) continue;
-
-        if (dId) seenIds.add(dId);
-        if (normKey) seenKeys.add(normKey);
-        res.push(g);
-      }
-      return res;
-    }
-
-    // 2. Top StopGame Shelves
-    const topShelves = topCompilations
-      .map((c) => ({
-        id: c.id,
-        title: cleanCompilationTitle(c.title),
-        games: filterShelfGames(c)
-      }))
-      .filter((s) => s.games.length > 0);
-
-    // 3. Steam Top Rated (deduplicated against Hero & Top Shelves)
-    const topRated = getTopRatedGames(games, 18, seenIds, seenKeys);
-
-    // 4. Steam Recent (deduplicated against Hero, Top Shelves, Top Rated)
-    const recent = getRecentGames(games, 18, seenIds, seenKeys);
-
-    // 5. Tabbed Lists (deduplicated against all above)
-    const rpg = getRpgHighlights(games, 12, seenIds, seenKeys);
-    const indie = getIndieHighlights(games, 12, seenIds, seenKeys);
-
-    // 6. Bottom StopGame Shelves (Infinite Scroll below Tabs, deduplicated against all above)
-    const bottomShelves = bottomCompilations
-      .map((c) => ({
-        id: c.id,
-        title: cleanCompilationTitle(c.title),
-        games: filterShelfGames(c)
-      }))
-      .filter((s) => s.games.length > 0);
-
-    return {
-      topShelves,
-      topRated,
-      recent,
-      rpg,
-      indie,
-      bottomShelves
-    };
-  });
-
-  // Tabbed Lists state
-  let activeTabList = $state<'topRated' | 'recent' | 'rpg' | 'indie'>('topRated');
-  let currentTabListGames = $derived.by(() => {
-    switch (activeTabList) {
-      case 'topRated':
-        return deduplicatedData.topRated.slice(0, 10);
-      case 'recent':
-        return deduplicatedData.recent.slice(0, 10);
-      case 'rpg':
-        return deduplicatedData.rpg.slice(0, 10);
-      case 'indie':
-        return deduplicatedData.indie.slice(0, 10);
-      default:
-        return deduplicatedData.topRated.slice(0, 10);
-    }
-  });
-
-  // Hero Carousel Controls
-  function nextHero() {
-    if (heroGames.length <= 1) return;
-    currentHeroIndex = (currentHeroIndex + 1) % heroGames.length;
-    heroPreviewIndex = 0;
+    hoverVisible = false;
+    hoverTimer = setTimeout(() => {
+      if (!el.isConnected) return;
+      hoverGame = g;
+      hoverRect = el.getBoundingClientRect();
+      hoverReason = reason;
+      hoverVisible = true;
+    }, 420);
   }
 
-  function prevHero() {
-    if (heroGames.length <= 1) return;
-    currentHeroIndex = (currentHeroIndex - 1 + heroGames.length) % heroGames.length;
-    heroPreviewIndex = 0;
+  function handleCardHoverEnd() {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    hoverVisible = false;
   }
 
-  function startHeroTimer() {
-    stopHeroTimer();
-    heroTimer = setInterval(() => {
-      if (!isHeroHovered) {
-        nextHero();
-      }
-    }, 8000);
+  // Navigation & Drilldown Helpers
+  function openGameDetail(g: GameEntity) {
+    handleCardHoverEnd();
+    if (scrollContainerEl && !activeCollection && !selectedGame) {
+      storefrontStore.savedScrollTop = scrollContainerEl.scrollTop;
+    }
+    storefrontStore.recordView(g);
+    selectedGame = g;
   }
 
-  function stopHeroTimer() {
-    if (heroTimer) {
-      clearInterval(heroTimer);
-      heroTimer = null;
+  function closeGameDetail() {
+    selectedGame = null;
+    if (!activeCollection) {
+      restoreScrollPosition();
     }
   }
 
-  // Horizontal Shelf Scroll Helper
+  function openCollection(payload: StorefrontCollectionPayload) {
+    handleCardHoverEnd();
+    if (scrollContainerEl && !activeCollection && !selectedGame) {
+      storefrontStore.savedScrollTop = scrollContainerEl.scrollTop;
+    }
+    activeCollection = payload;
+  }
+
+  function closeCollection() {
+    activeCollection = null;
+    restoreScrollPosition();
+  }
+
+  function openCategoryById(categoryIdOrLabel: string) {
+    const res = filterGamesByCategory(allGames, categoryIdOrLabel, storefrontStore.isDismissed);
+    openCollection({
+      id: `cat-${categoryIdOrLabel}`,
+      title: res.title,
+      subtitle: 'Подборка каталога',
+      games: res.games
+    });
+  }
+
+  function restoreScrollPosition() {
+    const targetTop = storefrontStore.savedScrollTop || 0;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (scrollContainerEl) {
+          scrollContainerEl.scrollTop = targetTop;
+        }
+      });
+    });
+  }
+
   function scrollShelf(shelfId: string, direction: 'left' | 'right') {
     const el = document.getElementById(shelfId);
     if (!el) return;
@@ -293,191 +736,106 @@
     el.scrollBy({ left: scrollAmount, behavior: 'smooth' });
   }
 
-  // Fisher-Yates shuffle helper
-  function shuffleArray<T>(arr: T[]): T[] {
-    const copy = [...arr];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy;
-  }
-
-  // Initial Load: Fetch first page and populate Hero compilation + top shelves + first batch of bottom shelves
-  async function loadInitialCompilations() {
-    if (!games || games.length === 0) return;
-    try {
-      isStopGameLoading = true;
-      const res = await GetStopGameCompilations('best', 1);
-      if (!res || !Array.isArray(res.items) || res.items.length === 0) return;
-      if (res.totalPages) totalStopGamePages = res.totalPages;
-
-      const shuffled = shuffleArray(res.items);
-      // Fetch details for candidate compilations (compact batch to prevent network stalls)
-      const candidateItems = shuffled.slice(0, 3);
-      const rawDetails = await Promise.all(
-        candidateItems.map((item) => GetStopGameCompilationDetail(item.id, false).catch(() => null))
-      );
-
-      const validDetails: CompilationDetail[] = (rawDetails.filter(
-        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
-      ) as unknown) as CompilationDetail[];
-
-      // 1. Pick a random compilation for Hero with highest rating games in our library
-      const eligibleHeroComps = validDetails
-        .map((c) => {
-          const libGames = (c.games || [])
-            .filter((g) => g.inLibrary && g.duckeGame)
-            .map((g) => g.duckeGame!);
-          return { comp: c, libGames };
-        })
-        .filter((x) => x.libGames.length >= 2);
-
-      let chosenHeroId: string | null = null;
-      if (eligibleHeroComps.length > 0) {
-        const chosen = eligibleHeroComps[Math.floor(Math.random() * eligibleHeroComps.length)];
-        chosenHeroId = chosen.comp.id;
-        seenCompilationIds.add(chosen.comp.id);
-        heroCompilation = chosen.comp;
-
-        // Sort by highest rating
-        const sortedGames = chosen.libGames.slice().sort((a, b) => {
-          const pctA = a.reviewPercent || 0;
-          const pctB = b.reviewPercent || 0;
-          const countA = a.totalReviews || 0;
-          const countB = b.totalReviews || 0;
-          const scoreA = pctA * Math.log10(Math.max(10, countA)) + (a.metacriticScore || 0);
-          const scoreB = pctB * Math.log10(Math.max(10, countB)) + (b.metacriticScore || 0);
-          if (scoreB !== scoreA) return scoreB - scoreA;
-          if (pctB !== pctA) return pctB - pctA;
-          return (b.id || 0) - (a.id || 0);
-        });
-
-        heroCompilationGames = sortedGames.slice(0, 8);
-      }
-
-      // 2. The remaining compilations populate top shelves and initial bottom shelves
-      const remaining = validDetails.filter((d) => d && d.id !== chosenHeroId);
-      const initialTop = remaining.slice(0, 2);
-      const initialBottom = remaining.slice(2, 4);
-
-      initialTop.forEach((x) => x && seenCompilationIds.add(x.id));
-      initialBottom.forEach((x) => x && seenCompilationIds.add(x.id));
-
-      topCompilations = initialTop;
-      bottomCompilations = initialBottom;
-      stopGamePage = 1;
-    } catch (e: any) {
-      console.warn('Failed to load initial StopGame compilations:', e);
-    } finally {
-      isStopGameLoading = false;
-    }
-  }
-
-  // Infinite Scroll: Load more StopGame compilations when scrolling down
-  async function loadMoreCompilations() {
-    if (isLoadingMore) return;
-    try {
-      isLoadingMore = true;
-      let targetPage = stopGamePage + 1;
-      if (targetPage > totalStopGamePages) {
-        // Wrap around to random page
-        targetPage = Math.floor(Math.random() * Math.min(5, totalStopGamePages)) + 1;
-      }
-
-      const res = await GetStopGameCompilations('best', targetPage);
-      if (!res || !Array.isArray(res.items) || res.items.length === 0) return;
-      stopGamePage = targetPage;
-
-      // Filter out compilations we have already loaded
-      const unseen = res.items.filter((item) => !seenCompilationIds.has(item.id));
-      const candidates = shuffleArray(unseen.length > 0 ? unseen : res.items).slice(0, 3);
-      candidates.forEach((c) => seenCompilationIds.add(c.id));
-
-      const details = await Promise.all(
-        candidates.map((c) => GetStopGameCompilationDetail(c.id, false).catch(() => null))
-      );
-
-      const valid: CompilationDetail[] = (details.filter(
-        (d): d is any => !!(d && Array.isArray((d as any).games) && (d as any).games.length > 0)
-      ) as unknown) as CompilationDetail[];
-      if (valid.length > 0) {
-        bottomCompilations = [...bottomCompilations, ...valid];
-      }
-    } catch (e: any) {
-      console.warn('Failed to load more StopGame compilations:', e);
-    } finally {
-      isLoadingMore = false;
-    }
-  }
-
-  // Scroll Container Listener for Infinite Scroll
   function handleMainScroll(e: Event) {
+    handleCardHoverEnd();
     const target = e.currentTarget as HTMLElement;
     if (!target) return;
+    storefrontStore.savedScrollTop = target.scrollTop;
     const { scrollTop, scrollHeight, clientHeight } = target;
-    // Trigger load when 400px before bottom
-    if (scrollHeight - (scrollTop + clientHeight) < 400) {
+    if (scrollHeight - (scrollTop + clientHeight) < 420) {
       loadMoreCompilations();
     }
   }
 
+  function handleRefreshFeed() {
+    handleCardHoverEnd();
+    storefrontStore.refreshFeed();
+  }
+
+  function handleDismissGame(g: GameEntity) {
+    handleCardHoverEnd();
+    storefrontStore.dismissGame(g);
+  }
+
+  let showTasteBar = $derived(
+    (!tasteProfile.hasPersonalSignals && !storefrontStore.tasteBarDismissed) ||
+      storefrontStore.tasteBarManuallyOpen
+  );
+
   $effect(() => {
-    if (games && games.length > 0 && topCompilations.length === 0 && !isStopGameLoading) {
+    if (allGames.length > 0 && !storefrontStore.hasLoadedInitialCompilations && !isStopGameLoading) {
       loadInitialCompilations();
     }
   });
 
   onMount(() => {
-    if (games && games.length > 0) {
+    isMounted = true;
+    loadFavorites();
+    if (allGames.length > 0) {
       loadInitialCompilations();
     }
-    startHeroTimer();
+    restoreScrollPosition();
+
+    heroTimer = setInterval(() => {
+      if (!isHeroHovered && !selectedGame && !activeCollection) {
+        nextHero();
+      }
+    }, 8000);
+
+    const unsubFav = EventsOn('favorites:updated', () => {
+      if (isMounted) loadFavorites();
+    });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        handleCardHoverEnd();
         if (selectedGame) {
-          selectedGame = null;
+          closeGameDetail();
+          e.stopPropagation();
+        } else if (activeCollection) {
+          closeCollection();
           e.stopPropagation();
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
+
     return () => {
-      stopHeroTimer();
+      isMounted = false;
+      handleCardHoverEnd();
+      if (heroTimer) clearInterval(heroTimer);
+      if (typeof unsubFav === 'function') unsubFav();
       window.removeEventListener('keydown', handleKeyDown);
     };
   });
 
   onDestroy(() => {
-    stopHeroTimer();
+    isMounted = false;
+    handleCardHoverEnd();
+    if (heroTimer) clearInterval(heroTimer);
   });
 </script>
 
 <div class="flex-1 flex flex-col h-full bg-[#07080a] text-white select-none overflow-hidden font-sans">
   {#if selectedGame}
-    <!-- ======================================================== -->
-    <!-- DRILLDOWN: FULL GAME DETAIL VIEW                         -->
-    <!-- ======================================================== -->
+    <!-- DRILLDOWN: FULL GAME DETAIL VIEW -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
-      <!-- Breadcrumb Bar in Ducke style -->
-      <header class="px-6 py-3 bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between gap-4 flex-shrink-0 z-20">
+      <header class="px-6 py-3 bg-[#07080a] flex items-center justify-between gap-4 flex-shrink-0 z-20">
         <button
           type="button"
-          onclick={() => (selectedGame = null)}
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-normal text-white/80 hover:text-white transition-all cursor-pointer"
+          onclick={closeGameDetail}
+          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs text-white/80 hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft size={14} weight="regular" />
-          <span>Назад к Витрине</span>
+          <span>{activeCollection ? `Назад к «${activeCollection.title}»` : 'Назад к Витрине'}</span>
         </button>
 
-        <div class="flex items-center gap-2 text-xs text-white/50 font-normal">
+        <div class="flex items-center gap-2 text-xs text-white/50">
           <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
           <span class="truncate max-w-[320px] text-white/80">{getDisplayTitle(selectedGame)}</span>
         </div>
       </header>
 
-      <!-- GameDetailView Body -->
       <div class="flex-1 overflow-hidden">
         <GameDetailView
           game={selectedGame}
@@ -485,53 +843,69 @@
           {onStartDownload}
           {onSelectFolder}
           {onUpdateDownloadPath}
+          onSelectGenre={(genre: string) => {
+            selectedGame = null;
+            openCategoryById(genre);
+          }}
+          onSelectTag={(tag: string) => {
+            selectedGame = null;
+            openCategoryById(tag);
+          }}
         />
       </div>
     </div>
+  {:else if activeCollection}
+    <!-- DRILLDOWN: INLINE COLLECTION / CATEGORY VIEW -->
+    <StorefrontCollectionView
+      collection={activeCollection}
+      isFavorite={isGameFavorite}
+      isInstalled={isGameInstalled}
+      onBack={closeCollection}
+      onSelectGame={openGameDetail}
+      onToggleFavorite={handleToggleFavorite}
+      onDismiss={handleDismissGame}
+      onHoverStart={handleCardHoverStart}
+      onHoverEnd={handleCardHoverEnd}
+    />
   {:else}
-    <!-- ======================================================== -->
-    <!-- MAIN STOREFRONT VIEW (INFINITE SCROLLING SHELVES)        -->
-    <!-- ======================================================== -->
+    <!-- MAIN STOREFRONT CANVAS -->
     <div
+      bind:this={scrollContainerEl}
       onscroll={handleMainScroll}
+      data-nav-zone="grid"
       class="flex-1 overflow-y-auto custom-scrollbar relative"
     >
-      <!-- ======================================================== -->
-      <!-- AMBIENT TOP BACKDROP (BLURRED SCREENSHOT EXTENDING DOWN) -->
-      <!-- ======================================================== -->
+      <!-- Ambient Top Backdrop -->
       <div
-        class="absolute top-0 left-0 right-0 h-[1400px] sm:h-[1600px] lg:h-[1800px] pointer-events-none overflow-hidden select-none z-0"
-        style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 45%, rgba(0,0,0,0.4) 80%, rgba(0,0,0,0) 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 45%, rgba(0,0,0,0.4) 80%, rgba(0,0,0,0) 100%);"
+        class="absolute top-0 left-0 right-0 h-[1200px] sm:h-[1400px] pointer-events-none overflow-hidden select-none z-0"
+        style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 45%, rgba(0,0,0,0.3) 80%, rgba(0,0,0,0) 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 45%, rgba(0,0,0,0.3) 80%, rgba(0,0,0,0) 100%);"
       >
         {#if bgLayerA}
           <img
             src={bgLayerA}
             alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-130 filter blur-[70px] sm:blur-[100px] lg:blur-[120px] brightness-[0.70] sm:brightness-[0.75] saturate-[1.35] transition-opacity duration-1000 ease-in-out {activeLayer === 'A' ? 'opacity-100' : 'opacity-0'}"
+            class="absolute inset-0 w-full h-full object-cover scale-125 filter blur-[90px] brightness-[0.6] saturate-[1.2] transition-opacity duration-1000 ease-in-out {activeLayer === 'A' ? 'opacity-100' : 'opacity-0'}"
           />
         {/if}
         {#if bgLayerB}
           <img
             src={bgLayerB}
             alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-130 filter blur-[70px] sm:blur-[100px] lg:blur-[120px] brightness-[0.70] sm:brightness-[0.75] saturate-[1.35] transition-opacity duration-1000 ease-in-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
+            class="absolute inset-0 w-full h-full object-cover scale-125 filter blur-[90px] brightness-[0.6] saturate-[1.2] transition-opacity duration-1000 ease-in-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
           />
         {/if}
-        <!-- Downward progressive gradient into deep page background -->
-        <div class="absolute inset-0 bg-gradient-to-b from-black/20 via-[#07080a]/50 via-45% via-[#07080a]/90 via-80% to-[#07080a]"></div>
-        <!-- Subtle horizontal edge vignettes -->
+        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-[#07080a]/55 via-45% to-[#07080a]"></div>
         <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/60 via-transparent to-[#07080a]/60"></div>
       </div>
 
-      <div class="max-w-[1440px] mx-auto p-4 sm:p-6 lg:p-8 space-y-8 relative z-10">
-
-        {#if (isLoading || isStopGameLoading) && games.length === 0}
+      <div class="max-w-[1440px] mx-auto px-5 sm:px-8 py-6 space-y-12 relative z-10">
+        {#if isLoading && allGames.length === 0}
           {@render storefrontSkeleton()}
-        {:else if games.length === 0}
-          <div class="p-16 text-center text-xs space-y-4 max-w-md mx-auto">
+        {:else if allGames.length === 0}
+          <div class="py-24 text-center text-xs space-y-4 max-w-md mx-auto">
             <GameController size={36} weight="regular" class="mx-auto text-white/30" />
             <div class="space-y-1">
-              <p class="font-bold text-sm text-white">Нет подключённых источников</p>
+              <p class="font-medium text-sm text-white">Нет подключённых источников</p>
               <p class="text-xs text-[#8e95a2] leading-relaxed">
                 Подключите JSON-каталог или FTP/SFTP-сервер для отображения игр.
               </p>
@@ -539,748 +913,628 @@
             <button
               data-nav-item
               type="button"
-              class="px-4 py-2 rounded-[6px] bg-white text-slate-950 hover:bg-white/90 font-semibold text-xs transition-colors cursor-pointer inline-flex items-center gap-2"
+              class="px-4 py-2 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 font-medium text-xs transition-colors cursor-pointer"
               onclick={onOpenWizard}
             >
-              <span>Настроить источники</span>
+              Настроить источники
             </button>
           </div>
         {:else}
-          <!-- ====================================================== -->
-          <!-- 1. HERO FEATURED & RECOMMENDED CAROUSEL (STEAM HERO)   -->
-          <!-- ====================================================== -->
-          {#if heroGames.length > 0}
-            {@const hero = heroGames[currentHeroIndex]}
-          {@const cachedScreens = heroScreensCache[hero.id]}
-          {@const rawScreens = (cachedScreens && cachedScreens.length > 0)
-            ? cachedScreens
-            : (Array.isArray(hero.screenshots) && hero.screenshots.length > 0 ? hero.screenshots : [])}
-          {@const heroScreens = rawScreens.slice(0, 4)}
-          {@const activeHeroImage = (heroPreviewIndex > 0 && heroScreens[heroPreviewIndex - 1])
-            ? heroScreens[heroPreviewIndex - 1]
-            : (heroScreens[0] || hero.backgroundImage || hero.headerImage)}
+          <!-- 1. COMPACT TOP CONTROLS & OPTIONAL TASTE STRIP -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <h1 class="text-[13px] font-medium text-white/60 tracking-wide">Витрина</h1>
 
-          <section
-            aria-label="Главное и рекомендуемое"
-            class="relative space-y-3"
-            onmouseenter={() => (isHeroHovered = true)}
-            onmouseleave={() => {
-              isHeroHovered = false;
-              heroPreviewIndex = 0;
-            }}
-          >
-            <!-- Hero Header Title Row -->
-            <div class="flex items-center justify-between px-1">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider shrink-0">Рекомендуемое</span>
-                {#if heroCompilation}
-                  <span class="text-[11px] text-white/30 hidden sm:inline">·</span>
-                  <span class="text-[11px] font-normal text-white/75 truncate max-w-[260px] sm:max-w-[440px]">
-                    {cleanCompilationTitle(heroCompilation.title)}
-                  </span>
-                {/if}
-              </div>
-              <!-- Carousel Indicators -->
-              <div class="flex items-center gap-1.5">
-                {#each heroGames as _, idx}
+              <div class="flex items-center gap-2">
+                {#if storefrontStore.dismissedCount > 0}
                   <button
                     type="button"
-                    aria-label="Слайд {idx + 1}"
+                    onclick={() => storefrontStore.clearDismissed()}
+                    title="Вернуть скрытые игры"
+                    class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] text-white/55 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Eye size={13} weight="regular" />
+                    <span>Скрыто: {storefrontStore.dismissedCount} · Сбросить</span>
+                  </button>
+                {/if}
+
+                <button
+                  type="button"
+                  onclick={() => storefrontStore.toggleTasteBarManual()}
+                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {showTasteBar ? 'bg-white/[0.1] text-white' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/65 hover:text-white'}"
+                >
+                  <SlidersHorizontal size={13} weight="regular" />
+                  <span>Вкусы</span>
+                  {#if storefrontStore.preferredGenres.length > 0}
+                    <span class="text-[#66c0f4] font-mono tabular-nums">({storefrontStore.preferredGenres.length})</span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  onclick={handleRefreshFeed}
+                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] text-white/65 hover:text-white transition-colors cursor-pointer"
+                >
+                  <ArrowsClockwise size={13} weight="regular" />
+                  <span>Обновить ленту</span>
+                </button>
+              </div>
+            </div>
+
+            {#if showTasteBar}
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11.5px] text-white/45 mr-1">Любимые жанры:</span>
+                  {#each STOREFRONT_CATEGORIES as cat (cat.id)}
+                    {@const active = storefrontStore.preferredGenres.includes(cat.id)}
+                    <button
+                      type="button"
+                      onclick={() => storefrontStore.togglePreferredGenre(cat.id)}
+                      class="px-3 py-1 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {active ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+                    >
+                      {cat.label}
+                    </button>
+                  {/each}
+                </div>
+
+                {#if !tasteProfile.hasPersonalSignals}
+                  <button
+                    type="button"
+                    aria-label="Скрыть панель жанров"
                     onclick={() => {
-                      currentHeroIndex = idx;
-                      heroPreviewIndex = 0;
+                      storefrontStore.setTasteBarDismissed(true);
+                      storefrontStore.tasteBarManuallyOpen = false;
                     }}
-                    class="h-[3px] rounded-full transition-all cursor-pointer {currentHeroIndex === idx ? 'w-5 bg-white' : 'w-2 bg-white/20 hover:bg-white/40'}"
-                  ></button>
+                    class="p-1 text-white/35 hover:text-white/75 transition-colors cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+
+          <!-- 2. SMART HERO -->
+          <StorefrontHero
+            slides={feedData.heroSlides}
+            bind:currentIndex={storefrontStore.currentHeroIndex}
+            {heroScreensCache}
+            isFavorite={isGameFavorite}
+            onSelectGame={openGameDetail}
+            onStartDownload={(g) => onStartDownload(g.id, downloadPath)}
+            onToggleFavorite={handleToggleFavorite}
+            onNext={nextHero}
+            onPrev={prevHero}
+            onHoverChange={(h) => (isHeroHovered = h)}
+          />
+
+          <!-- 3. BACKLOG QUICK RETURN (only if playing/planned games exist) -->
+          {#if backlogGames.length > 0}
+            <section aria-label="Из вашего бэклога" class="space-y-3.5">
+              {@render shelfHeader('Из вашего бэклога', 'shelf-backlog')}
+              <div id="shelf-backlog" class="flex gap-3.5 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each backlogGames as item (item.game.id)}
+                  {@const thumb = sanitizeMediaUrl(item.game.headerImage || item.game.backgroundImage || item.game.capsuleImage || '')}
+                  {@const statusLabel = getFavoriteStatusLabel(item.status)}
+                  <div
+                    role="button"
+                    tabindex="0"
+                    onclick={() => openGameDetail(item.game)}
+                    onkeydown={(e) => e.key === 'Enter' && openGameDetail(item.game)}
+                    onmouseenter={(e) => handleCardHoverStart(item.game, e.currentTarget as HTMLElement, statusLabel)}
+                    onmouseleave={handleCardHoverEnd}
+                    onmousedown={handleCardHoverEnd}
+                    class="group flex-shrink-0 w-[210px] sm:w-[228px] cursor-pointer select-none text-left"
+                  >
+                    <div class="aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
+                      {#if thumb}
+                        <img
+                          src={thumb}
+                          alt={getDisplayTitle(item.game)}
+                          loading="lazy"
+                          decoding="async"
+                          class="w-full h-full object-cover brightness-[0.9] group-hover:brightness-100 transition-[filter] duration-150"
+                        />
+                      {:else}
+                        <div class="w-full h-full flex items-center justify-center text-white/20">
+                          <GameController size={22} />
+                        </div>
+                      {/if}
+                    </div>
+                    <div class="pt-2 px-0.5 space-y-0.5">
+                      <h4 class="text-[13px] font-medium text-white/90 group-hover:text-white truncate">
+                        {getDisplayTitle(item.game)}
+                      </h4>
+                      <span class="text-[11px] text-[#66c0f4] block truncate">{statusLabel}</span>
+                    </div>
+                  </div>
                 {/each}
               </div>
-            </div>
+            </section>
+          {/if}
 
-            <!-- Hero Bento Container: 2-Column Steam Layout in Ducke Bento Styling -->
-            <div class="grid grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-stretch">
-              
-              <!-- Left Column (~67%): Large Screen Viewport with Navigation -->
-              <div
-                class="col-span-12 lg:col-span-8 relative min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[8px] border border-white/10 overflow-hidden bg-black/60 cursor-pointer group flex items-center justify-center select-none shadow-lg"
-                onclick={() => (selectedGame = hero)}
-                role="button"
-                tabindex="0"
-                onkeydown={(e) => e.key === 'Enter' && (selectedGame = hero)}
-              >
-                {#if activeHeroImage}
-                  <img
-                    src={activeHeroImage}
-                    alt={getDisplayTitle(hero)}
-                    style="filter: saturate(0.9) brightness(0.95);"
-                    class="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.01]"
+          <!-- 4. PERSONALIZED WIDE CARDS ("Подобрано для вас") -->
+          {#if feedData.personalized.length > 0}
+            <section aria-label="Подобрано для вас" class="space-y-3.5">
+              {@render shelfHeader(
+                tasteProfile.hasPersonalSignals ? 'Подобрано для вас' : 'Стоит обратить внимание',
+                'shelf-personalized',
+                () => {
+                  const reasonMap: Record<number, string> = {};
+                  for (const item of feedData.personalizedFull) reasonMap[item.game.id] = item.reason;
+                  openCollection({
+                    id: 'personalized',
+                    title: tasteProfile.hasPersonalSignals ? 'Подобрано для вас' : 'Стоит обратить внимание',
+                    subtitle: 'На основе ваших жанров и библиотеки',
+                    games: feedData.personalizedFull.map((x) => x.game),
+                    reasonMap
+                  });
+                }
+              )}
+              <div id="shelf-personalized" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each feedData.personalized as rec (rec.game.id)}
+                  <StorefrontWideCard
+                    game={rec.game}
+                    reason={rec.reason}
+                    isFavorite={isGameFavorite(rec.game)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
                   />
-                {/if}
+                {/each}
+              </div>
+            </section>
+          {/if}
 
-                <!-- Dark vignette gradient -->
-                <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none"></div>
+          <!-- 5. CONTEXTUAL "SIMILAR TO <GAME 1>" OR WEEKLY STOPGAME -->
+          {#if feedData.anchorShelf1}
+            {@const sim = feedData.anchorShelf1}
+            <section aria-label="Похоже на {getDisplayTitle(sim.anchor)}" class="space-y-3.5">
+              <div class="flex items-center justify-between gap-4">
+                <div class="flex items-baseline gap-2.5 min-w-0">
+                  <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider shrink-0">
+                    Похоже на «{getDisplayTitle(sim.anchor)}»
+                  </span>
+                  {#if sim.subtitle}
+                    <span class="text-[11.5px] text-white/35 truncate hidden sm:inline">{sim.subtitle}</span>
+                  {/if}
+                </div>
 
-                <!-- Navigation Arrow: Prev -->
-                <button
-                  type="button"
-                  aria-label="Предыдущая игра"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    prevHero();
-                  }}
-                  class="absolute left-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
-                >
-                  <CaretLeft size={20} weight="bold" />
-                </button>
-
-                <!-- Navigation Arrow: Next -->
-                <button
-                  type="button"
-                  aria-label="Следующая игра"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    nextHero();
-                  }}
-                  class="absolute right-3 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/70 hover:bg-black/90 text-white opacity-40 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer active:scale-95 z-20"
-                >
-                  <CaretRight size={20} weight="bold" />
-                </button>
-
-                <!-- Bottom Label overlay -->
-                <div class="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3 pointer-events-none z-10">
-                  <div class="min-w-0">
-                    <h2 class="text-xl sm:text-2xl lg:text-3xl font-normal text-white tracking-tight drop-shadow truncate">
-                      {getDisplayTitle(hero)}
-                    </h2>
-                    {#if hero.genres && hero.genres.length > 0}
-                      <div class="flex items-center gap-2 mt-1 text-[12px] font-light text-white/70 drop-shadow">
-                        <span>{hero.genres.slice(0, 3).join(' • ')}</span>
-                        {#if hero.releaseDate}
-                          <span>•</span>
-                          <span>{hero.releaseDate}</span>
-                        {/if}
-                      </div>
-                    {/if}
-                  </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  {#if tasteProfile.anchorGames.length > 1}
+                    <button
+                      type="button"
+                      onclick={() => storefrontStore.cycleAnchor()}
+                      class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+                    >
+                      Другая игра
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    onclick={() =>
+                      openCollection({
+                        id: `similar-${sim.anchor.id}`,
+                        title: `Похоже на «${getDisplayTitle(sim.anchor)}»`,
+                        subtitle: sim.subtitle,
+                        games: sim.games
+                      })}
+                    class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+                  >
+                    Все →
+                  </button>
+                  {@render shelfArrows('shelf-similar-1')}
                 </div>
               </div>
 
-              <!-- Right Column (~33%): Capsule, Specs, 4 Screenshots Grid & Action Deck -->
-              <div class="col-span-12 lg:col-span-4 flex flex-col justify-between p-4 sm:p-5 rounded-[8px] bg-[#0d1117] border border-white/[0.06] gap-3">
-                <div class="space-y-3">
-                  <!-- Header Capsule / Landscape Art (Steam 460x215) -->
-                  {#if hero.headerImage || hero.capsuleImage}
-                    <div class="w-full aspect-[460/215] rounded-[6px] overflow-hidden bg-black/40 flex-shrink-0">
-                      <img
-                        src={hero.headerImage || hero.capsuleImage}
-                        alt={getDisplayTitle(hero)}
-                        style="filter: saturate(0.85) brightness(0.92);"
-                        class="w-full h-full object-cover"
-                      />
-                    </div>
-                  {/if}
+              <div id="shelf-similar-1" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each sim.games as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {:else if feedData.topStopGameShelves.length > 0}
+            {@render stopGameShelf(feedData.topStopGameShelves[0])}
+          {/if}
 
-                  <!-- Short Synopsis / Description -->
-                  {#if hero.shortDescription}
-                    <p class="text-xs text-white/[0.70] leading-relaxed font-normal line-clamp-3">
-                      {hero.shortDescription}
-                    </p>
-                  {/if}
+          <!-- 6. GENRE & CATEGORY TILES -->
+          <StorefrontCategoryGrid
+            categories={feedData.genreTiles}
+            onSelectCategory={openCategoryById}
+          />
 
-                  <!-- 4 Mini Screenshots Grid (Steam Hover/Click/Focus Switch) -->
-                  <div class="space-y-1.5 pt-1">
-                    <div class="flex items-center justify-between">
-                      <span class="text-[11px] font-medium text-white/[0.45] uppercase tracking-wider">Скриншоты</span>
-                      {#if heroScreens.length > 0}
-                        <span class="text-[10px] font-mono text-white/[0.35] tabular-nums">{heroPreviewIndex === 0 ? 1 : heroPreviewIndex} / {heroScreens.length}</span>
-                      {/if}
-                    </div>
-                    <div class="grid grid-cols-2 gap-2">
-                      {#if heroScreens.length > 0}
-                        {#each heroScreens as sUrl, sIdx}
-                          <button
-                            type="button"
-                            onmouseenter={() => (heroPreviewIndex = sIdx + 1)}
-                            onfocus={() => (heroPreviewIndex = sIdx + 1)}
-                            onclick={() => (heroPreviewIndex = sIdx + 1)}
-                            class="relative aspect-[16/9] rounded-[6px] overflow-hidden bg-white/[0.02] transition-all cursor-pointer {heroPreviewIndex === sIdx + 1 || (heroPreviewIndex === 0 && sIdx === 0) ? 'ring-2 ring-white/80 opacity-100 shadow-md' : 'opacity-60 hover:opacity-100'}"
-                          >
-                            <img src={sUrl} alt="Скриншот {sIdx + 1}" class="w-full h-full object-cover" />
-                          </button>
-                        {/each}
+          <!-- 7. CURATED SHELVES #1: RECENT & HIDDEN GEMS -->
+          {#if feedData.recent.length > 0}
+            <section aria-label="Свежие релизы и обновления" class="space-y-3.5">
+              {@render shelfHeader('Свежие релизы и обновления', 'shelf-recent', () =>
+                openCollection({
+                  id: 'recent-all',
+                  title: 'Свежие релизы и обновления',
+                  games: getRecentGames(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                })
+              )}
+              <div id="shelf-recent" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each feedData.recent as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if feedData.hiddenGems.length > 0}
+            <section aria-label="Скрытые жемчужины" class="space-y-3.5">
+              {@render shelfHeader('Скрытые жемчужины', 'shelf-gems', () =>
+                openCollection({
+                  id: 'gems-all',
+                  title: 'Скрытые жемчужины',
+                  subtitle: 'Высокие оценки при небольшом числе отзывов',
+                  games: getHiddenGems(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                })
+              )}
+              <div id="shelf-gems" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each feedData.hiddenGems as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          <!-- 8. SPOTLIGHT BANNER ("В фокусе") -->
+          {#if feedData.spotlight}
+            <StorefrontSpotlight
+              game={feedData.spotlight.game}
+              screens={heroScreensCache[feedData.spotlight.game.id] || feedData.spotlight.game.screenshots || []}
+              reason={feedData.spotlight.reason}
+              isFavorite={isGameFavorite(feedData.spotlight.game)}
+              onSelect={openGameDetail}
+              onDownload={(g) => onStartDownload(g.id, downloadPath)}
+              onToggleFavorite={handleToggleFavorite}
+              onCycle={() => storefrontStore.cycleSpotlight()}
+            />
+          {/if}
+
+          <!-- 9. INTERACTIVE QUICK PICKER ("Во что поиграть?") -->
+          <StorefrontQuickPicker
+            games={allGames}
+            isExcluded={storefrontStore.isDismissed}
+            isFavorite={isGameFavorite}
+            onSelectGame={openGameDetail}
+            onToggleFavorite={handleToggleFavorite}
+            onHoverStart={handleCardHoverStart}
+            onHoverEnd={handleCardHoverEnd}
+          />
+
+          <!-- 10. CURATED SHELVES #2: GAMEPAD, COMPACT <=10GB, SIMILAR #2 -->
+          {#if feedData.gamepadReady.length > 0}
+            <section aria-label="Для геймпада и Steam Deck" class="space-y-3.5">
+              {@render shelfHeader('Для геймпада и Steam Deck', 'shelf-gamepad', () =>
+                openCollection({
+                  id: 'gamepad-all',
+                  title: 'Для геймпада и Steam Deck',
+                  subtitle: 'Полная поддержка контроллера',
+                  games: getGamepadReadyGames(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                })
+              )}
+              <div id="shelf-gamepad" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each feedData.gamepadReady as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if feedData.compactHits.length > 0}
+            <section aria-label="Компактные до 10 ГБ" class="space-y-3.5">
+              {@render shelfHeader('Компактные до 10 ГБ', 'shelf-compact', () =>
+                openCollection({
+                  id: 'compact-all',
+                  title: 'Компактные до 10 ГБ',
+                  games: getCompactHits(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                })
+              )}
+              <div id="shelf-compact" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each feedData.compactHits as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if feedData.anchorShelf2}
+            {@const sim2 = feedData.anchorShelf2}
+            <section aria-label="Похоже на {getDisplayTitle(sim2.anchor)}" class="space-y-3.5">
+              {@render shelfHeader(`Похоже на «${getDisplayTitle(sim2.anchor)}»`, 'shelf-similar-2', () =>
+                openCollection({
+                  id: `similar2-${sim2.anchor.id}`,
+                  title: `Похоже на «${getDisplayTitle(sim2.anchor)}»`,
+                  subtitle: sim2.subtitle,
+                  games: sim2.games
+                })
+              )}
+              <div id="shelf-similar-2" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+                {#each sim2.games as g (g.id)}
+                  <StorefrontPosterCard
+                    game={g}
+                    isFavorite={isGameFavorite(g)}
+                    isInstalled={isGameInstalled(g)}
+                    onSelect={openGameDetail}
+                    onToggleFavorite={handleToggleFavorite}
+                    onDismiss={handleDismissGame}
+                    onHoverStart={handleCardHoverStart}
+                    onHoverEnd={handleCardHoverEnd}
+                  />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          <!-- 11. EXTENDED TOP-10 TABBED LIST (7 TABS, NO BORDERS, NO NESTED BOXES) -->
+          <section aria-label="Топ-10 по категориям" class="space-y-4">
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {#each tabDefs as tab (tab.id)}
+                <button
+                  type="button"
+                  onclick={() => (activeTabList = tab.id)}
+                  class="px-3.5 py-1.5 rounded-[6px] text-[12px] transition-colors cursor-pointer whitespace-nowrap {activeTabList === tab.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.03] text-white/55 hover:text-white hover:bg-white/[0.07]'}"
+                >
+                  {tab.label}
+                </button>
+              {/each}
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+              {#each currentTabListGames as g, idx (g.id)}
+                {@const thumb = sanitizeMediaUrl(g.headerImage || g.capsuleImage || g.iconUrl || '')}
+                {@const fav = isGameFavorite(g)}
+                <div
+                  role="button"
+                  tabindex="0"
+                  onclick={() => openGameDetail(g)}
+                  onkeydown={(e) => e.key === 'Enter' && openGameDetail(g)}
+                  onmouseenter={(e) => handleCardHoverStart(g, e.currentTarget as HTMLElement)}
+                  onmouseleave={handleCardHoverEnd}
+                  onmousedown={handleCardHoverEnd}
+                  class="group h-[64px] rounded-[8px] hover:bg-white/[0.04] px-3 flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer select-none"
+                >
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-5 text-[11px] font-mono text-white/30 text-center tabular-nums flex-shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <div class="w-[72px] h-[42px] rounded-[5px] overflow-hidden bg-white/[0.03] flex-shrink-0 flex items-center justify-center">
+                      {#if thumb}
+                        <img src={thumb} alt="" loading="lazy" decoding="async" class="w-full h-full object-cover" />
                       {:else}
-                        {#each [1, 2, 3, 4] as _}
-                          <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-                        {/each}
+                        <GameController size={16} class="text-white/25" />
+                      {/if}
+                    </div>
+
+                    <div class="min-w-0 flex flex-col justify-center gap-0.5">
+                      <h4 class="text-[13.5px] font-medium text-white/90 group-hover:text-white truncate">
+                        {getDisplayTitle(g)}
+                      </h4>
+                      {#if g.genres && g.genres.length > 0}
+                        <div class="text-[11px] text-white/45 truncate">
+                          {g.genres.slice(0, 2).join(' · ')}
+                        </div>
                       {/if}
                     </div>
                   </div>
 
-                  <!-- Specs Table in Ducke format -->
-                  <div class="divide-y divide-white/[0.04] text-xs pt-1">
-                    {#if hero.reviewScoreDesc || hero.reviewPercent}
-                      <div class="flex items-center justify-between py-1.5">
-                        <span class="text-[11px] font-medium text-white/[0.50]">Обзоры</span>
-                        <span class="font-normal {(hero.reviewPercent || 0) >= 70 ? 'text-[#66c0f4]' : 'text-amber-400'}">
-                          {hero.reviewScoreDesc || `${hero.reviewPercent}%`}
-                          {#if hero.totalReviews}
-                            <span class="text-[11px] font-mono text-white/[0.42] ml-1 tabular-nums">({hero.totalReviews.toLocaleString('ru-RU')})</span>
-                          {/if}
-                        </span>
-                      </div>
+                  <div class="flex items-center gap-3 flex-shrink-0 tabular-nums">
+                    {#if g.reviewPercent}
+                      <span class="text-[11.5px] font-mono text-[#66c0f4]">{g.reviewPercent}%</span>
                     {/if}
-
-                    {#if hero.sizeDisplay}
-                      <div class="flex items-center justify-between py-1.5">
-                        <span class="text-[11px] font-medium text-white/[0.50]">Размер</span>
-                        <span class="font-mono text-white/80 font-normal tabular-nums">{hero.sizeDisplay}</span>
-                      </div>
+                    {#if g.sizeDisplay}
+                      <span class="text-[11.5px] font-mono text-white/40 hidden sm:inline">{g.sizeDisplay}</span>
                     {/if}
+                    <button
+                      type="button"
+                      title={fav ? 'Убрать из избранного' : 'В избранное'}
+                      aria-label={fav ? 'Убрать из избранного' : 'В избранное'}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        handleToggleFavorite(g);
+                      }}
+                      class="w-7 h-7 rounded-[6px] flex items-center justify-center transition-opacity cursor-pointer {fav ? 'text-[#66c0f4] opacity-100' : 'text-white/45 hover:text-white opacity-0 group-hover:opacity-100'}"
+                    >
+                      <BookmarkSimple size={14} weight={fav ? 'fill' : 'regular'} />
+                    </button>
                   </div>
                 </div>
-
-                <!-- Action Button in Ducke Style -->
-                <div class="pt-2 flex items-center justify-between gap-2.5">
-                  <button
-                    type="button"
-                    onclick={() => (selectedGame = hero)}
-                    class="flex-1 h-10 px-5 rounded-[6px] bg-white text-slate-950 font-semibold text-xs hover:bg-white/90 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <span>Открыть страницу</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onclick={() => onStartDownload(hero.id, downloadPath)}
-                    class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white transition-all cursor-pointer flex items-center justify-center"
-                    title="Скачать"
-                    aria-label="Скачать"
-                  >
-                    <Download size={16} weight="regular" />
-                  </button>
-                </div>
-              </div>
-
-            </div>
-          </section>
-        {/if}
-
-        <!-- ====================================================== -->
-        <!-- 2. TOP STOPGAME COMPILATIONS (BEFORE STEAM SHELVES)    -->
-        <!-- ====================================================== -->
-        {#each deduplicatedData.topShelves as compShelf (compShelf.id)}
-          {@render stopGameShelf(compShelf)}
-        {/each}
-
-        <!-- ====================================================== -->
-        <!-- 3. TOP RATED GAMES SHELF (DEDUPLICATED)                -->
-        <!-- ====================================================== -->
-        {#if deduplicatedData.topRated.length > 0}
-          <section aria-label="Высокий рейтинг" class="space-y-3">
-            <div class="flex items-center justify-between px-1">
-              <div class="flex items-center gap-2">
-                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider">Высокий рейтинг</span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Прокрутить назад"
-                  onclick={() => scrollShelf('shelf-toprated', 'left')}
-                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <CaretLeft size={16} weight="regular" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Прокрутить вперёд"
-                  onclick={() => scrollShelf('shelf-toprated', 'right')}
-                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <CaretRight size={16} weight="regular" />
-                </button>
-              </div>
-            </div>
-
-            <!-- Horizontal Immersive Poster Cards -->
-            <div
-              id="shelf-toprated"
-              class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-2 pt-1"
-            >
-              {#each deduplicatedData.topRated as g (g.id)}
-                {@render gamePosterCard({
-                  game: g,
-                  title: getDisplayTitle(g),
-                  topCategory: g.genres && g.genres.length > 0 ? g.genres[0] : 'Steam',
-                  year: g.releaseDate?.match(/\b(19\d\d|20\d\d)\b/)?.[1],
-                  size: g.sizeDisplay,
-                  score: g.reviewPercent ? `${g.reviewPercent}%` : undefined,
-                  image: g.capsuleImage || g.headerImage || g.backgroundImage,
-                  inLibrary: true,
-                  onClick: () => (selectedGame = g)
-                })}
               {/each}
             </div>
           </section>
-        {/if}
 
-        <!-- ====================================================== -->
-        <!-- 4. RECENTLY ADDED & UPDATED SHELF (DEDUPLICATED)       -->
-        <!-- ====================================================== -->
-        {#if deduplicatedData.recent.length > 0}
-          <section aria-label="Новинки" class="space-y-3">
-            <div class="flex items-center justify-between px-1">
-              <div class="flex items-center gap-2">
-                <span class="text-[12px] font-medium text-white/[0.55] uppercase tracking-wider">Новинки</span>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Прокрутить назад"
-                  onclick={() => scrollShelf('shelf-recent', 'left')}
-                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <CaretLeft size={16} weight="regular" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Прокрутить вперёд"
-                  onclick={() => scrollShelf('shelf-recent', 'right')}
-                  class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <CaretRight size={16} weight="regular" />
-                </button>
-              </div>
-            </div>
-
-            <!-- Horizontal Immersive Poster Cards -->
-            <div
-              id="shelf-recent"
-              class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-2 pt-1"
-            >
-              {#each deduplicatedData.recent as g (g.id)}
-                {@render gamePosterCard({
-                  game: g,
-                  title: getDisplayTitle(g),
-                  topCategory: g.genres && g.genres.length > 0 ? g.genres[0] : 'Релиз',
-                  year: g.releaseDate?.match(/\b(19\d\d|20\d\d)\b/)?.[1] || g.uploadDate,
-                  size: g.sizeDisplay,
-                  image: g.capsuleImage || g.headerImage || g.backgroundImage,
-                  inLibrary: true,
-                  onClick: () => (selectedGame = g)
-                })}
-              {/each}
-            </div>
-          </section>
-        {/if}
-
-        <!-- ====================================================== -->
-        <!-- 5. STEAM TABBED TOP-10 LIST WIDGET                     -->
-        <!-- ====================================================== -->
-        <section aria-label="Популярные категории" class="space-y-3 pt-2">
-          <!-- Tab Headers -->
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1">
-            <button
-              type="button"
-              onclick={() => (activeTabList = 'topRated')}
-              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'topRated' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
-            >
-              Лидеры рейтинга
-            </button>
-            <button
-              type="button"
-              onclick={() => (activeTabList = 'recent')}
-              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'recent' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
-            >
-              Новинки
-            </button>
-            <button
-              type="button"
-              onclick={() => (activeTabList = 'rpg')}
-              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'rpg' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
-            >
-              RPG
-            </button>
-            <button
-              type="button"
-              onclick={() => (activeTabList = 'indie')}
-              class="px-3 py-1.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border {activeTabList === 'indie' ? 'bg-white/[0.12] text-white border-white/15' : 'bg-white/[0.025] text-white/50 border-transparent hover:text-white hover:bg-white/[0.05]'}"
-            >
-              Инди
-            </button>
-          </div>
-
-          <!-- Compact Rows List in Ducke Card Style (h-64px rows) -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {#each currentTabListGames as g, idx (g.id)}
-              {@const thumb = g.capsuleImage || g.headerImage || g.iconUrl}
-              <div
-                role="button"
-                tabindex="0"
-                onclick={() => (selectedGame = g)}
-                onkeydown={(e) => e.key === 'Enter' && (selectedGame = g)}
-                class="group relative h-[64px] min-h-[64px] rounded-[8px] bg-[#0d1117]/80 hover:bg-[#11141c] border border-white/[0.05] hover:border-white/[0.12] px-3 py-2 flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer select-none"
-              >
-                <div class="flex items-center gap-3 min-w-0">
-                  <span class="w-5 text-[11px] font-mono text-white/30 text-center tabular-nums flex-shrink-0">{String(idx + 1).padStart(2, '0')}</span>
-                  <div class="w-[44px] h-[44px] rounded-[6px] overflow-hidden bg-white/[0.02] flex-shrink-0 flex items-center justify-center">
-                    {#if thumb && !brokenPosterImages[thumb]}
-                      <img
-                        src={thumb}
-                        alt={getDisplayTitle(g)}
-                        style="filter: saturate(0.85) brightness(0.9);"
-                        class="w-full h-full object-cover"
-                        onerror={() => { brokenPosterImages[thumb] = true; }}
-                      />
-                    {:else}
-                      <div class="w-full h-full flex items-center justify-center text-white/30">
-                        <GameController size={18} weight="regular" />
-                      </div>
-                    {/if}
-                  </div>
-
-                  <div class="min-w-0 flex flex-col justify-center gap-[2px]">
-                    {#if g.genres && g.genres.length > 0}
-                      <div class="text-[11px] text-white/[0.45] leading-tight truncate">
-                        {g.genres.slice(0, 2).join(' • ')}
-                      </div>
-                    {/if}
-                    <h4 class="text-[13px] font-medium text-white/[0.92] truncate group-hover:text-white">
-                      {getDisplayTitle(g)}
-                    </h4>
-                  </div>
-                </div>
-
-                <div class="min-w-[116px] flex-shrink-0 flex items-center justify-end text-right gap-2.5 tabular-nums">
-                  {#if g.reviewPercent}
-                    <span class="text-[11px] font-mono text-[#66c0f4]">
-                      {g.reviewPercent}%
-                    </span>
-                  {/if}
-                  {#if g.sizeDisplay}
-                    <span class="text-[11px] font-mono text-white/[0.45]">
-                      {g.sizeDisplay}
-                    </span>
-                  {/if}
-                </div>
-              </div>
+          <!-- 12. INFINITE SCROLL: MULTI-CATEGORY STOPGAME COMPILATIONS -->
+          {#if feedData.anchorShelf1 && feedData.topStopGameShelves.length > 0}
+            {#each feedData.topStopGameShelves as compShelf (compShelf.id)}
+              {@render stopGameShelf(compShelf)}
             {/each}
-          </div>
-        </section>
+          {/if}
 
-        <!-- ====================================================== -->
-        <!-- 6. INFINITE SCROLL: FURTHER STOPGAME SHELVES BELOW     -->
-        <!-- ====================================================== -->
-        {#each deduplicatedData.bottomShelves as compShelf (compShelf.id)}
-          {@render stopGameShelf(compShelf)}
-        {/each}
+          {#each feedData.bottomStopGameShelves as compShelf (compShelf.id)}
+            {@render stopGameShelf(compShelf)}
+          {/each}
 
-        <!-- Bottom Loading Indicator when fetching more shelves -->
-        {#if isLoadingMore}
-          <div class="flex items-center justify-center gap-2 py-6 text-xs text-white/50 font-light">
-            <ArrowsClockwise size={16} class="animate-spin text-sky-400" />
-            <span>Загрузка следующих подборок...</span>
-          </div>
-        {/if}
-
+          {#if isLoadingMore}
+            <div class="flex items-center justify-center gap-2 py-6 text-xs text-white/45">
+              <ArrowsClockwise size={15} class="animate-spin text-[#66c0f4]" />
+              <span>Загрузка следующих подборок...</span>
+            </div>
+          {/if}
         {/if}
       </div>
     </div>
   {/if}
+
+  <!-- Single Floating Steam-Style Hover Preview Popover -->
+  <StorefrontHoverPreview
+    game={hoverGame}
+    anchorRect={hoverRect}
+    visible={hoverVisible}
+    reason={hoverReason}
+  />
 </div>
 
-<!-- ===================================================================== -->
-<!-- SNIPPET 1: STOPGAME SHELF ROW                                         -->
-<!-- ===================================================================== -->
-{#snippet stopGameShelf(compShelf: { id: string; title: string; games: CompilationGame[] })}
-  <section aria-label={cleanCompilationTitle(compShelf.title)} class="space-y-3">
-    <div class="flex items-center justify-between px-1">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="text-[12px] font-light text-white/[0.50] uppercase tracking-wider truncate">
-          {cleanCompilationTitle(compShelf.title)}
+{#snippet shelfArrows(shelfId: string)}
+  <div class="flex items-center gap-1">
+    <button
+      type="button"
+      aria-label="Прокрутить назад"
+      onclick={() => scrollShelf(shelfId, 'left')}
+      class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+    >
+      <CaretLeft size={15} weight="regular" />
+    </button>
+    <button
+      type="button"
+      aria-label="Прокрутить вперёд"
+      onclick={() => scrollShelf(shelfId, 'right')}
+      class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+    >
+      <CaretRight size={15} weight="regular" />
+    </button>
+  </div>
+{/snippet}
+
+{#snippet shelfHeader(title: string, shelfId: string, onShowAll?: () => void)}
+  <div class="flex items-center justify-between gap-4">
+    <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider truncate">{title}</span>
+    <div class="flex items-center gap-2 shrink-0">
+      {#if onShowAll}
+        <button
+          type="button"
+          onclick={onShowAll}
+          class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+        >
+          Все →
+        </button>
+      {/if}
+      {@render shelfArrows(shelfId)}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet stopGameShelf(compShelf: { id: string; title: string; subtitle?: string; games: CompilationGame[] })}
+  <section aria-label={compShelf.title} class="space-y-3.5">
+    <div class="flex items-center justify-between gap-4">
+      <div class="flex items-baseline gap-2.5 min-w-0">
+        <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider truncate">
+          {compShelf.title}
         </span>
+        {#if compShelf.subtitle}
+          <span class="text-[11.5px] text-white/35 shrink-0 hidden sm:inline">{compShelf.subtitle}</span>
+        {/if}
       </div>
-      <div class="flex items-center gap-1.5 flex-shrink-0">
+
+      <div class="flex items-center gap-2 shrink-0">
         <button
           type="button"
-          aria-label="Прокрутить назад"
-          onclick={() => scrollShelf(`shelf-sg-${compShelf.id}`, 'left')}
-          class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+          onclick={() =>
+            openCollection({
+              id: `sg-${compShelf.id}`,
+              title: compShelf.title,
+              subtitle: compShelf.subtitle,
+              games: compShelf.games.filter((cg) => cg.duckeGame).map((cg) => cg.duckeGame!)
+            })}
+          class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
         >
-          <CaretLeft size={16} weight="regular" />
+          Все →
         </button>
-        <button
-          type="button"
-          aria-label="Прокрутить вперед"
-          onclick={() => scrollShelf(`shelf-sg-${compShelf.id}`, 'right')}
-          class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/70 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-        >
-          <CaretRight size={16} weight="regular" />
-        </button>
+        {@render shelfArrows(`shelf-sg-${compShelf.id}`)}
       </div>
     </div>
 
-    <!-- Horizontal Immersive Poster Cards in Reference Design -->
-    <div
-      id={`shelf-sg-${compShelf.id}`}
-      class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-2 pt-1"
-    >
-      {#each compShelf.games as g (g.stopGameId || g.title)}
-        {@const posterSrc = g.duckeGame?.capsuleImage || g.posterUrl || g.duckeGame?.headerImage}
-        {@render gamePosterCard({
-          game: g.duckeGame,
-          title: g.title,
-          topCategory: g.duckeGame?.genres && g.duckeGame.genres.length > 0 ? g.duckeGame.genres[0] : 'Ducke',
-          year: g.year,
-          size: g.duckeGame?.sizeDisplay,
-          image: posterSrc,
-          onClick: () => {
-            if (g.duckeGame) {
-              selectedGame = g.duckeGame;
-            }
-          }
-        })}
+    <div id={`shelf-sg-${compShelf.id}`} class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+      {#each compShelf.games as cg (cg.stopGameId || cg.title)}
+        {#if cg.duckeGame}
+          <StorefrontPosterCard
+            game={cg.duckeGame}
+            title={cg.title}
+            isFavorite={isGameFavorite(cg.duckeGame)}
+            isInstalled={isGameInstalled(cg.duckeGame)}
+            onSelect={openGameDetail}
+            onToggleFavorite={handleToggleFavorite}
+            onDismiss={handleDismissGame}
+            onHoverStart={handleCardHoverStart}
+            onHoverEnd={handleCardHoverEnd}
+          />
+        {/if}
       {/each}
     </div>
   </section>
 {/snippet}
 
-<!-- ===================================================================== -->
-<!-- SNIPPET 2: EDITORIAL IMMERSIVE POSTER CARD (CLEAN STEAMOS)            -->
-<!-- ===================================================================== -->
-{#snippet gamePosterCard(props: {
-  game?: GameEntity | null;
-  title: string;
-  topCategory?: string;
-  year?: string | number;
-  size?: string;
-  score?: string;
-  image?: string;
-  inLibrary?: boolean;
-  onClick: () => void;
-})}
-  <div
-    role="button"
-    tabindex="0"
-    onclick={props.onClick}
-    onkeydown={(e) => e.key === 'Enter' && props.onClick()}
-    class="group relative flex-shrink-0 w-[190px] md:w-[216px] aspect-[1/1.42] rounded-[8px] overflow-hidden cursor-pointer select-none transition-all duration-200 ease-out hover:-translate-y-1 bg-[#0d1117] border border-white/[0.06] hover:border-white/25 text-left"
-  >
-    <!-- Full-bleed background poster image -->
-    {#if props.image && !brokenPosterImages[props.image]}
-      <img
-        src={props.image}
-        alt={props.title}
-        loading="lazy"
-        decoding="async"
-        class="absolute inset-0 w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] brightness-[0.88] contrast-[1.04]"
-        onerror={() => {
-          if (props.image) brokenPosterImages[props.image] = true;
-        }}
-      />
-    {:else}
-      <div class="absolute inset-0 w-full h-full flex items-center justify-center bg-[#11141c] text-white/25">
-        <GameController size={36} weight="regular" />
-      </div>
-    {/if}
-
-    <!-- Subtle top/bottom gradient scrim -->
-    <div class="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-transparent pointer-events-none"></div>
-
-    <!-- Top hover pills: score / size -->
-    {#if props.score || props.size}
-      <div class="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-10">
-        {#if props.score}
-          <span class="px-1.5 py-0.5 rounded-[5px] bg-[#07080a]/90 border border-white/10 text-[10px] font-mono font-semibold text-[#66c0f4] tabular-nums">
-            {props.score}
-          </span>
-        {:else}
-          <span></span>
-        {/if}
-        {#if props.size}
-          <span class="px-1.5 py-0.5 rounded-[5px] bg-[#07080a]/90 border border-white/10 text-[10px] font-mono text-white/85 tabular-nums">
-            {props.size}
-          </span>
-        {/if}
-      </div>
-    {/if}
-
-    <!-- Stable Bottom Caption -->
-    <div class="absolute bottom-0 inset-x-0 p-3.5 pointer-events-none z-10">
-      <h4 class="text-xs sm:text-[13px] font-semibold text-white truncate">{props.title}</h4>
-      {#if props.year || props.topCategory}
-        <span class="text-[11px] text-white/60 truncate block mt-0.5">
-          {props.year ? `${props.year} · ` : ''}{props.topCategory || ''}
-        </span>
-      {/if}
-    </div>
-  </div>
-{/snippet}
-
-<!-- ===================================================================== -->
-<!-- SNIPPET 3: STOREFRONT SKELETON (MATCHING GAMELISTSIDEBAR DESIGN)      -->
-<!-- ===================================================================== -->
 {#snippet storefrontSkeleton()}
-  <div class="space-y-8 select-none pointer-events-none">
-    
-    <!-- 1. Hero Skeleton (Bento Layout) -->
-    <section class="space-y-3">
-      <div class="flex items-center justify-between px-1">
-        <div class="flex items-center gap-2">
-          <div class="h-3.5 w-44 rounded-none bg-white/[0.05] animate-pulse"></div>
-          <span class="text-[11px] text-white/30 hidden sm:inline">•</span>
-          <div class="h-4 w-36 rounded-none bg-white/[0.03] border border-white/5 animate-pulse hidden sm:block"></div>
-        </div>
-        <div class="flex items-center gap-1.5">
-          {#each Array(6) as _, i}
-            <div class="h-[3px] rounded-none bg-white/10 {i === 0 ? 'w-5 bg-white/30' : 'w-2'}"></div>
+  <div class="space-y-10 select-none pointer-events-none">
+    <div class="grid grid-cols-12 gap-6 items-stretch">
+      <div class="col-span-12 lg:col-span-8 min-h-[380px] rounded-[10px] bg-white/[0.03] animate-pulse"></div>
+      <div class="col-span-12 lg:col-span-4 space-y-4 py-2">
+        <div class="h-16 rounded-[6px] bg-white/[0.03] animate-pulse"></div>
+        <div class="grid grid-cols-2 gap-2">
+          {#each Array(4) as _}
+            <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
           {/each}
         </div>
+        <div class="h-10 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
       </div>
+    </div>
 
-      <div class="grid grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-stretch">
-        <!-- Left Hero Viewport (~67%) -->
-        <div class="col-span-12 lg:col-span-8 min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[8px] bg-[#0d1117] border border-white/[0.06] p-6 sm:p-8 flex flex-col justify-end gap-3 relative overflow-hidden">
-          <div class="h-8 w-2/3 max-w-[360px] rounded-[4px] bg-white/[0.06] animate-pulse"></div>
-          <div class="h-4 w-1/3 max-w-[200px] rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-          <div class="flex items-center gap-2 pt-2">
-            <div class="h-6 w-20 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
-            <div class="h-6 w-24 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
-            <div class="h-6 w-16 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
-          </div>
-        </div>
-
-        <!-- Right Hero Sidebar (~33%) -->
-        <div class="col-span-12 lg:col-span-4 rounded-[8px] bg-[#0d1117] border border-white/[0.06] p-5 sm:p-6 flex flex-col justify-between space-y-4">
-          <div class="space-y-3.5">
-            <div class="space-y-1.5">
-              <div class="h-6 w-3/4 rounded-[4px] bg-white/[0.06] animate-pulse"></div>
-              <div class="h-3.5 w-full rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              <div class="h-3.5 w-4/5 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-            </div>
-
-            <!-- 2x2 Screenshots Skeleton Grid -->
-            <div class="grid grid-cols-2 gap-2 pt-1">
-              {#each Array(4) as _}
-                <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-              {/each}
-            </div>
-
-            <!-- Specs Lines -->
-            <div class="divide-y divide-white/[0.04] text-xs pt-1">
-              <div class="flex items-center justify-between py-1.5">
-                <div class="h-3 w-16 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-28 rounded-[4px] bg-white/[0.04] animate-pulse"></div>
-              </div>
-              <div class="flex items-center justify-between py-1.5">
-                <div class="h-3 w-14 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-20 rounded-[4px] bg-white/[0.04] animate-pulse"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Action Button Skeleton -->
-          <div class="pt-2 flex items-center gap-3">
-            <div class="flex-1 h-11 rounded-[6px] bg-white/[0.05] animate-pulse"></div>
-            <div class="w-11 h-11 rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Shelf Skeleton 1: "Высокий рейтинг в Steam" -->
-    <section class="space-y-3">
-      <div class="flex items-center justify-between px-1">
-        <div class="flex items-center gap-2">
-          <div class="h-3.5 w-48 rounded-none bg-white/[0.05] animate-pulse"></div>
-          <div class="h-3 w-32 rounded-none bg-white/[0.025] hidden sm:block"></div>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <div class="w-7 h-7 rounded-none bg-white/[0.02]"></div>
-          <div class="w-7 h-7 rounded-none bg-white/[0.02]"></div>
-        </div>
-      </div>
-
-      <div class="flex gap-4 overflow-hidden pb-2 pt-1">
-        {#each Array(7) as _, i}
-          {@const opacity = (Math.max(0.08, 1 - Math.pow(i / 6, 1.25) * 0.92)).toFixed(3)}
-          <div
-            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[8px] bg-[#0d1117] p-2 space-y-2.5 border border-white/[0.06] transition-opacity duration-300"
-            style="animation-delay: {i * 50}ms; opacity: {opacity};"
-          >
-            <div class="aspect-[2/3] w-full rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-            <div class="space-y-1.5 px-1 pb-1">
-              <div class="h-3.5 w-4/5 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
-              <div class="h-2.5 w-1/2 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              <div class="pt-1 flex items-center justify-between">
-                <div class="h-3 w-14 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-10 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              </div>
-            </div>
-          </div>
-        {/each}
-      </div>
-    </section>
-
-    <!-- 3. Shelf Skeleton 2: "Новинки каталога" -->
-    <section class="space-y-3">
-      <div class="flex items-center justify-between px-1">
-        <div class="flex items-center gap-2">
-          <div class="h-3.5 w-40 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
-          <div class="h-3 w-36 rounded-[4px] bg-white/[0.025] hidden sm:block"></div>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <div class="w-7 h-7 rounded-[6px] bg-white/[0.02]"></div>
-          <div class="w-7 h-7 rounded-[6px] bg-white/[0.02]"></div>
-        </div>
-      </div>
-
-      <div class="flex gap-4 overflow-hidden pb-2 pt-1">
-        {#each Array(7) as _, i}
-          {@const opacity = (Math.max(0.08, 1 - Math.pow(i / 6, 1.25) * 0.92)).toFixed(3)}
-          <div
-            class="w-[170px] sm:w-[190px] flex-shrink-0 rounded-[8px] bg-[#0d1117] p-2 space-y-2.5 border border-white/[0.06] transition-opacity duration-300"
-            style="animation-delay: {i * 50 + 80}ms; opacity: {opacity};"
-          >
-            <div class="aspect-[2/3] w-full rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-            <div class="space-y-1.5 px-1 pb-1">
-              <div class="h-3.5 w-3/4 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
-              <div class="h-2.5 w-2/5 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              <div class="pt-1 flex items-center justify-between">
-                <div class="h-3 w-12 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-                <div class="h-3 w-12 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              </div>
-            </div>
-          </div>
-        {/each}
-      </div>
-    </section>
-
-    <!-- 4. Tabbed Top-10 List Skeleton (identical style to GameListSidebar) -->
-    <section class="space-y-3 pt-2">
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1">
-        <div class="h-8 w-28 rounded-[6px] bg-white/[0.08] animate-pulse"></div>
-        <div class="h-8 w-24 rounded-[6px] bg-white/[0.025]"></div>
-        <div class="h-8 w-36 rounded-[6px] bg-white/[0.025]"></div>
-        <div class="h-8 w-20 rounded-[6px] bg-white/[0.025]"></div>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
-        {#each Array(6) as _, i}
-          {@const opacity = (Math.max(0.12, 1 - Math.pow(i / 5, 1.25) * 0.88)).toFixed(3)}
-          <div
-            class="h-[64px] rounded-[8px] bg-[#0d1117] p-2 flex items-center gap-3 border border-white/[0.06] transition-opacity duration-300"
-            style="animation-delay: {i * 40}ms; opacity: {opacity};"
-          >
-            <div class="w-[48px] h-[48px] rounded-[6px] bg-white/[0.03] animate-pulse flex-shrink-0"></div>
-            <div class="flex-1 space-y-1.5 min-w-0">
-              <div class="h-2 w-16 rounded-[4px] bg-white/[0.03] animate-pulse"></div>
-              <div class="h-3 w-3/4 rounded-[4px] bg-white/[0.05] animate-pulse"></div>
-            </div>
-            <div class="w-14 h-3.5 rounded-[4px] bg-white/[0.03] animate-pulse mr-2"></div>
-          </div>
-        {/each}
-      </div>
-    </section>
-
+    <div class="flex gap-4 overflow-hidden">
+      {#each Array(6) as _, i}
+        <div
+          class="w-[186px] aspect-[2/3] flex-shrink-0 rounded-[8px] bg-white/[0.03] animate-pulse"
+          style="opacity: {Math.max(0.15, 1 - i * 0.14)};"
+        ></div>
+      {/each}
+    </div>
   </div>
 {/snippet}
 
@@ -1294,7 +1548,7 @@
   }
   .custom-scrollbar::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.1);
-    border-radius: 0;
+    border-radius: 3px;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.2);
