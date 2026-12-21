@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/collections"
@@ -19,12 +22,13 @@ import (
 	"gamevault/pkg/scrapers"
 	"gamevault/pkg/steam"
 	"gamevault/pkg/updater"
+	"gamevault/pkg/winshell"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.2.6"
+const AppVersion = "1.2.7"
 
 // App struct
 type App struct {
@@ -61,6 +65,10 @@ type App struct {
 	syncHTTPOnce   sync.Once
 	syncCtx        context.Context
 	syncCancel     context.CancelFunc
+
+	trayIconICO []byte
+	winShell    *winshell.Controller
+	forceQuit   atomic.Bool
 }
 
 // NewApp creates a new App application struct
@@ -144,32 +152,48 @@ func (a *App) startup(ctx context.Context) {
 	a.steamManager = steam.NewManager()
 	a.updater = updater.NewUpdater("makswh/ducke", AppVersion, appDataDir)
 	a.updater.BeforeExit = func() {
+		a.forceQuit.Store(true)
 		a.shutdown(a.ctx)
 	}
 
-	// Initialize downloader and stream progress via Wails Events
+	// Initialize Windows system tray icon and taskbar progress integration
+	a.winShell = winshell.NewController("Ducke", a.trayIconICO, winshell.TrayCallbacks{
+		OnShow: a.ShowFromTray,
+		OnQuit: a.QuitApp,
+	})
+	if err := a.winShell.Start(); err != nil {
+		log.Printf("[System] Warning: failed to start Windows shell integration (tray/taskbar): %v", err)
+	}
+
+	// Initialize downloader and stream progress via Wails Events + Windows taskbar progress
 	a.downloader = downloader.NewDownloadManager(db, cfgMgr, func(event downloader.DownloadProgressEvent) {
 		a.emitEvent("download:progress", event)
+		a.syncTaskbarProgress()
 	}, func() {
 		a.emitEvent("downloads:updated", nil)
+		a.syncTaskbarProgress()
 	})
 
 	// Initialize external scraper addons manager & background scheduler
 	a.initScraperManager()
 
-	// Background check for updates after interface finishes initial load
+	// Background check for updates after interface finishes initial load (if enabled in settings)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("[Updater] Recovered from panic in updater goroutine: %v", r)
 			}
 		}()
-		time.Sleep(5 * time.Second)
+		time.Sleep(3 * time.Second)
+		if a.cfgManager == nil || !a.cfgManager.GetSettings().AutoCheckUpdates {
+			log.Printf("[Updater] Startup update check disabled in settings")
+			return
+		}
 		if a.updater != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			info, err := a.updater.CheckForUpdates(ctx)
-			if err == nil && info != nil && info.HasUpdate {
+			if err == nil && info != nil && info.HasUpdate && info.DownloadURL != "" {
 				log.Printf("[Updater] New version available: %s (current: %s)", info.LatestVersion, info.CurrentVersion)
 				a.emitEvent("update:available", info)
 			}
@@ -238,7 +262,119 @@ func (a *App) triggerBackgroundEnrichment() {
 	)
 }
 
+func (a *App) onWindowReady() {
+	if a.winShell != nil {
+		a.winShell.BindMainWindow()
+		a.syncTaskbarProgress()
+	}
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	if a.forceQuit.Load() {
+		return false
+	}
+	if a.winShell != nil && a.winShell.IsTrayActive() {
+		wailsRuntime.WindowHide(ctx)
+		return true
+	}
+	return false
+}
+
+// ShowFromTray restores and focuses the main application window from the system tray.
+func (a *App) ShowFromTray() {
+	if a.ctx == nil {
+		return
+	}
+	wailsRuntime.WindowShow(a.ctx)
+	if wailsRuntime.WindowIsMinimised(a.ctx) {
+		wailsRuntime.WindowUnminimise(a.ctx)
+	}
+	if a.winShell != nil {
+		a.winShell.BringMainWindowToFront()
+		a.syncTaskbarProgress()
+		time.AfterFunc(150*time.Millisecond, a.syncTaskbarProgress)
+	}
+}
+
+// QuitApp bypasses close-to-tray and exits the application cleanly.
+func (a *App) QuitApp() {
+	a.forceQuit.Store(true)
+	if a.ctx != nil {
+		wailsRuntime.Quit(a.ctx)
+	}
+}
+
+func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (winshell.ProgressState, uint64, uint64, string) {
+	var downloadingCount int
+	var totalBytes, downloadedBytes int64
+	var maxPct float64
+	var hasPending bool
+
+	for _, t := range tasks {
+		switch t.Status {
+		case downloader.StatusDownloading:
+			downloadingCount++
+			if t.TotalBytes > 0 {
+				totalBytes += t.TotalBytes
+				dl := t.DownloadedBytes
+				if dl < 0 {
+					dl = 0
+				}
+				if dl > t.TotalBytes {
+					dl = t.TotalBytes
+				}
+				downloadedBytes += dl
+			}
+			if t.ProgressPercent > maxPct {
+				maxPct = t.ProgressPercent
+			}
+		case downloader.StatusScanning, downloader.StatusQueued:
+			hasPending = true
+		}
+	}
+
+	if downloadingCount > 0 {
+		if totalBytes > 0 {
+			pct := (float64(downloadedBytes) / float64(totalBytes)) * 100
+			if pct < 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+			completed := uint64(math.Round(pct * 100))
+			return winshell.ProgressNormal, completed, 10000, fmt.Sprintf("Ducke — Загрузка %.0f%%", pct)
+		}
+		if maxPct > 0 {
+			pct := maxPct
+			if pct > 100 {
+				pct = 100
+			}
+			completed := uint64(math.Round(pct * 100))
+			return winshell.ProgressNormal, completed, 10000, fmt.Sprintf("Ducke — Загрузка %.0f%%", pct)
+		}
+		return winshell.ProgressIndeterminate, 0, 0, "Ducke — Подготовка загрузки..."
+	}
+
+	if hasPending {
+		return winshell.ProgressIndeterminate, 0, 0, "Ducke — Подготовка загрузки..."
+	}
+
+	return winshell.ProgressNone, 0, 0, "Ducke"
+}
+
+func (a *App) syncTaskbarProgress() {
+	if a.winShell == nil || a.downloader == nil {
+		return
+	}
+	state, completed, total, tooltip := computeDownloadShellProgress(a.downloader.GetTasks())
+	a.winShell.SetTaskbarProgress(state, completed, total)
+	a.winShell.SetTooltip(tooltip)
+}
+
 func (a *App) shutdown(ctx context.Context) {
+	if a.winShell != nil {
+		a.winShell.Close()
+	}
 	if a.scraperManager != nil {
 		a.scraperManager.Shutdown()
 	}

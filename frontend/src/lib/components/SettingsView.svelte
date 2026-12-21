@@ -69,6 +69,7 @@
     steamApiKey: string;
     enableLogs?: boolean;
     autoExtractArchives?: boolean;
+    autoCheckUpdates?: boolean;
     activeServer?: ServerConfig;
     savedServers: ServerConfig[];
     torrentSources?: any[];
@@ -129,6 +130,7 @@
     steamApiKey: '',
     enableLogs: false,
     autoExtractArchives: true,
+    autoCheckUpdates: true,
     savedServers: [],
     torrentSources: [],
     torrentAllowedCountries: [],
@@ -168,6 +170,7 @@
     downloadUrl?: string;
     assetName?: string;
     assetSize?: number;
+    assetMissing?: boolean;
   }
 
   interface UpdateProgress {
@@ -185,6 +188,7 @@
   let updateProgress = $state<UpdateProgress | null>(null);
   let isDownloadingUpdate = $state<boolean>(false);
   let isUpdateReadyToInstall = $state<boolean>(false);
+  let isApplyingUpdate = $state<boolean>(false);
   let updateErrorMessage = $state<string | null>(null);
 
   async function handleCheckUpdates() {
@@ -201,7 +205,11 @@
 
       if (res) {
         updateCheckResult = res;
-        if (!res.hasUpdate) {
+        if (res.hasUpdate && res.downloadUrl) {
+          updateCheckMessage = null;
+        } else if (res.assetMissing) {
+          updateCheckMessage = null;
+        } else {
           updateCheckMessage = `Установлена актуальная версия (v${res.currentVersion || appInfo.version})`;
         }
       } else {
@@ -217,6 +225,7 @@
 
   async function handleStartDownloadUpdate() {
     isDownloadingUpdate = true;
+    isApplyingUpdate = false;
     updateErrorMessage = null;
     updateProgress = {
       downloadedBytes: 0,
@@ -227,14 +236,19 @@
     };
 
     try {
-      if (typeof (AppAPI as any)?.StartUpdateDownload === 'function') {
+      if (typeof (AppAPI as any)?.StartAutoUpdate === 'function') {
+        await (AppAPI as any).StartAutoUpdate();
+      } else if (typeof (window as any)?.go?.main?.App?.StartAutoUpdate === 'function') {
+        await (window as any).go.main.App.StartAutoUpdate();
+      } else if (typeof (AppAPI as any)?.StartUpdateDownload === 'function') {
         await (AppAPI as any).StartUpdateDownload();
       } else if (typeof (window as any)?.go?.main?.App?.StartUpdateDownload === 'function') {
         await (window as any).go.main.App.StartUpdateDownload();
       }
     } catch (e: any) {
       isDownloadingUpdate = false;
-      updateErrorMessage = e?.message || 'Ошибка запуска загрузки';
+      isApplyingUpdate = false;
+      updateErrorMessage = e?.message || 'Ошибка запуска обновления';
     }
   }
 
@@ -378,6 +392,7 @@
           steamApiKey: current.steamApiKey || '',
           enableLogs: !!current.enableLogs,
           autoExtractArchives: current.autoExtractArchives !== undefined ? !!current.autoExtractArchives : true,
+          autoCheckUpdates: current.autoCheckUpdates !== undefined ? !!current.autoCheckUpdates : true,
           savedServers,
           activeServer,
           torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
@@ -482,15 +497,22 @@
     const unsubUpdateProg = EventsOn('update:progress', (prog: any) => {
       if (prog) {
         updateProgress = prog;
-        if (prog.done) {
+        if (prog.done && !isApplyingUpdate) {
           isDownloadingUpdate = false;
           isUpdateReadyToInstall = true;
         }
       }
     });
 
+    const unsubUpdateApplying = EventsOn('update:applying', () => {
+      isDownloadingUpdate = false;
+      isUpdateReadyToInstall = false;
+      isApplyingUpdate = true;
+    });
+
     const unsubUpdateErr = EventsOn('update:error', (err: any) => {
       isDownloadingUpdate = false;
+      isApplyingUpdate = false;
       updateErrorMessage = typeof err === 'string' ? err : 'Ошибка загрузки обновления';
     });
 
@@ -498,6 +520,7 @@
       if (typeof unsubLogEntry === 'function') unsubLogEntry();
       if (typeof unsubUpdateAvail === 'function') unsubUpdateAvail();
       if (typeof unsubUpdateProg === 'function') unsubUpdateProg();
+      if (typeof unsubUpdateApplying === 'function') unsubUpdateApplying();
       if (typeof unsubUpdateErr === 'function') unsubUpdateErr();
     };
   });
@@ -1741,12 +1764,31 @@
             <button
               data-nav-item
               type="button"
-              disabled={isCheckingUpdate || isDownloadingUpdate}
+              disabled={isCheckingUpdate || isDownloadingUpdate || isApplyingUpdate}
               class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-2 disabled:opacity-50"
               onclick={handleCheckUpdates}
             >
               <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin text-[#66c0f4]' : 'text-white/60'}" />
               <span>{isCheckingUpdate ? 'Проверка...' : 'Проверить обновления'}</span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-4 text-xs">
+            <div>
+              <span class="text-white block font-medium">Проверять обновления при запуске</span>
+              <span class="text-[11.5px] text-white/40">Автоматически искать новые версии при открытии Ducke</span>
+            </div>
+            <button
+              data-nav-item
+              type="button"
+              aria-label="Проверять обновления при запуске"
+              class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.autoCheckUpdates ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+              onclick={() => {
+                localSettings.autoCheckUpdates = !localSettings.autoCheckUpdates;
+                handleSave();
+              }}
+            >
+              <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {localSettings.autoCheckUpdates ? 'left-[22px]' : 'left-[3px]'}"></span>
             </button>
           </div>
 
@@ -1768,8 +1810,26 @@
             </div>
           {/if}
 
+          {#if updateCheckResult?.assetMissing}
+            <div class="px-3.5 py-2.5 rounded-[8px] bg-white/[0.04] border border-white/10 text-xs text-white/80 flex flex-wrap items-center justify-between gap-3">
+              <span>
+                Релиз v{String(updateCheckResult.latestVersion || '').replace(/^v/i, '')} опубликован на GitHub, но сборка для этой ОС ещё не загружена.
+              </span>
+              {#if updateCheckResult.releaseUrl}
+                <button
+                  type="button"
+                  class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+                  onclick={() => (AppAPI as any)?.OpenURL?.(updateCheckResult?.releaseUrl)}
+                >
+                  <ExternalLink class="w-3.5 h-3.5 text-white/60" />
+                  <span>Открыть релиз</span>
+                </button>
+              {/if}
+            </div>
+          {/if}
+
           <!-- Update Available Card -->
-          {#if updateCheckResult?.hasUpdate}
+          {#if updateCheckResult?.hasUpdate && updateCheckResult?.downloadUrl}
             <div class="py-1 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5">
@@ -1783,15 +1843,20 @@
                   {/if}
                 </div>
 
-                {#if !isDownloadingUpdate && !isUpdateReadyToInstall}
+                {#if isApplyingUpdate}
+                  <div class="flex items-center gap-2 text-xs text-white/85">
+                    <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#66c0f4]" />
+                    <span>Установка и перезапуск...</span>
+                  </div>
+                {:else if !isDownloadingUpdate && !isUpdateReadyToInstall}
                   <button
                     data-nav-item
                     type="button"
-                    class="h-8 px-4 rounded-[6px] bg-white hover:bg-white/90 text-[#07080a] text-xs font-medium cursor-pointer transition-colors duration-150 flex items-center gap-2"
+                    class="h-8 px-4 rounded-[6px] bg-[#66c0f4] hover:bg-[#7ccbf8] text-[#07080a] text-xs font-semibold cursor-pointer transition-colors duration-150 flex items-center gap-2"
                     onclick={handleStartDownloadUpdate}
                   >
                     <Download class="w-3.5 h-3.5" />
-                    <span>Скачать</span>
+                    <span>Обновить</span>
                   </button>
                 {:else if isUpdateReadyToInstall}
                   <button
@@ -1801,7 +1866,7 @@
                     onclick={handleApplyUpdate}
                   >
                     <Check class="w-3.5 h-3.5" weight="bold" />
-                    <span>Обновить</span>
+                    <span>Перезапустить</span>
                   </button>
                 {/if}
               </div>

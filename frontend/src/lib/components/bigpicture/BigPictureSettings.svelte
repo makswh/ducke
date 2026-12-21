@@ -31,6 +31,7 @@
     steamApiKey: string;
     enableLogs?: boolean;
     autoExtractArchives?: boolean;
+    autoCheckUpdates?: boolean;
     activeServer?: ServerConfig;
     savedServers: ServerConfig[];
     torrentSources?: any[];
@@ -82,6 +83,7 @@
     steamApiKey: '',
     enableLogs: false,
     autoExtractArchives: true,
+    autoCheckUpdates: true,
     savedServers: [],
     torrentSources: [],
     torrentAllowedCountries: [],
@@ -114,6 +116,7 @@
   let updateProgress = $state<any>(null);
   let isDownloadingUpdate = $state<boolean>(false);
   let isUpdateReadyToInstall = $state<boolean>(false);
+  let isApplyingUpdate = $state<boolean>(false);
   let updateErrorMessage = $state<string | null>(null);
 
   let logEntries = $state<LogEntry[]>([]);
@@ -154,6 +157,7 @@
           steamApiKey: current.steamApiKey || '',
           enableLogs: !!current.enableLogs,
           autoExtractArchives: current.autoExtractArchives !== undefined ? !!current.autoExtractArchives : true,
+          autoCheckUpdates: current.autoCheckUpdates !== undefined ? !!current.autoCheckUpdates : true,
           savedServers,
           activeServer,
           torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
@@ -386,7 +390,9 @@
       const res = await getAppAPI()?.CheckForUpdates?.();
       if (res) {
         updateCheckResult = res;
-        if (!res.hasUpdate) updateCheckMessage = `Установлена последняя версия (v${res.currentVersion || appInfo.version})`;
+        if (res.hasUpdate && res.downloadUrl) updateCheckMessage = null;
+        else if (res.assetMissing) updateCheckMessage = null;
+        else updateCheckMessage = `Установлена последняя версия (v${res.currentVersion || appInfo.version})`;
       } else {
         updateCheckMessage = 'Нет доступных обновлений';
       }
@@ -400,13 +406,20 @@
   async function handleStartDownloadUpdate() {
     sound.playSelect();
     isDownloadingUpdate = true;
+    isApplyingUpdate = false;
     updateErrorMessage = null;
     updateProgress = { downloadedBytes: 0, totalBytes: updateCheckResult?.assetSize || 0, percent: 0, speedBytesPerSec: 0, done: false };
     try {
-      await getAppAPI()?.StartUpdateDownload?.();
+      const api = getAppAPI();
+      if (typeof api?.StartAutoUpdate === 'function') {
+        await api.StartAutoUpdate();
+      } else {
+        await api?.StartUpdateDownload?.();
+      }
     } catch (e: any) {
       isDownloadingUpdate = false;
-      updateErrorMessage = e?.message || 'Ошибка запуска загрузки';
+      isApplyingUpdate = false;
+      updateErrorMessage = e?.message || 'Ошибка запуска обновления';
     }
   }
 
@@ -518,15 +531,21 @@
     const unsubProg = EventsOn('update:progress', (prog: any) => {
       if (prog) {
         updateProgress = prog;
-        if (prog.done) {
+        if (prog.done && !isApplyingUpdate) {
           isDownloadingUpdate = false;
           isUpdateReadyToInstall = true;
           sound.playTab();
         }
       }
     });
+    const unsubApplying = EventsOn('update:applying', () => {
+      isDownloadingUpdate = false;
+      isUpdateReadyToInstall = false;
+      isApplyingUpdate = true;
+    });
     const unsubErr = EventsOn('update:error', (err: any) => {
       isDownloadingUpdate = false;
+      isApplyingUpdate = false;
       updateErrorMessage = typeof err === 'string' ? err : 'Ошибка загрузки обновления';
     });
 
@@ -578,6 +597,7 @@
       if (typeof unsubLog === 'function') unsubLog();
       if (typeof unsubAvail === 'function') unsubAvail();
       if (typeof unsubProg === 'function') unsubProg();
+      if (typeof unsubApplying === 'function') unsubApplying();
       if (typeof unsubErr === 'function') unsubErr();
       window.removeEventListener('app:go-back', handleGoBack as EventListener, true);
       window.removeEventListener('app:gamepad-dir', handleDir as EventListener);
@@ -694,6 +714,7 @@
         <BigPictureSettingsAbout
           {appInfo}
           bind:enableLogs={localSettings.enableLogs}
+          bind:autoCheckUpdates={localSettings.autoCheckUpdates}
           {isClearingCache}
           {cacheClearMessage}
           {isCheckingUpdate}
@@ -702,10 +723,17 @@
           {updateProgress}
           {isDownloadingUpdate}
           {isUpdateReadyToInstall}
+          {isApplyingUpdate}
           bind:updateErrorMessage
           onCheckUpdates={handleCheckUpdates}
           onStartDownloadUpdate={handleStartDownloadUpdate}
           onApplyUpdate={handleApplyUpdate}
+          onOpenReleaseUrl={(url: string) => getAppAPI()?.OpenURL?.(url)}
+          onToggleAutoCheckUpdates={() => {
+            sound.playSelect();
+            localSettings.autoCheckUpdates = !localSettings.autoCheckUpdates;
+            triggerSave();
+          }}
           {onOpenConfigFolder}
           onClearCache={handleClearCache}
           onToggleLogs={() => {
