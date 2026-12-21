@@ -80,21 +80,21 @@ function writeBoolPref(key: string, value: boolean): void {
 
 class StorefrontStore {
   // Persisted user signals
-  preferredGenres = $state<string[]>(
+  preferredGenres = $state.raw<string[]>(
     (() => {
       const val = readJsonPref<unknown>(KEY_PREFERRED_GENRES, []);
       return Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string') : [];
     })()
   );
 
-  dismissedKeys = $state<string[]>(
+  dismissedKeys = $state.raw<string[]>(
     (() => {
       const val = readJsonPref<unknown>(KEY_DISMISSED_KEYS, []);
       return Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string') : [];
     })()
   );
 
-  recentlyViewed = $state<ViewedGameSignal[]>(
+  recentlyViewed = $state.raw<ViewedGameSignal[]>(
     (() => {
       const val = readJsonPref<unknown>(KEY_RECENTLY_VIEWED, []);
       return Array.isArray(val) ? (val as ViewedGameSignal[]).filter((x) => x && typeof x.id === 'number') : [];
@@ -112,11 +112,11 @@ class StorefrontStore {
   currentHeroIndex = $state<number>(0);
   anchorOffset = $state<number>(0);
   spotlightOffset = $state<number>(0);
-  savedScrollTop = $state<number>(0);
+  savedScrollTop: number = 0;
 
-  heroCompilation = $state<CompilationDetail | null>(null);
-  topCompilations = $state<CompilationDetail[]>([]);
-  bottomCompilations = $state<CompilationDetail[]>([]);
+  heroCompilation = $state.raw<CompilationDetail | null>(null);
+  topCompilations = $state.raw<CompilationDetail[]>([]);
+  bottomCompilations = $state.raw<CompilationDetail[]>([]);
   hasLoadedInitialCompilations = $state<boolean>(false);
 
   stopGameSortIndex: number = 0;

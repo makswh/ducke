@@ -11,7 +11,7 @@ import (
 // GetUnsyncedGames returns list of games needing Steam metadata (skipping duplicate releases to optimize API requests)
 func (d *Database) GetUnsyncedGames() ([]GameEntity, error) {
 	query := `
-		SELECT g.id, g.clean_title, g.search_title, g.steam_appid
+		SELECT g.id, g.clean_title, g.search_title, COALESCE(g.canonical_key, ''), g.steam_appid
 		FROM games g
 		LEFT JOIN steam_metadata s ON g.steam_appid = s.appid
 		WHERE g.steam_synced = 0
@@ -28,10 +28,13 @@ func (d *Database) GetUnsyncedGames() ([]GameEntity, error) {
 	games := make([]GameEntity, 0)
 	for rows.Next() {
 		var g GameEntity
-		if err := rows.Scan(&g.ID, &g.CleanTitle, &g.SearchTitle, &g.SteamAppID); err != nil {
+		if err := rows.Scan(&g.ID, &g.CleanTitle, &g.SearchTitle, &g.CanonicalKey, &g.SteamAppID); err != nil {
 			return nil, err
 		}
-		key := remote.CleanCanonicalKey(g.CleanTitle)
+		key := g.CanonicalKey
+		if key == "" {
+			key = remote.CleanCanonicalKey(g.CleanTitle)
+		}
 		if key == "" {
 			key = g.SearchTitle
 		}
@@ -44,6 +47,15 @@ func (d *Database) GetUnsyncedGames() ([]GameEntity, error) {
 		games = append(games, g)
 	}
 	return games, nil
+}
+
+// IsGameSynced performs a lightweight single-column check for whether a game is already synced.
+func (d *Database) IsGameSynced(gameID int64) (bool, error) {
+	var synced int
+	if err := d.db.QueryRow(`SELECT steam_synced FROM games WHERE id = ?`, gameID).Scan(&synced); err != nil {
+		return false, err
+	}
+	return synced == 1, nil
 }
 
 // SetGameAppID assigns a Steam AppID to a game and all its duplicate releases in DB
@@ -76,7 +88,7 @@ func (d *Database) SyncDuplicateGamesMetadata() (int64, error) {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
 
-	rows, err := d.db.Query(`SELECT clean_title, search_title, steam_appid FROM games WHERE steam_appid != 0`)
+	rows, err := d.db.Query(`SELECT clean_title, search_title, COALESCE(canonical_key, ''), steam_appid FROM games WHERE steam_appid != 0`)
 	if err != nil {
 		return 0, err
 	}
@@ -85,12 +97,14 @@ func (d *Database) SyncDuplicateGamesMetadata() (int64, error) {
 	keyToAppID := make(map[string]int)
 	searchToAppID := make(map[string]int)
 	for rows.Next() {
-		var clean, search string
+		var clean, search, cKey string
 		var appID int
-		if err := rows.Scan(&clean, &search, &appID); err == nil && appID != 0 {
-			key := remote.CleanCanonicalKey(clean)
-			if key != "" {
-				keyToAppID[key] = appID
+		if err := rows.Scan(&clean, &search, &cKey, &appID); err == nil && appID != 0 {
+			if cKey == "" {
+				cKey = remote.CleanCanonicalKey(clean)
+			}
+			if cKey != "" {
+				keyToAppID[cKey] = appID
 			}
 			if search != "" {
 				searchToAppID[search] = appID
@@ -98,7 +112,7 @@ func (d *Database) SyncDuplicateGamesMetadata() (int64, error) {
 		}
 	}
 
-	unsyncedRows, err := d.db.Query(`SELECT id, clean_title, search_title FROM games WHERE steam_appid = 0 OR steam_synced = 0`)
+	unsyncedRows, err := d.db.Query(`SELECT id, clean_title, search_title, COALESCE(canonical_key, '') FROM games WHERE steam_appid = 0 OR steam_synced = 0`)
 	if err != nil {
 		return 0, err
 	}
@@ -111,10 +125,13 @@ func (d *Database) SyncDuplicateGamesMetadata() (int64, error) {
 
 	for unsyncedRows.Next() {
 		var id int64
-		var clean, search string
-		if err := unsyncedRows.Scan(&id, &clean, &search); err == nil {
+		var clean, search, cKey string
+		if err := unsyncedRows.Scan(&id, &clean, &search, &cKey); err == nil {
+			if cKey == "" {
+				cKey = remote.CleanCanonicalKey(clean)
+			}
 			appID := 0
-			if a, ok := keyToAppID[remote.CleanCanonicalKey(clean)]; ok {
+			if a, ok := keyToAppID[cKey]; ok {
 				appID = a
 			} else if a, ok := searchToAppID[search]; ok {
 				appID = a
@@ -221,11 +238,9 @@ func (d *Database) ResetUnmatchedGames() (int64, error) {
 	return res.RowsAffected()
 }
 
-// PurgeMismatchedMetadata detects and resets any existing corrupt or false metadata matches in DB
+// PurgeMismatchedMetadata detects and resets any existing corrupt or false metadata matches in DB.
+// Similarity scoring runs outside writeMu so concurrent writers are not blocked.
 func (d *Database) PurgeMismatchedMetadata(similarityChecker func(query, candidate string) float64, threshold float64) (int, error) {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
 	rows, err := d.db.Query(`
 		SELECT g.id, g.clean_title, COALESCE(s.title, ''), g.steam_appid
 		FROM games g
@@ -235,7 +250,6 @@ func (d *Database) PurgeMismatchedMetadata(similarityChecker func(query, candida
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
 
 	type mismatch struct {
 		id    int64
@@ -249,7 +263,6 @@ func (d *Database) PurgeMismatchedMetadata(similarityChecker func(query, candida
 		var m mismatch
 		if err := rows.Scan(&m.id, &m.clean, &m.steam, &m.appID); err == nil {
 			if strings.TrimSpace(m.steam) == "" {
-				// Metadata was never successfully fetched or is empty -> mark for fresh re-sync
 				mismatches = append(mismatches, m)
 				continue
 			}
@@ -261,30 +274,34 @@ func (d *Database) PurgeMismatchedMetadata(similarityChecker func(query, candida
 				bestScore = scoreSanitized
 			}
 
-			// If the game title was sanitized to a base game, but the matched Steam item is an addon/DLC,
-			// scoreSanitized will heavily penalize the DLC. Reject if scoreSanitized < threshold.
 			if scoreSanitized < threshold || bestScore < threshold {
 				mismatches = append(mismatches, m)
 			}
 		}
 	}
+	rows.Close()
+
+	if len(mismatches) == 0 {
+		return 0, nil
+	}
+
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
 
 	purged := 0
-	if len(mismatches) > 0 {
-		if tx, err := d.db.Begin(); err == nil {
-			if stmt, err := tx.Prepare(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`); err == nil {
-				for _, m := range mismatches {
-					res, err := stmt.Exec(m.id)
-					if err == nil {
-						if aff, _ := res.RowsAffected(); aff > 0 {
-							purged += int(aff)
-						}
+	if tx, err := d.db.Begin(); err == nil {
+		if stmt, err := tx.Prepare(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`); err == nil {
+			for _, m := range mismatches {
+				res, err := stmt.Exec(m.id)
+				if err == nil {
+					if aff, _ := res.RowsAffected(); aff > 0 {
+						purged += int(aff)
 					}
 				}
-				stmt.Close()
 			}
-			_ = tx.Commit()
+			stmt.Close()
 		}
+		_ = tx.Commit()
 	}
 
 	return purged, nil
@@ -455,4 +472,53 @@ func (d *Database) UpdateSteamReviewSummary(appID int, desc string, percent, tot
 		WHERE appid = ?
 	`, desc, percent, total, positive, appID)
 	return err
+}
+
+// MetadataDBStats summarizes catalog metadata synchronization coverage in SQLite.
+type MetadataDBStats struct {
+	TotalGames     int `json:"totalGames"`
+	SyncedGames    int `json:"syncedGames"`
+	MatchedSteam   int `json:"matchedSteam"`
+	MatchedSGDB    int `json:"matchedSgdb"`
+	UnmatchedGames int `json:"unmatchedGames"`
+	PendingGames   int `json:"pendingGames"`
+	CachedMetadata int `json:"cachedMetadata"`
+	MissingIcons   int `json:"missingIcons"`
+}
+
+// GetMetadataStats computes aggregate counts for the metadata status screen.
+func (d *Database) GetMetadataStats() (MetadataDBStats, error) {
+	var stats MetadataDBStats
+
+	err := d.db.QueryRow(`
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN g.steam_synced = 1 AND (g.steam_appid <= 0 OR s.appid IS NOT NULL) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.steam_appid > 0 AND s.appid IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.steam_appid < 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.steam_synced = 1 AND g.steam_appid = 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN g.steam_synced = 0 OR (g.steam_appid > 0 AND s.appid IS NULL) THEN 1 ELSE 0 END), 0)
+		FROM games g
+		LEFT JOIN steam_metadata s ON g.steam_appid = s.appid
+	`).Scan(
+		&stats.TotalGames,
+		&stats.SyncedGames,
+		&stats.MatchedSteam,
+		&stats.MatchedSGDB,
+		&stats.UnmatchedGames,
+		&stats.PendingGames,
+	)
+	if err != nil {
+		return stats, err
+	}
+
+	_ = d.db.QueryRow(`SELECT COUNT(*) FROM steam_metadata`).Scan(&stats.CachedMetadata)
+	_ = d.db.QueryRow(`
+		SELECT COUNT(DISTINCT g.steam_appid)
+		FROM games g
+		JOIN steam_metadata s ON g.steam_appid = s.appid
+		WHERE (s.icon_url IS NULL OR s.icon_url = '' OR s.title = '') AND g.steam_appid != 0
+	`).Scan(&stats.MissingIcons)
+
+	return stats, nil
 }

@@ -55,16 +55,16 @@
   }
 </script>
 
-<!-- SteamOS Pure Flat Minimalist Help View -->
+<!-- SteamOS Flat Borderless Help View -->
 <div class="space-y-6 pb-6 select-none font-sans">
 
   <!-- Header -->
-  <div class="flex items-center justify-between border-b border-white/[0.06] pb-3.5">
+  <div class="flex items-center justify-between gap-4">
     <div>
-      <h2 class="{isBigPicture ? 'text-lg' : 'text-xs'} font-bold uppercase tracking-wider text-[#cbd5e1]">
+      <h2 class="{isBigPicture ? 'text-xl' : 'text-lg'} font-semibold text-white tracking-tight">
         Справка
       </h2>
-      <p class="text-[11px] text-[#64748b] mt-0.5">
+      <p class="text-[12px] text-white/40 mt-0.5">
         Поддерживаемые форматы JSON (Hydra / BitTorrent / DDL)
       </p>
     </div>
@@ -72,7 +72,7 @@
     <button
       data-nav-item
       type="button"
-      class="px-3.5 py-1.5 rounded-[6px] bg-white/10 hover:bg-white/15 text-white text-xs font-medium border border-white/10 transition-colors cursor-pointer flex items-center gap-1.5"
+      class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-white/85 hover:text-white text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5 shrink-0"
       onclick={() => onNavigateToTorrents()}
     >
       <span>К источникам</span>
@@ -81,40 +81,40 @@
   </div>
 
   <!-- 3-Step Setup -->
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 py-3 border-b border-white/[0.06] text-xs">
-    <div>
-      <span class="text-sky-400 font-semibold block mb-1">1. Ссылка или файл</span>
-      <span class="text-[#9ca3af] leading-relaxed">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
+    <div class="space-y-1.5">
+      <span class="text-[#66c0f4] font-medium block">1. Ссылка или файл</span>
+      <span class="text-white/55 leading-relaxed block">
         Скопируйте URL на .json каталог или выберите локальный файл.
       </span>
     </div>
 
-    <div>
-      <span class="text-sky-400 font-semibold block mb-1">2. Добавление</span>
-      <span class="text-[#9ca3af] leading-relaxed">
+    <div class="space-y-1.5">
+      <span class="text-[#66c0f4] font-medium block">2. Добавление</span>
+      <span class="text-white/55 leading-relaxed block">
         Добавьте источник в разделе «Настройки → Торренты».
       </span>
     </div>
 
-    <div>
-      <span class="text-sky-400 font-semibold block mb-1">3. Синхронизация</span>
-      <span class="text-[#9ca3af] leading-relaxed">
+    <div class="space-y-1.5">
+      <span class="text-[#66c0f4] font-medium block">3. Синхронизация</span>
+      <span class="text-white/55 leading-relaxed block">
         Ducke подтянет постеры, отзывы и требования из Steam.
       </span>
     </div>
   </div>
 
   <!-- JSON Code Template -->
-  <div class="space-y-2 py-2 border-b border-white/[0.06]">
+  <div class="space-y-2.5">
     <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2]">
+      <span class="text-[12px] font-medium uppercase tracking-wider text-white/50">
         Шаблон source.json
       </span>
 
       <button
         data-nav-item
         type="button"
-        class="px-2.5 py-1 rounded-[5px] text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1.5 {isCopied ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 hover:bg-white/15 text-white'}"
+        class="h-7 px-3 rounded-[6px] text-[11.5px] font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5 {isCopied ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/[0.05] hover:bg-white/[0.10] text-white/80 hover:text-white'}"
         onclick={handleCopyJson}
       >
         {#if isCopied}
@@ -127,50 +127,50 @@
       </button>
     </div>
 
-    <pre class="p-3.5 rounded-[8px] bg-[#0d1117] border border-white/10 text-[11px] font-mono text-[#cbd5e1] overflow-x-auto leading-relaxed select-text"><code>{sampleJson}</code></pre>
+    <pre class="py-1 text-[11.5px] font-mono text-white/75 overflow-x-auto leading-relaxed select-text"><code>{sampleJson}</code></pre>
   </div>
 
   <!-- Field Descriptions -->
-  <div class="space-y-2 pt-1">
-    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#8e95a2] pb-1">
+  <div class="space-y-2.5">
+    <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
       Поля JSON
     </div>
 
-    <div class="divide-y divide-white/[0.06] text-xs">
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">name</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">string</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Название источника</span>
+    <div class="-mx-3 space-y-1 text-xs">
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">name</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
+        <span class="text-white/75 text-xs flex-1">Название источника</span>
       </div>
 
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">downloads</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">array</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Список релизов</span>
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">downloads</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">array</span>
+        <span class="text-white/75 text-xs flex-1">Список релизов</span>
       </div>
 
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">title</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">string</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Название игры</span>
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">title</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
+        <span class="text-white/75 text-xs flex-1">Название игры</span>
       </div>
 
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">fileSize</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">string</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Размер (напр. "45.2 GB")</span>
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">fileSize</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
+        <span class="text-white/75 text-xs flex-1">Размер (напр. "45.2 GB")</span>
       </div>
 
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">uploadDate</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">ISO 8601</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Дата публикации</span>
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">uploadDate</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">ISO 8601</span>
+        <span class="text-white/75 text-xs flex-1">Дата публикации</span>
       </div>
 
-      <div class="flex items-start justify-between py-2 gap-4">
-        <span class="text-sky-400 font-mono font-bold w-28 shrink-0">uris</span>
-        <span class="text-[#64748b] font-mono text-[11px] w-20 shrink-0">string[]</span>
-        <span class="text-[#cbd5e1] text-xs flex-1">Magnet, .torrent или прямые ссылки</span>
+      <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
+        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">uris</span>
+        <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string[]</span>
+        <span class="text-white/75 text-xs flex-1">Magnet, .torrent или прямые ссылки</span>
       </div>
     </div>
   </div>

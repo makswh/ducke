@@ -1,24 +1,38 @@
 package metadata
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"html"
-	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
 	"gamevault/pkg/remote"
 )
 
+const (
+	iconHitTTL  = 2 * time.Hour
+	iconMissTTL = 6 * time.Hour
+	tagsHitTTL  = 30 * time.Minute
+	tagsMissTTL = 2 * time.Hour
+	cdnHitTTL   = 12 * time.Hour
+	cdnMissTTL  = 1 * time.Hour
+)
+
 // FetchGameIcon retrieves the authentic game icon from Steam Community Search or SteamGridDB.
-// Strictly returns only genuine icons; never falls back to banners, capsules, covers, or logos.
 func (s *SteamService) FetchGameIcon(appID int, gameTitle string) string {
+	return s.FetchGameIconCtx(context.Background(), appID, gameTitle, false)
+}
+
+// FetchGameIconCtx retrieves the authentic game icon with context cancellation, negative caching, and SingleFlight.
+func (s *SteamService) FetchGameIconCtx(ctx context.Context, appID int, gameTitle string, priority bool) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if appID > 0 && s.memCache != nil {
-		if cached, ok := s.memCache.GetIcon(appID); ok && cached != "" {
+		if cached, ok := s.memCache.GetIcon(appID); ok {
 			return cached
 		}
 	}
@@ -30,9 +44,13 @@ func (s *SteamService) FetchGameIcon(appID int, gameTitle string) string {
 
 	key := fmt.Sprintf("icon:%d:%s", appID, cleanTitle)
 	res, _, _ := s.sf.Do(key, func() (interface{}, error) {
-		icon := s.fetchGameIconInternal(appID, cleanTitle)
-		if icon != "" && appID > 0 && s.memCache != nil {
-			s.memCache.SetIcon(appID, icon, 2*time.Hour)
+		icon, definitive := s.fetchGameIconInternal(ctx, appID, cleanTitle, priority, true)
+		if appID > 0 && s.memCache != nil {
+			if icon != "" {
+				s.memCache.SetIconResult(appID, icon, iconHitTTL)
+			} else if definitive {
+				s.memCache.SetIconResult(appID, "", iconMissTTL)
+			}
 		}
 		return icon, nil
 	})
@@ -43,95 +61,70 @@ func (s *SteamService) FetchGameIcon(appID int, gameTitle string) string {
 	return ""
 }
 
-func (s *SteamService) fetchGameIconInternal(appID int, cleanTitle string) string {
+func (s *SteamService) fetchGameIconInternal(ctx context.Context, appID int, cleanTitle string, priority bool, allowHubScrape bool) (icon string, definitive bool) {
+	definitive = true
+
 	// 1. Try Steam Community SearchApps endpoint
 	if cleanTitle != "" {
-		s.limiter.TakeFast(false)
 		endpoint := fmt.Sprintf(
 			"https://steamcommunity.com/actions/SearchApps/%s",
 			url.PathEscape(cleanTitle),
 		)
-
-		req, err := http.NewRequest("GET", endpoint, nil)
-		if err == nil {
-			req.Header.Set("User-Agent", steamUserAgent)
-			req.Header.Set("Cookie", steamAgeCookie)
-
-			if resp, err := s.httpClient.Do(req); err == nil {
-				if resp.StatusCode == http.StatusOK {
-					if body, err := io.ReadAll(resp.Body); err == nil {
-						var items []SteamCommunitySearchItem
-						if err := json.Unmarshal(body, &items); err == nil {
-							targetStr := fmt.Sprintf("%d", appID)
-							// Exact AppID match
-							for _, it := range items {
-								if appID > 0 && it.AppID == targetStr {
-									if it.Icon != "" {
-										resp.Body.Close()
-										return it.Icon
-									}
-								}
-							}
-							// Title similarity match if appID <= 0 or not matched above
-							for _, it := range items {
-								sim := CalculateTitleSimilarity(cleanTitle, it.Name)
-								if sim >= 0.75 && it.Icon != "" {
-									resp.Body.Close()
-									return it.Icon
-								}
-							}
-						}
+		body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
+		if err != nil {
+			if isTransientError(err) {
+				definitive = false
+			}
+		} else {
+			var items []SteamCommunitySearchItem
+			if json.Unmarshal(body, &items) == nil {
+				targetStr := fmt.Sprintf("%d", appID)
+				for _, it := range items {
+					if appID > 0 && it.AppID == targetStr && it.Icon != "" {
+						return it.Icon, true
 					}
 				}
-				resp.Body.Close()
+				for _, it := range items {
+					if it.Icon != "" && CalculateTitleSimilarity(cleanTitle, it.Name) >= 0.75 {
+						return it.Icon, true
+					}
+				}
 			}
 		}
 	}
 
-	// 2. If appID > 0, extract directly from official Steam Community app page
-	if appID > 0 {
-		s.limiter.TakeFast(false)
-		appURL := fmt.Sprintf("https://steamcommunity.com/app/%d", appID)
-		req, err := http.NewRequest("GET", appURL, nil)
-		if err == nil {
-			req.Header.Set("User-Agent", steamUserAgent)
-			req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-			req.Header.Set("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
-			req.Header.Set("Cookie", steamAgeCookie)
-			if resp, err := s.httpClient.Do(req); err == nil {
-				if resp.StatusCode == http.StatusOK {
-					body, err := io.ReadAll(resp.Body)
-					resp.Body.Close()
-					if err == nil {
-						pattern := fmt.Sprintf(`(?i)https://[^"'\s]+(?:community_assets/images/apps|steamcommunity/public/images/apps)/%d/[a-f0-9]+(?:\.jpg|\.ico|\.png)`, appID)
-						re := regexp.MustCompile(pattern)
-						if match := re.FindString(string(body)); match != "" {
-							return match
-						}
-					}
-				} else {
-					resp.Body.Close()
-				}
-			}
+	// 2. If appID > 0, extract directly from official Steam Community app page (single shared scraper)
+	if appID > 0 && allowHubScrape && ctx.Err() == nil && !(priority && s.limiter.InCooldown()) {
+		_, hubIcon := s.fetchCommunityHubInfo(ctx, appID, priority)
+		if hubIcon != "" {
+			return hubIcon, true
 		}
 	}
 
 	// 3. Try SteamGridDB for authentic game icon
-	if s.sgdb != nil && cleanTitle != "" {
-		if sgdbAssets, err := s.sgdb.FindAssetsForGame(cleanTitle); err == nil && sgdbAssets != nil {
+	if s.sgdb != nil && cleanTitle != "" && ctx.Err() == nil {
+		if sgdbAssets, err := s.sgdb.FindAssetsForGameCtx(ctx, cleanTitle); err == nil && sgdbAssets != nil {
 			if sgdbAssets.IconURL != "" {
-				return sgdbAssets.IconURL
+				return sgdbAssets.IconURL, true
 			}
 		}
 	}
 
-	return ""
+	return "", definitive
 }
 
-// FetchAppTags fetches popular user tags for a Steam app using the lightweight apphoverpublic endpoint
+// FetchAppTags fetches popular user tags for a Steam app using the lightweight apphoverpublic endpoint.
 func (s *SteamService) FetchAppTags(appID int) []string {
+	return s.FetchAppTagsCtx(context.Background(), appID, false)
+}
+
+// FetchAppTagsCtx fetches popular user tags with context cancellation, EN fallback, and negative caching.
+func (s *SteamService) FetchAppTagsCtx(ctx context.Context, appID int, priority bool) []string {
 	if appID <= 0 {
 		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if s.memCache != nil {
 		if tags, ok := s.memCache.GetTags(appID); ok {
@@ -141,9 +134,22 @@ func (s *SteamService) FetchAppTags(appID int) []string {
 
 	key := fmt.Sprintf("tags:%d", appID)
 	res, _, _ := s.sf.Do(key, func() (interface{}, error) {
-		tags := s.fetchAppTagsInternal(appID)
-		if s.memCache != nil && len(tags) > 0 {
-			s.memCache.SetTags(appID, tags, 30*time.Minute)
+		tags, definitive := s.fetchAppTagsByLang(ctx, appID, "russian", priority)
+		if len(tags) == 0 && ctx.Err() == nil {
+			enTags, enDef := s.fetchAppTagsByLang(ctx, appID, "english", priority)
+			if len(enTags) > 0 {
+				tags = enTags
+				definitive = true
+			} else if !enDef {
+				definitive = false
+			}
+		}
+		if s.memCache != nil {
+			if len(tags) > 0 {
+				s.memCache.SetTags(appID, tags, tagsHitTTL)
+			} else if definitive {
+				s.memCache.SetTags(appID, []string{}, tagsMissTTL)
+			}
 		}
 		return tags, nil
 	})
@@ -154,129 +160,54 @@ func (s *SteamService) FetchAppTags(appID int) []string {
 	return nil
 }
 
-func (s *SteamService) fetchAppTagsInternal(appID int) []string {
-	s.limiter.TakeFast(false)
-
-	endpoint := fmt.Sprintf("https://store.steampowered.com/apphoverpublic/%d?l=russian", appID)
-	req, err := http.NewRequest("GET", endpoint, nil)
+func (s *SteamService) fetchAppTagsByLang(ctx context.Context, appID int, lang string, priority bool) (tags []string, definitive bool) {
+	endpoint := fmt.Sprintf("https://store.steampowered.com/apphoverpublic/%d?l=%s", appID, lang)
+	body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
 	if err != nil {
-		return nil
+		return nil, !isTransientError(err)
 	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil
-	}
-
-	matches := appTagRegex.FindAllStringSubmatch(string(body), -1)
-	if len(matches) == 0 {
-		// Fallback to English if no Russian tags were parsed
-		return s.fetchAppTagsEnglish(appID)
-	}
-
-	var tags []string
-	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) > 1 {
-			tag := strings.TrimSpace(html.UnescapeString(m[1]))
-			if tag != "" && !seen[strings.ToLower(tag)] {
-				seen[strings.ToLower(tag)] = true
-				tags = append(tags, tag)
-				if len(tags) >= 15 {
-					break
-				}
-			}
-		}
-	}
-
-	return tags
+	return parseTagsHTML(body), true
 }
 
-func (s *SteamService) fetchAppTagsEnglish(appID int) []string {
-	s.limiter.TakeFast(false)
-
-	endpoint := fmt.Sprintf("https://store.steampowered.com/apphoverpublic/%d?l=english", appID)
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil
-	}
-
-	matches := appTagRegex.FindAllStringSubmatch(string(body), -1)
-	var tags []string
-	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) > 1 {
-			tag := strings.TrimSpace(html.UnescapeString(m[1]))
-			if tag != "" && !seen[strings.ToLower(tag)] {
-				seen[strings.ToLower(tag)] = true
-				tags = append(tags, tag)
-				if len(tags) >= 15 {
-					break
-				}
-			}
-		}
-	}
-	return tags
-}
-
-// verifyCDNAsset performs a lightweight check to confirm asset presence on Steam CDN
+// verifyCDNAsset performs a lightweight check to confirm asset presence on Steam CDN.
 func (s *SteamService) verifyCDNAsset(assetURL string) bool {
+	return s.verifyCDNAssetCtx(context.Background(), assetURL, false)
+}
+
+func (s *SteamService) verifyCDNAssetCtx(ctx context.Context, assetURL string, priority bool) bool {
 	if assetURL == "" {
 		return false
 	}
-	if val, ok := s.cdnCache.Load(assetURL); ok {
-		return val.(bool)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.memCache != nil {
+		if valid, ok := s.memCache.GetCDN(assetURL); ok {
+			return valid
+		}
 	}
 
-	s.limiter.TakeFast(false)
+	if err := s.limiter.TakeFastCtx(ctx, priority); err != nil {
+		return false
+	}
 
-	// Try fast HEAD first
-	req, err := http.NewRequest("HEAD", assetURL, nil)
-	if err == nil {
+	// Fast HEAD first
+	if req, err := http.NewRequestWithContext(ctx, http.MethodHead, assetURL, nil); err == nil {
 		req.Header.Set("User-Agent", steamUserAgent)
-		resp, err := s.httpClient.Do(req)
-		if err == nil {
+		if resp, err := s.httpClient.Do(req); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				s.cdnCache.Store(assetURL, true)
+				if s.memCache != nil {
+					s.memCache.SetCDN(assetURL, true, cdnHitTTL)
+				}
 				return true
 			}
 		}
 	}
 
-	// Fallback to GET with Range: bytes=0-0 (supported by all Steam CDNs, fetches only 1 byte)
-	reqRange, err := http.NewRequest("GET", assetURL, nil)
+	// Fallback to GET Range: bytes=0-0
+	reqRange, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
-		s.cdnCache.Store(assetURL, false)
 		return false
 	}
 	reqRange.Header.Set("User-Agent", steamUserAgent)
@@ -284,17 +215,22 @@ func (s *SteamService) verifyCDNAsset(assetURL string) bool {
 
 	respRange, err := s.httpClient.Do(reqRange)
 	if err != nil {
-		s.cdnCache.Store(assetURL, false)
 		return false
 	}
 	defer respRange.Body.Close()
 
 	valid := respRange.StatusCode == http.StatusOK || respRange.StatusCode == http.StatusPartialContent
-	s.cdnCache.Store(assetURL, valid)
+	if s.memCache != nil {
+		ttl := cdnMissTTL
+		if valid {
+			ttl = cdnHitTTL
+		}
+		s.memCache.SetCDN(assetURL, valid, ttl)
+	}
 	return valid
 }
 
-// IsHorizontalAsset returns true if an image URL is known to be a horizontal banner or capsule
+// IsHorizontalAsset returns true if an image URL is known to be a horizontal banner or capsule.
 func IsHorizontalAsset(url string) bool {
 	if url == "" {
 		return false
@@ -307,7 +243,7 @@ func IsHorizontalAsset(url string) bool {
 		strings.Contains(u, "header_alt")
 }
 
-// GetSteamGridCover returns a portrait 600x900 cover from SteamGridDB for the given title
+// GetSteamGridCover returns a portrait 600x900 cover from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridCover(title string) (string, error) {
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")
@@ -329,7 +265,7 @@ func (s *SteamService) GetSteamGridCover(title string) (string, error) {
 	return assets.CoverURL, nil
 }
 
-// GetSteamGridBanner returns a landscape or portrait banner/cover from SteamGridDB for the given title
+// GetSteamGridBanner returns a landscape or portrait banner/cover from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridBanner(title string) (string, error) {
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")
@@ -360,7 +296,7 @@ func (s *SteamService) GetSteamGridBanner(title string) (string, error) {
 	return "", fmt.Errorf("no artwork found on steamgriddb for %q", title)
 }
 
-// GetSteamGridLogo returns a transparent logo from SteamGridDB for the given title
+// GetSteamGridLogo returns a transparent logo from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridLogo(title string) (string, error) {
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")

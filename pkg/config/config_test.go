@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -73,5 +74,125 @@ func TestSaveSettings_DeleteTorrentSources(t *testing.T) {
 	}
 	if len(cm.GetSettings().TorrentSources) != 0 {
 		t.Errorf("expected 0 sources after SetTorrentSources, got %d", len(cm.GetSettings().TorrentSources))
+	}
+}
+
+func TestSaveSettings_TorrentAllowedCountries(t *testing.T) {
+	tempDir := t.TempDir()
+	cm, err := NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("InitConfig failed: %v", err)
+	}
+
+	// 1. Normalization, deduplication, sorting, and filtering of invalid/sentinel codes
+	settings := cm.GetSettings()
+	settings.TorrentAllowedCountries = []string{"ru", " KZ ", "123", "USA", "zz", "ru", "de"}
+	if err := cm.SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	got := cm.GetSettings().TorrentAllowedCountries
+	want := []string{"DE", "KZ", "RU"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+
+	// 2. Omitted field (nil) preserves existing countries
+	settings.TorrentAllowedCountries = nil
+	if err := cm.SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings with nil countries failed: %v", err)
+	}
+	if len(cm.GetSettings().TorrentAllowedCountries) != 3 {
+		t.Fatalf("expected omitted field to preserve 3 countries, got %v", cm.GetSettings().TorrentAllowedCountries)
+	}
+
+	// 3. Explicit empty slice [] clears allowed countries
+	settings.TorrentAllowedCountries = []string{}
+	if err := cm.SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings clearing countries failed: %v", err)
+	}
+	if len(cm.GetSettings().TorrentAllowedCountries) != 0 {
+		t.Fatalf("expected 0 countries after clearing with [], got %v", cm.GetSettings().TorrentAllowedCountries)
+	}
+
+	// 4. SetTorrentAllowedCountries updates and persists
+	if err := cm.SetTorrentAllowedCountries([]string{"kz", "ru"}); err != nil {
+		t.Fatalf("SetTorrentAllowedCountries failed: %v", err)
+	}
+	if got := cm.GetSettings().TorrentAllowedCountries; len(got) != 2 || got[0] != "KZ" || got[1] != "RU" {
+		t.Fatalf("unexpected countries after SetTorrentAllowedCountries: %v", got)
+	}
+}
+
+func TestUpdateTorrentSources_ConcurrentNoLostUpdates(t *testing.T) {
+	tempDir := t.TempDir()
+	cm, err := NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("InitConfig failed: %v", err)
+	}
+
+	if err := cm.SetTorrentSources([]TorrentSourceConfig{
+		{ID: "src_1", Name: "Source 1", URL: "https://example.com/1.json", Enabled: true},
+		{ID: "src_2", Name: "Source 2", URL: "https://example.com/2.json", Enabled: true},
+	}); err != nil {
+		t.Fatalf("SetTorrentSources failed: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = cm.UpdateTorrentSources(func(sources []TorrentSourceConfig) bool {
+				for j := range sources {
+					if sources[j].ID == "src_1" {
+						sources[j].ItemCount = i + 1
+						return true
+					}
+				}
+				return false
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = cm.UpdateTorrentSources(func(sources []TorrentSourceConfig) bool {
+				for j := range sources {
+					if sources[j].ID == "src_2" {
+						sources[j].ItemCount = (i + 1) * 10
+						return true
+					}
+				}
+				return false
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = cm.SetTorrentAllowedCountries([]string{"RU"})
+		}
+	}()
+	wg.Wait()
+
+	final := cm.GetSettings()
+	if len(final.TorrentSources) != 2 {
+		t.Fatalf("expected 2 sources, got %d", len(final.TorrentSources))
+	}
+	for _, s := range final.TorrentSources {
+		if s.ID == "src_1" && s.ItemCount != 20 {
+			t.Errorf("expected src_1 ItemCount=20, got %d", s.ItemCount)
+		}
+		if s.ID == "src_2" && s.ItemCount != 200 {
+			t.Errorf("expected src_2 ItemCount=200, got %d", s.ItemCount)
+		}
+	}
+	if len(final.TorrentAllowedCountries) != 1 || final.TorrentAllowedCountries[0] != "RU" {
+		t.Errorf("expected allowed countries [RU], got %v", final.TorrentAllowedCountries)
 	}
 }

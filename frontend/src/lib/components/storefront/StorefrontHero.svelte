@@ -123,7 +123,7 @@
           <img
             src={mainImage}
             alt={getDisplayTitle(hero)}
-            class="w-full h-full object-cover object-center brightness-[0.94] group-hover:brightness-100 transition-[filter] duration-150"
+            class="w-full h-full object-cover object-center"
           />
         {:else}
           <div class="w-full h-full flex items-center justify-center text-white/20">

@@ -1,18 +1,21 @@
 <script lang="ts">
   import { sound } from '../../../navigation/audio';
   import { bpPreferences } from '../../../stores/bpPreferences.svelte';
+  import TorrentCountryFilter from '../../TorrentCountryFilter.svelte';
 
   let {
     maxConcurrentFiles = $bindable(4),
     maxSpeedKBps = $bindable(0),
     steamDeckMode = $bindable(true),
     autoExtractArchives = $bindable(true),
+    torrentAllowedCountries = $bindable<string[]>([]),
     onTriggerSave = (() => {}) as () => void
   }: {
     maxConcurrentFiles?: number;
     maxSpeedKBps?: number;
     steamDeckMode?: boolean;
     autoExtractArchives?: boolean;
+    torrentAllowedCountries?: string[];
     onTriggerSave?: () => void;
   } = $props();
 
@@ -166,5 +169,11 @@
         <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {steamDeckMode ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
+
+    <TorrentCountryFilter
+      isBigPicture={true}
+      bind:allowedCountries={torrentAllowedCountries}
+      onChanged={onTriggerSave}
+    />
   </div>
 </div>

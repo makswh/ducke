@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"time"
+
+	"gamevault/pkg/database"
 )
 
 // SteamReviewSummaryResponse matches Steam's appreviews query_summary schema
@@ -173,10 +175,40 @@ type SteamAppDetailsResponse map[string]struct {
 
 // MetadataProgress contains information about active background Steam metadata sync
 type MetadataProgress struct {
-	IsSyncing   bool   `json:"isSyncing"`
-	Current     int    `json:"current"`
-	Total       int    `json:"total"`
-	CurrentGame string `json:"currentGame"`
+	IsSyncing   bool    `json:"isSyncing"`
+	IsPaused    bool    `json:"isPaused"`
+	Current     int     `json:"current"`
+	Total       int     `json:"total"`
+	CurrentGame string  `json:"currentGame"`
+	SpeedPerMin float64 `json:"speedPerMin"`
+	EtaSeconds  int     `json:"etaSeconds"`
+}
+
+// MetadataRecentItem represents a recently processed game in background metadata sync.
+type MetadataRecentItem struct {
+	GameID    int64  `json:"gameId"`
+	Title     string `json:"title"`
+	AppID     int    `json:"appId"`
+	Status    string `json:"status"` // "steam" | "sgdb" | "not_found" | "backoff"
+	Message   string `json:"message,omitempty"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+// MetadataDetailedStatus aggregates live progress, DB coverage, limiter state, and recent activity.
+type MetadataDetailedStatus struct {
+	Progress         MetadataProgress         `json:"progress"`
+	Stats            database.MetadataDBStats `json:"stats"`
+	IsRunning        bool                     `json:"isRunning"`
+	IsPaused         bool                     `json:"isPaused"`
+	CooldownSeconds  int                      `json:"cooldownSeconds"`
+	BackoffCount     int                      `json:"backoffCount"`
+	SessionProcessed int                      `json:"sessionProcessed"`
+	SessionMatched   int                      `json:"sessionMatched"`
+	SessionSgdb      int                      `json:"sessionSgdb"`
+	SessionNotFound  int                      `json:"sessionNotFound"`
+	SessionErrors    int                      `json:"sessionErrors"`
+	StartedAt        int64                    `json:"startedAt"`
+	RecentItems      []MetadataRecentItem     `json:"recentItems"`
 }
 
 type searchCacheEntry struct {

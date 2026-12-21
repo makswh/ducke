@@ -48,8 +48,8 @@ const gameSelectFieldsLite = `
 // IsDDLURIs checks if any of the provided URIs point to HTTP/HTTPS downloads
 func IsDDLURIs(uris []string) bool {
 	for _, u := range uris {
-		trimmed := strings.TrimSpace(u)
-		if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		lower := strings.ToLower(strings.TrimSpace(u))
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 			return true
 		}
 	}
@@ -214,9 +214,9 @@ func (d *Database) scanGameLite(scanner rowScanner) (GameEntity, error) {
 	}
 
 	// Fast magnet URI extraction without reflective JSON unmarshaling on every row
-	if strings.HasPrefix(g.RemotePath, "magnet:") {
+	if strings.HasPrefix(strings.ToLower(g.RemotePath), "magnet:") {
 		g.MagnetURI = g.RemotePath
-	} else if strings.HasPrefix(urisJSON, "[\"magnet:") {
+	} else if strings.HasPrefix(urisJSON, "[\"magnet:") && !strings.Contains(urisJSON, "\",\"") {
 		end := strings.Index(urisJSON[2:], "\"")
 		if end != -1 {
 			g.MagnetURI = urisJSON[2 : 2+end]

@@ -1,14 +1,13 @@
 package metadata
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
-	"io"
 	"log"
-	"net/http"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,11 +26,8 @@ func hasCyrillic(s string) bool {
 	return false
 }
 
-// querySteamSuggest queries Steam's modern store search endpoint which indexes all games including unreleased/upcoming/AAA
-func (s *SteamService) querySteamSuggest(searchTitle, query, lang string, priority ...bool) ([]SteamCandidate, error) {
-	isPriority := len(priority) > 0 && priority[0]
-	s.limiter.TakeFast(isPriority)
-
+// querySteamSuggest queries Steam's modern store search endpoint which indexes all games including unreleased/upcoming/AAA.
+func (s *SteamService) querySteamSuggest(ctx context.Context, searchTitle, query, lang string, priority bool) ([]SteamCandidate, error) {
 	if lang == "" {
 		lang = "english"
 	}
@@ -42,27 +38,7 @@ func (s *SteamService) querySteamSuggest(searchTitle, query, lang string, priori
 		lang,
 	)
 
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
-			s.limiter.TriggerCooldown(60 * time.Second)
-		}
-		return nil, fmt.Errorf("steam suggest returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
+	body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
 	if err != nil {
 		return nil, err
 	}
@@ -72,9 +48,8 @@ func (s *SteamService) querySteamSuggest(searchTitle, query, lang string, priori
 		return nil, nil
 	}
 
-	// Split items by match class
 	blocks := strings.Split(htmlContent, `<a class="match`)
-	var candidates []SteamCandidate
+	candidates := make([]SteamCandidate, 0, len(blocks))
 
 	for _, block := range blocks {
 		if !strings.Contains(block, "data-ds-appid") {
@@ -112,37 +87,14 @@ func (s *SteamService) querySteamSuggest(searchTitle, query, lang string, priori
 	return candidates, nil
 }
 
-// queryLegacyStoreSearch queries Steam's legacy storesearch API endpoint as secondary source
-func (s *SteamService) queryLegacyStoreSearch(searchTitle, query string, priority ...bool) ([]SteamCandidate, error) {
-	isPriority := len(priority) > 0 && priority[0]
-	s.limiter.TakeFast(isPriority)
-
+// queryLegacyStoreSearch queries Steam's legacy storesearch API endpoint as secondary source.
+func (s *SteamService) queryLegacyStoreSearch(ctx context.Context, searchTitle, query string, priority bool) ([]SteamCandidate, error) {
 	endpoint := fmt.Sprintf(
 		"https://store.steampowered.com/api/storesearch/?term=%s&cc=US&l=english",
 		url.QueryEscape(query),
 	)
 
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
-			s.limiter.TriggerCooldown(60 * time.Second)
-		}
-		return nil, fmt.Errorf("steam storesearch returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
+	body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +104,7 @@ func (s *SteamService) queryLegacyStoreSearch(searchTitle, query string, priorit
 		return nil, err
 	}
 
-	var candidates []SteamCandidate
+	candidates := make([]SteamCandidate, 0, len(searchResp.Items))
 	for _, item := range searchResp.Items {
 		score := CalculateTitleSimilarity(searchTitle, item.Name)
 		candidates = append(candidates, SteamCandidate{
@@ -167,33 +119,14 @@ func (s *SteamService) queryLegacyStoreSearch(searchTitle, query string, priorit
 }
 
 // queryCommunitySearch queries Steam Community's SearchApps endpoint as a third-tier search fallback
-func (s *SteamService) queryCommunitySearch(searchTitle, query string, priority ...bool) ([]SteamCandidate, error) {
-	isPriority := len(priority) > 0 && priority[0]
-	s.limiter.TakeFast(isPriority)
-
+// and opportunistically caches any authentic icons returned in the response.
+func (s *SteamService) queryCommunitySearch(ctx context.Context, searchTitle, query string, priority bool) ([]SteamCandidate, error) {
 	endpoint := fmt.Sprintf(
 		"https://steamcommunity.com/actions/SearchApps/%s",
 		url.PathEscape(query),
 	)
 
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("steam community search returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
+	body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
 	if err != nil {
 		return nil, err
 	}
@@ -203,11 +136,14 @@ func (s *SteamService) queryCommunitySearch(searchTitle, query string, priority 
 		return nil, err
 	}
 
-	var candidates []SteamCandidate
+	candidates := make([]SteamCandidate, 0, len(items))
 	for _, item := range items {
 		appID, err := strconv.Atoi(item.AppID)
 		if err != nil || appID == 0 {
 			continue
+		}
+		if item.Icon != "" && s.memCache != nil {
+			s.memCache.SetIconResult(appID, item.Icon, 2*time.Hour)
 		}
 		score := CalculateTitleSimilarity(searchTitle, item.Name)
 		img := item.Logo
@@ -227,11 +163,19 @@ func (s *SteamService) queryCommunitySearch(searchTitle, query string, priority 
 
 // SearchSteamCandidates searches Steam Store with priority=true for on-demand interactive requests.
 func (s *SteamService) SearchSteamCandidates(searchTitle string) ([]SteamCandidate, error) {
-	return s.SearchSteamCandidatesWithPriority(searchTitle, true)
+	return s.SearchSteamCandidatesCtx(context.Background(), searchTitle, true)
 }
 
 // SearchSteamCandidatesWithPriority searches Steam Store across Suggest, StoreSearch, and Community APIs.
 func (s *SteamService) SearchSteamCandidatesWithPriority(searchTitle string, priority bool) ([]SteamCandidate, error) {
+	return s.SearchSteamCandidatesCtx(context.Background(), searchTitle, priority)
+}
+
+// SearchSteamCandidatesCtx searches Steam Store with context cancellation and SingleFlight deduplication.
+func (s *SteamService) SearchSteamCandidatesCtx(ctx context.Context, searchTitle string, priority bool) ([]SteamCandidate, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(searchTitle) == "" {
 		return nil, nil
 	}
@@ -241,17 +185,15 @@ func (s *SteamService) SearchSteamCandidatesWithPriority(searchTitle string, pri
 		canonical = strings.ToLower(strings.TrimSpace(searchTitle))
 	}
 
-	// 1. Check in-memory candidate cache
 	if s.memCache != nil {
 		if cached, ok := s.memCache.GetCandidates(canonical); ok {
 			return cached, nil
 		}
 	}
 
-	// 2. Coalesce concurrent search requests using SingleFlight
 	key := "search:" + canonical
 	res, err, _ := s.sf.Do(key, func() (interface{}, error) {
-		candidates, err := s.searchSteamCandidatesInternal(searchTitle, priority)
+		candidates, err := s.searchSteamCandidatesInternal(ctx, searchTitle, priority)
 		if err == nil && s.memCache != nil && len(candidates) > 0 {
 			s.memCache.SetCandidates(canonical, candidates, 30*time.Minute)
 		}
@@ -266,104 +208,105 @@ func (s *SteamService) SearchSteamCandidatesWithPriority(searchTitle string, pri
 	return nil, nil
 }
 
-func (s *SteamService) searchSteamCandidatesInternal(searchTitle string, priority bool) ([]SteamCandidate, error) {
+func mergeCandidates(dst map[int]SteamCandidate, list []SteamCandidate) {
+	for _, c := range list {
+		if existing, exists := dst[c.AppID]; !exists || c.Score > existing.Score {
+			dst[c.AppID] = c
+		}
+	}
+}
+
+func maxCandidateScore(m map[int]SteamCandidate) float64 {
+	best := 0.0
+	for _, c := range m {
+		if c.Score > best {
+			best = c.Score
+		}
+	}
+	return best
+}
+
+func (s *SteamService) searchSteamCandidatesInternal(ctx context.Context, searchTitle string, priority bool) ([]SteamCandidate, error) {
 	queries := GenerateSearchQueries(searchTitle)
 	candidateMap := make(map[int]SteamCandidate)
+	var lastRateErr error
 
-QueryLoop:
 	for _, query := range queries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		// 1. Primary query: Steam English Suggest API
-		suggestEnglish, err := s.querySteamSuggest(searchTitle, query, "english", priority)
-		if err == nil {
-			for _, c := range suggestEnglish {
-				if existing, exists := candidateMap[c.AppID]; !exists || c.Score > existing.Score {
-					candidateMap[c.AppID] = c
-				}
+		suggestEnglish, err := s.querySteamSuggest(ctx, searchTitle, query, "english", priority)
+		if err != nil {
+			if errors.Is(err, ErrRateLimited) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				lastRateErr = err
+				break
 			}
+		} else {
+			mergeCandidates(candidateMap, suggestEnglish)
+		}
+		if maxCandidateScore(candidateMap) >= 0.85 {
+			break
 		}
 
-		// If we found an exceptionally strong match (score >= 0.85), stop immediately!
-		for _, c := range candidateMap {
-			if c.Score >= 0.85 {
-				break QueryLoop
-			}
-		}
-
-		// 2. Multilingual query: Steam Russian Suggest API (only for titles containing Cyrillic characters)
+		// 2. Multilingual query: Steam Russian Suggest API (only for Cyrillic titles)
 		if hasCyrillic(searchTitle) || hasCyrillic(query) {
-			suggestRussian, err := s.querySteamSuggest(searchTitle, query, "russian", priority)
-			if err == nil {
-				for _, c := range suggestRussian {
-					if existing, exists := candidateMap[c.AppID]; !exists || c.Score > existing.Score {
-						candidateMap[c.AppID] = c
-					}
+			suggestRussian, err := s.querySteamSuggest(ctx, searchTitle, query, "russian", priority)
+			if err != nil {
+				if errors.Is(err, ErrRateLimited) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					lastRateErr = err
+					break
 				}
+			} else {
+				mergeCandidates(candidateMap, suggestRussian)
 			}
-
-			for _, c := range candidateMap {
-				if c.Score >= 0.85 {
-					break QueryLoop
-				}
-			}
-		}
-
-		// 3. Fallback: StoreSearch API (only if no acceptable match >= 0.70)
-		hasAcceptable := false
-		for _, c := range candidateMap {
-			if c.Score >= 0.70 {
-				hasAcceptable = true
+			if maxCandidateScore(candidateMap) >= 0.85 {
 				break
 			}
 		}
-		if !hasAcceptable {
-			legacyResults, err := s.queryLegacyStoreSearch(searchTitle, query, priority)
-			if err == nil {
-				for _, c := range legacyResults {
-					if existing, exists := candidateMap[c.AppID]; !exists || c.Score > existing.Score {
-						candidateMap[c.AppID] = c
-					}
+
+		// 3. Fallback: StoreSearch API
+		if maxCandidateScore(candidateMap) < 0.70 {
+			legacyResults, err := s.queryLegacyStoreSearch(ctx, searchTitle, query, priority)
+			if err != nil {
+				if errors.Is(err, ErrRateLimited) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					lastRateErr = err
+					break
 				}
+			} else {
+				mergeCandidates(candidateMap, legacyResults)
 			}
+		}
+		if maxCandidateScore(candidateMap) >= 0.85 {
+			break
 		}
 
-		for _, c := range candidateMap {
-			if c.Score >= 0.85 {
-				break QueryLoop
-			}
-		}
-
-		// 4. Additional Fallback: Steam Community Search (finds unlisted/restricted games)
-		hasHighConfidence := false
-		for _, c := range candidateMap {
-			if c.Score >= 0.70 {
-				hasHighConfidence = true
-				break
-			}
-		}
-		if !hasHighConfidence {
-			commResults, err := s.queryCommunitySearch(searchTitle, query, priority)
-			if err == nil {
-				for _, c := range commResults {
-					if existing, exists := candidateMap[c.AppID]; !exists || c.Score > existing.Score {
-						candidateMap[c.AppID] = c
-					}
+		// 4. Additional Fallback: Steam Community Search
+		if maxCandidateScore(candidateMap) < 0.70 {
+			commResults, err := s.queryCommunitySearch(ctx, searchTitle, query, priority)
+			if err != nil {
+				if errors.Is(err, ErrRateLimited) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					lastRateErr = err
+					break
 				}
+			} else {
+				mergeCandidates(candidateMap, commResults)
 			}
 		}
-
-		for _, c := range candidateMap {
-			if c.Score >= 0.85 {
-				break QueryLoop
-			}
+		if maxCandidateScore(candidateMap) >= 0.85 {
+			break
 		}
 	}
 
-	var candidates []SteamCandidate
+	if len(candidateMap) == 0 && lastRateErr != nil {
+		return nil, lastRateErr
+	}
+
+	candidates := make([]SteamCandidate, 0, len(candidateMap))
 	for _, c := range candidateMap {
 		candidates = append(candidates, c)
 	}
-
-	// Sort by highest similarity score first
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].Score > candidates[j].Score
 	})
@@ -373,11 +316,16 @@ QueryLoop:
 
 // SearchGame searches Steam Store with priority=true and returns matching AppID and Name if confidence >= 0.70.
 func (s *SteamService) SearchGame(searchTitle string) (int, string, error) {
-	return s.SearchGameWithPriority(searchTitle, true)
+	return s.SearchGameCtx(context.Background(), searchTitle, true)
 }
 
 // SearchGameWithPriority searches Steam Store with explicit rate-limiter priority and TTL caching for misses.
 func (s *SteamService) SearchGameWithPriority(searchTitle string, priority bool) (int, string, error) {
+	return s.SearchGameCtx(context.Background(), searchTitle, priority)
+}
+
+// SearchGameCtx searches Steam Store with context cancellation, rate-limiter priority, and TTL caching for misses.
+func (s *SteamService) SearchGameCtx(ctx context.Context, searchTitle string, priority bool) (int, string, error) {
 	canonical := remote.CleanCanonicalKey(searchTitle)
 	if canonical == "" {
 		canonical = searchTitle
@@ -388,7 +336,7 @@ func (s *SteamService) SearchGameWithPriority(searchTitle string, priority bool)
 		}
 	}
 
-	candidates, err := s.SearchSteamCandidatesWithPriority(searchTitle, priority)
+	candidates, err := s.SearchSteamCandidatesCtx(ctx, searchTitle, priority)
 	if err != nil {
 		return 0, "", err
 	}
@@ -415,53 +363,60 @@ func (s *SteamService) SearchGameWithPriority(searchTitle string, priority bool)
 	return 0, "", nil
 }
 
-// fetchCommunityGameTitle attempts to scrape the game title from the public Steam Community hub page
+// fetchCommunityGameTitle returns the game title scraped from Steam Community hub.
 func (s *SteamService) fetchCommunityGameTitle(appID int) string {
+	title, _ := s.fetchCommunityHubInfo(context.Background(), appID, false)
+	return title
+}
+
+// fetchCommunityHubInfo scrapes a Steam Community hub page ONCE to extract both title and authentic icon URL.
+func (s *SteamService) fetchCommunityHubInfo(ctx context.Context, appID int, priority bool) (title string, iconURL string) {
+	if appID <= 0 {
+		return "", ""
+	}
 	endpoint := fmt.Sprintf("https://steamcommunity.com/app/%d/", appID)
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("User-Agent", steamUserAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
-	req.Header.Set("Cookie", steamAgeCookie)
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return ""
+	body, _, err := s.doSteamGET(ctx, endpoint, true, priority, false)
+	if err != nil || len(body) == 0 {
+		return "", ""
 	}
 
 	content := string(body)
 
-	// Try apphub_AppName first (most accurate on Community Hub)
+	// Extract game title
 	if nameMatch := appHubNameRegex.FindStringSubmatch(content); len(nameMatch) >= 2 {
-		name := strings.TrimSpace(html.UnescapeString(nameMatch[1]))
-		if name != "" {
-			return name
+		if name := strings.TrimSpace(html.UnescapeString(nameMatch[1])); name != "" {
+			title = name
+		}
+	}
+	if title == "" {
+		if match := communityTitleRegex.FindStringSubmatch(content); len(match) >= 2 {
+			t := strings.TrimSpace(html.UnescapeString(match[1]))
+			if t != "" && !strings.EqualFold(t, "Steam Community") && !strings.EqualFold(t, "Сообщество Steam") {
+				title = t
+			}
+		} else if titleMatch := htmlTitleRegex.FindStringSubmatch(content); len(titleMatch) >= 2 {
+			t := strings.TrimSpace(html.UnescapeString(titleMatch[1]))
+			if idx := strings.Index(t, "::"); idx != -1 {
+				t = strings.TrimSpace(t[idx+2:])
+			}
+			if t != "" && !strings.EqualFold(t, "Steam Community") && !strings.EqualFold(t, "Сообщество Steam") {
+				title = t
+			}
 		}
 	}
 
-	// Fallback to <title>
-	if titleMatch := regexp.MustCompile(`(?i)<title>([^<]+)</title>`).FindStringSubmatch(content); len(titleMatch) >= 2 {
-		t := strings.TrimSpace(html.UnescapeString(titleMatch[1]))
-		if idx := strings.Index(t, "::"); idx != -1 {
-			t = strings.TrimSpace(t[idx+2:])
-		}
-		if t != "" && !strings.EqualFold(t, "Steam Community") && !strings.EqualFold(t, "Сообщество Steam") {
-			return t
+	// Extract authentic icon matching this exact appID using precompiled regex
+	targetID := strconv.Itoa(appID)
+	allMatches := communityAssetURLRegex.FindAllStringSubmatch(content, -1)
+	for _, m := range allMatches {
+		if len(m) >= 2 && m[1] == targetID {
+			iconURL = m[0]
+			if s.memCache != nil {
+				s.memCache.SetIconResult(appID, iconURL, 2*time.Hour)
+			}
+			break
 		}
 	}
 
-	return ""
+	return title, iconURL
 }

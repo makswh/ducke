@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
+
+	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"gamevault/pkg/database"
 	"gamevault/pkg/metadata"
@@ -399,10 +402,81 @@ func (a *App) ResolveGameLogo(gameID int64, title string, steamAppID int) (strin
 	return "", fmt.Errorf("no logo found for %q", title)
 }
 
+// GetMetadataStatus returns detailed background metadata sync status, DB coverage, and recent activity.
+func (a *App) GetMetadataStatus() metadata.MetadataDetailedStatus {
+	if a.steamService == nil {
+		return metadata.MetadataDetailedStatus{RecentItems: []metadata.MetadataRecentItem{}}
+	}
+	return a.steamService.GetDetailedStatus()
+}
+
+// PauseMetadataSync pauses background metadata enrichment workers.
+func (a *App) PauseMetadataSync() metadata.MetadataProgress {
+	if a.steamService == nil {
+		return metadata.MetadataProgress{}
+	}
+	return a.steamService.PauseEnrichment()
+}
+
+// ResumeMetadataSync resumes paused background metadata enrichment (starting workers if stopped).
+func (a *App) ResumeMetadataSync() metadata.MetadataProgress {
+	if a.steamService == nil {
+		return metadata.MetadataProgress{}
+	}
+	p := a.steamService.ResumeEnrichment()
+	if !a.steamService.IsEnriching() {
+		a.triggerBackgroundEnrichment()
+	}
+	return p
+}
+
+// StartMetadataSync clears transient backoffs, unpauses, and ensures background metadata sync is running.
+func (a *App) StartMetadataSync() metadata.MetadataProgress {
+	if a.steamService == nil {
+		return metadata.MetadataProgress{}
+	}
+	a.steamService.ClearBackoff()
+	a.steamService.ResumeEnrichment()
+	a.triggerBackgroundEnrichment()
+	return a.steamService.GetProgress()
+}
+
+// StopMetadataSync stops background metadata enrichment workers.
+func (a *App) StopMetadataSync() metadata.MetadataProgress {
+	if a.steamService == nil {
+		return metadata.MetadataProgress{}
+	}
+	a.steamService.StopBackgroundEnrichment()
+	return a.steamService.GetProgress()
+}
+
+// RetryFailedMetadata clears backoff/memory caches, resets unmatched games, and starts sync.
+func (a *App) RetryFailedMetadata() (int64, error) {
+	if a.db == nil {
+		return 0, fmt.Errorf("database not initialized")
+	}
+	if a.steamService != nil {
+		a.steamService.ClearMemoryCache()
+		a.steamService.ResumeEnrichment()
+	}
+	resetCount, err := a.db.ResetUnmatchedGames()
+	if err != nil {
+		return 0, err
+	}
+	a.invalidateTorrentCache()
+	a.invalidateCatalogCache()
+	a.triggerBackgroundEnrichment()
+	return resetCount, nil
+}
+
 // ClearMetadataCache resets unmatched and purged metadata cache
 func (a *App) ClearMetadataCache() (int, error) {
 	if a.db == nil {
 		return 0, fmt.Errorf("database not initialized")
+	}
+	if a.steamService != nil {
+		a.steamService.ClearMemoryCache()
+		a.steamService.ResumeEnrichment()
 	}
 	purged, err := a.db.PurgeMismatchedMetadata(metadata.CalculateTitleSimilarity, 0.70)
 	resetCount, _ := a.db.ResetUnmatchedGames()
@@ -411,4 +485,67 @@ func (a *App) ClearMetadataCache() (int, error) {
 	a.invalidateCatalogCache()
 	a.triggerBackgroundEnrichment()
 	return purged + int(resetCount), err
+}
+
+// ExportMetadataDatabase exports all cached metadata and title mappings to a .json.gz or .json file.
+func (a *App) ExportMetadataDatabase(targetPath string) (*database.MetadataExportResult, error) {
+	if a.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if strings.TrimSpace(targetPath) == "" {
+		defaultFilename := fmt.Sprintf("ducke_metadata_%s.json.gz", time.Now().Format("20060102_150405"))
+		chosenPath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
+			DefaultFilename: defaultFilename,
+			Title:           "Экспорт базы метаданных",
+			Filters: []wailsRuntime.FileFilter{
+				{DisplayName: "Сжатая база Ducke (*.json.gz)", Pattern: "*.json.gz;*.gz"},
+				{DisplayName: "JSON файл (*.json)", Pattern: "*.json"},
+				{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if chosenPath == "" {
+			return &database.MetadataExportResult{Cancelled: true}, nil
+		}
+		targetPath = chosenPath
+	}
+	return a.db.ExportMetadataToFile(targetPath)
+}
+
+// ImportMetadataDatabase imports a metadata database file (.json.gz or .json) and links matching games.
+func (a *App) ImportMetadataDatabase(sourcePath string) (*database.MetadataImportResult, error) {
+	if a.db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if strings.TrimSpace(sourcePath) == "" {
+		chosenPath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+			Title: "Импорт базы метаданных",
+			Filters: []wailsRuntime.FileFilter{
+				{DisplayName: "База метаданных Ducke (*.json.gz;*.json)", Pattern: "*.json.gz;*.gz;*.json"},
+				{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if chosenPath == "" {
+			return &database.MetadataImportResult{Cancelled: true}, nil
+		}
+		sourcePath = chosenPath
+	}
+
+	res, err := a.db.ImportMetadataFromFile(sourcePath)
+	if err != nil {
+		return nil, err
+	}
+
+	if a.steamService != nil {
+		a.steamService.ClearMemoryCache()
+	}
+	a.invalidateTorrentCache()
+	a.invalidateCatalogCache()
+	a.emitEvent("torrents:updated", nil)
+	return res, nil
 }

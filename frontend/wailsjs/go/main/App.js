@@ -42,6 +42,10 @@ export function ClearMetadataCache() {
   return window['go']['main']['App']['ClearMetadataCache']();
 }
 
+export function ClearScraperLogs() {
+  return window['go']['main']['App']['ClearScraperLogs']();
+}
+
 export function DeleteDownloadRecord(arg1, arg2) {
   return window['go']['main']['App']['DeleteDownloadRecord'](arg1, arg2);
 }
@@ -58,6 +62,10 @@ export function ExportLogs(arg1) {
   return window['go']['main']['App']['ExportLogs'](arg1);
 }
 
+export function ExportMetadataDatabase(arg1) {
+  return window['go']['main']['App']['ExportMetadataDatabase'](arg1);
+}
+
 export function ExtractDominantColor(arg1) {
   return window['go']['main']['App']['ExtractDominantColor'](arg1);
 }
@@ -72,6 +80,10 @@ export function FindLinuxInstaller(arg1) {
 
 export function GetAppInfo() {
   return window['go']['main']['App']['GetAppInfo']();
+}
+
+export function GetAvailableCountries() {
+  return window['go']['main']['App']['GetAvailableCountries']();
 }
 
 export function GetCatalog(arg1) {
@@ -110,6 +122,10 @@ export function GetGamePageDetails(arg1) {
   return window['go']['main']['App']['GetGamePageDetails'](arg1);
 }
 
+export function GetGeoIPStatus() {
+  return window['go']['main']['App']['GetGeoIPStatus']();
+}
+
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
 }
@@ -120,6 +136,22 @@ export function GetLogsText() {
 
 export function GetMetadataProgress() {
   return window['go']['main']['App']['GetMetadataProgress']();
+}
+
+export function GetMetadataStatus() {
+  return window['go']['main']['App']['GetMetadataStatus']();
+}
+
+export function GetScraperActiveRun() {
+  return window['go']['main']['App']['GetScraperActiveRun']();
+}
+
+export function GetScraperAddons() {
+  return window['go']['main']['App']['GetScraperAddons']();
+}
+
+export function GetScraperLogs() {
+  return window['go']['main']['App']['GetScraperLogs']();
 }
 
 export function GetSettings() {
@@ -174,8 +206,24 @@ export function ImportFileZillaXML(arg1) {
   return window['go']['main']['App']['ImportFileZillaXML'](arg1);
 }
 
+export function ImportMetadataDatabase(arg1) {
+  return window['go']['main']['App']['ImportMetadataDatabase'](arg1);
+}
+
 export function ImportTorrentSourceFile() {
   return window['go']['main']['App']['ImportTorrentSourceFile']();
+}
+
+export function InstallScraperFromFolder() {
+  return window['go']['main']['App']['InstallScraperFromFolder']();
+}
+
+export function InstallScraperFromURL(arg1) {
+  return window['go']['main']['App']['InstallScraperFromURL'](arg1);
+}
+
+export function InstallScraperFromZip() {
+  return window['go']['main']['App']['InstallScraperFromZip']();
 }
 
 export function IsLinuxSystem() {
@@ -214,6 +262,10 @@ export function OpenLocalFolder(arg1) {
   return window['go']['main']['App']['OpenLocalFolder'](arg1);
 }
 
+export function OpenScrapersFolder() {
+  return window['go']['main']['App']['OpenScrapersFolder']();
+}
+
 export function OpenURL(arg1) {
   return window['go']['main']['App']['OpenURL'](arg1);
 }
@@ -226,12 +278,24 @@ export function PauseDownload(arg1) {
   return window['go']['main']['App']['PauseDownload'](arg1);
 }
 
+export function PauseMetadataSync() {
+  return window['go']['main']['App']['PauseMetadataSync']();
+}
+
+export function RefreshScraperAddons() {
+  return window['go']['main']['App']['RefreshScraperAddons']();
+}
+
 export function RemoveFromFavorites(arg1) {
   return window['go']['main']['App']['RemoveFromFavorites'](arg1);
 }
 
 export function RemoveGameFromSteam(arg1) {
   return window['go']['main']['App']['RemoveGameFromSteam'](arg1);
+}
+
+export function RemoveScraperAddon(arg1, arg2) {
+  return window['go']['main']['App']['RemoveScraperAddon'](arg1, arg2);
 }
 
 export function RemoveTorrentSource(arg1) {
@@ -260,6 +324,22 @@ export function ResumeAllDownloads() {
 
 export function ResumeDownload(arg1) {
   return window['go']['main']['App']['ResumeDownload'](arg1);
+}
+
+export function ResumeMetadataSync() {
+  return window['go']['main']['App']['ResumeMetadataSync']();
+}
+
+export function RetryFailedMetadata() {
+  return window['go']['main']['App']['RetryFailedMetadata']();
+}
+
+export function RunScraperAddonAll(arg1, arg2) {
+  return window['go']['main']['App']['RunScraperAddonAll'](arg1, arg2);
+}
+
+export function RunScraperSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RunScraperSource'](arg1, arg2, arg3);
 }
 
 export function SaveSettings(arg1) {
@@ -298,12 +378,20 @@ export function SetFavoriteStatus(arg1, arg2) {
   return window['go']['main']['App']['SetFavoriteStatus'](arg1, arg2);
 }
 
+export function SetScraperAddonEnabled(arg1, arg2) {
+  return window['go']['main']['App']['SetScraperAddonEnabled'](arg1, arg2);
+}
+
 export function StartDDLDownload(arg1, arg2, arg3) {
   return window['go']['main']['App']['StartDDLDownload'](arg1, arg2, arg3);
 }
 
 export function StartDownload(arg1, arg2) {
   return window['go']['main']['App']['StartDownload'](arg1, arg2);
+}
+
+export function StartMetadataSync() {
+  return window['go']['main']['App']['StartMetadataSync']();
 }
 
 export function StartTorrentDownload(arg1, arg2) {
@@ -314,8 +402,24 @@ export function StartUpdateDownload() {
   return window['go']['main']['App']['StartUpdateDownload']();
 }
 
+export function StopMetadataSync() {
+  return window['go']['main']['App']['StopMetadataSync']();
+}
+
+export function StopScraperRun() {
+  return window['go']['main']['App']['StopScraperRun']();
+}
+
+export function SyncTorrentSource(arg1, arg2) {
+  return window['go']['main']['App']['SyncTorrentSource'](arg1, arg2);
+}
+
 export function SyncTorrentSources() {
   return window['go']['main']['App']['SyncTorrentSources']();
+}
+
+export function SyncTorrentSourcesDetailed(arg1) {
+  return window['go']['main']['App']['SyncTorrentSourcesDetailed'](arg1);
 }
 
 export function TestConnection(arg1) {
@@ -334,12 +438,24 @@ export function UpdateDownloadPath(arg1) {
   return window['go']['main']['App']['UpdateDownloadPath'](arg1);
 }
 
+export function UpdateGeoIPDatabase() {
+  return window['go']['main']['App']['UpdateGeoIPDatabase']();
+}
+
+export function UpdateScraperAddonConfig(arg1) {
+  return window['go']['main']['App']['UpdateScraperAddonConfig'](arg1);
+}
+
 export function UpdateSpeedLimit(arg1) {
   return window['go']['main']['App']['UpdateSpeedLimit'](arg1);
 }
 
 export function UpdateSteamAppID(arg1, arg2) {
   return window['go']['main']['App']['UpdateSteamAppID'](arg1, arg2);
+}
+
+export function UpdateTorrentCountries(arg1) {
+  return window['go']['main']['App']['UpdateTorrentCountries'](arg1);
 }
 
 export function UpsertServer(arg1) {

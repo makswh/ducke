@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,8 +17,10 @@ import (
 )
 
 const (
-	sgdbBaseURL   = "https://www.steamgriddb.com"
-	sgdbUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	sgdbBaseURL          = "https://www.steamgriddb.com"
+	sgdbUserAgent        = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	maxSGDBResponseBytes = 8 << 20
+	maxSGDBCacheEntries  = 2000
 )
 
 // SteamGridDBGridItem represents a box art / cover grid
@@ -117,10 +120,13 @@ type sgdbAssetCacheEntry struct {
 
 // SteamGridDBService handles searching and fetching assets from SteamGridDB
 type SteamGridDBService struct {
-	httpClient  *http.Client
-	apiKey      string
-	assetCache  sync.Map // cleanTitle string -> sgdbAssetCacheEntry
-	searchCache sync.Map // cleanTitle string -> sgdbSearchCacheEntry
+	httpClient    *http.Client
+	apiKey        string
+	sf            SingleFlightGroup
+	mu            sync.RWMutex
+	assetCache    map[string]sgdbAssetCacheEntry
+	searchCache   map[string]sgdbSearchCacheEntry
+	cooldownUntil time.Time
 }
 
 // NewSteamGridDBService creates a new SteamGridDB service
@@ -136,12 +142,147 @@ func NewSteamGridDBService(apiKey string) *SteamGridDBService {
 			Timeout:   10 * time.Second,
 			Transport: tr,
 		},
-		apiKey: strings.TrimSpace(apiKey),
+		apiKey:      strings.TrimSpace(apiKey),
+		assetCache:  make(map[string]sgdbAssetCacheEntry),
+		searchCache: make(map[string]sgdbSearchCacheEntry),
 	}
 }
 
-// SearchGame searches SteamGridDB for the best matching game
+func (s *SteamGridDBService) inCooldown() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return time.Now().Before(s.cooldownUntil)
+}
+
+func (s *SteamGridDBService) triggerCooldown(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until := time.Now().Add(d)
+	if until.After(s.cooldownUntil) {
+		s.cooldownUntil = until
+	}
+}
+
+func (s *SteamGridDBService) getSearchCache(key string) (*SteamGridDBSearchItem, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.searchCache[key]
+	if !ok || time.Now().After(e.expiresAt) {
+		return nil, false
+	}
+	return e.item, true
+}
+
+func (s *SteamGridDBService) setSearchCache(key string, item *SteamGridDBSearchItem, ttl time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.searchCache == nil {
+		s.searchCache = make(map[string]sgdbSearchCacheEntry)
+	}
+	if len(s.searchCache) >= maxSGDBCacheEntries {
+		now := time.Now()
+		for k, e := range s.searchCache {
+			if now.After(e.expiresAt) {
+				delete(s.searchCache, k)
+			}
+		}
+		if len(s.searchCache) >= maxSGDBCacheEntries {
+			// Evict oldest-seen batch by map iteration
+			removed := 0
+			for k := range s.searchCache {
+				delete(s.searchCache, k)
+				removed++
+				if removed >= maxSGDBCacheEntries/5 {
+					break
+				}
+			}
+		}
+	}
+	s.searchCache[key] = sgdbSearchCacheEntry{item: item, expiresAt: time.Now().Add(ttl)}
+}
+
+func (s *SteamGridDBService) getAssetCache(key string) (*SteamGridDBAssets, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.assetCache[key]
+	if !ok || time.Now().After(e.expiresAt) {
+		return nil, false
+	}
+	return e.assets, true
+}
+
+func (s *SteamGridDBService) setAssetCache(key string, assets *SteamGridDBAssets, ttl time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.assetCache == nil {
+		s.assetCache = make(map[string]sgdbAssetCacheEntry)
+	}
+	if len(s.assetCache) >= maxSGDBCacheEntries {
+		now := time.Now()
+		for k, e := range s.assetCache {
+			if now.After(e.expiresAt) {
+				delete(s.assetCache, k)
+			}
+		}
+		if len(s.assetCache) >= maxSGDBCacheEntries {
+			removed := 0
+			for k := range s.assetCache {
+				delete(s.assetCache, k)
+				removed++
+				if removed >= maxSGDBCacheEntries/5 {
+					break
+				}
+			}
+		}
+	}
+	s.assetCache[key] = sgdbAssetCacheEntry{assets: assets, expiresAt: time.Now().Add(ttl)}
+}
+
+func (s *SteamGridDBService) doGET(ctx context.Context, endpoint, referer string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.inCooldown() {
+		return nil, fmt.Errorf("steamgriddb rate limited (cooldown active)")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", sgdbUserAgent)
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		s.triggerCooldown(60 * time.Second)
+		return nil, fmt.Errorf("steamgriddb returned HTTP %d (cooldown triggered)", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("steamgriddb returned HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, maxSGDBResponseBytes))
+}
+
+// SearchGame searches SteamGridDB for the best matching game.
 func (s *SteamGridDBService) SearchGame(gameTitle string) (*SteamGridDBSearchItem, error) {
+	return s.SearchGameCtx(context.Background(), gameTitle)
+}
+
+// SearchGameCtx searches SteamGridDB with context cancellation and SingleFlight deduplication.
+func (s *SteamGridDBService) SearchGameCtx(ctx context.Context, gameTitle string) (*SteamGridDBSearchItem, error) {
 	clean := remote.SanitizeForSteamSearch(gameTitle)
 	if clean == "" {
 		clean = strings.TrimSpace(gameTitle)
@@ -150,197 +291,180 @@ func (s *SteamGridDBService) SearchGame(gameTitle string) (*SteamGridDBSearchIte
 		return nil, fmt.Errorf("empty search title")
 	}
 
-	if val, ok := s.searchCache.Load(clean); ok {
-		entry := val.(sgdbSearchCacheEntry)
-		if time.Now().Before(entry.expiresAt) {
-			if entry.item == nil {
-				return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
-			}
-			return entry.item, nil
+	if item, hit := s.getSearchCache(clean); hit {
+		if item == nil {
+			return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
 		}
+		return item, nil
 	}
 
-	endpoint := fmt.Sprintf("%s/api/public/search/autocomplete?term=%s", sgdbBaseURL, url.QueryEscape(clean))
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", sgdbUserAgent)
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
-	req.Header.Set("Referer", "https://www.steamgriddb.com/")
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("steamgriddb search request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("steamgriddb search returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	var autoResp SteamGridDBAutocompleteResponse
-	if err := json.Unmarshal(body, &autoResp); err != nil {
-		return nil, fmt.Errorf("failed to parse steamgriddb search json: %w", err)
-	}
-
-	if !autoResp.Success || len(autoResp.Data) == 0 {
-		s.searchCache.Store(clean, sgdbSearchCacheEntry{item: nil, expiresAt: time.Now().Add(6 * time.Hour)})
-		return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
-	}
-
-	// Score candidates against both original and base title (without unsafe 1-word fallback)
-	type scoredItem struct {
-		item  SteamGridDBSearchItem
-		score float64
-	}
-	var scored []scoredItem
-	baseTitle := title.SanitizeBaseTitle(gameTitle)
-
-	for _, item := range autoResp.Data {
-		sc := CalculateTitleSimilarity(gameTitle, item.Name)
-		if baseTitle != "" && baseTitle != gameTitle {
-			if scBase := CalculateTitleSimilarity(baseTitle, item.Name) * 0.95; scBase > sc {
-				sc = scBase
-			}
+	res, err, _ := s.sf.Do("sgdb_search:"+clean, func() (interface{}, error) {
+		endpoint := fmt.Sprintf("%s/api/public/search/autocomplete?term=%s", sgdbBaseURL, url.QueryEscape(clean))
+		body, reqErr := s.doGET(ctx, endpoint, "https://www.steamgriddb.com/")
+		if reqErr != nil {
+			return nil, fmt.Errorf("steamgriddb search request failed: %w", reqErr)
 		}
-		scored = append(scored, scoredItem{item: item, score: sc})
-	}
 
-	sort.Slice(scored, func(i, j int) bool {
-		return scored[i].score > scored[j].score
+		var autoResp SteamGridDBAutocompleteResponse
+		if err := json.Unmarshal(body, &autoResp); err != nil {
+			return nil, fmt.Errorf("failed to parse steamgriddb search json: %w", err)
+		}
+
+		if !autoResp.Success || len(autoResp.Data) == 0 {
+			s.setSearchCache(clean, nil, 6*time.Hour)
+			return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
+		}
+
+		type scoredItem struct {
+			item  SteamGridDBSearchItem
+			score float64
+		}
+		scored := make([]scoredItem, 0, len(autoResp.Data))
+		baseTitle := title.SanitizeBaseTitle(gameTitle)
+
+		for _, item := range autoResp.Data {
+			sc := CalculateTitleSimilarity(gameTitle, item.Name)
+			if baseTitle != "" && baseTitle != gameTitle {
+				if scBase := CalculateTitleSimilarity(baseTitle, item.Name) * 0.95; scBase > sc {
+					sc = scBase
+				}
+			}
+			scored = append(scored, scoredItem{item: item, score: sc})
+		}
+
+		sort.Slice(scored, func(i, j int) bool {
+			return scored[i].score > scored[j].score
+		})
+
+		best := scored[0]
+		if best.score < 0.60 {
+			s.setSearchCache(clean, nil, 6*time.Hour)
+			return nil, fmt.Errorf("similarity too low (%.2f) for %q vs %q", best.score, gameTitle, best.item.Name)
+		}
+
+		matched := best.item
+		s.setSearchCache(clean, &matched, 12*time.Hour)
+		return &matched, nil
 	})
-
-	best := scored[0]
-	if best.score < 0.60 {
-		s.searchCache.Store(clean, sgdbSearchCacheEntry{item: nil, expiresAt: time.Now().Add(6 * time.Hour)})
-		return nil, fmt.Errorf("similarity too low (%.2f) for %q vs %q", best.score, gameTitle, best.item.Name)
+	if err != nil {
+		return nil, err
 	}
-
-	matched := best.item
-	s.searchCache.Store(clean, sgdbSearchCacheEntry{item: &matched, expiresAt: time.Now().Add(12 * time.Hour)})
-	return &matched, nil
+	if item, ok := res.(*SteamGridDBSearchItem); ok && item != nil {
+		return item, nil
+	}
+	return nil, fmt.Errorf("no games found on steamgriddb for %q", gameTitle)
 }
 
-// FetchGameAssets fetches covers, heroes, and logos for a given SteamGridDB game ID
+// FetchGameAssets fetches covers, heroes, and logos for a given SteamGridDB game ID.
 func (s *SteamGridDBService) FetchGameAssets(gameID int) (*SteamGridDBAssets, error) {
+	return s.FetchGameAssetsCtx(context.Background(), gameID)
+}
+
+// FetchGameAssetsCtx fetches SteamGridDB assets with context cancellation and SingleFlight deduplication.
+func (s *SteamGridDBService) FetchGameAssetsCtx(ctx context.Context, gameID int) (*SteamGridDBAssets, error) {
 	if gameID <= 0 {
 		return nil, fmt.Errorf("invalid steamgriddb game ID: %d", gameID)
 	}
 
-	endpoint := fmt.Sprintf("%s/api/public/game/%d/home", sgdbBaseURL, gameID)
-	req, err := http.NewRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", sgdbUserAgent)
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9,ru;q=0.8")
-	req.Header.Set("Referer", fmt.Sprintf("https://www.steamgriddb.com/game/%d", gameID))
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("steamgriddb game assets request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("steamgriddb game assets returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	var homeResp SteamGridDBGameHomeResponse
-	if err := json.Unmarshal(body, &homeResp); err != nil {
-		return nil, fmt.Errorf("failed to parse steamgriddb game home json: %w", err)
-	}
-
-	if !homeResp.Success || homeResp.Data == nil {
-		return nil, fmt.Errorf("no assets returned for steamgriddb game ID %d", gameID)
-	}
-
-	data := homeResp.Data
-	assets := &SteamGridDBAssets{
-		GameID:    data.Game.ID,
-		GameTitle: data.Game.Name,
-	}
-
-	if data.Game.ReleaseDate > 0 {
-		t := time.Unix(data.Game.ReleaseDate, 0)
-		assets.ReleaseDate = t.Format("02.01.2006")
-	}
-
-	// 1. Extract Vertical Cover (2:3 aspect ratio, prefer 600x900)
-	for _, g := range data.Grids {
-		if g.NSFW || g.Humor {
-			continue
+	res, err, _ := s.sf.Do(fmt.Sprintf("sgdb_assets:%d", gameID), func() (interface{}, error) {
+		endpoint := fmt.Sprintf("%s/api/public/game/%d/home", sgdbBaseURL, gameID)
+		body, reqErr := s.doGET(ctx, endpoint, fmt.Sprintf("https://www.steamgriddb.com/game/%d", gameID))
+		if reqErr != nil {
+			return nil, fmt.Errorf("steamgriddb game assets request failed: %w", reqErr)
 		}
-		if (g.Width == 600 && g.Height == 900) || (g.Height > g.Width) {
-			assets.CoverURL = g.URL
-			break
+
+		var homeResp SteamGridDBGameHomeResponse
+		if err := json.Unmarshal(body, &homeResp); err != nil {
+			return nil, fmt.Errorf("failed to parse steamgriddb game home json: %w", err)
 		}
-	}
-	// Fallback to vertical/square grid if no strict 600x900 found (NEVER landscape!)
-	if assets.CoverURL == "" && len(data.Grids) > 0 {
+
+		if !homeResp.Success || homeResp.Data == nil {
+			return nil, fmt.Errorf("no assets returned for steamgriddb game ID %d", gameID)
+		}
+
+		data := homeResp.Data
+		assets := &SteamGridDBAssets{
+			GameID:    data.Game.ID,
+			GameTitle: data.Game.Name,
+		}
+
+		if data.Game.ReleaseDate > 0 {
+			assets.ReleaseDate = time.Unix(data.Game.ReleaseDate, 0).Format("02.01.2006")
+		}
+
+		// 1. Vertical Cover (prefer 600x900)
 		for _, g := range data.Grids {
-			if !g.NSFW && g.Height >= g.Width {
+			if g.NSFW || g.Humor {
+				continue
+			}
+			if (g.Width == 600 && g.Height == 900) || (g.Height > g.Width) {
 				assets.CoverURL = g.URL
 				break
 			}
 		}
-	}
-
-	// 2. Extract Landscape Header Capsule (prefer width > height)
-	for _, g := range data.Grids {
-		if g.NSFW || g.Humor {
-			continue
+		if assets.CoverURL == "" && len(data.Grids) > 0 {
+			for _, g := range data.Grids {
+				if !g.NSFW && g.Height >= g.Width {
+					assets.CoverURL = g.URL
+					break
+				}
+			}
 		}
-		if g.Width > g.Height {
-			assets.HeaderURL = g.URL
+
+		// 2. Landscape Header Capsule
+		for _, g := range data.Grids {
+			if g.NSFW || g.Humor {
+				continue
+			}
+			if g.Width > g.Height {
+				assets.HeaderURL = g.URL
+				break
+			}
+		}
+
+		// 3. Background Hero
+		for _, h := range data.Heroes {
+			if h.NSFW || h.Humor {
+				continue
+			}
+			assets.BackgroundURL = h.URL
 			break
 		}
-	}
-
-	// 3. Extract Background Hero (1920x620)
-	for _, h := range data.Heroes {
-		if h.NSFW || h.Humor {
-			continue
+		if assets.HeaderURL == "" && assets.BackgroundURL != "" {
+			assets.HeaderURL = assets.BackgroundURL
 		}
-		assets.BackgroundURL = h.URL
-		break
-	}
-	// If no header found, hero can serve as header too
-	if assets.HeaderURL == "" && assets.BackgroundURL != "" {
-		assets.HeaderURL = assets.BackgroundURL
-	}
 
-	// 4. Extract Logo
-	for _, l := range data.Logos {
-		if !l.NSFW && !l.Humor {
-			assets.LogoURL = l.URL
-			break
+		// 4. Logo
+		for _, l := range data.Logos {
+			if !l.NSFW && !l.Humor {
+				assets.LogoURL = l.URL
+				break
+			}
 		}
-	}
 
-	// 5. Extract Icon
-	if len(data.Icons) > 0 {
-		assets.IconURL = data.Icons[0].URL
-	}
+		// 5. Icon
+		if len(data.Icons) > 0 {
+			assets.IconURL = data.Icons[0].URL
+		}
 
-	return assets, nil
+		return assets, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if a, ok := res.(*SteamGridDBAssets); ok && a != nil {
+		return a, nil
+	}
+	return nil, fmt.Errorf("no assets returned for steamgriddb game ID %d", gameID)
 }
 
-// FindAssetsForGame searches for a game by title and retrieves its assets
+// FindAssetsForGame searches for a game by title and retrieves its assets.
 func (s *SteamGridDBService) FindAssetsForGame(title string) (*SteamGridDBAssets, error) {
+	return s.FindAssetsForGameCtx(context.Background(), title)
+}
+
+// FindAssetsForGameCtx searches for a game by title and retrieves its assets with SingleFlight coalescing.
+func (s *SteamGridDBService) FindAssetsForGameCtx(ctx context.Context, title string) (*SteamGridDBAssets, error) {
 	clean := remote.SanitizeForSteamSearch(title)
 	if clean == "" {
 		clean = strings.TrimSpace(title)
@@ -349,25 +473,33 @@ func (s *SteamGridDBService) FindAssetsForGame(title string) (*SteamGridDBAssets
 		return nil, fmt.Errorf("empty title")
 	}
 
-	if val, ok := s.assetCache.Load(clean); ok {
-		entry := val.(sgdbAssetCacheEntry)
-		if time.Now().Before(entry.expiresAt) {
-			if entry.assets == nil {
-				return nil, fmt.Errorf("no assets found on steamgriddb for %q", title)
-			}
-			return entry.assets, nil
+	if assets, hit := s.getAssetCache(clean); hit {
+		if assets == nil {
+			return nil, fmt.Errorf("no assets found on steamgriddb for %q", title)
 		}
+		return assets, nil
 	}
 
-	item, err := s.SearchGame(title)
+	res, err, _ := s.sf.Do("sgdb_find:"+clean, func() (interface{}, error) {
+		item, err := s.SearchGameCtx(ctx, title)
+		if err != nil {
+			// Negative-cache only genuine misses, not transient network/cooldown failures
+			if strings.Contains(err.Error(), "no games found") || strings.Contains(err.Error(), "similarity too low") {
+				s.setAssetCache(clean, nil, 6*time.Hour)
+			}
+			return nil, err
+		}
+		assets, err := s.FetchGameAssetsCtx(ctx, item.ID)
+		if err == nil && assets != nil {
+			s.setAssetCache(clean, assets, 12*time.Hour)
+		}
+		return assets, err
+	})
 	if err != nil {
-		s.assetCache.Store(clean, sgdbAssetCacheEntry{assets: nil, expiresAt: time.Now().Add(6 * time.Hour)})
 		return nil, err
 	}
-
-	assets, err := s.FetchGameAssets(item.ID)
-	if err == nil && assets != nil {
-		s.assetCache.Store(clean, sgdbAssetCacheEntry{assets: assets, expiresAt: time.Now().Add(12 * time.Hour)})
+	if assets, ok := res.(*SteamGridDBAssets); ok && assets != nil {
+		return assets, nil
 	}
-	return assets, err
+	return nil, fmt.Errorf("no assets found on steamgriddb for %q", title)
 }

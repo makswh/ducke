@@ -5,9 +5,11 @@ import {config} from '../models';
 import {updater} from '../models';
 import {database} from '../models';
 import {main} from '../models';
+import {geoip} from '../models';
 import {downloader} from '../models';
 import {logger} from '../models';
 import {metadata} from '../models';
+import {scrapers} from '../models';
 import {collections} from '../models';
 
 export function AddGameToSteam(arg1:number):Promise<steam.SteamExportResult>;
@@ -30,6 +32,8 @@ export function ClearLogs():Promise<void>;
 
 export function ClearMetadataCache():Promise<number>;
 
+export function ClearScraperLogs():Promise<void>;
+
 export function DeleteDownloadRecord(arg1:string,arg2:boolean):Promise<void>;
 
 export function DeleteServer(arg1:string):Promise<void>;
@@ -38,6 +42,8 @@ export function EnrichGameNow(arg1:number):Promise<database.GameEntity>;
 
 export function ExportLogs(arg1:string):Promise<string>;
 
+export function ExportMetadataDatabase(arg1:string):Promise<database.MetadataExportResult>;
+
 export function ExtractDominantColor(arg1:string):Promise<string>;
 
 export function FindGameExecutables(arg1:number):Promise<Array<string>>;
@@ -45,6 +51,8 @@ export function FindGameExecutables(arg1:number):Promise<Array<string>>;
 export function FindLinuxInstaller(arg1:string):Promise<string>;
 
 export function GetAppInfo():Promise<main.AppInfo>;
+
+export function GetAvailableCountries():Promise<Array<geoip.CountryInfo>>;
 
 export function GetCatalog(arg1:boolean):Promise<Array<database.GameEntity>>;
 
@@ -64,11 +72,21 @@ export function GetGameMovies(arg1:number):Promise<Array<database.SteamMovie>>;
 
 export function GetGamePageDetails(arg1:number):Promise<main.GamePageDetails>;
 
+export function GetGeoIPStatus():Promise<geoip.StatusInfo>;
+
 export function GetLogs():Promise<Array<logger.LogEntry>>;
 
 export function GetLogsText():Promise<string>;
 
 export function GetMetadataProgress():Promise<metadata.MetadataProgress>;
+
+export function GetMetadataStatus():Promise<metadata.MetadataDetailedStatus>;
+
+export function GetScraperActiveRun():Promise<scrapers.RunProgressEvent>;
+
+export function GetScraperAddons():Promise<Array<scrapers.AddonView>>;
+
+export function GetScraperLogs():Promise<Array<scrapers.LogLine>>;
 
 export function GetSettings():Promise<config.AppSettings>;
 
@@ -96,7 +114,15 @@ export function ImportFileZillaFile():Promise<Array<config.ServerConfig>>;
 
 export function ImportFileZillaXML(arg1:string):Promise<Array<config.ServerConfig>>;
 
+export function ImportMetadataDatabase(arg1:string):Promise<database.MetadataImportResult>;
+
 export function ImportTorrentSourceFile():Promise<config.TorrentSourceConfig>;
+
+export function InstallScraperFromFolder():Promise<scrapers.AddonView>;
+
+export function InstallScraperFromURL(arg1:string):Promise<scrapers.AddonView>;
+
+export function InstallScraperFromZip():Promise<scrapers.AddonView>;
 
 export function IsLinuxSystem():Promise<boolean>;
 
@@ -116,15 +142,23 @@ export function OpenGameFolder(arg1:number):Promise<void>;
 
 export function OpenLocalFolder(arg1:string):Promise<void>;
 
+export function OpenScrapersFolder():Promise<void>;
+
 export function OpenURL(arg1:string):Promise<void>;
 
 export function PauseAllDownloads():Promise<void>;
 
 export function PauseDownload(arg1:string):Promise<void>;
 
+export function PauseMetadataSync():Promise<metadata.MetadataProgress>;
+
+export function RefreshScraperAddons():Promise<Array<scrapers.AddonView>>;
+
 export function RemoveFromFavorites(arg1:number):Promise<void>;
 
 export function RemoveGameFromSteam(arg1:number):Promise<void>;
+
+export function RemoveScraperAddon(arg1:string,arg2:boolean):Promise<void>;
 
 export function RemoveTorrentSource(arg1:string):Promise<void>;
 
@@ -139,6 +173,14 @@ export function ResolveGameLogo(arg1:number,arg2:string,arg3:number):Promise<str
 export function ResumeAllDownloads():Promise<void>;
 
 export function ResumeDownload(arg1:string):Promise<void>;
+
+export function ResumeMetadataSync():Promise<metadata.MetadataProgress>;
+
+export function RetryFailedMetadata():Promise<number>;
+
+export function RunScraperAddonAll(arg1:string,arg2:string):Promise<void>;
+
+export function RunScraperSource(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SaveSettings(arg1:config.AppSettings):Promise<void>;
 
@@ -158,15 +200,27 @@ export function SetFavoriteLaunchConfig(arg1:number,arg2:string,arg3:string):Pro
 
 export function SetFavoriteStatus(arg1:number,arg2:string):Promise<void>;
 
+export function SetScraperAddonEnabled(arg1:string,arg2:boolean):Promise<void>;
+
 export function StartDDLDownload(arg1:number,arg2:string,arg3:string):Promise<string>;
 
 export function StartDownload(arg1:number,arg2:string):Promise<string>;
+
+export function StartMetadataSync():Promise<metadata.MetadataProgress>;
 
 export function StartTorrentDownload(arg1:number,arg2:string):Promise<string>;
 
 export function StartUpdateDownload():Promise<void>;
 
+export function StopMetadataSync():Promise<metadata.MetadataProgress>;
+
+export function StopScraperRun():Promise<boolean>;
+
+export function SyncTorrentSource(arg1:string,arg2:boolean):Promise<main.SourceSyncItemReport>;
+
 export function SyncTorrentSources():Promise<void>;
+
+export function SyncTorrentSourcesDetailed(arg1:boolean):Promise<main.SourceSyncReport>;
 
 export function TestConnection(arg1:config.ServerConfig):Promise<main.ConnectionTestResult>;
 
@@ -176,8 +230,14 @@ export function TriggerSteamOSKeyboard():Promise<void>;
 
 export function UpdateDownloadPath(arg1:string):Promise<void>;
 
+export function UpdateGeoIPDatabase():Promise<geoip.StatusInfo>;
+
+export function UpdateScraperAddonConfig(arg1:scrapers.ConfigUpdate):Promise<void>;
+
 export function UpdateSpeedLimit(arg1:number):Promise<void>;
 
 export function UpdateSteamAppID(arg1:number,arg2:number):Promise<void>;
+
+export function UpdateTorrentCountries(arg1:Array<string>):Promise<void>;
 
 export function UpsertServer(arg1:config.ServerConfig):Promise<void>;

@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "id": "hydra-scraper",
+  "name": "Hydra Scrapers",
+  "version": "1.0.0",
+  "author": "Ducke Community",
+  "description": "Единый Go-скрапер для 8 источников: Xatab, RuTracker, NNM-Club, Торрент-Игруха, EroTorrent, GOG Archive, ByRutGame и RutGames.",
+  "runtime": {
+    "type": "binary",
+    "entry": {
+      "windows": "hydra-scraper.exe",
+      "linux": "hydra-scraper",
+      "darwin": "hydra-scraper"
+    },
+    "workdir": "{{data_dir}}",
+    "timeoutSec": 3600,
+    "args": [
+      "{{source_id}}",
+      { "when": "mode==update", "args": ["--update"] },
+      "-o", "{{output}}",
+      { "when": "cfg.concurrency", "args": ["-c", "{{cfg.concurrency}}"] },
+      { "when": "cfg.pages", "args": ["-p", "{{cfg.pages}}"] },
+      { "when": "cfg.delay", "args": ["-d", "{{cfg.delay}}"] },
+      { "when": "cfg.mirror", "args": ["--mirror", "{{cfg.mirror}}"] },
+      { "when": "cfg.proxy", "args": ["--proxy", "{{cfg.proxy}}"] },
+      { "when": "cfg.cookie", "args": ["--cookie", "{{cfg.cookie}}"] },
+      { "when": "cfg.userAgent", "args": ["--user-agent", "{{cfg.userAgent}}"] },
+      { "when": "cfg.sections", "args": ["--sections", "{{cfg.sections}}"] },
+      { "when": "cfg.category", "args": ["--category", "{{cfg.category}}"] },
+      { "when": "cfg.minSeeds", "args": ["--min-seeds", "{{cfg.minSeeds}}"] },
+      { "when": "cfg.browser", "args": ["--browser"] },
+      { "when": "cfg.noGoodies", "args": ["--no-goodies"] }
+    ],
+    "sha256": {
+      "windows": "dd528156c9b6bfcf6a7d54ee39ef931f4b87ee8db9dcd0ead3f9cfa7e9d6bbb5"
+    }
+  },
+  "settings": [
+    {
+      "key": "concurrency",
+      "label": "Параллельные потоки (-c)",
+      "description": "Количество одновременных HTTP-запросов",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 32
+    },
+    {
+      "key": "pages",
+      "label": "Лимит страниц (-p)",
+      "description": "0 — без ограничения",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1000
+    },
+    {
+      "key": "delay",
+      "label": "Задержка, мс (-d)",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 10000
+    },
+    {
+      "key": "proxy",
+      "label": "Прокси (--proxy)",
+      "description": "HTTP или SOCKS5 прокси (опционально)",
+      "type": "string",
+      "placeholder": "http://127.0.0.1:8080"
+    }
+  ],
+  "sources": [
+    {
+      "id": "xatab",
+      "name": "byXatab",
+      "description": "Каталог раздач byxatab.com",
+      "outputFile": "xatab.json",
+      "settings": [
+        { "key": "mirror", "label": "Зеркало (--mirror)", "type": "string", "placeholder": "https://byxatab.com" }
+      ]
+    },
+    {
+      "id": "rutracker",
+      "name": "RuTracker",
+      "description": "Игровые разделы RuTracker",
+      "outputFile": "rutracker.json",
+      "settings": [
+        { "key": "cookie", "label": "Cookie bb_session", "description": "Сессия из браузера для обхода Cloudflare", "type": "secret", "placeholder": "bb_session=..." },
+        { "key": "userAgent", "label": "User-Agent", "type": "string" },
+        { "key": "mirror", "label": "Зеркало", "type": "string", "placeholder": "https://rutracker.net/forum" },
+        { "key": "sections", "label": "ID разделов (--sections)", "type": "string", "placeholder": "635,52" },
+        { "key": "browser", "label": "Обход через браузер (CDP)", "type": "boolean", "default": false }
+      ]
+    },
+    {
+      "id": "nnmclub",
+      "name": "NNM-Club",
+      "description": "Раздел Win Игры (nnmclub.to)",
+      "outputFile": "nnmclub.json",
+      "settings": [
+        { "key": "sections", "label": "ID разделов", "type": "string", "placeholder": "all или 411,413" },
+        { "key": "minSeeds", "label": "Мин. сидов (--min-seeds)", "type": "number", "default": 1, "min": 0, "max": 100 },
+        { "key": "cookie", "label": "Cookie (опционально)", "type": "secret" },
+        { "key": "mirror", "label": "Зеркало", "type": "string" }
+      ]
+    },
+    {
+      "id": "igruha",
+      "name": "Торрент-Игруха",
+      "description": "itorrents-igruha.org с поддержкой CDP для DDoS-Guard",
+      "outputFile": "igruha.json",
+      "settings": [
+        { "key": "category", "label": "Категория (--category)", "type": "string", "placeholder": "new-pc-games" },
+        { "key": "cookie", "label": "Cookie сессии", "type": "secret" },
+        { "key": "browser", "label": "Обход через браузер (CDP)", "type": "boolean", "default": false },
+        { "key": "mirror", "label": "Зеркало", "type": "string" }
+      ]
+    },
+    {
+      "id": "erotorrent",
+      "name": "EroTorrent",
+      "description": "Раздачи erotorrent.org с торрент-файлами",
+      "outputFile": "erotorrent.json",
+      "settings": [
+        { "key": "mirror", "label": "Зеркало", "type": "string" }
+      ]
+    },
+    {
+      "id": "gog",
+      "name": "GOG Archive",
+      "description": "gog.squid.wtf (magnet + DDL)",
+      "outputFile": "gog.json",
+      "settings": [
+        { "key": "noGoodies", "label": "Без бонусных материалов (--no-goodies)", "type": "boolean", "default": false }
+      ]
+    },
+    {
+      "id": "byrutgame",
+      "name": "ByRutGame",
+      "description": "Каталог игр ByRutGame",
+      "outputFile": "byrutgame.json",
+      "settings": [
+        { "key": "category", "label": "Категория (--category)", "type": "string" },
+        { "key": "mirror", "label": "Зеркало", "type": "string" }
+      ]
+    },
+    {
+      "id": "rutgames",
+      "name": "RutGames",
+      "description": "Каталог игр RutGames",
+      "outputFile": "rutgames.json",
+      "settings": [
+        { "key": "category", "label": "Категория (--category)", "type": "string" },
+        { "key": "mirror", "label": "Зеркало", "type": "string" }
+      ]
+    }
+  ]
+}

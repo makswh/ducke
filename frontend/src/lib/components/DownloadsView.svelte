@@ -5,19 +5,14 @@
     Play,
     X,
     FolderOpen,
-    Trash,
     Trash as Trash2,
-    HardDrive,
     ChartBar,
     ChartLineUp,
-    Gear,
     Gear as Settings,
-    ArrowClockwise,
     ArrowClockwise as RefreshCw,
     Sliders,
     CaretDown,
     Check,
-    SquaresFour,
     ArrowLeft,
     GameController
   } from 'phosphor-svelte';
@@ -304,8 +299,18 @@
   let queuedDownloads = $derived(downloadsStore.queuedDownloads);
   let safeDownloadHistory = $derived(downloadsStore.completedHistory);
   type HistorySort = 'date_desc' | 'date_asc' | 'name' | 'size_desc';
+  const historySortOptions: { id: HistorySort; label: string }[] = [
+    { id: 'date_desc', label: 'Сначала новые' },
+    { id: 'date_asc', label: 'Сначала старые' },
+    { id: 'name', label: 'По названию' },
+    { id: 'size_desc', label: 'По размеру' }
+  ];
   let historySort = $state<HistorySort>('date_desc');
   let historySourceFilter = $state<SourceFilterType>('all');
+  let isSortMenuOpen = $state<boolean>(false);
+  let currentSortLabel = $derived(
+    historySortOptions.find((o) => o.id === historySort)?.label || 'Сначала новые'
+  );
 
   let sortedDownloadHistory = $derived.by(() => {
     let list = [...safeDownloadHistory];
@@ -503,6 +508,7 @@
 <svelte:window onkeydown={(e) => {
   if (e.key === 'Escape') {
     isSpeedMenuOpen = false;
+    isSortMenuOpen = false;
   }
 }} />
 
@@ -512,19 +518,19 @@
   <!-- ========================================== -->
   <div class="flex-1 flex flex-col h-full overflow-hidden bg-[#07080a] text-slate-200 select-none font-sans">
     <!-- Breadcrumb Navigation Bar -->
-    <header class="px-6 py-3 bg-[#07080a] flex items-center justify-between gap-4 flex-shrink-0 border-b border-white/[0.06]">
+    <header class="px-6 py-3 bg-[#07080a] flex items-center justify-between gap-4 flex-shrink-0 z-20">
       <button
         type="button"
         onclick={() => (selectedGame = null)}
-        class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-[#0d1117] hover:bg-white/10 text-xs font-medium text-slate-200 transition-colors cursor-pointer border border-white/[0.06]"
+        class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         <ArrowLeft class="w-3.5 h-3.5" />
         <span>Назад к загрузкам</span>
       </button>
 
-      <div class="flex items-center gap-2 text-xs text-[#8e95a2] truncate max-w-[500px]">
-        <span>Страница игры:</span>
-        <strong class="text-white font-semibold truncate">{selectedGame.cleanTitle || selectedGame.rawName}</strong>
+      <div class="flex items-center gap-2 text-xs text-white/50 truncate max-w-[500px]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4] shrink-0"></span>
+        <span class="text-white/80 font-medium truncate">{selectedGame.cleanTitle || selectedGame.rawName}</span>
       </div>
     </header>
 
@@ -539,25 +545,25 @@
     </div>
   </div>
 {:else}
-  <div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-[#07080a] text-[#ededed] font-sans">
+  <div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto custom-scrollbar relative select-none bg-[#07080a] text-[#ededed] font-sans">
   
   <!-- Atmospheric Steam Backdrop with dark scrim for crisp typography contrast -->
   {#if activeBackgroundUrl}
     <div
-      class="absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 select-none"
-      style="mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.7) 35%, rgba(0,0,0,0.2) 75%, rgba(0,0,0,0) 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.7) 35%, rgba(0,0,0,0.2) 75%, rgba(0,0,0,0) 100%);"
+      class="absolute top-0 left-0 right-0 h-[460px] overflow-hidden pointer-events-none z-0 select-none"
+      style="contain: strict; transform: translateZ(0);"
     >
       <img
         src={activeBackgroundUrl}
         alt=""
         referrerpolicy="no-referrer"
-        class="w-full h-full object-cover object-top brightness-60 contrast-105 opacity-70 transition-opacity duration-500"
+        class="w-full h-full object-cover object-top opacity-40 transition-opacity duration-500"
         onerror={() => {
           imageLoadFailed[activeBackgroundUrl] = true;
         }}
       />
       <!-- Dark Scrim Gradients matching Ducke sidebar base -->
-      <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/30 via-[#07080a]/70 to-[#07080a]"></div>
+      <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/30 via-[#07080a]/75 to-[#07080a]"></div>
       <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/80 via-transparent to-[#07080a]/80"></div>
     </div>
   {/if}
@@ -577,16 +583,16 @@
     {@const progressBarClass = isFailed
       ? 'bg-rose-500'
       : isPaused
-        ? 'bg-amber-400/75'
-        : 'bg-sky-400'}
+        ? 'bg-amber-400/80'
+        : 'bg-[#66c0f4]'}
 
-    <div class="relative z-30 w-full bg-[#0d1117] border-b border-white/[0.06] flex flex-col md:flex-row items-stretch">
+    <div class="relative z-30 w-full bg-[#0d1117] flex flex-col md:flex-row items-stretch">
 
       <!-- Left Artwork Column (fixed aspect proportion, cleanly blended right edge) -->
       <button
         type="button"
         onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-        class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left cursor-pointer group focus:outline-none focus:ring-1 focus:ring-white/30"
+        class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left cursor-pointer group focus:outline-none"
         title="Перейти на страницу игры"
       >
         {#if bannerUrl && !imageLoadFailed[bannerUrl]}
@@ -594,12 +600,13 @@
             src={bannerUrl}
             alt={currentDownload.gameTitle}
             referrerpolicy="no-referrer"
-            class="w-full h-full object-cover object-center brightness-90 group-hover:scale-[1.03] transition-transform duration-300"
+            class="w-full h-full object-cover object-center"
             onerror={() => {
               imageLoadFailed[bannerUrl] = true;
               resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
             }}
           />
+          <div class="absolute inset-0 bg-black/15 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
         {:else}
           <div class="w-full h-full flex items-center justify-center text-[#64748b]">
             <GameController size={36} />
@@ -615,7 +622,7 @@
             <img
               src={logoUrl}
               alt={currentDownload.gameTitle}
-              class="max-h-10 object-contain object-left drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
+              class="max-h-10 object-contain object-left"
               onerror={() => {
                 imageLoadFailed[logoUrl] = true;
                 resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
@@ -639,22 +646,34 @@
             <button
               type="button"
               onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-              class="text-base sm:text-lg font-semibold text-white hover:text-sky-300 transition-colors truncate text-left cursor-pointer"
+              class="text-base sm:text-lg font-semibold text-white hover:text-[#66c0f4] transition-colors truncate text-left cursor-pointer"
               title={currentDownload.gameTitle}
             >
               {currentDownload.gameTitle}
             </button>
 
             {#if currentDownload.isTorrent}
-              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-semibold uppercase tracking-wider bg-white/[0.07] text-[#cbd5e1] shrink-0">
+              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
                 TORRENT
               </span>
+              {#if Array.isArray(settings?.torrentAllowedCountries) && settings.torrentAllowedCountries.length > 0}
+                {@const codes = settings.torrentAllowedCountries}
+                {@const preview = codes.length <= 3 ? codes.join(', ') : `${codes.slice(0, 2).join(', ')} +${codes.length - 2}`}
+                <button
+                  type="button"
+                  onclick={() => onGoToSettings()}
+                  title="Активен строгий фильтр стран: {codes.join(', ')}"
+                  class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] shrink-0 transition-colors duration-150 cursor-pointer"
+                >
+                  GEO: {preview}
+                </button>
+              {/if}
             {:else if currentDownload.isDdl}
-              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-semibold uppercase tracking-wider bg-white/[0.07] text-[#cbd5e1] shrink-0">
+              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
                 DDL{currentDownload.ddlHost ? ` · ${currentDownload.ddlHost}` : ''}
               </span>
             {:else}
-              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-semibold uppercase tracking-wider bg-white/[0.07] text-[#cbd5e1] shrink-0">
+              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
                 FTP
               </span>
             {/if}
@@ -666,7 +685,7 @@
             <div class="relative">
               <button
                 type="button"
-                class="h-8 px-2.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.11] text-[11px] font-mono text-[#cbd5e1] hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                class="h-8 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-mono text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap"
                 onclick={() => (isSpeedMenuOpen = !isSpeedMenuOpen)}
                 title="Ограничение скорости загрузки"
               >
@@ -680,22 +699,22 @@
                   type="button"
                   tabindex="-1"
                   aria-hidden="true"
-                  class="fixed inset-0 z-40 cursor-default bg-transparent border-none p-0 outline-none"
+                  class="fixed inset-0 z-40 cursor-default bg-transparent p-0 outline-none"
                   onclick={() => (isSpeedMenuOpen = false)}
                 ></button>
-                <div class="absolute right-0 top-9 z-50 w-48 rounded-[6px] bg-[#11161f] border border-white/10 shadow-xl py-1 text-xs font-sans">
-                  <div class="px-3 py-1.5 text-[10px] font-semibold text-[#8e95a2] uppercase tracking-wider border-b border-white/[0.06]">
+                <div class="absolute right-0 top-9 z-50 w-48 rounded-[8px] bg-[#141821] p-1.5 space-y-0.5 text-xs font-sans">
+                  <div class="px-2.5 py-1 text-[10px] font-medium text-white/35 uppercase tracking-wider">
                     Лимит скорости
                   </div>
                   {#each speedPresets as preset}
                     <button
                       type="button"
-                      class="w-full text-left px-3 py-1.5 flex items-center justify-between text-xs hover:bg-white/[0.08] transition-colors cursor-pointer {speedLimitKB === preset.value ? 'text-sky-400 font-semibold' : 'text-[#cbd5e1]'}"
+                      class="w-full text-left px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-xs transition-colors duration-150 cursor-pointer {speedLimitKB === preset.value ? 'bg-white/[0.08] text-white font-medium' : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
                       onclick={() => handleSelectSpeedLimit(preset.value)}
                     >
                       <span>{preset.label}</span>
                       {#if speedLimitKB === preset.value}
-                        <Check class="w-3.5 h-3.5 text-sky-400" />
+                        <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
                       {/if}
                     </button>
                   {/each}
@@ -706,7 +725,7 @@
             {#if currentDownload.localPath}
               <button
                 type="button"
-                class="w-8 h-8 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.11] text-[#8e95a2] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                class="w-8 h-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
                 title="Открыть папку загрузки"
                 onclick={() => onOpenFolder(currentDownload.localPath)}
               >
@@ -716,7 +735,7 @@
 
             <button
               type="button"
-              class="w-8 h-8 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.11] text-[#8e95a2] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              class="w-8 h-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
               title="Настройки загрузок"
               onclick={() => onGoToSettings()}
             >
@@ -725,19 +744,17 @@
 
             <button
               type="button"
-              class="w-8 h-8 rounded-[6px] bg-white/[0.05] hover:bg-rose-500/15 text-[#8e95a2] hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
+              class="w-8 h-8 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 text-white/55 hover:text-rose-400 flex items-center justify-center transition-colors duration-150 cursor-pointer"
               title="Отменить загрузку"
               onclick={() => onCancel(currentDownload.downloadId)}
             >
               <X class="w-4 h-4" />
             </button>
 
-            <div class="w-px h-5 bg-white/[0.08] mx-0.5"></div>
-
             {#if isDownloading || isScanning}
               <button
                 type="button"
-                class="h-8 px-3.5 bg-sky-500 hover:bg-sky-400 active:bg-sky-600 text-slate-950 flex items-center gap-1.5 rounded-[6px] transition-colors cursor-pointer shrink-0 text-xs font-semibold"
+                class="ml-1 h-8 px-3.5 bg-[#66c0f4] hover:bg-[#7ccbf7] text-[#07080a] flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
                 onclick={() => onPause(currentDownload.downloadId)}
                 title="Пауза"
               >
@@ -747,7 +764,7 @@
             {:else}
               <button
                 type="button"
-                class="h-8 px-3.5 bg-sky-500 hover:bg-sky-400 active:bg-sky-600 text-slate-950 flex items-center gap-1.5 rounded-[6px] transition-colors cursor-pointer shrink-0 text-xs font-semibold"
+                class="ml-1 h-8 px-3.5 bg-[#66c0f4] hover:bg-[#7ccbf7] text-[#07080a] flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
                 onclick={() => onResume(currentDownload.downloadId)}
                 title="Продолжить"
               >
@@ -763,7 +780,7 @@
           <div class="flex items-center gap-6 sm:gap-8 text-xs font-mono tabular-nums shrink-0">
             <div>
               <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-[#8e95a2]">
-                <ChartBar size={11} weight="bold" class="text-sky-400" />
+                <ChartBar size={11} weight="bold" class="text-[#66c0f4]" />
                 <span>Сеть</span>
               </div>
               <div class="text-sm font-semibold text-white mt-0.5">
@@ -773,7 +790,7 @@
 
             <div>
               <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-[#8e95a2]">
-                <ChartLineUp size={11} weight="bold" class="text-sky-400/80" />
+                <ChartLineUp size={11} weight="bold" class="text-[#66c0f4]/80" />
                 <span>Пик</span>
               </div>
               <div class="text-sm font-semibold text-[#cbd5e1] mt-0.5">
@@ -795,11 +812,11 @@
           <!-- Clean Live Throughput Sparkline/Bars -->
           <div
             bind:clientWidth={graphContainerWidth}
-            class="hidden sm:flex flex-1 min-w-[140px] h-[44px] items-end border-b border-white/[0.06] pointer-events-none select-none"
+            class="hidden sm:flex flex-1 min-w-[140px] h-[44px] items-end pointer-events-none select-none"
           >
             <svg class="w-full h-[44px] overflow-visible" viewBox="0 0 {graphContainerWidth || 400} 44">
               {#each getHistBars(graphContainerWidth || 400, 44) as bar}
-                <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="#38bdf8" opacity="0.75" rx="0.5" />
+                <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="#66c0f4" opacity="0.75" rx="0.5" />
               {/each}
               {#if hasGraphActivity}
                 <path d={getDiskLine(graphContainerWidth || 400, 44)} fill="none" stroke="#34d399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />
@@ -861,18 +878,18 @@
     </div>
   {:else}
     <!-- Clean Flush Empty State Bar when no active download -->
-    <div class="relative z-10 w-full rounded-none bg-[#0d1117] border-b border-white/[0.06] px-6 sm:px-8 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+    <div class="relative z-10 w-full bg-[#0d1117] px-6 sm:px-8 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
       <div class="space-y-0.5 text-center sm:text-left">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-[#cbd5e1]">Очередь пуста</h2>
+        <h2 class="text-[13px] font-medium text-white/80">Очередь пуста</h2>
         {#if diskSpace}
-          <p class="text-xs text-[#8e95a2]">
-            Свободно на диске: <span class="text-white font-mono font-medium tabular-nums">{diskSpace.freeGB}</span>
+          <p class="text-xs text-white/45">
+            Свободно на диске: <span class="text-white/90 font-mono font-medium tabular-nums">{diskSpace.freeGB}</span>
           </p>
         {/if}
       </div>
       <button
         data-nav-item
-        class="px-4 py-2 rounded-[6px] bg-white/10 hover:bg-white/15 text-white text-xs font-medium border border-white/10 cursor-pointer transition-colors"
+        class="px-4 py-2 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium cursor-pointer transition-colors duration-150"
         onclick={() => onGoToCatalog()}
       >
         Каталог →
@@ -881,25 +898,26 @@
   {/if}
 
   <!-- Lower Container for Queue and Completed -->
-  <div class="relative z-10 w-full flex-1 flex flex-col px-6 sm:px-8 lg:px-10 py-6 space-y-6 pb-28">
+  <div class="relative z-10 w-full max-w-[1440px] mx-auto flex-1 flex flex-col px-5 sm:px-8 py-7 space-y-10 pb-24">
 
     <!-- ============================================================ -->
-    <!-- 2. SECTION "ДАЛЕЕ (X)" (ONLY SHOWN WHEN QUEUE IS NON-EMPTY)  -->
+    <!-- 2. SECTION "ДАЛЕЕ" (ONLY SHOWN WHEN QUEUE IS NON-EMPTY)      -->
     <!-- ============================================================ -->
     {#if queuedDownloads.length > 0}
       <section class="space-y-3">
-        <div class="flex items-center gap-3">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-[#cbd5e1] whitespace-nowrap">
-            Далее ({queuedDownloads.length})
-          </h2>
-          <div class="flex-1 h-px bg-white/[0.06]"></div>
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex items-baseline gap-2.5">
+            <h2 class="text-[12px] font-medium uppercase tracking-wider text-white/50">Далее</h2>
+            <span class="text-[11.5px] font-mono text-white/35 tabular-nums">{queuedDownloads.length}</span>
+          </div>
 
           {#if safeActiveDownloads.length > 1}
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5">
               {#if downloadingCount > 0}
                 <button
                   data-nav-item
-                  class="text-xs font-medium text-[#8e95a2] hover:text-white bg-white/5 hover:bg-white/10 px-3 py-1.5 rounded-[6px] border border-white/10 transition-colors cursor-pointer"
+                  type="button"
+                  class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] font-medium text-white/60 hover:text-white transition-colors duration-150 cursor-pointer"
                   onclick={() => onPauseAll()}
                 >
                   Пауза всех
@@ -908,7 +926,8 @@
               {#if pausedCount > 0}
                 <button
                   data-nav-item
-                  class="text-xs font-medium text-[#8e95a2] hover:text-white bg-white/5 hover:bg-white/10 px-3 py-1.5 rounded-[6px] border border-white/10 transition-colors cursor-pointer"
+                  type="button"
+                  class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] font-medium text-white/60 hover:text-white transition-colors duration-150 cursor-pointer"
                   onclick={() => onResumeAll()}
                 >
                   Возобновить все
@@ -918,57 +937,72 @@
           {/if}
         </div>
 
-        <div class="rounded-[8px] bg-[#0d1117] border border-white/[0.06] divide-y divide-white/[0.05] overflow-hidden">
-          {#each queuedDownloads as qItem (qItem.downloadId)}
+        <div class="space-y-1">
+          {#each queuedDownloads as qItem, idx (qItem.downloadId)}
             {@const qCover = getGameCover(qItem)}
-            <div class="px-4 py-2.5 hover:bg-white/[0.03] transition-colors flex items-center justify-between gap-4 group">
+            <div class="group rounded-[8px] overflow-hidden pr-3 hover:bg-white/[0.04] transition-colors duration-150 flex items-stretch justify-between gap-4">
               <div
                 role="button"
                 tabindex="0"
-                class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/q"
+                class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/q"
                 onclick={() => handleOpenGame(qItem.gameId, qItem.gameTitle)}
                 onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem.gameId, qItem.gameTitle)}
               >
-                <div class="w-24 h-11 rounded-[4px] bg-black/50 overflow-hidden shrink-0">
+                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-[#0e1118] overflow-hidden shrink-0">
                   {#if qCover && !imageLoadFailed[qCover]}
                     <img
                       src={qCover}
                       alt=""
-                      class="w-full h-full object-cover group-hover/q:scale-105 transition-transform duration-200"
+                      loading="lazy"
+                      decoding="async"
+                      class="w-full h-full object-cover"
                       onerror={() => {
                         imageLoadFailed[qCover] = true;
                         resolveMissingCover(qItem.gameTitle, qItem.gameId);
                       }}
                     />
                   {:else}
-                    <div class="w-full h-full flex items-center justify-center text-[#64748b]">
+                    <div class="w-full h-full flex items-center justify-center text-white/25">
                       <GameController size={16} />
                     </div>
                   {/if}
                 </div>
-                <div class="min-w-0 flex-1">
+                <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
                   <div class="flex items-center gap-2 min-w-0">
-                    <h3 class="text-[13px] font-medium text-white group-hover/q:text-sky-300 transition-colors truncate">{qItem.gameTitle}</h3>
-                    <span class="px-1.5 py-0.5 rounded-[3px] text-[9px] font-mono font-semibold uppercase tracking-wider bg-white/[0.06] text-[#8e95a2] shrink-0">
+                    <span class="text-[11px] font-mono text-white/30 tabular-nums shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <h3 class="text-[13.5px] font-medium text-white/90 group-hover/q:text-white transition-colors duration-150 truncate">{qItem.gameTitle}</h3>
+                    <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
                       {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : 'FTP'}
                     </span>
                   </div>
-                  {#if qItem.localPath}
-                    <div class="text-[11px] font-mono text-[#64748b] truncate mt-0.5" title={qItem.localPath}>
-                      {qItem.localPath}
+                  {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.localPath}
+                    <div class="flex items-center gap-1.5 text-[11.5px] font-mono text-white/35 truncate mt-0.5" title={qItem.localPath}>
+                      {#if qItem.status === 'paused'}
+                        <span class="text-amber-400/80 font-sans shrink-0">Пауза</span>
+                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                      {:else if qItem.status === 'failed'}
+                        <span class="text-rose-400/80 font-sans shrink-0">Ошибка</span>
+                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                      {/if}
+                      {#if qItem.localPath}
+                        <span class="truncate">{qItem.localPath}</span>
+                      {/if}
                     </div>
                   {/if}
                 </div>
               </div>
 
-              <div class="hidden sm:block w-24 text-right text-xs font-mono text-[#cbd5e1] tabular-nums shrink-0">
+              <div class="hidden sm:flex items-center justify-end w-24 text-right text-[12px] font-mono text-white/55 tabular-nums shrink-0 py-2.5">
                 {formatBytesRu(qItem.totalBytes)}
               </div>
 
-              <div class="flex items-center justify-end gap-1.5 shrink-0">
+              <div class="flex items-center justify-end gap-1.5 shrink-0 py-2.5">
                 <button
                   data-nav-item
-                  class="h-7 px-3 rounded-[5px] bg-white/[0.07] hover:bg-white/[0.14] text-white flex items-center gap-1.5 text-[11px] font-medium cursor-pointer transition-colors"
+                  type="button"
+                  class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white/85 hover:text-white flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer transition-colors duration-150"
                   title="Начать сейчас"
                   onclick={() => onResume(qItem.downloadId)}
                 >
@@ -977,7 +1011,8 @@
                 </button>
                 <button
                   data-nav-item
-                  class="w-7 h-7 rounded-[5px] bg-transparent hover:bg-rose-500/15 text-[#64748b] hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
+                  type="button"
+                  class="w-7 h-7 rounded-[6px] bg-transparent hover:bg-rose-500/15 text-white/35 hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors duration-150"
                   title="Удалить из очереди"
                   onclick={() => onCancel(qItem.downloadId)}
                 >
@@ -991,120 +1026,173 @@
     {/if}
 
     <!-- ============================================================ -->
-    <!-- 3. SECTION "ЗАВЕРШЕНО (X)" (COMPLETED HISTORY)              -->
+    <!-- 3. SECTION "ЗАВЕРШЕНО" (COMPLETED HISTORY)                   -->
     <!-- ============================================================ -->
     <section class="space-y-3">
-      <div class="flex items-center gap-3">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-[#cbd5e1] whitespace-nowrap">
-          Завершено ({sortedDownloadHistory.length}{historySourceFilter !== 'all' ? ` / ${safeDownloadHistory.length}` : ''})
-        </h2>
-        <div class="flex-1 h-px bg-white/[0.06]"></div>
-        {#if safeDownloadHistory.length > 1}
-          <select
-            data-nav-item
-            bind:value={historySourceFilter}
-            class="h-7 bg-[#0d1117] text-[#9ca3af] hover:text-white text-[11px] font-medium px-2 rounded-[5px] border border-white/[0.08] focus:outline-none focus:border-white/20 cursor-pointer transition-colors"
-            title="Источник"
-          >
-            {#each SOURCE_FILTER_OPTIONS as opt}
-              <option value={opt.id}>{opt.label}</option>
-            {/each}
-          </select>
-          <select
-            data-nav-item
-            bind:value={historySort}
-            class="h-7 bg-[#0d1117] text-[#9ca3af] hover:text-white text-[11px] font-medium px-2 rounded-[5px] border border-white/[0.08] focus:outline-none focus:border-white/20 cursor-pointer transition-colors"
-          >
-            <option value="date_desc">Сначала новые</option>
-            <option value="date_asc">Сначала старые</option>
-            <option value="name">По названию</option>
-            <option value="size_desc">По размеру</option>
-          </select>
-        {/if}
-        {#if safeDownloadHistory.length > 0}
-          <button
-            data-nav-item
-            class="h-7 px-3 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.1] text-[#8e95a2] hover:text-white text-[11px] font-medium border border-white/[0.08] transition-colors cursor-pointer"
-            onclick={() => onClearCompleted()}
-          >
-            Очистить
-          </button>
-        {/if}
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-baseline gap-2.5">
+          <h2 class="text-[12px] font-medium uppercase tracking-wider text-white/50">Завершено</h2>
+          <span class="text-[11.5px] font-mono text-white/35 tabular-nums">
+            {sortedDownloadHistory.length}{historySourceFilter !== 'all' ? ` / ${safeDownloadHistory.length}` : ''}
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          {#if safeDownloadHistory.length > 1}
+            <!-- Source Filter Pills -->
+            <div class="flex items-center gap-1">
+              {#each SOURCE_FILTER_OPTIONS as opt (opt.id)}
+                <button
+                  data-nav-item
+                  type="button"
+                  title={opt.label}
+                  class="h-7 px-2.5 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {historySourceFilter === opt.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+                  onclick={() => (historySourceFilter = opt.id)}
+                >
+                  {opt.shortLabel}
+                </button>
+              {/each}
+            </div>
+
+            <!-- Custom Sort Dropdown -->
+            <div class="relative">
+              <button
+                data-nav-item
+                type="button"
+                class="h-7 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] text-white/70 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                onclick={() => (isSortMenuOpen = !isSortMenuOpen)}
+              >
+                <span>{currentSortLabel}</span>
+                <CaretDown class="w-3 h-3 text-white/45 transition-transform duration-150 {isSortMenuOpen ? 'rotate-180' : ''}" />
+              </button>
+
+              {#if isSortMenuOpen}
+                <button
+                  type="button"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  class="fixed inset-0 z-40 cursor-default bg-transparent p-0 outline-none"
+                  onclick={() => (isSortMenuOpen = false)}
+                ></button>
+                <div class="absolute right-0 top-8 z-50 w-44 rounded-[8px] bg-[#141821] p-1.5 space-y-0.5 text-xs font-sans">
+                  {#each historySortOptions as opt (opt.id)}
+                    <button
+                      type="button"
+                      class="w-full text-left px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-xs transition-colors duration-150 cursor-pointer {historySort === opt.id ? 'bg-white/[0.08] text-white font-medium' : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
+                      onclick={() => {
+                        historySort = opt.id;
+                        isSortMenuOpen = false;
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                      {#if historySort === opt.id}
+                        <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if safeDownloadHistory.length > 0}
+            <button
+              data-nav-item
+              type="button"
+              class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-rose-500/15 text-white/50 hover:text-rose-300 text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
+              onclick={() => onClearCompleted()}
+            >
+              Очистить
+            </button>
+          {/if}
+        </div>
       </div>
 
       {#if safeDownloadHistory.length === 0}
-        <p class="text-xs text-[#64748b] py-1">История пуста</p>
+        <p class="text-[12.5px] text-white/40 py-2">История загрузок пуста</p>
       {:else if sortedDownloadHistory.length === 0}
-        <p class="text-xs text-[#64748b] py-1">Нет завершённых загрузок для выбранного источника</p>
+        <div class="flex items-center gap-3 py-2 text-[12.5px] text-white/45">
+          <span>Нет завершённых загрузок для выбранного источника</span>
+          <button
+            type="button"
+            class="text-[#66c0f4] hover:text-white transition-colors duration-150 cursor-pointer"
+            onclick={() => (historySourceFilter = 'all')}
+          >
+            Показать все
+          </button>
+        </div>
       {:else}
-        <div class="rounded-[8px] bg-[#0d1117] border border-white/[0.06] divide-y divide-white/[0.05] overflow-hidden">
+        <div class="space-y-1">
           {#each sortedDownloadHistory as record (record.id)}
             {@const rCover = getRecordCover(record)}
             {@const dlBytes = record.status === 'completed' ? (record.totalBytes || record.downloadedBytes) : (record.downloadedBytes || record.totalBytes)}
             {@const sourceLabel = record.isTorrent ? 'TORRENT' : record.isDdl ? `DDL${record.ddlHost ? ` · ${record.ddlHost}` : ''}` : 'FTP'}
-            <div class="px-4 py-2.5 hover:bg-white/[0.03] transition-colors flex items-center justify-between gap-4 group">
+            <div class="group rounded-[8px] overflow-hidden pr-3 hover:bg-white/[0.04] transition-colors duration-150 flex items-stretch justify-between gap-4">
 
               <!-- Game Thumbnail, Title, Source Tag & Destination Path -->
               <div
                 role="button"
                 tabindex="0"
-                class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/c"
+                class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/c"
                 onclick={() => handleOpenGame(record.gameId, record.gameTitle)}
                 onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record.gameId, record.gameTitle)}
               >
-                <div class="w-24 h-11 rounded-[4px] bg-black/50 overflow-hidden shrink-0">
+                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-[#0e1118] overflow-hidden shrink-0">
                   {#if rCover && !imageLoadFailed[rCover]}
                     <img
                       src={rCover}
                       alt=""
-                      class="w-full h-full object-cover group-hover/c:scale-105 transition-transform duration-200"
+                      loading="lazy"
+                      decoding="async"
+                      class="w-full h-full object-cover"
                       onerror={() => {
                         imageLoadFailed[rCover] = true;
                         resolveMissingCover(record.gameTitle, record.gameId);
                       }}
                     />
                   {:else}
-                    <div class="w-full h-full bg-white/[0.02] flex items-center justify-center text-[#64748b]">
+                    <div class="w-full h-full flex items-center justify-center text-white/25">
                       <GameController size={16} />
                     </div>
                   {/if}
                 </div>
 
-                <div class="min-w-0 flex-1">
+                <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
                   <div class="flex items-center gap-2 min-w-0">
-                    <h3 class="text-[13px] font-medium text-white group-hover/c:text-sky-300 transition-colors truncate">{record.gameTitle}</h3>
-                    <span class="px-1.5 py-0.5 rounded-[3px] text-[9px] font-mono font-semibold uppercase tracking-wider bg-white/[0.06] text-[#8e95a2] shrink-0">
+                    <h3 class="text-[13.5px] font-medium text-white/90 group-hover/c:text-white transition-colors duration-150 truncate">{record.gameTitle}</h3>
+                    <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
                       {sourceLabel}
                     </span>
                   </div>
-                  <div class="flex items-center gap-2 mt-0.5 text-[11px] font-mono text-[#64748b] min-w-0">
+                  <div class="flex items-center gap-2 mt-0.5 text-[11.5px] font-mono text-white/35 min-w-0">
                     {#if record.localPath}
                       <span class="truncate" title={record.localPath}>{record.localPath}</span>
                     {:else}
-                      <span>Завершено</span>
+                      <span class="font-sans">Завершено</span>
                     {/if}
-                    <span class="sm:hidden shrink-0 text-[#8e95a2] tabular-nums">· {formatBytesRu(dlBytes)}</span>
+                    <span class="sm:hidden shrink-0 text-white/50 tabular-nums">· {formatBytesRu(dlBytes)}</span>
                   </div>
                 </div>
               </div>
 
               <!-- Aligned Size Column -->
-              <div class="hidden sm:block w-24 text-right text-xs font-mono text-[#cbd5e1] tabular-nums shrink-0">
+              <div class="hidden sm:flex items-center justify-end w-24 text-right text-[12px] font-mono text-white/55 tabular-nums shrink-0 py-2.5">
                 {formatBytesRu(dlBytes)}
               </div>
 
               <!-- Aligned Timestamp Column -->
-              <div class="hidden md:block w-32 text-right text-[11px] font-mono text-[#8e95a2] whitespace-nowrap tabular-nums shrink-0">
+              <div class="hidden md:flex items-center justify-end w-32 text-right text-[11.5px] font-mono text-white/35 whitespace-nowrap tabular-nums shrink-0 py-2.5">
                 {formatDownloadDate(record.updatedAt)}
               </div>
 
               <!-- Direct Actions -->
-              <div class="flex items-center justify-end gap-1.5 shrink-0">
+              <div class="flex items-center justify-end gap-1.5 shrink-0 py-2.5">
                 {#if record.status === 'completed'}
                   {#if isLinux && installerMap[record.id]}
                     <button
                       data-nav-item
-                      class="h-7 px-2.5 rounded-[5px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                      type="button"
+                      class="h-7 px-2.5 rounded-[6px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
                       onclick={() => handleLaunchInstaller(installerMap[record.id], record.id)}
                       title="Установить (.run)"
                     >
@@ -1116,18 +1204,20 @@
                   {#if record.localPath}
                     <button
                       data-nav-item
-                      class="h-7 px-2.5 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] hover:text-white text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                      type="button"
+                      class="h-7 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/70 hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
                       onclick={() => onOpenFolder(record.localPath)}
                       title="Открыть папку"
                     >
-                      <FolderOpen class="w-3.5 h-3.5 text-[#8e95a2]" />
+                      <FolderOpen class="w-3.5 h-3.5 text-white/45" />
                       <span class="hidden sm:inline">Папка</span>
                     </button>
                   {/if}
                 {:else}
                   <button
                     data-nav-item
-                    class="h-7 px-2.5 rounded-[5px] bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                    type="button"
+                    class="h-7 px-2.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
                     onclick={() => onResume(record.id)}
                   >
                     <RefreshCw class="w-3 h-3" />
@@ -1137,7 +1227,8 @@
 
                 <button
                   data-nav-item
-                  class="w-7 h-7 rounded-[5px] text-[#64748b] hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors cursor-pointer"
+                  type="button"
+                  class="w-7 h-7 rounded-[6px] text-white/30 hover:text-rose-400 hover:bg-rose-500/15 flex items-center justify-center transition-colors duration-150 cursor-pointer"
                   onclick={() => onDeleteRecord(record.id, record.status !== 'completed')}
                   title={record.status !== 'completed' ? 'Удалить и очистить файлы' : 'Удалить из истории'}
                 >

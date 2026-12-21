@@ -42,13 +42,14 @@
     AddTorrentSource,
     RemoveTorrentSource,
     ToggleTorrentSource,
-    SyncTorrentSources,
+    SyncTorrentSourcesDetailed,
     StartTorrentDownload,
     GetFavorites,
     LogMessage,
     CheckForUpdates,
     ExportLogs,
     GetAppInfo,
+    GetMetadataProgress,
     UpdateSpeedLimit
   } from '../wailsjs/go/main/App';
 
@@ -104,14 +105,20 @@
   let availableUpdateVersion = $state<string>('');
   let metadataProgress = $state<{
     isSyncing: boolean;
+    isPaused?: boolean;
     current: number;
     total: number;
     currentGame?: string;
+    speedPerMin?: number;
+    etaSeconds?: number;
   }>({
     isSyncing: false,
+    isPaused: false,
     current: 0,
     total: 0,
-    currentGame: ''
+    currentGame: '',
+    speedPerMin: 0,
+    etaSeconds: 0
   });
 
   // Batch buffer for real-time metadata/review/icon updates to prevent constant 10k array recreation
@@ -355,9 +362,21 @@
     isRefreshing = true;
     try {
       if (activeTab === 'torrents') {
-        await SyncTorrentSources();
-        await catalogStore.loadTorrentCatalog(true);
-        showToast('Каталог торрентов обновлен');
+        const report = await SyncTorrentSourcesDetailed(false);
+        if (report && report.totalSources > 0 && report.failed === report.totalSources) {
+          showToast(`Ошибка обновления источников (${report.failed}/${report.totalSources})`);
+        } else if (report && report.dataChanged) {
+          // Backend emits torrents:updated which reloads the catalog once via debounce
+          if (report.failed > 0) {
+            showToast(`Каталог обновлён (ошибок: ${report.failed})`);
+          } else {
+            showToast('Каталог торрентов обновлён');
+          }
+        } else if (report && report.failed > 0) {
+          showToast(`Часть источников недоступна (ошибок: ${report.failed})`);
+        } else {
+          showToast('Каталог торрентов актуален');
+        }
       } else {
         await catalogStore.loadFtpCatalog(true);
         showToast('Каталог обновлен');
@@ -734,6 +753,21 @@
 
     loadInitialData();
     downloadsStore.init();
+    GetMetadataProgress()
+      .then((p: any) => {
+        if (p) {
+          metadataProgress = {
+            isSyncing: !!p.isSyncing,
+            isPaused: !!p.isPaused,
+            current: p.current || 0,
+            total: p.total || 0,
+            currentGame: p.currentGame || '',
+            speedPerMin: p.speedPerMin || 0,
+            etaSeconds: p.etaSeconds || 0
+          };
+        }
+      })
+      .catch(() => {});
 
     // Listen to progressive Steam enrichment events
     eventUnsubscribers.push(EventsOn('game:enriched', (enrichedGame: any) => {
@@ -750,9 +784,12 @@
       if (!progress) return;
       metadataProgress = {
         isSyncing: !!progress.isSyncing,
+        isPaused: !!progress.isPaused,
         current: progress.current || 0,
         total: progress.total || 0,
-        currentGame: progress.currentGame || ''
+        currentGame: progress.currentGame || '',
+        speedPerMin: progress.speedPerMin || 0,
+        etaSeconds: progress.etaSeconds || 0
       };
     }));
 
@@ -1069,6 +1106,7 @@
       {:else if activeTab === 'settings'}
         <SettingsView
           {settings}
+          {metadataProgress}
           bind:activeSubTab={activeSettingsSubTab as any}
           onSaveSettings={handleSaveSettings}
           onImportFile={handleImportXMLFile}
@@ -1101,7 +1139,7 @@
       onNavigateDownloads={() => (activeTab = 'downloads')}
       onOpenSources={() => handleOpenSettingsSubTab('torrents')}
       onOpenStorageSettings={() => handleOpenSettingsSubTab('storage')}
-      onOpenCacheSettings={() => handleOpenSettingsSubTab('cache')}
+      onOpenCacheSettings={() => handleOpenSettingsSubTab('metadata')}
       onOpenAbout={() => handleOpenSettingsSubTab('about')}
       onRefreshCatalog={handleRefreshCatalog}
       onPauseAll={handlePauseAll}

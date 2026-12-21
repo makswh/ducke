@@ -1,8 +1,11 @@
 package downloader
 
 import (
+	"context"
 	"fmt"
 	"log"
+
+	"gamevault/pkg/geoip"
 )
 
 // PauseDownload pauses an active download
@@ -294,4 +297,51 @@ func (dm *DownloadManager) UpdateSpeedLimit(kbps int) {
 	for _, task := range dm.tasks {
 		task.SetSpeedLimit(kbps)
 	}
+}
+
+// UpdateTorrentCountries updates the allowed country whitelist for torrent peers and
+// immediately disconnects any existing peers that do not match the whitelist.
+func (dm *DownloadManager) UpdateTorrentCountries(codes []string) {
+	if dm.torrentEngine != nil {
+		dm.torrentEngine.ApplyCountryFilter(codes)
+	} else if dm.countryFilter != nil {
+		dm.countryFilter.SetAllowedCountries(codes)
+	}
+}
+
+// GetGeoIPStatus returns current GeoIP database statistics and filter status.
+func (dm *DownloadManager) GetGeoIPStatus() geoip.StatusInfo {
+	if dm.countryFilter == nil {
+		return geoip.StatusInfo{AllowedCountries: []string{}}
+	}
+	return dm.countryFilter.Status()
+}
+
+// GetAvailableCountries returns all countries supported by the active GeoIP database.
+func (dm *DownloadManager) GetAvailableCountries() []geoip.CountryInfo {
+	return dm.countryFilter.AvailableCountries()
+}
+
+// UpdateGeoIPDatabase downloads the latest GeoIP database, persists it to disk,
+// atomically swaps it into the live CountryFilter, and enforces it on active peers.
+func (dm *DownloadManager) UpdateGeoIPDatabase(ctx context.Context) (geoip.StatusInfo, error) {
+	if dm.cfgManager == nil {
+		return dm.GetGeoIPStatus(), fmt.Errorf("config manager unavailable")
+	}
+	newDB, err := geoip.UpdateDatabaseOnDisk(ctx, dm.cfgManager.AppDir())
+	if err != nil {
+		return dm.GetGeoIPStatus(), err
+	}
+	if dm.countryFilter != nil {
+		dm.countryFilter.SetDatabase(newDB, true)
+	}
+	if dm.torrentEngine != nil {
+		closed := dm.torrentEngine.EnforceCountryFilterOnActivePeers()
+		if closed > 0 {
+			log.Printf("[Torrent] [GeoIP] Disconnected %d peer(s) after GeoIP database update", closed)
+		}
+	}
+	v4, v6, cc, _, _ := newDB.Stats()
+	log.Printf("[GeoIP] Database updated successfully (IPv4 ranges: %d, IPv6 ranges: %d, Countries: %d)", v4, v6, cc)
+	return dm.GetGeoIPStatus(), nil
 }

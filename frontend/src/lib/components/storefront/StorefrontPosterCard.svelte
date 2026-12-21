@@ -37,12 +37,13 @@
     onHoverEnd?: (() => void) | undefined;
   } = $props();
 
+  const EMPTY_BROKEN_MAP: Record<string, boolean> = {};
+
   let cardEl: HTMLDivElement | null = $state(null);
-  let brokenMap = $state<Record<string, boolean>>({});
   let allCoversFailed = $state<boolean>(false);
 
   let displayTitle = $derived(title || getDisplayTitle(game));
-  let coverSrc = $derived(getVerticalCoverUrl(game, brokenMap));
+  let coverSrc = $derived(getVerticalCoverUrl(game, EMPTY_BROKEN_MAP));
   let captionMeta = $derived.by(() => {
     if (subtitle) return subtitle;
     const year = formatReleaseYear(game.releaseDate);
@@ -77,7 +78,7 @@
   onmouseenter={() => cardEl && onHoverStart?.(game, cardEl)}
   onmouseleave={() => onHoverEnd?.()}
   onmousedown={() => onHoverEnd?.()}
-  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none bg-[#0e1118] text-left transition-opacity duration-150"
+  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none bg-[#0e1118] text-left transition-opacity duration-150 [contain:layout_style_paint]"
 >
   {#if coverSrc && !allCoversFailed}
     <img
@@ -86,7 +87,7 @@
       loading="lazy"
       decoding="async"
       onerror={handleImgError}
-      class="absolute inset-0 w-full h-full object-cover brightness-[0.9] group-hover:brightness-100 transition-[filter] duration-150"
+      class="absolute inset-0 w-full h-full object-cover"
     />
   {:else}
     <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-[#111520] px-3 text-center">

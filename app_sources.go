@@ -1,18 +1,11 @@
 package main
 
 import (
-	"bufio"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/config"
@@ -20,6 +13,45 @@ import (
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// SourceSyncItemReport summarizes the sync result for a single JSON source.
+type SourceSyncItemReport struct {
+	SourceID   string `json:"sourceId"`
+	SourceName string `json:"sourceName"`
+	Status     string `json:"status"` // "ok", "not_modified", "error"
+	Processed  int    `json:"processed"`
+	Added      int    `json:"added"`
+	Updated    int    `json:"updated"`
+	Unchanged  int    `json:"unchanged"`
+	Removed    int    `json:"removed"`
+	Conflict   int    `json:"conflict"`
+	Error      string `json:"error,omitempty"`
+	DurationMs int64  `json:"durationMs"`
+}
+
+// SourceSyncReport summarizes a sync run across one or more sources.
+type SourceSyncReport struct {
+	TotalSources int                    `json:"totalSources"`
+	Succeeded    int                    `json:"succeeded"`
+	NotModified  int                    `json:"notModified"`
+	Failed       int                    `json:"failed"`
+	DataChanged  bool                   `json:"dataChanged"`
+	Items        []SourceSyncItemReport `json:"items"`
+}
+
+// SourceSyncProgressEvent is emitted to the frontend while sources are syncing.
+type SourceSyncProgressEvent struct {
+	SourceID   string `json:"sourceId"`
+	SourceName string `json:"sourceName"`
+	Stage      string `json:"stage"` // "fetching", "parsing", "pruning", "done", "not_modified", "error"
+	Processed  int    `json:"processed"`
+	Added      int    `json:"added"`
+	Updated    int    `json:"updated"`
+	Removed    int    `json:"removed"`
+	Error      string `json:"error,omitempty"`
+	DoneCount  int    `json:"doneCount"`
+	TotalCount int    `json:"totalCount"`
+}
 
 func (a *App) GetTorrentSources() []config.TorrentSourceConfig {
 	return a.cfgManager.GetSettings().TorrentSources
@@ -33,206 +65,91 @@ type hydraFetchResult struct {
 	NotModified  bool
 }
 
-func (a *App) getSourcesCacheDir() string {
-	base := a.appDataDir
-	if base == "" {
-		if dir, err := os.UserConfigDir(); err == nil {
-			base = filepath.Join(dir, "Ducke")
-		} else {
-			base = "."
-		}
-	}
-	cacheDir := filepath.Join(base, "sources_cache")
-	_ = os.MkdirAll(cacheDir, 0755)
-	return cacheDir
-}
-
-// fetchHydraSource downloads, validates, and parses a JSON source catalog with HTTP compression, caching and streaming
+// fetchHydraSource downloads, validates, and parses a JSON source catalog using the streaming reader.
 func (a *App) fetchHydraSource(sourceURL string, currentETag, currentLastModified string) (*hydraFetchResult, error) {
-	sourceURL = strings.TrimSpace(sourceURL)
-	if sourceURL == "" {
-		return nil, fmt.Errorf("URL или путь к источнику не может быть пустым")
+	var downloads []database.HydraDownloadItem
+	res, err := a.fetchAndStreamHydraSource(
+		a.getSyncBaseContext(),
+		sourceURL,
+		currentETag,
+		currentLastModified,
+		false,
+		func(batch []database.HydraDownloadItem) error {
+			downloads = append(downloads, batch...)
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
 	}
-
-	isHTTP := strings.HasPrefix(sourceURL, "http://") || strings.HasPrefix(sourceURL, "https://")
-	cacheDir := a.getSourcesCacheDir()
-
-	if isHTTP {
-		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(sourceURL)))
-		cachePath := filepath.Join(cacheDir, hash+".json")
-
-		client := &http.Client{Timeout: 45 * time.Second}
-		req, errReq := http.NewRequest("GET", sourceURL, nil)
-		if errReq != nil {
-			return nil, fmt.Errorf("ошибка создания запроса: %w", errReq)
-		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Ducke/1.0")
-		req.Header.Set("Accept-Encoding", "gzip, deflate")
-
-		if currentETag != "" {
-			req.Header.Set("If-None-Match", currentETag)
-		}
-		if currentLastModified != "" {
-			req.Header.Set("If-Modified-Since", currentLastModified)
-		}
-
-		resp, errDo := client.Do(req)
-		if errDo != nil {
-			// If network request failed, check if we have a cached local copy as fallback
-			if _, statErr := os.Stat(cachePath); statErr == nil {
-				log.Printf("[Torrent] Network fetch failed (%v), loading from cached fallback: %s", errDo, cachePath)
-				return parseSourceFromFile(cachePath, sourceURL, currentETag, currentLastModified)
-			}
-			return nil, fmt.Errorf("не удалось загрузить источник: %w", errDo)
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode == http.StatusNotModified {
-			return &hydraFetchResult{
-				NotModified:  true,
-				ETag:         currentETag,
-				LastModified: currentLastModified,
-			}, nil
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("сервер вернул статус %d", resp.StatusCode)
-		}
-
-		newETag := resp.Header.Get("ETag")
-		newLM := resp.Header.Get("Last-Modified")
-
-		var reader io.Reader = io.LimitReader(resp.Body, 500<<20)
-		if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
-			gzReader, errGz := gzip.NewReader(reader)
-			if errGz != nil {
-				return nil, fmt.Errorf("ошибка распаковки gzip: %w", errGz)
-			}
-			defer gzReader.Close()
-			reader = gzReader
-		}
-
-		// Stream simultaneously to a temp cache file and json.Decoder
-		tmpCachePath := cachePath + fmt.Sprintf(".tmp_%d", time.Now().UnixNano())
-		cacheFile, errCreate := os.Create(tmpCachePath)
-		var teeReader io.Reader = reader
-		if errCreate == nil {
-			teeReader = io.TeeReader(reader, cacheFile)
-		}
-
-		var hf database.HydraSourceFile
-		dec := json.NewDecoder(teeReader)
-		if err := dec.Decode(&hf); err != nil {
-			if cacheFile != nil {
-				cacheFile.Close()
-				_ = os.Remove(tmpCachePath)
-			}
-			return nil, fmt.Errorf("неверный формат источника: %w", err)
-		}
-
-		if cacheFile != nil {
-			cacheFile.Close()
-			_ = os.Rename(tmpCachePath, cachePath)
-		}
-
-		if len(hf.Downloads) == 0 {
-			return nil, fmt.Errorf("источник не содержит раздач")
-		}
-
-		sourceName := strings.TrimSpace(hf.Name)
-		if sourceName == "" {
-			cleanName := filepath.Base(sourceURL)
-			sourceName = strings.TrimSuffix(cleanName, filepath.Ext(cleanName))
-			if sourceName == "" {
-				sourceName = "Пользовательский источник"
-			}
-		}
-
+	if res.NotModified {
 		return &hydraFetchResult{
-			SourceFile:   &hf,
-			SourceName:   sourceName,
-			ETag:         newETag,
-			LastModified: newLM,
-			NotModified:  false,
+			NotModified:  true,
+			ETag:         res.ETag,
+			LastModified: res.LastModified,
 		}, nil
 	}
-
-	// Local file
-	filePath := strings.TrimPrefix(sourceURL, "file:///")
-	filePath = strings.TrimPrefix(filePath, "file://")
-
-	return parseSourceFromFile(filePath, sourceURL, currentETag, currentLastModified)
-}
-
-func parseSourceFromFile(filePath, sourceURL, currentETag, currentLastModified string) (*hydraFetchResult, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("ошибка чтения локального файла: %w", err)
-	}
-	defer file.Close()
-
-	stat, errStat := file.Stat()
-	if errStat == nil {
-		fileModTime := stat.ModTime().UTC().Format(http.TimeFormat)
-		if currentLastModified != "" && currentLastModified == fileModTime {
-			return &hydraFetchResult{
-				NotModified:  true,
-				LastModified: currentLastModified,
-			}, nil
-		}
-		currentLastModified = fileModTime
-	}
-
-	bufReader := bufio.NewReaderSize(file, 64*1024)
-	var hf database.HydraSourceFile
-	dec := json.NewDecoder(bufReader)
-	if err := dec.Decode(&hf); err != nil {
-		return nil, fmt.Errorf("неверный формат источника: %w", err)
-	}
-
-	if len(hf.Downloads) == 0 {
-		return nil, fmt.Errorf("источник не содержит раздач")
-	}
-
-	sourceName := strings.TrimSpace(hf.Name)
-	if sourceName == "" {
-		cleanName := filepath.Base(filePath)
-		sourceName = strings.TrimSuffix(cleanName, filepath.Ext(cleanName))
-		if sourceName == "" {
-			sourceName = "Пользовательский источник"
-		}
-	}
-
 	return &hydraFetchResult{
-		SourceFile:   &hf,
-		SourceName:   sourceName,
-		LastModified: currentLastModified,
+		SourceFile: &database.HydraSourceFile{
+			Name:      res.SourceName,
+			Downloads: downloads,
+		},
+		SourceName:   res.SourceName,
+		ETag:         res.ETag,
+		LastModified: res.LastModified,
 		NotModified:  false,
 	}, nil
 }
 
 func (a *App) AddTorrentSource(sourceURL string) (*config.TorrentSourceConfig, error) {
-	sourceURL = strings.TrimSpace(sourceURL)
+	sourceURL = normalizeSourceURL(sourceURL)
 	if sourceURL == "" {
 		return nil, fmt.Errorf("URL источника не может быть пустым")
 	}
 
 	settings := a.cfgManager.GetSettings()
+	activeIDs := make(map[string]struct{}, len(settings.TorrentSources))
 	for _, s := range settings.TorrentSources {
-		if strings.EqualFold(strings.TrimSpace(s.URL), sourceURL) {
+		activeIDs[s.ID] = struct{}{}
+		if normalizeSourceURL(s.URL) == sourceURL {
 			return nil, fmt.Errorf("источник с таким URL уже добавлен (\"%s\")", s.Name)
 		}
 	}
 
-	res, err := a.fetchHydraSource(sourceURL, "", "")
+	sourceID := fmt.Sprintf("tsrc_%d", time.Now().UnixNano())
+	provisionalName := fallbackSourceNameFromRef(sourceURL)
+	steamIdx := a.db.BuildSteamTitleIndex()
+	seenIDs := make(map[int64]struct{})
+	var totalStats database.SourceSyncStats
+
+	res, err := a.fetchAndStreamHydraSource(
+		a.getSyncBaseContext(),
+		sourceURL,
+		"",
+		"",
+		true,
+		func(batch []database.HydraDownloadItem) error {
+			st, batchErr := a.db.UpsertTorrentGamesBatch(sourceID, provisionalName, batch, steamIdx, activeIDs, seenIDs)
+			if batchErr != nil {
+				return fmt.Errorf("ошибка сохранения раздач в базу: %w", batchErr)
+			}
+			totalStats.Processed += st.Processed
+			totalStats.Added += st.Added
+			totalStats.Updated += st.Updated
+			totalStats.Unchanged += st.Unchanged
+			totalStats.SkippedConflict += st.SkippedConflict
+			return nil
+		},
+	)
 	if err != nil {
+		if totalStats.Added > 0 {
+			_ = a.db.DeleteTorrentGamesBySource(sourceID, provisionalName)
+		}
 		return nil, err
 	}
 
-	sourceID := fmt.Sprintf("tsrc_%d", time.Now().UnixNano())
-
-	if err := a.db.UpsertTorrentGames(sourceID, res.SourceName, res.SourceFile.Downloads); err != nil {
-		return nil, fmt.Errorf("ошибка сохранения раздач в базу: %w", err)
+	if _, _, finErr := a.db.FinalizeSourceSync(sourceID, res.SourceName, seenIDs, false); finErr != nil {
+		log.Printf("[Torrent] Warning finalizing new source %s: %v", sourceID, finErr)
 	}
 
 	srcConfig := config.TorrentSourceConfig{
@@ -240,20 +157,34 @@ func (a *App) AddTorrentSource(sourceURL string) (*config.TorrentSourceConfig, e
 		Name:         res.SourceName,
 		URL:          sourceURL,
 		Enabled:      true,
-		ItemCount:    len(res.SourceFile.Downloads),
+		ItemCount:    res.TotalItems,
 		LastSynced:   time.Now().Unix(),
 		ETag:         res.ETag,
 		LastModified: res.LastModified,
+		LastStatus:   "ok",
+		LastError:    "",
 	}
 
-	settings.TorrentSources = append(settings.TorrentSources, srcConfig)
-	if err := a.cfgManager.SaveSettings(settings); err != nil {
+	err = a.cfgManager.MutateTorrentSources(func(sources []config.TorrentSourceConfig) ([]config.TorrentSourceConfig, bool, error) {
+		for _, s := range sources {
+			if normalizeSourceURL(s.URL) == sourceURL {
+				return sources, false, fmt.Errorf("источник с таким URL уже добавлен (\"%s\")", s.Name)
+			}
+		}
+		return append(sources, srcConfig), true, nil
+	})
+	if err != nil {
+		_ = a.db.DeleteTorrentGamesBySource(sourceID, res.SourceName)
 		return nil, fmt.Errorf("ошибка сохранения настроек: %w", err)
 	}
 
-	a.invalidateTorrentCache()
+	if totalStats.Added > 0 || totalStats.Updated > 0 {
+		a.db.InvalidateLibraryMatcher()
+		a.invalidateTorrentCache()
+	}
 
-	log.Printf("[Torrent] Added source \"%s\" (%d items) from %s", res.SourceName, len(res.SourceFile.Downloads), sourceURL)
+	log.Printf("[Torrent] Added source \"%s\" (%d items, +%d/~%d/conflict=%d) from %s",
+		res.SourceName, res.TotalItems, totalStats.Added, totalStats.Updated, totalStats.SkippedConflict, sourceURL)
 
 	if a.ctx != nil {
 		wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
@@ -286,34 +217,39 @@ func (a *App) ImportTorrentSourceFile() (*config.TorrentSourceConfig, error) {
 }
 
 func (a *App) RemoveTorrentSource(id string) error {
-	settings := a.cfgManager.GetSettings()
 	var removedSource *config.TorrentSourceConfig
-	newSources := make([]config.TorrentSourceConfig, 0, len(settings.TorrentSources))
-	for _, s := range settings.TorrentSources {
-		if s.ID != id {
-			newSources = append(newSources, s)
-		} else {
-			removedSource = &s
+	var validIDs []string
+
+	err := a.cfgManager.MutateTorrentSources(func(sources []config.TorrentSourceConfig) ([]config.TorrentSourceConfig, bool, error) {
+		newSources := make([]config.TorrentSourceConfig, 0, len(sources))
+		for _, s := range sources {
+			if s.ID != id {
+				newSources = append(newSources, s)
+				validIDs = append(validIDs, s.ID)
+			} else {
+				cp := s
+				removedSource = &cp
+			}
 		}
-	}
-	settings.TorrentSources = newSources
-	if err := a.cfgManager.SetTorrentSources(newSources); err != nil {
+		if removedSource == nil {
+			return sources, false, nil
+		}
+		return newSources, true, nil
+	})
+	if err != nil {
 		return err
 	}
 
 	sourceName := ""
 	if removedSource != nil {
 		sourceName = removedSource.Name
+		a.removeSourceCacheFile(removedSource.URL)
 	}
 
 	if err := a.db.DeleteTorrentGamesBySource(id, sourceName); err != nil {
 		log.Printf("[Torrent] Error pruning games for source %s: %v", id, err)
 	}
 
-	validIDs := make([]string, 0, len(newSources))
-	for _, s := range newSources {
-		validIDs = append(validIDs, s.ID)
-	}
 	if err := a.db.PruneOrphanTorrentGames(validIDs); err != nil {
 		log.Printf("[Torrent] Error pruning orphan torrent games: %v", err)
 	}
@@ -330,14 +266,19 @@ func (a *App) RemoveTorrentSource(id string) error {
 }
 
 func (a *App) ToggleTorrentSource(id string, enabled bool) error {
-	settings := a.cfgManager.GetSettings()
-	for i := range settings.TorrentSources {
-		if settings.TorrentSources[i].ID == id {
-			settings.TorrentSources[i].Enabled = enabled
-			break
+	err := a.cfgManager.UpdateTorrentSources(func(sources []config.TorrentSourceConfig) bool {
+		for i := range sources {
+			if sources[i].ID == id {
+				if sources[i].Enabled == enabled {
+					return false
+				}
+				sources[i].Enabled = enabled
+				return true
+			}
 		}
-	}
-	if err := a.cfgManager.SaveSettings(settings); err != nil {
+		return false
+	})
+	if err != nil {
 		return err
 	}
 
@@ -350,88 +291,352 @@ func (a *App) ToggleTorrentSource(id string, enabled bool) error {
 	return nil
 }
 
-func (a *App) SyncTorrentSources() error {
-	settings := a.cfgManager.GetSettings()
-	if len(settings.TorrentSources) == 0 {
-		return nil
+type sourceSyncOutcome struct {
+	report       SourceSyncItemReport
+	newName      string
+	newItemCount int
+	newETag      string
+	newLM        string
+	lastSynced   int64
+	hasNewMeta   bool
+	dataChanged  bool
+}
+
+func (a *App) syncSingleSourceInternal(
+	src config.TorrentSourceConfig,
+	force bool,
+	dbCount int,
+	steamIdx *database.SteamTitleIndex,
+	activeIDs map[string]struct{},
+	doneCounter *int32,
+	totalCount int,
+) sourceSyncOutcome {
+	start := time.Now()
+	out := sourceSyncOutcome{
+		report: SourceSyncItemReport{
+			SourceID:   src.ID,
+			SourceName: src.Name,
+		},
 	}
 
-	type syncItemResult struct {
-		index int
-		res   *hydraFetchResult
-		err   error
-	}
-
-	enabledIndices := make([]int, 0, len(settings.TorrentSources))
-	for i := range settings.TorrentSources {
-		src := &settings.TorrentSources[i]
-		if src.Enabled && strings.TrimSpace(src.URL) != "" {
-			enabledIndices = append(enabledIndices, i)
+	emitProgress := func(stage string, processed, added, updated, removed int, errMsg string) {
+		if a.ctx == nil {
+			return
 		}
+		done := int(atomic.LoadInt32(doneCounter))
+		wailsRuntime.EventsEmit(a.ctx, "torrents:sync-progress", SourceSyncProgressEvent{
+			SourceID:   src.ID,
+			SourceName: src.Name,
+			Stage:      stage,
+			Processed:  processed,
+			Added:      added,
+			Updated:    updated,
+			Removed:    removed,
+			Error:      errMsg,
+			DoneCount:  done,
+			TotalCount: totalCount,
+		})
 	}
 
-	if len(enabledIndices) == 0 {
-		return nil
+	emitProgress("fetching", 0, 0, 0, 0, "")
+
+	bypassCache := force || dbCount == 0
+	seenIDs := make(map[int64]struct{})
+	var aggStats database.SourceSyncStats
+
+	res, err := a.fetchAndStreamHydraSource(
+		a.getSyncBaseContext(),
+		src.URL,
+		src.ETag,
+		src.LastModified,
+		bypassCache,
+		func(batch []database.HydraDownloadItem) error {
+			st, bErr := a.db.UpsertTorrentGamesBatch(src.ID, src.Name, batch, steamIdx, activeIDs, seenIDs)
+			if bErr != nil {
+				return fmt.Errorf("ошибка записи в БД: %w", bErr)
+			}
+			aggStats.Processed += st.Processed
+			aggStats.Added += st.Added
+			aggStats.Updated += st.Updated
+			aggStats.Unchanged += st.Unchanged
+			aggStats.SkippedConflict += st.SkippedConflict
+			emitProgress("parsing", aggStats.Processed, aggStats.Added, aggStats.Updated, 0, "")
+			return nil
+		},
+	)
+
+	nowUnix := time.Now().Unix()
+	out.lastSynced = nowUnix
+	out.hasNewMeta = true
+
+	if err != nil {
+		out.report.Status = "error"
+		out.report.Error = err.Error()
+		out.report.Processed = aggStats.Processed
+		out.report.Added = aggStats.Added
+		out.report.Updated = aggStats.Updated
+		out.report.Unchanged = aggStats.Unchanged
+		out.report.Conflict = aggStats.SkippedConflict
+		out.report.DurationMs = time.Since(start).Milliseconds()
+		out.dataChanged = aggStats.Added > 0 || aggStats.Updated > 0
+		atomic.AddInt32(doneCounter, 1)
+		emitProgress("error", aggStats.Processed, aggStats.Added, aggStats.Updated, 0, err.Error())
+		log.Printf("[Torrent] Sync error for %s (%s): %v", src.Name, src.URL, err)
+		return out
 	}
 
-	resultsChan := make(chan syncItemResult, len(enabledIndices))
+	if res.NotModified {
+		out.report.Status = "not_modified"
+		out.report.DurationMs = time.Since(start).Milliseconds()
+		atomic.AddInt32(doneCounter, 1)
+		emitProgress("not_modified", 0, 0, 0, 0, "")
+		log.Printf("[Torrent] Source \"%s\" up to date (304 Not Modified)", src.Name)
+		return out
+	}
+
+	emitProgress("pruning", aggStats.Processed, aggStats.Added, aggStats.Updated, 0, "")
+	// Safety guard: never prune when reading from an offline fallback cache that may be stale.
+	pruneStale := !res.FromFallback
+	removed, nameUpdated, finErr := a.db.FinalizeSourceSync(src.ID, res.SourceName, seenIDs, pruneStale)
+	if finErr != nil {
+		log.Printf("[Torrent] Finalize warning for %s: %v", src.Name, finErr)
+	}
+
+	out.newName = res.SourceName
+	out.newItemCount = res.TotalItems
+	out.newETag = res.ETag
+	out.newLM = res.LastModified
+	out.report.SourceName = res.SourceName
+	out.report.Status = "ok"
+	out.report.Processed = aggStats.Processed
+	out.report.Added = aggStats.Added
+	out.report.Updated = aggStats.Updated
+	out.report.Unchanged = aggStats.Unchanged
+	out.report.Removed = removed
+	out.report.Conflict = aggStats.SkippedConflict
+	out.report.DurationMs = time.Since(start).Milliseconds()
+	out.dataChanged = aggStats.Added > 0 || aggStats.Updated > 0 || removed > 0 || nameUpdated
+
+	atomic.AddInt32(doneCounter, 1)
+	emitProgress("done", aggStats.Processed, aggStats.Added, aggStats.Updated, removed, "")
+	log.Printf("[Torrent] Synced source \"%s\": total=%d (+%d/~%d/−%d/unchanged=%d/conflict=%d) in %dms",
+		res.SourceName, res.TotalItems, aggStats.Added, aggStats.Updated, removed, aggStats.Unchanged, aggStats.SkippedConflict, out.report.DurationMs)
+	return out
+}
+
+func (a *App) applySyncOutcomes(outcomes []sourceSyncOutcome) (metaChanged bool) {
+	if len(outcomes) == 0 {
+		return false
+	}
+	byID := make(map[string]sourceSyncOutcome, len(outcomes))
+	for _, o := range outcomes {
+		byID[o.report.SourceID] = o
+	}
+
+	_ = a.cfgManager.UpdateTorrentSources(func(sources []config.TorrentSourceConfig) bool {
+		changed := false
+		for i := range sources {
+			src := &sources[i]
+			o, ok := byID[src.ID]
+			if !ok {
+				continue
+			}
+			switch o.report.Status {
+			case "error":
+				if src.LastStatus != "error" || src.LastError != o.report.Error {
+					src.LastStatus = "error"
+					src.LastError = o.report.Error
+					changed = true
+				}
+			case "not_modified":
+				src.LastSynced = o.lastSynced
+				src.LastStatus = "not_modified"
+				src.LastError = ""
+				changed = true
+			case "ok":
+				src.Name = o.newName
+				src.ItemCount = o.newItemCount
+				src.LastSynced = o.lastSynced
+				src.ETag = o.newETag
+				src.LastModified = o.newLM
+				src.LastStatus = "ok"
+				src.LastError = ""
+				changed = true
+			}
+		}
+		metaChanged = changed
+		return changed
+	})
+	return metaChanged
+}
+
+func (a *App) runSyncSources(targets []config.TorrentSourceConfig, force bool) *SourceSyncReport {
+	report := &SourceSyncReport{
+		TotalSources: len(targets),
+		Items:        make([]SourceSyncItemReport, 0, len(targets)),
+	}
+	if len(targets) == 0 {
+		return report
+	}
+
+	a.cleanupStaleSourceTempFiles()
+
+	allSources := a.cfgManager.GetSettings().TorrentSources
+	activeIDs := make(map[string]struct{}, len(allSources))
+	for _, s := range allSources {
+		activeIDs[s.ID] = struct{}{}
+	}
+
+	dbCounts, _ := a.db.GetTorrentGamesCountsBySource()
+	steamIdx := a.db.BuildSteamTitleIndex()
+
+	outcomes := make([]sourceSyncOutcome, len(targets))
 	var wg sync.WaitGroup
-
-	// Fetch enabled sources concurrently with bounded concurrency
+	var doneCounter int32
 	sem := make(chan struct{}, 4)
-	for _, idx := range enabledIndices {
+
+	for i, src := range targets {
 		wg.Add(1)
-		go func(i int) {
+		go func(idx int, s config.TorrentSourceConfig) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-
-			src := settings.TorrentSources[i]
-			res, err := a.fetchHydraSource(src.URL, src.ETag, src.LastModified)
-			resultsChan <- syncItemResult{index: i, res: res, err: err}
-		}(idx)
+			outcomes[idx] = a.syncSingleSourceInternal(s, force, dbCounts[s.ID], steamIdx, activeIDs, &doneCounter, len(targets))
+		}(i, src)
 	}
-
 	wg.Wait()
-	close(resultsChan)
 
-	updated := false
-	for r := range resultsChan {
-		src := &settings.TorrentSources[r.index]
-		if r.err != nil {
-			log.Printf("[Torrent] Sync error for %s (%s): %v", src.Name, src.URL, r.err)
-			continue
+	for _, o := range outcomes {
+		report.Items = append(report.Items, o.report)
+		switch o.report.Status {
+		case "ok":
+			report.Succeeded++
+		case "not_modified":
+			report.NotModified++
+		case "error":
+			report.Failed++
 		}
-
-		if r.res.NotModified {
-			src.LastSynced = time.Now().Unix()
-			updated = true
-			log.Printf("[Torrent] Source \"%s\" up to date (304 Not Modified)", src.Name)
-			continue
+		if o.dataChanged {
+			report.DataChanged = true
 		}
-
-		if err := a.db.UpsertTorrentGames(src.ID, r.res.SourceName, r.res.SourceFile.Downloads); err != nil {
-			log.Printf("[Torrent] Sync database error for %s: %v", src.Name, err)
-			continue
-		}
-
-		src.Name = r.res.SourceName
-		src.ItemCount = len(r.res.SourceFile.Downloads)
-		src.LastSynced = time.Now().Unix()
-		src.ETag = r.res.ETag
-		src.LastModified = r.res.LastModified
-		updated = true
-		log.Printf("[Torrent] Synced source \"%s\": %d items", src.Name, src.ItemCount)
 	}
 
-	if updated {
+	metaChanged := a.applySyncOutcomes(outcomes)
+
+	if report.DataChanged {
+		a.db.InvalidateLibraryMatcher()
 		a.invalidateTorrentCache()
-		_ = a.cfgManager.SaveSettings(settings)
-		if a.ctx != nil {
+	}
+
+	if a.ctx != nil {
+		if metaChanged || report.DataChanged {
 			wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
+		}
+		if report.DataChanged {
 			wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
 		}
 	}
 
+	return report
+}
+
+// SyncTorrentSourcesDetailed syncs all enabled JSON sources with singleflight coalescing.
+// When force is true, conditional HTTP ETag/Last-Modified and file ModTime checks are bypassed.
+func (a *App) SyncTorrentSourcesDetailed(force bool) (*SourceSyncReport, error) {
+	a.syncMu.Lock()
+	if a.syncCond == nil {
+		a.syncCond = sync.NewCond(&a.syncMu)
+	}
+	if a.syncInFlight && !force {
+		for a.syncInFlight {
+			a.syncCond.Wait()
+		}
+		rep := a.lastSyncReport
+		a.syncMu.Unlock()
+		if rep != nil {
+			return rep, nil
+		}
+		return &SourceSyncReport{Items: []SourceSyncItemReport{}}, nil
+	}
+	for a.syncInFlight {
+		a.syncCond.Wait()
+	}
+	a.syncInFlight = true
+	a.syncMu.Unlock()
+
+	var report *SourceSyncReport
+	defer func() {
+		a.syncMu.Lock()
+		a.lastSyncReport = report
+		a.syncInFlight = false
+		a.syncCond.Broadcast()
+		a.syncMu.Unlock()
+	}()
+
+	settings := a.cfgManager.GetSettings()
+	targets := make([]config.TorrentSourceConfig, 0, len(settings.TorrentSources))
+	for _, src := range settings.TorrentSources {
+		if src.Enabled && strings.TrimSpace(src.URL) != "" {
+			targets = append(targets, src)
+		}
+	}
+
+	report = a.runSyncSources(targets, force)
+	return report, nil
+}
+
+// SyncTorrentSource syncs a single configured source by ID.
+func (a *App) SyncTorrentSource(id string, force bool) (*SourceSyncItemReport, error) {
+	a.syncMu.Lock()
+	if a.syncCond == nil {
+		a.syncCond = sync.NewCond(&a.syncMu)
+	}
+	for a.syncInFlight {
+		a.syncCond.Wait()
+	}
+	a.syncInFlight = true
+	a.syncMu.Unlock()
+
+	defer func() {
+		a.syncMu.Lock()
+		a.syncInFlight = false
+		a.syncCond.Broadcast()
+		a.syncMu.Unlock()
+	}()
+
+	settings := a.cfgManager.GetSettings()
+	var target *config.TorrentSourceConfig
+	for i := range settings.TorrentSources {
+		if settings.TorrentSources[i].ID == id {
+			cp := settings.TorrentSources[i]
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("источник %q не найден", id)
+	}
+
+	report := a.runSyncSources([]config.TorrentSourceConfig{*target}, force)
+	if len(report.Items) == 0 {
+		return nil, fmt.Errorf("нет результата синхронизации для %q", id)
+	}
+	item := report.Items[0]
+	if item.Status == "error" {
+		return &item, fmt.Errorf("%s", item.Error)
+	}
+	return &item, nil
+}
+
+// SyncTorrentSources is the backwards-compatible sync entry point.
+// Returns an error only when all enabled sources failed to sync.
+func (a *App) SyncTorrentSources() error {
+	report, err := a.SyncTorrentSourcesDetailed(false)
+	if err != nil {
+		return err
+	}
+	if report != nil && report.TotalSources > 0 && report.Failed == report.TotalSources {
+		return fmt.Errorf("не удалось синхронизировать ни один источник (%d из %d с ошибкой)", report.Failed, report.TotalSources)
+	}
 	return nil
 }

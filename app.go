@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/logger"
 	"gamevault/pkg/metadata"
+	"gamevault/pkg/scrapers"
 	"gamevault/pkg/steam"
 	"gamevault/pkg/updater"
 
@@ -34,6 +36,7 @@ type App struct {
 	downloader         *downloader.DownloadManager
 	collectionsService *collections.StopGameService
 	updater            *updater.Updater
+	scraperManager     *scrapers.Manager
 
 	catalogMu            sync.Mutex
 	catalogCache         []database.GameEntity
@@ -49,6 +52,15 @@ type App struct {
 	enrichmentInFlight sync.Map
 	dominantColorCache sync.Map
 	appDataDir         string
+
+	syncMu         sync.Mutex
+	syncCond       *sync.Cond
+	syncInFlight   bool
+	lastSyncReport *SourceSyncReport
+	sourceSyncHTTP *http.Client
+	syncHTTPOnce   sync.Once
+	syncCtx        context.Context
+	syncCancel     context.CancelFunc
 }
 
 // NewApp creates a new App application struct
@@ -66,6 +78,7 @@ func (a *App) emitEvent(eventName string, optionalData ...interface{}) {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.syncCtx, a.syncCancel = context.WithCancel(ctx)
 
 	// User data directory: AppData on Windows, ~/.config on Linux
 	appDir, err := os.UserConfigDir()
@@ -140,6 +153,9 @@ func (a *App) startup(ctx context.Context) {
 	}, func() {
 		a.emitEvent("downloads:updated", nil)
 	})
+
+	// Initialize external scraper addons manager & background scheduler
+	a.initScraperManager()
 
 	// Background check for updates after interface finishes initial load
 	go func() {
@@ -223,6 +239,12 @@ func (a *App) triggerBackgroundEnrichment() {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	if a.scraperManager != nil {
+		a.scraperManager.Shutdown()
+	}
+	if a.syncCancel != nil {
+		a.syncCancel()
+	}
 	if a.steamService != nil {
 		a.steamService.StopBackgroundEnrichment()
 	}

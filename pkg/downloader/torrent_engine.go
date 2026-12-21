@@ -3,6 +3,7 @@ package downloader
 import (
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"gamevault/pkg/config"
+	"gamevault/pkg/geoip"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -76,6 +78,7 @@ func buildTrackerTiers(urls []string) [][]string {
 type TorrentEngine struct {
 	client           *torrent.Client
 	rateLimiter      *rate.Limiter
+	countryFilter    *geoip.CountryFilter
 	dataDir          string
 	mu               sync.RWMutex
 	torrents         map[string]*torrent.Torrent // downloadID -> Torrent
@@ -88,7 +91,14 @@ func getCompletionStore(te *TorrentEngine) *sync.Map {
 }
 
 // NewTorrentEngine initializes a background BitTorrent client with dynamic speed limiter
-func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine, error) {
+// and optional strict GeoIP country filtering.
+func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geoip.CountryFilter) (*TorrentEngine, error) {
+	var filter *geoip.CountryFilter
+	if len(filters) > 0 && filters[0] != nil {
+		filter = filters[0]
+	} else {
+		filter = geoip.NewCountryFilter(nil, nil, false)
+	}
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
 		dataDir = config.GetDefaultDownloadPath()
@@ -139,6 +149,25 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine
 	cfg.DisableUTP = false
 	cfg.DropDuplicatePeerIds = true
 
+	// 5. Strict GeoIP Country Filtering across Peer IPs, DHT, WebSeeds & WebTorrent
+	cfg.IPBlocklist = filter
+	cfg.HTTPDialContext = filter.DialContext
+	cfg.DisableWebtorrent = true
+	cfg.NoDefaultPortForwarding = filter.IsActive()
+	cfg.Callbacks.CompletedHandshake = func(pc *torrent.PeerConn, _ infohash.T) {
+		if filter.IsAddrBlocked(pc.RemoteAddr) {
+			log.Printf("[Torrent] [GeoIP] Closing disallowed peer after handshake: %v", pc.RemoteAddr)
+			_ = pc.Close()
+		}
+	}
+	cfg.Callbacks.PeerConnAdded = append(cfg.Callbacks.PeerConnAdded, func(pc *torrent.PeerConn) {
+		if filter.IsAddrBlocked(pc.RemoteAddr) {
+			log.Printf("[Torrent] [GeoIP] Closing disallowed peer on PeerConnAdded: %v", pc.RemoteAddr)
+			// PeerConnAdded runs under Client lock; close asynchronously to prevent lock re-entry.
+			go pc.Close()
+		}
+	})
+
 	client, err := torrent.NewClient(cfg)
 	if err != nil {
 		log.Printf("[Torrent] Initial listen failed (%v), retrying with dynamic port...", err)
@@ -155,12 +184,13 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int) (*TorrentEngine
 		return nil, fmt.Errorf("failed to init torrent client: %w", err)
 	}
 
-	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, Hashers: %d, MaxConns: %d)",
-		dataDir, initialSpeedLimitKBps, cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent)
+	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, Hashers: %d, MaxConns: %d, GeoFilterActive: %v)",
+		dataDir, initialSpeedLimitKBps, cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent, filter.IsActive())
 
 	return &TorrentEngine{
 		client:         client,
 		rateLimiter:    limiter,
+		countryFilter:  filter,
 		dataDir:        dataDir,
 		torrents:       make(map[string]*torrent.Torrent),
 		infoHashOwners: make(map[infohash.T]string),
@@ -273,6 +303,22 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 	spec, err := torrent.TorrentSpecFromMagnetUri(magnetURI)
 	if err != nil {
 		return nil, fmt.Errorf("invalid magnet URI: %w", err)
+	}
+
+	// Filter hardcoded magnet peer addresses (&x.pe=) against active GeoIP policy
+	if te.countryFilter != nil && te.countryFilter.IsActive() && len(spec.PeerAddrs) > 0 {
+		filtered := make([]string, 0, len(spec.PeerAddrs))
+		for _, rawAddr := range spec.PeerAddrs {
+			host, _, splitErr := net.SplitHostPort(rawAddr)
+			if splitErr != nil {
+				host = rawAddr
+			}
+			ip := net.ParseIP(host)
+			if ip != nil && !te.countryFilter.IsIPBlocked(ip) {
+				filtered = append(filtered, rawAddr)
+			}
+		}
+		spec.PeerAddrs = filtered
 	}
 
 	te.mu.Lock()
@@ -526,6 +572,56 @@ func (te *TorrentEngine) Close() error {
 		}
 	}
 	return nil
+}
+
+// CountryFilter returns the engine's GeoIP CountryFilter instance.
+func (te *TorrentEngine) CountryFilter() *geoip.CountryFilter {
+	return te.countryFilter
+}
+
+// ApplyCountryFilter updates the allowed country whitelist and immediately disconnects
+// any existing peer connections that violate the new policy.
+func (te *TorrentEngine) ApplyCountryFilter(codes []string) int {
+	if te == nil || te.countryFilter == nil {
+		return 0
+	}
+	te.countryFilter.SetAllowedCountries(codes)
+	closed := te.EnforceCountryFilterOnActivePeers()
+	if te.countryFilter.IsActive() {
+		log.Printf("[Torrent] [GeoIP] Country filter enabled: %v (disconnected %d disallowed peer(s))",
+			te.countryFilter.AllowedCountries(), closed)
+	} else {
+		log.Printf("[Torrent] [GeoIP] Country filter disabled (all countries allowed)")
+	}
+	return closed
+}
+
+// EnforceCountryFilterOnActivePeers iterates active torrents and closes any connected peers
+// whose remote IP is blocked by the current CountryFilter.
+func (te *TorrentEngine) EnforceCountryFilterOnActivePeers() int {
+	if te == nil || te.countryFilter == nil || !te.countryFilter.IsActive() {
+		return 0
+	}
+
+	te.mu.RLock()
+	activeTorrents := make([]*torrent.Torrent, 0, len(te.torrents))
+	for _, t := range te.torrents {
+		if t != nil {
+			activeTorrents = append(activeTorrents, t)
+		}
+	}
+	te.mu.RUnlock()
+
+	closed := 0
+	for _, t := range activeTorrents {
+		for _, pc := range t.PeerConns() {
+			if te.countryFilter.IsAddrBlocked(pc.RemoteAddr) {
+				_ = pc.Close()
+				closed++
+			}
+		}
+	}
+	return closed
 }
 
 // closeCompletion closes the PieceCompletion handle for a single download ID.

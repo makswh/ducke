@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"gamevault/pkg/config"
+	"gamevault/pkg/geoip"
 	"gamevault/pkg/logger"
 	"gamevault/pkg/remote"
 
@@ -28,6 +32,11 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 	// If speed limit changed, dynamically update active download tasks
 	if oldSettings.MaxSpeedKBps != newSettings.MaxSpeedKBps && a.downloader != nil {
 		a.downloader.UpdateSpeedLimit(newSettings.MaxSpeedKBps)
+	}
+
+	// If torrent country filter changed, apply live to active and future peer connections
+	if !slices.Equal(oldSettings.TorrentAllowedCountries, newSettings.TorrentAllowedCountries) && a.downloader != nil {
+		a.downloader.UpdateTorrentCountries(newSettings.TorrentAllowedCountries)
 	}
 
 	// Update logger state if logging setting changed
@@ -86,6 +95,46 @@ func (a *App) UpdateSpeedLimit(kbps int) error {
 	settings := a.cfgManager.GetSettings()
 	settings.MaxSpeedKBps = kbps
 	return a.SaveSettings(settings)
+}
+
+// UpdateTorrentCountries updates the allowed torrent countries whitelist and enforces it immediately.
+func (a *App) UpdateTorrentCountries(codes []string) error {
+	settings := a.cfgManager.GetSettings()
+	if codes == nil {
+		codes = []string{}
+	}
+	settings.TorrentAllowedCountries = codes
+	return a.SaveSettings(settings)
+}
+
+// GetAvailableCountries returns all countries supported by the active GeoIP database.
+func (a *App) GetAvailableCountries() []geoip.CountryInfo {
+	if a.downloader == nil {
+		return geoip.AvailableCountries(nil)
+	}
+	return a.downloader.GetAvailableCountries()
+}
+
+// GetGeoIPStatus returns the current GeoIP database metadata and country filter counters.
+func (a *App) GetGeoIPStatus() geoip.StatusInfo {
+	if a.downloader == nil {
+		return geoip.StatusInfo{AllowedCountries: []string{}}
+	}
+	return a.downloader.GetGeoIPStatus()
+}
+
+// UpdateGeoIPDatabase downloads the latest GeoIP country database and applies it live.
+func (a *App) UpdateGeoIPDatabase() (geoip.StatusInfo, error) {
+	if a.downloader == nil {
+		return geoip.StatusInfo{AllowedCountries: []string{}}, fmt.Errorf("download manager not initialized")
+	}
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 90*time.Second)
+	defer cancel()
+	return a.downloader.UpdateGeoIPDatabase(ctx)
 }
 
 // UpdateDownloadPath updates default game download directory and emits settings:updated

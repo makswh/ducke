@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Shuffle, BookmarkSimple, GameController, ArrowRight } from 'phosphor-svelte';
   import type { GameEntity } from '../../types/game';
   import { STOREFRONT_CATEGORIES } from '../../utils/storefrontHelpers';
@@ -33,6 +34,7 @@
   let totalMatches = $state<number>(0);
   let historyIds = new Set<number>();
   let resultCardEl: HTMLDivElement | null = $state(null);
+  let lastFilterKey = '';
 
   let filters = $derived<QuickPickerFilters>({
     genreId: selectedGenreId,
@@ -56,19 +58,21 @@
     }
   }
 
-  // Auto-pick once games arrive, or re-roll cleanly when filters change
+  // Auto-pick once games arrive, or re-roll cleanly when filters change (not on background catalog updates)
   $effect(() => {
-    const _len = games.length;
-    const _g = selectedGenreId;
-    const _s = maxSizeGb;
-    const _gp = gamepadOnly;
-    const _hr = highRatedOnly;
-    if (_len > 0) {
-      historyIds.clear();
-      rollGame();
-    } else {
+    const len = games.length;
+    const filterKey = `${selectedGenreId}|${maxSizeGb}|${gamepadOnly}|${highRatedOnly}`;
+    if (len === 0) {
       pickedGame = null;
       totalMatches = 0;
+      lastFilterKey = '';
+      return;
+    }
+    const currentPicked = untrack(() => pickedGame);
+    if (!currentPicked || filterKey !== lastFilterKey) {
+      lastFilterKey = filterKey;
+      historyIds.clear();
+      rollGame();
     }
   });
 

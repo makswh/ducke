@@ -1,20 +1,33 @@
 package metadata
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
 
-// FetchSteamReviewSummary queries Steam's official appreviews API for community score & review count
+const (
+	reviewHitTTL  = 30 * time.Minute
+	reviewMissTTL = 1 * time.Hour
+	reviewsPageTTL = 10 * time.Minute
+)
+
+// FetchSteamReviewSummary queries Steam's official appreviews API for community score & review count.
 func (s *SteamService) FetchSteamReviewSummary(appID int) (string, int, int, int) {
+	return s.FetchSteamReviewSummaryCtx(context.Background(), appID, false)
+}
+
+// FetchSteamReviewSummaryCtx queries Steam's review summary with context cancellation and negative caching.
+func (s *SteamService) FetchSteamReviewSummaryCtx(ctx context.Context, appID int, priority bool) (string, int, int, int) {
 	if appID <= 0 {
 		return "", 0, 0, 0
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if s.memCache != nil {
 		if desc, pct, tot, pos, ok := s.memCache.GetReviewSummary(appID); ok {
@@ -24,29 +37,10 @@ func (s *SteamService) FetchSteamReviewSummary(appID int) (string, int, int, int
 
 	key := fmt.Sprintf("reviews:%d", appID)
 	res, _, _ := s.sf.Do(key, func() (interface{}, error) {
-		s.limiter.TakeFast(false)
-
 		endpoint := fmt.Sprintf("https://store.steampowered.com/ajaxappreviews/%d?json=1&language=all&purchase_type=all&l=russian&num_per_page=1", appID)
-		req, err := http.NewRequest("GET", endpoint, nil)
+		body, _, err := s.doSteamGET(ctx, endpoint, false, priority, false)
 		if err != nil {
-			return reviewSummaryData{}, nil
-		}
-		req.Header.Set("User-Agent", steamUserAgent)
-		req.Header.Set("Cookie", steamAgeCookie)
-
-		resp, err := s.httpClient.Do(req)
-		if err != nil {
-			return reviewSummaryData{}, nil
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return reviewSummaryData{}, nil
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return reviewSummaryData{}, nil
+			return reviewSummaryData{}, err
 		}
 
 		var revResp SteamReviewSummaryResponse
@@ -64,8 +58,12 @@ func (s *SteamService) FetchSteamReviewSummary(appID int) (string, int, int, int
 		}
 
 		data := reviewSummaryData{Desc: desc, Percent: percent, Total: total, Pos: pos}
-		if s.memCache != nil && total > 0 {
-			s.memCache.SetReviewSummary(appID, desc, percent, total, pos, 30*time.Minute)
+		if s.memCache != nil {
+			ttl := reviewMissTTL
+			if total > 0 {
+				ttl = reviewHitTTL
+			}
+			s.memCache.SetReviewSummary(appID, desc, percent, total, pos, ttl)
 		}
 		return data, nil
 	})
@@ -90,10 +88,18 @@ func formatPlaytimeHours(minutes int) string {
 	return fmt.Sprintf("%d ч.", int(math.Round(hours)))
 }
 
-// FetchReviews fetches depersonalized community reviews from Steam's official API with pagination support
+// FetchReviews fetches depersonalized community reviews from Steam's official API with pagination support.
 func (s *SteamService) FetchReviews(appID int, cursor string, language string) (*SteamReviewsResponse, error) {
+	return s.FetchReviewsCtx(context.Background(), appID, cursor, language)
+}
+
+// FetchReviewsCtx fetches depersonalized community reviews with context cancellation and bounded cache.
+func (s *SteamService) FetchReviewsCtx(ctx context.Context, appID int, cursor string, language string) (*SteamReviewsResponse, error) {
 	if appID <= 0 {
 		return &SteamReviewsResponse{Reviews: []SteamAnonymizedReview{}, HasMore: false}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	cleanLang := strings.TrimSpace(strings.ToLower(language))
 	if cleanLang == "" {
@@ -105,16 +111,14 @@ func (s *SteamService) FetchReviews(appID int, cursor string, language string) (
 	}
 
 	cacheKey := fmt.Sprintf("%d:%s:%s", appID, cleanLang, cleanCursor)
-	if val, ok := s.reviewsListCache.Load(cacheKey); ok {
-		if item, ok := val.(steamReviewsCacheItem); ok && time.Now().Before(item.expiresAt) {
-			return item.data, nil
+	if s.memCache != nil {
+		if cached, ok := s.memCache.GetReviewsPage(cacheKey); ok {
+			return cached, nil
 		}
 	}
 
 	key := fmt.Sprintf("fetch_revs:%s", cacheKey)
 	res, err, _ := s.sf.Do(key, func() (interface{}, error) {
-		s.limiter.TakeFast(true)
-
 		endpoint := fmt.Sprintf(
 			"https://store.steampowered.com/ajaxappreviews/%d?json=1&cursor=%s&language=%s&filter=all&review_type=all&purchase_type=all&num_per_page=10",
 			appID,
@@ -122,24 +126,7 @@ func (s *SteamService) FetchReviews(appID int, cursor string, language string) (
 			url.QueryEscape(cleanLang),
 		)
 
-		req, err := http.NewRequest("GET", endpoint, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", steamUserAgent)
-		req.Header.Set("Cookie", steamAgeCookie)
-
-		resp, err := s.httpClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("steam reviews api returned status %d", resp.StatusCode)
-		}
-
-		body, err := io.ReadAll(resp.Body)
+		body, _, err := s.doSteamGET(ctx, endpoint, false, true, false)
 		if err != nil {
 			return nil, err
 		}
@@ -182,10 +169,9 @@ func (s *SteamService) FetchReviews(appID int, cursor string, language string) (
 			response.HasMore = true
 		}
 
-		s.reviewsListCache.Store(cacheKey, steamReviewsCacheItem{
-			data:      response,
-			expiresAt: time.Now().Add(10 * time.Minute),
-		})
+		if s.memCache != nil {
+			s.memCache.SetReviewsPage(cacheKey, response, reviewsPageTTL)
+		}
 
 		return response, nil
 	})

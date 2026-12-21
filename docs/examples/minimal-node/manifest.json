@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "minimal-node-example",
+  "name": "Minimal Node Example",
+  "version": "1.0.0",
+  "author": "Ducke Community",
+  "description": "Стартовый шаблон модуля-скрапера на чистом Node.js с NDJSON-прогрессом и выводом Hydra JSON.",
+  "runtime": {
+    "type": "node",
+    "entry": {
+      "default": "scraper.mjs"
+    },
+    "workdir": "{{data_dir}}",
+    "timeoutSec": 120,
+    "args": [
+      "--source", "{{source_id}}",
+      "--mode", "{{mode}}",
+      "--output", "{{output}}"
+    ]
+  },
+  "settings": [
+    {
+      "key": "itemCount",
+      "label": "Количество тестовых записей",
+      "type": "number",
+      "default": 2,
+      "min": 1,
+      "max": 20
+    }
+  ],
+  "sources": [
+    {
+      "id": "demo",
+      "name": "Demo Feed",
+      "description": "Тестовый источник",
+      "outputFile": "demo.json"
+    }
+  ]
+}

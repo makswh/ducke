@@ -26,6 +26,37 @@ export interface GenreTileStat {
   previewImages: string[];
 }
 
+export interface PreparedGame {
+  game: GameEntity;
+  id: number;
+  title: string;
+  titleKey: string;
+  updatedMs: number;
+  qualityScore: number;
+  genresLower: string[];
+  tagsLower: string[];
+  hasWideArt: boolean;
+  isGamepad: boolean;
+  sizeBytes: number;
+  reviewPercent: number;
+  totalReviews: number;
+  metacriticScore: number;
+}
+
+export interface PreparedStorefrontPool {
+  items: PreparedGame[];
+  byId: Map<number, GameEntity>;
+  byAppId: Map<number, GameEntity>;
+  byTitleKey: Map<string, GameEntity>;
+  byRecent: PreparedGame[];
+  byQuality: PreparedGame[];
+  byTopRated: PreparedGame[];
+  byHiddenGems: PreparedGame[];
+  byGamepad: PreparedGame[];
+  byCompact: PreparedGame[];
+  genreTiles: GenreTileStat[];
+}
+
 /**
  * Filter games that have valid visuals (capsule, header, background, or Steam AppID CDN cover)
  */
@@ -71,6 +102,26 @@ export function gameMatchesKeywords(game: GameEntity, keywords: string[]): boole
   return false;
 }
 
+export function preparedMatchesKeywords(item: PreparedGame, keywords: string[]): boolean {
+  const genres = item.genresLower;
+  const tags = item.tagsLower;
+  if (genres.length === 0 && tags.length === 0) return false;
+
+  for (let i = 0; i < genres.length; i++) {
+    const val = genres[i];
+    for (let k = 0; k < keywords.length; k++) {
+      if (val.includes(keywords[k])) return true;
+    }
+  }
+  for (let i = 0; i < tags.length; i++) {
+    const val = tags[i];
+    for (let k = 0; k < keywords.length; k++) {
+      if (val.includes(keywords[k])) return true;
+    }
+  }
+  return false;
+}
+
 export function isGamepadFriendly(game: GameEntity): boolean {
   if (!game) return false;
   if (game.controllerSupport && game.controllerSupport.toLowerCase() === 'full') return true;
@@ -88,6 +139,228 @@ function computeQualityScore(g: GameEntity): number {
   const pct = g.reviewPercent || 0;
   const count = g.totalReviews || 0;
   return pct * Math.log10(Math.max(10, count)) + (g.metacriticScore || 0) * 0.5;
+}
+
+const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
+
+/**
+ * Single-pass O(N) precomputation of normalized keys, timestamps, quality scores,
+ * genre counts, and pre-sorted buckets so Storefront shelves execute in < 1ms.
+ */
+export function prepareStorefrontPool(games: GameEntity[]): PreparedStorefrontPool {
+  const byId = new Map<number, GameEntity>();
+  const byAppId = new Map<number, GameEntity>();
+  const byTitleKey = new Map<string, GameEntity>();
+  const items: PreparedGame[] = [];
+
+  const buckets = STOREFRONT_CATEGORIES.map((cat) => ({
+    cat,
+    count: 0,
+    top: [] as { score: number; img: string }[]
+  }));
+
+  const topRatedBucket: PreparedGame[] = [];
+  const hiddenGemsBucket: PreparedGame[] = [];
+  const gamepadBucket: PreparedGame[] = [];
+  const compactBucket: PreparedGame[] = [];
+
+  if (Array.isArray(games)) {
+    for (let i = 0; i < games.length; i++) {
+      const g = games[i];
+      if (!g) continue;
+
+      const title = getDisplayTitle(g);
+      const titleKey = normalizeTitleKey(title);
+
+      if (g.id > 0 && !byId.has(g.id)) byId.set(g.id, g);
+      if (g.steamAppId > 0 && !byAppId.has(g.steamAppId)) byAppId.set(g.steamAppId, g);
+      if (titleKey && !byTitleKey.has(titleKey)) byTitleKey.set(titleKey, g);
+
+      if (!title || !hasValidCover(g)) continue;
+
+      const genres = Array.isArray(g.genres) ? g.genres : [];
+      const tags = Array.isArray(g.tags) ? g.tags : [];
+      const genresLower = new Array<string>(genres.length);
+      for (let j = 0; j < genres.length; j++) genresLower[j] = genres[j].toLowerCase();
+      const tagsLower = new Array<string>(tags.length);
+      for (let j = 0; j < tags.length; j++) tagsLower[j] = tags[j].toLowerCase();
+
+      let isGamepad = !!(g.controllerSupport && g.controllerSupport.toLowerCase() === 'full');
+      if (!isGamepad) {
+        for (let j = 0; j < tagsLower.length; j++) {
+          const t = tagsLower[j];
+          if (t.includes('контроллер') || t.includes('controller') || t.includes('gamepad')) {
+            isGamepad = true;
+            break;
+          }
+        }
+      }
+
+      const pct = g.reviewPercent || 0;
+      const count = g.totalReviews || 0;
+      const meta = g.metacriticScore || 0;
+      const qualityScore = pct * Math.log10(Math.max(10, count)) + meta * 0.5;
+      const updatedMs = getGameUpdatedTime(g);
+      const hasWideArt = !!(
+        (g.headerImage && g.headerImage.startsWith('http')) ||
+        (g.backgroundImage && g.backgroundImage.startsWith('http'))
+      );
+      const sizeBytes = g.sizeBytes || 0;
+
+      const prep: PreparedGame = {
+        game: g,
+        id: g.id,
+        title,
+        titleKey,
+        updatedMs,
+        qualityScore,
+        genresLower,
+        tagsLower,
+        hasWideArt,
+        isGamepad,
+        sizeBytes,
+        reviewPercent: pct,
+        totalReviews: count,
+        metacriticScore: meta
+      };
+
+      items.push(prep);
+
+      if (pct >= 80 && count >= 50) topRatedBucket.push(prep);
+      if (pct >= 85 && count >= 30 && count <= 2500) hiddenGemsBucket.push(prep);
+      if (isGamepad) gamepadBucket.push(prep);
+      if (sizeBytes > 0 && sizeBytes <= TEN_GB_BYTES) compactBucket.push(prep);
+
+      // Accumulate genre tile stats in the same pass
+      if (genresLower.length > 0 || tagsLower.length > 0) {
+        const img = g.headerImage || g.capsuleImage || g.backgroundImage || '';
+        for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+          const bucket = buckets[bIdx];
+          if (!preparedMatchesKeywords(prep, bucket.cat.keywords)) continue;
+          bucket.count++;
+          if (img) {
+            if (bucket.top.length < 3) {
+              bucket.top.push({ score: qualityScore, img });
+              bucket.top.sort((a, b) => b.score - a.score);
+            } else if (qualityScore > bucket.top[2].score) {
+              bucket.top[2] = { score: qualityScore, img };
+              bucket.top.sort((a, b) => b.score - a.score);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Sort using purely precomputed numeric fields (zero regexes or Date.parse in comparators)
+  const byRecent = items.slice().sort((a, b) => {
+    if (b.updatedMs !== a.updatedMs) return b.updatedMs - a.updatedMs;
+    return b.id - a.id;
+  });
+
+  const byQuality = items.slice().sort((a, b) => {
+    if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+    return b.updatedMs - a.updatedMs;
+  });
+
+  const byTopRated = topRatedBucket.sort((a, b) => {
+    const sa = a.reviewPercent * 1000 + Math.min(500, a.totalReviews);
+    const sb = b.reviewPercent * 1000 + Math.min(500, b.totalReviews);
+    return sb - sa;
+  });
+
+  const byHiddenGems = hiddenGemsBucket.sort((a, b) => {
+    const sa = a.reviewPercent * 10 + Math.min(100, a.metacriticScore);
+    const sb = b.reviewPercent * 10 + Math.min(100, b.metacriticScore);
+    if (sb !== sa) return sb - sa;
+    return b.totalReviews - a.totalReviews;
+  });
+
+  const byGamepad = gamepadBucket.sort((a, b) => {
+    if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+    return b.updatedMs - a.updatedMs;
+  });
+
+  const byCompact = compactBucket.sort((a, b) => {
+    const aGood = a.reviewPercent >= 75 ? 1 : 0;
+    const bGood = b.reviewPercent >= 75 ? 1 : 0;
+    if (bGood !== aGood) return bGood - aGood;
+    if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+    return b.updatedMs - a.updatedMs;
+  });
+
+  const genreTiles: GenreTileStat[] = buckets.map((b) => ({
+    id: b.cat.id,
+    label: b.cat.label,
+    count: b.count,
+    previewImages: b.top.map((t) => t.img)
+  }));
+
+  return {
+    items,
+    byId,
+    byAppId,
+    byTitleKey,
+    byRecent,
+    byQuality,
+    byTopRated,
+    byHiddenGems,
+    byGamepad,
+    byCompact,
+    genreTiles
+  };
+}
+
+/**
+ * O(K) deduplicated picker from a pre-sorted PreparedGame array.
+ */
+export function pickFromPrepared(
+  sortedItems: PreparedGame[],
+  limit: number,
+  seenIds: Set<number> = new Set(),
+  seenKeys: Set<string> = new Set(),
+  isExcluded?: (g: GameEntity) => boolean
+): GameEntity[] {
+  const result: GameEntity[] = [];
+  for (let i = 0; i < sortedItems.length; i++) {
+    const item = sortedItems[i];
+    if (seenIds.has(item.id)) continue;
+    if (item.titleKey && seenKeys.has(item.titleKey)) continue;
+    if (isExcluded && isExcluded(item.game)) continue;
+
+    result.push(item.game);
+    seenIds.add(item.id);
+    if (item.titleKey) seenKeys.add(item.titleKey);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+/**
+ * Early-exit category picker from pre-sorted quality items.
+ */
+export function pickCategoryFromPrepared(
+  pool: PreparedStorefrontPool,
+  keywords: string[],
+  limit: number,
+  isExcluded?: (g: GameEntity) => boolean
+): GameEntity[] {
+  const lowerKw = keywords.map((k) => k.toLowerCase());
+  const seenKeys = new Set<string>();
+  const result: GameEntity[] = [];
+  const src = pool.byQuality;
+
+  for (let i = 0; i < src.length; i++) {
+    const item = src[i];
+    if (item.titleKey && seenKeys.has(item.titleKey)) continue;
+    if (isExcluded && isExcluded(item.game)) continue;
+    if (!preparedMatchesKeywords(item, lowerKw)) continue;
+
+    result.push(item.game);
+    if (item.titleKey) seenKeys.add(item.titleKey);
+    if (result.length >= limit) break;
+  }
+  return result;
 }
 
 function collectDeduplicated(
@@ -113,7 +386,6 @@ function collectDeduplicated(
 
 /**
  * Featured games for the top Hero carousel.
- * Requires high-resolution header/capsule, screenshots, and preferably good reviews.
  */
 export function getHeroFeaturedGames(
   games: GameEntity[],
@@ -122,29 +394,27 @@ export function getHeroFeaturedGames(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games.filter((g) => {
-    if (!g || (isExcluded && isExcluded(g))) return false;
+  const decorated: { g: GameEntity; score: number; updated: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || (isExcluded && isExcluded(g))) continue;
     const hasImage = !!(
       (g.headerImage && g.headerImage.startsWith('http')) ||
       (g.backgroundImage && g.backgroundImage.startsWith('http'))
     );
     const hasScreens = Array.isArray(g.screenshots) && g.screenshots.length >= 2;
     const hasTitle = !!getDisplayTitle(g);
-    return hasImage && (hasScreens || g.shortDescription) && hasTitle;
-  });
+    if (!hasImage || (!hasScreens && !g.shortDescription) || !hasTitle) continue;
 
-  const seenKeys = new Set<string>();
-  const seenIds = new Set<number>();
+    decorated.push({
+      g,
+      score: (g.reviewPercent || 0) * Math.log10(Math.max(10, g.totalReviews || 1)),
+      updated: getGameUpdatedTime(g)
+    });
+  }
 
-  const sorted = candidates.slice().sort((a, b) => {
-    const revA = (a.reviewPercent || 0) * Math.log10(Math.max(10, a.totalReviews || 1));
-    const revB = (b.reviewPercent || 0) * Math.log10(Math.max(10, b.totalReviews || 1));
-    if (revB !== revA) return revB - revA;
-
-    return getGameUpdatedTime(b) - getGameUpdatedTime(a);
-  });
-
-  return collectDeduplicated(sorted, limit, seenIds, seenKeys, isExcluded);
+  decorated.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.updated - a.updated));
+  return collectDeduplicated(decorated.map((d) => d.g), limit, new Set(), new Set(), isExcluded);
 }
 
 /**
@@ -159,22 +429,21 @@ export function getTopRatedGames(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || (isExcluded && isExcluded(g))) return false;
-      const pct = g.reviewPercent || 0;
-      const count = g.totalReviews || 0;
-      if (pct < 80 || count < 50 || !hasValidCover(g)) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .sort((a, b) => {
-      const scoreA = (a.reviewPercent || 0) * 1000 + Math.min(500, a.totalReviews || 0);
-      const scoreB = (b.reviewPercent || 0) * 1000 + Math.min(500, b.totalReviews || 0);
-      return scoreB - scoreA;
-    });
+  const decorated: { g: GameEntity; score: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || (isExcluded && isExcluded(g))) continue;
+    const pct = g.reviewPercent || 0;
+    const count = g.totalReviews || 0;
+    if (pct < 80 || count < 50 || !hasValidCover(g)) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({ g, score: pct * 1000 + Math.min(500, count) });
+  }
+
+  decorated.sort((a, b) => b.score - a.score);
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
 
 /**
@@ -189,21 +458,18 @@ export function getRecentGames(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .slice()
-    .sort((a, b) => {
-      const ta = getGameUpdatedTime(a);
-      const tb = getGameUpdatedTime(b);
-      if (tb !== ta) return tb - ta;
-      return (b.id || 0) - (a.id || 0);
-    });
+  const decorated: { g: GameEntity; updated: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({ g, updated: getGameUpdatedTime(g) });
+  }
+
+  decorated.sort((a, b) => (b.updated !== a.updated ? b.updated - a.updated : (b.g.id || 0) - (a.g.id || 0)));
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
 
 /**
@@ -218,23 +484,21 @@ export function getHiddenGems(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      const pct = g.reviewPercent || 0;
-      const count = g.totalReviews || 0;
-      if (pct < 85 || count < 30 || count > 2500) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .sort((a, b) => {
-      const sa = (a.reviewPercent || 0) * 10 + Math.min(100, a.metacriticScore || 0);
-      const sb = (b.reviewPercent || 0) * 10 + Math.min(100, b.metacriticScore || 0);
-      if (sb !== sa) return sb - sa;
-      return (b.totalReviews || 0) - (a.totalReviews || 0);
-    });
+  const decorated: { g: GameEntity; score: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    const pct = g.reviewPercent || 0;
+    const count = g.totalReviews || 0;
+    if (pct < 85 || count < 30 || count > 2500) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({ g, score: pct * 10 + Math.min(100, g.metacriticScore || 0) });
+  }
+
+  decorated.sort((a, b) => (b.score !== a.score ? b.score - a.score : (b.g.totalReviews || 0) - (a.g.totalReviews || 0)));
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
 
 /**
@@ -249,24 +513,20 @@ export function getGamepadReadyGames(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      if (!isGamepadFriendly(g)) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .sort((a, b) => {
-      const sa = computeQualityScore(a);
-      const sb = computeQualityScore(b);
-      if (sb !== sa) return sb - sa;
-      return getGameUpdatedTime(b) - getGameUpdatedTime(a);
-    });
+  const decorated: { g: GameEntity; score: number; updated: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    if (!isGamepadFriendly(g)) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({ g, score: computeQualityScore(g), updated: getGameUpdatedTime(g) });
+  }
+
+  decorated.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.updated - a.updated));
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
-
-const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
 
 /**
  * Compact games up to 10 GB, prioritizing well-reviewed titles.
@@ -280,24 +540,28 @@ export function getCompactHits(
 ): GameEntity[] {
   if (!games || games.length === 0) return [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      if (!g.sizeBytes || g.sizeBytes <= 0 || g.sizeBytes > TEN_GB_BYTES) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .sort((a, b) => {
-      const aGood = (a.reviewPercent || 0) >= 75 ? 1 : 0;
-      const bGood = (b.reviewPercent || 0) >= 75 ? 1 : 0;
-      if (bGood !== aGood) return bGood - aGood;
-      const sa = computeQualityScore(a);
-      const sb = computeQualityScore(b);
-      if (sb !== sa) return sb - sa;
-      return getGameUpdatedTime(b) - getGameUpdatedTime(a);
-    });
+  const decorated: { g: GameEntity; good: number; score: number; updated: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    if (!g.sizeBytes || g.sizeBytes <= 0 || g.sizeBytes > TEN_GB_BYTES) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({
+      g,
+      good: (g.reviewPercent || 0) >= 75 ? 1 : 0,
+      score: computeQualityScore(g),
+      updated: getGameUpdatedTime(g)
+    });
+  }
+
+  decorated.sort((a, b) => {
+    if (b.good !== a.good) return b.good - a.good;
+    if (b.score !== a.score) return b.score - a.score;
+    return b.updated - a.updated;
+  });
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
 
 /**
@@ -314,22 +578,20 @@ export function getGamesByGenre(
   if (!games || games.length === 0 || !keywords || keywords.length === 0) return [];
 
   const lowerKeywords = keywords.map((k) => k.toLowerCase());
+  const decorated: { g: GameEntity; score: number; updated: number }[] = [];
 
-  const candidates = games
-    .filter((g) => {
-      if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      if (!gameMatchesKeywords(g, lowerKeywords)) return false;
-      const key = normalizeTitleKey(getDisplayTitle(g));
-      return !(key && seenKeys.has(key));
-    })
-    .sort((a, b) => {
-      const sa = computeQualityScore(a);
-      const sb = computeQualityScore(b);
-      if (sb !== sa) return sb - sa;
-      return getGameUpdatedTime(b) - getGameUpdatedTime(a);
-    });
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || seenIds.has(g.id) || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    if (!gameMatchesKeywords(g, lowerKeywords)) continue;
+    const key = normalizeTitleKey(getDisplayTitle(g));
+    if (key && seenKeys.has(key)) continue;
 
-  return collectDeduplicated(candidates, limit, seenIds, seenKeys, isExcluded);
+    decorated.push({ g, score: computeQualityScore(g), updated: getGameUpdatedTime(g) });
+  }
+
+  decorated.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.updated - a.updated));
+  return collectDeduplicated(decorated.map((d) => d.g), limit, seenIds, seenKeys, isExcluded);
 }
 
 export function getIndieHighlights(
@@ -455,17 +717,14 @@ export function filterGamesByCategory(
   const keywords = matchedCat ? matchedCat.keywords : [norm];
   const title = matchedCat ? matchedCat.label : categoryIdOrLabel;
 
-  const list = games
-    .filter((g) => {
-      if (!g || !hasValidCover(g) || (isExcluded && isExcluded(g))) return false;
-      return gameMatchesKeywords(g, keywords);
-    })
-    .sort((a, b) => {
-      const sa = computeQualityScore(a);
-      const sb = computeQualityScore(b);
-      if (sb !== sa) return sb - sa;
-      return getGameUpdatedTime(b) - getGameUpdatedTime(a);
-    });
+  const decorated: { g: GameEntity; score: number; updated: number }[] = [];
+  for (let i = 0; i < games.length; i++) {
+    const g = games[i];
+    if (!g || !hasValidCover(g) || (isExcluded && isExcluded(g))) continue;
+    if (!gameMatchesKeywords(g, keywords)) continue;
+    decorated.push({ g, score: computeQualityScore(g), updated: getGameUpdatedTime(g) });
+  }
 
-  return { title, games: list };
+  decorated.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.updated - a.updated));
+  return { title, games: decorated.map((d) => d.g) };
 }

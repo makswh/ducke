@@ -64,8 +64,9 @@
         loading="lazy"
         decoding="async"
         onerror={() => (imgFailed = true)}
-        class="w-full h-full object-cover brightness-[0.92] group-hover:brightness-100 transition-[filter] duration-150"
+        class="w-full h-full object-cover"
       />
+      <div class="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
     {:else}
       <div class="w-full h-full flex items-center justify-center bg-[#111520] text-white/20">
         <GameController size={30} weight="regular" />

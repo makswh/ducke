@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { fade } from 'svelte/transition';
   import {
     ArrowsClockwise,
-    DownloadSimple,
     Pause,
     Play,
     HardDrive,
@@ -26,7 +26,7 @@
     isCatalogLoading = false,
     isRefreshing = false,
     catalogStatusText = '',
-    metadataProgress = { isSyncing: false, current: 0, total: 0, currentGame: '' },
+    metadataProgress = { isSyncing: false, isPaused: false, current: 0, total: 0, currentGame: '' },
     downloadPath = 'C:\\Ducke',
     maxSpeedKBps = 0,
     isGamepadConnected = false,
@@ -63,7 +63,9 @@
   let isLoadingDrives = $state(false);
   let isMaximised = $state(false);
   let metadataDoneRecently = $state(false);
-  let wasMetaSyncing = $state(false);
+  let wasMetaSyncing = false;
+  let metaDisplayMode = $state<'progress' | 'detail'>('progress');
+  let isMetaHovered = $state(false);
   let metaDoneTimer: any = null;
   let diskPollTimer: any = null;
   let rootEl = $state<HTMLElement | null>(null);
@@ -115,14 +117,40 @@
 
   $effect(() => {
     const syncing = metadataProgress.isSyncing;
-    if (wasMetaSyncing && !syncing && metadataProgress.total > 0) {
-      metadataDoneRecently = true;
-      if (metaDoneTimer) clearTimeout(metaDoneTimer);
-      metaDoneTimer = setTimeout(() => {
+    const paused = !!metadataProgress.isPaused;
+    if (syncing || paused) {
+      if (!wasMetaSyncing && !paused) {
+        metaDisplayMode = 'progress';
+      }
+      if (paused) {
+        isMetaHovered = false;
+      }
+      if (metadataDoneRecently) {
         metadataDoneRecently = false;
-      }, 3000);
+        if (metaDoneTimer) {
+          clearTimeout(metaDoneTimer);
+          metaDoneTimer = null;
+        }
+      }
+    } else {
+      isMetaHovered = false;
+      if (wasMetaSyncing && metadataProgress.total > 0) {
+        metadataDoneRecently = true;
+        if (metaDoneTimer) clearTimeout(metaDoneTimer);
+        metaDoneTimer = setTimeout(() => {
+          metadataDoneRecently = false;
+        }, 2600);
+      }
     }
-    wasMetaSyncing = syncing;
+    wasMetaSyncing = syncing && !paused;
+  });
+
+  $effect(() => {
+    if (!metadataProgress.isSyncing || metadataProgress.isPaused || isMetaHovered) return;
+    const timer = setInterval(() => {
+      metaDisplayMode = metaDisplayMode === 'progress' ? 'detail' : 'progress';
+    }, 2800);
+    return () => clearInterval(timer);
   });
 
   async function refreshDiskInfo() {
@@ -286,10 +314,10 @@
 
 <footer
   bind:this={rootEl}
-  class="relative h-7 w-full flex items-center justify-between gap-2 pl-3 pr-1.5 bg-[#07080a] text-[11px] text-white/40 select-none flex-shrink-0 z-30"
+  class="relative h-7 w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 bg-[#07080a] text-[11px] text-white/40 select-none flex-shrink-0 z-30"
 >
   <!-- Left Zone: Catalog Count & Active Metadata Progress -->
-  <div class="flex items-center gap-2.5 min-w-0">
+  <div class="flex items-center gap-2 min-w-0 justify-self-start overflow-hidden max-w-full">
     <button
       type="button"
       class="flex items-center gap-1.5 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] hover:text-white/85 transition-colors duration-150 cursor-pointer min-w-0"
@@ -313,116 +341,181 @@
       {/if}
     </button>
 
-    {#if metadataProgress.isSyncing || metadataDoneRecently}
+    {#if metadataProgress.isSyncing || metadataProgress.isPaused || metadataDoneRecently}
+      {@const showMetaProgress = metaDisplayMode === 'progress' && metadataProgress.total > 0}
       <button
         type="button"
-        class="flex items-center gap-2 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer min-w-0"
+        transition:fade={{ duration: 240 }}
+        onmouseenter={() => (isMetaHovered = true)}
+        onmouseleave={() => (isMetaHovered = false)}
+        class="flex items-center px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer min-w-0"
         onclick={() => onOpenCacheSettings()}
-        title={metadataProgress.currentGame
-          ? `Синхронизация метаданных: ${metadataProgress.currentGame}`
-          : 'Открыть настройки кэша и метаданных'}
+        title={metadataProgress.isPaused
+          ? `Метаданные на паузе (${metadataProgress.current}/${metadataProgress.total}) — открыть Настройки → Метаданные`
+          : metadataProgress.isSyncing
+            ? metadataProgress.currentGame
+              ? `Метаданные (${metadataProgress.current}/${metadataProgress.total}): ${metadataProgress.currentGame} — Настройки → Метаданные`
+              : `Синхронизация метаданных (${metadataProgress.current}/${metadataProgress.total}) — Настройки → Метаданные`
+            : 'Метаданные обновлены — открыть Настройки → Метаданные'}
       >
-        {#if metadataDoneRecently && !metadataProgress.isSyncing}
-          <span class="text-white/75 truncate">Метаданные обновлены</span>
-        {:else}
-          <span class="hidden md:inline text-white/45">Метаданные</span>
-          {#if metadataProgress.total > 0}
-            <div class="w-12 h-1 rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
-              <div
-                class="h-full bg-[#66c0f4] transition-all duration-300"
-                style="width: {metaPercent}%"
-              ></div>
-            </div>
-            <span class="font-mono tabular-nums text-[#66c0f4] text-[10px]">
-              {metadataProgress.current}/{metadataProgress.total}
+        <span class="grid items-center overflow-hidden">
+          {#if metadataDoneRecently && !metadataProgress.isSyncing && !metadataProgress.isPaused}
+            <span
+              in:fade={{ duration: 260, delay: 60 }}
+              out:fade={{ duration: 180 }}
+              class="[grid-area:1/1] flex items-center gap-1.5 text-white/75 whitespace-nowrap"
+            >
+              <Check size={11} weight="bold" class="text-[#66c0f4] flex-shrink-0" />
+              <span>Метаданные обновлены</span>
+            </span>
+          {:else if metadataProgress.isPaused}
+            <span
+              in:fade={{ duration: 260, delay: 60 }}
+              out:fade={{ duration: 180 }}
+              class="[grid-area:1/1] flex items-center gap-1.5 text-amber-300/90 whitespace-nowrap"
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"></span>
+              <span>Пауза</span>
+              {#if metadataProgress.total > 0}
+                <span class="text-white/25">·</span>
+                <span class="font-mono tabular-nums text-[10px]">
+                  {metadataProgress.current}/{metadataProgress.total}
+                </span>
+              {/if}
+            </span>
+          {:else if showMetaProgress}
+            <span
+              in:fade={{ duration: 260, delay: 60 }}
+              out:fade={{ duration: 180 }}
+              class="[grid-area:1/1] flex items-center gap-2 whitespace-nowrap"
+            >
+              <span class="w-16 h-1 rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
+                <span
+                  class="block h-full bg-[#66c0f4] transition-all duration-300"
+                  style="width: {metaPercent}%"
+                ></span>
+              </span>
+              <span class="font-mono tabular-nums text-[#66c0f4] text-[10px]">
+                {metadataProgress.current}/{metadataProgress.total}
+              </span>
             </span>
           {:else}
-            <ArrowsClockwise size={11} class="text-[#66c0f4] animate-spin" />
-          {/if}
-          {#if metadataProgress.currentGame}
-            <span class="hidden xl:inline text-white/35 truncate max-w-[150px]">
-              {metadataProgress.currentGame}
+            <span
+              in:fade={{ duration: 260, delay: 60 }}
+              out:fade={{ duration: 180 }}
+              class="[grid-area:1/1] flex items-center gap-1.5 min-w-0 max-w-[185px]"
+            >
+              {#if metadataProgress.total <= 0}
+                <ArrowsClockwise size={11} class="text-[#66c0f4] animate-spin flex-shrink-0" />
+              {:else}
+                <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4] flex-shrink-0"></span>
+              {/if}
+              {#if metadataProgress.currentGame}
+                <span class="text-white/40 flex-shrink-0 hidden sm:inline">Метаданные</span>
+                <span class="text-white/20 flex-shrink-0 hidden sm:inline">·</span>
+                <span class="text-white/65 truncate">{metadataProgress.currentGame}</span>
+              {:else}
+                <span class="text-white/55 truncate">Метаданные</span>
+              {/if}
             </span>
           {/if}
-        {/if}
+        </span>
       </button>
     {/if}
   </div>
 
-  <!-- Center Zone: Contextual (only shown during active downloads or when speed limit is set) -->
-  <div class="flex items-center justify-center gap-1.5 min-w-0 flex-1 max-w-[520px]">
+  <!-- Center Zone: Contextual (fixed center track so left metadata changes never shift it) -->
+  <div class="flex items-center justify-center gap-1 min-w-0 justify-self-center">
     {#if currentDl}
-      <div class="flex items-center gap-1 min-w-0">
-        <button
-          type="button"
-          class="flex items-center gap-2 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer min-w-0"
-          onclick={() => onNavigateDownloads()}
-          title={`${currentDl.gameTitle} — ${dlPercent}% (${isDlPaused ? 'На паузе' : formatSpeedRu(totalSpeed || currentDl.speedBytesPerSec)})`}
-        >
-          <DownloadSimple
-            size={12}
-            weight="bold"
-            class="flex-shrink-0 {isDlPaused ? 'text-amber-400' : 'text-[#66c0f4]'}"
-          />
-          <span class="text-white/90 font-medium truncate max-w-[120px] sm:max-w-[170px]">
-            {currentDl.gameTitle}
-          </span>
-          <div class="w-16 sm:w-24 h-1 rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
-            <div
-              class="h-full transition-all duration-300 {isDlPaused ? 'bg-amber-400' : 'bg-[#66c0f4]'}"
-              style="width: {dlPercent}%"
-            ></div>
-          </div>
-          <span class="font-mono tabular-nums text-[10px] font-medium {isDlPaused ? 'text-amber-400' : 'text-[#66c0f4]'} flex-shrink-0">
-            {dlPercent}%
-          </span>
-          <span class="font-mono tabular-nums text-[10px] text-white/65 flex-shrink-0">
-            {#if isDlPaused}
-              Пауза
-            {:else if totalSpeed > 0 || currentDl.speedBytesPerSec > 0}
-              {formatSpeedRu(totalSpeed || currentDl.speedBytesPerSec)}
-            {:else if currentDl.speedDisplay}
-              {currentDl.speedDisplay}
-            {:else}
-              Ожидание...
+      {#if isDlPaused}
+        <div class="flex items-center gap-1 min-w-0">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 px-1.5 h-5 rounded-[5px] text-white/50 hover:text-white/85 hover:bg-white/[0.05] transition-colors duration-150 cursor-pointer min-w-0"
+            onclick={() => onNavigateDownloads()}
+            title={`${currentDl.gameTitle} — ${dlPercent}% (На паузе)`}
+          >
+            <span class="truncate max-w-[140px] sm:max-w-[200px]">
+              {currentDl.gameTitle}
+            </span>
+            {#if activeCount > 1}
+              <span
+                class="text-white/30 font-mono tabular-nums text-[10px] leading-none flex-shrink-0"
+                title={`Всего активных/в очереди: ${activeCount}`}
+              >
+                +{activeCount - 1}
+              </span>
             {/if}
-          </span>
-          {#if !isDlPaused && currentDl.etaSeconds > 0}
-            <span class="hidden lg:inline font-mono tabular-nums text-[10px] text-white/35 flex-shrink-0">
-              · {formatEta(currentDl.etaSeconds)}
-            </span>
-          {/if}
-          {#if activeCount > 1}
-            <span
-              class="text-white/45 font-mono tabular-nums text-[10px] leading-none flex-shrink-0"
-              title={`Всего активных/в очереди: ${activeCount}`}
-            >
-              +{activeCount - 1}
-            </span>
-          {/if}
-        </button>
+          </button>
 
-        <button
-          type="button"
-          class="w-5 h-5 rounded-[6px] flex items-center justify-center hover:bg-white/[0.08] text-white/65 hover:text-white transition-colors duration-150 cursor-pointer flex-shrink-0"
-          onclick={() => (downloadingCount > 0 ? onPauseAll() : onResumeAll())}
-          title={downloadingCount > 0 ? 'Приостановить все загрузки' : 'Возобновить загрузки'}
-          aria-label={downloadingCount > 0 ? 'Приостановить все загрузки' : 'Возобновить загрузки'}
-        >
-          {#if downloadingCount > 0}
-            <Pause size={11} weight="fill" />
-          {:else}
-            <Play size={11} weight="fill" />
-          {/if}
-        </button>
-      </div>
+          <button
+            type="button"
+            class="flex items-center gap-1 px-1.5 h-5 rounded-[5px] text-white/50 hover:text-white/85 hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer flex-shrink-0"
+            onclick={() => onResumeAll()}
+            title="Возобновить загрузки"
+            aria-label="Возобновить загрузки"
+          >
+            <Play size={9} weight="fill" />
+            <span>Возобновить</span>
+          </button>
+        </div>
+      {:else}
+        <div class="flex items-center gap-0.5 min-w-0">
+          <button
+            type="button"
+            class="flex items-center gap-2 px-1.5 h-5 rounded-[5px] hover:bg-white/[0.05] transition-colors duration-150 cursor-pointer min-w-0"
+            onclick={() => onNavigateDownloads()}
+            title={`${currentDl.gameTitle} — ${dlPercent}% (${formatSpeedRu(totalSpeed || currentDl.speedBytesPerSec)}${currentDl.etaSeconds > 0 ? ` · ${formatEta(currentDl.etaSeconds)}` : ''})`}
+          >
+            <span class="text-white/60 truncate max-w-[120px] sm:max-w-[170px]">
+              {currentDl.gameTitle}
+            </span>
+            <div class="w-14 h-[3px] rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
+              <div
+                class="h-full transition-all duration-300 bg-[#66c0f4]/65"
+                style="width: {dlPercent}%"
+              ></div>
+            </div>
+            <span class="font-mono tabular-nums text-[10px] text-white/45 flex-shrink-0">
+              {dlPercent}%
+            </span>
+            <span class="font-mono tabular-nums text-[10px] text-white/35 flex-shrink-0">
+              {#if totalSpeed > 0 || currentDl.speedBytesPerSec > 0}
+                {formatSpeedRu(totalSpeed || currentDl.speedBytesPerSec)}
+              {:else if currentDl.speedDisplay}
+                {currentDl.speedDisplay}
+              {:else}
+                Ожидание...
+              {/if}
+            </span>
+            {#if activeCount > 1}
+              <span
+                class="text-white/30 font-mono tabular-nums text-[10px] leading-none flex-shrink-0"
+                title={`Всего активных/в очереди: ${activeCount}`}
+              >
+                +{activeCount - 1}
+              </span>
+            {/if}
+          </button>
+
+          <button
+            type="button"
+            class="w-5 h-5 rounded-[5px] flex items-center justify-center hover:bg-white/[0.06] text-white/40 hover:text-white/80 transition-colors duration-150 cursor-pointer flex-shrink-0"
+            onclick={() => onPauseAll()}
+            title="Приостановить все загрузки"
+            aria-label="Приостановить все загрузки"
+          >
+            <Pause size={10} weight="fill" />
+          </button>
+        </div>
+      {/if}
     {/if}
 
-    {#if currentDl || maxSpeedKBps > 0}
+    {#if (currentDl && !isDlPaused) || (!currentDl && maxSpeedKBps > 0)}
       <div class="relative flex-shrink-0">
         <button
           type="button"
-          class="flex items-center gap-1 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer {maxSpeedKBps > 0 ? 'text-[#66c0f4]' : 'text-white/45 hover:text-white/85'}"
+          class="flex items-center gap-1 px-1.5 h-5 rounded-[5px] text-white/35 hover:text-white/75 hover:bg-white/[0.05] transition-colors duration-150 cursor-pointer"
           onclick={(e) => {
             e.stopPropagation();
             openPopover = openPopover === 'speed' ? null : 'speed';
@@ -465,7 +558,7 @@
   </div>
 
   <!-- Right Zone: Storage, Gamepad (when connected), Version & Resize Grip -->
-  <div class="flex items-center gap-1 flex-shrink-0">
+  <div class="flex items-center justify-end gap-1 min-w-0 justify-self-end">
     <!-- Storage & Drive Picker Popover -->
     <div class="relative">
       <button

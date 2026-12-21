@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gamevault/pkg/database"
@@ -279,6 +280,26 @@ func (a *App) GetGamePageDetails(gameID int64) (*GamePageDetails, error) {
 	return details, nil
 }
 
+var (
+	dominantColorHTTPOnce   sync.Once
+	dominantColorHTTPClient *http.Client
+)
+
+func getDominantColorHTTPClient() *http.Client {
+	dominantColorHTTPOnce.Do(func() {
+		dominantColorHTTPClient = &http.Client{
+			Timeout: 4 * time.Second,
+			Transport: &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
+				MaxIdleConns:        16,
+				MaxIdleConnsPerHost: 8,
+				IdleConnTimeout:     60 * time.Second,
+			},
+		}
+	})
+	return dominantColorHTTPClient
+}
+
 // ExtractDominantColor computes the primary vivid accent color for UI background theming
 func (a *App) ExtractDominantColor(imageURL string) string {
 	if imageURL == "" {
@@ -291,8 +312,7 @@ func (a *App) ExtractDominantColor(imageURL string) string {
 		}
 	}
 
-	httpClient := &http.Client{Timeout: 4 * time.Second}
-	resp, err := httpClient.Get(imageURL)
+	resp, err := getDominantColorHTTPClient().Get(imageURL)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return "#66c0f4"
 	}

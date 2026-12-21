@@ -9,6 +9,7 @@ import (
 
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
+	"gamevault/pkg/geoip"
 )
 
 const defaultTorrentMetadataTimeout = 4 * time.Minute
@@ -23,6 +24,7 @@ type DownloadManager struct {
 	onEvent                func(event DownloadProgressEvent)
 	onListChanged          func()
 	torrentEngine          *TorrentEngine
+	countryFilter          *geoip.CountryFilter
 	scraper                *TrackerScraper
 	ticker                 *time.Ticker
 	stopTicker             chan struct{}
@@ -37,7 +39,18 @@ func NewDownloadManager(
 	onListChanged ...func(),
 ) *DownloadManager {
 	settings := cfgManager.GetSettings()
-	te, err := NewTorrentEngine(settings.DownloadPath, settings.MaxSpeedKBps)
+
+	geoDB, isCustomGeo, geoErr := geoip.LoadDatabase(cfgManager.AppDir())
+	if geoErr != nil {
+		log.Printf("[GeoIP] Warning: failed to load GeoIP database: %v", geoErr)
+	} else {
+		v4, v6, cc, _, _ := geoDB.Stats()
+		log.Printf("[GeoIP] Database loaded (IPv4 ranges: %d, IPv6 ranges: %d, Countries: %d, Custom: %v)",
+			v4, v6, cc, isCustomGeo)
+	}
+	countryFilter := geoip.NewCountryFilter(geoDB, settings.TorrentAllowedCountries, isCustomGeo)
+
+	te, err := NewTorrentEngine(settings.DownloadPath, settings.MaxSpeedKBps, countryFilter)
 	if err != nil {
 		log.Printf("[Downloader] Warning: failed to init torrent engine: %v", err)
 	}
@@ -55,6 +68,7 @@ func NewDownloadManager(
 		onEvent:                onEvent,
 		onListChanged:          listChangedCb,
 		torrentEngine:          te,
+		countryFilter:          countryFilter,
 		scraper:                NewTrackerScraper(),
 		stopTicker:             make(chan struct{}),
 		torrentMetadataTimeout: defaultTorrentMetadataTimeout,

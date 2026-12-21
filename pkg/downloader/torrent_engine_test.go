@@ -1,11 +1,15 @@
 package downloader
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"gamevault/pkg/geoip"
+
+	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
 
@@ -231,6 +235,69 @@ func TestTorrentEngine_InvalidMagnetDuplicateHashAndCleanup(t *testing.T) {
 	}
 	if _, err := engine.AddMagnet("task-b", magnetB, filepath.Join(tempDir, "dirB")); err != nil {
 		t.Fatalf("expected re-adding after PurgeState to succeed, got: %v", err)
+	}
+}
+
+func TestTorrentEngine_CountryFilterBlocksDisallowedPeers(t *testing.T) {
+	db, err := geoip.LoadEmbeddedDatabase()
+	if err != nil {
+		t.Fatalf("LoadEmbeddedDatabase failed: %v", err)
+	}
+	filter := geoip.NewCountryFilter(db, []string{"RU"}, false)
+
+	tempDir := t.TempDir()
+	engine, err := NewTorrentEngine(tempDir, 0, filter)
+	if err != nil {
+		t.Fatalf("NewTorrentEngine failed: %v", err)
+	}
+	defer engine.Close()
+
+	// Magnet with one RU peer, one US peer, and one hostname peer in &x.pe=
+	magnet := "magnet:?xt=urn:btih:3b245504cf5f11bbdbe1201cea6a6bf45a0b7758&dn=GeoTest" +
+		"&x.pe=77.88.55.80%3A6881" +
+		"&x.pe=8.8.8.8%3A6881" +
+		"&x.pe=evil.example.com%3A6881"
+
+	th, err := engine.AddMagnet("geo-dl-1", magnet, tempDir)
+	if err != nil {
+		t.Fatalf("AddMagnet failed: %v", err)
+	}
+
+	// Trying to add a disallowed US peer directly must be rejected (added == 0)
+	addedDisallowed := th.AddPeers([]torrent.PeerInfo{
+		{Addr: &net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 51413}},
+		{Addr: &net.TCPAddr{IP: net.ParseIP("192.168.1.50"), Port: 51413}},
+	})
+	if addedDisallowed != 0 {
+		t.Fatalf("expected 0 disallowed peers added, got %d", addedDisallowed)
+	}
+
+	// Verify KnownSwarm contains no US or private peers
+	for _, p := range th.KnownSwarm() {
+		if filter.IsAddrBlocked(p.Addr) {
+			t.Fatalf("KnownSwarm unexpectedly contains blocked peer: %v", p.Addr)
+		}
+	}
+
+	// Switching filter dynamically to [] disables blocking and allows previously blocked IP
+	engine.ApplyCountryFilter([]string{})
+	if filter.IsActive() {
+		t.Fatal("expected filter to be inactive after clearing")
+	}
+	addedAfterClear := th.AddPeers([]torrent.PeerInfo{
+		{Addr: &net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 51413}},
+	})
+	if addedAfterClear != 1 {
+		t.Fatalf("expected 1 peer added after clearing country filter, got %d", addedAfterClear)
+	}
+
+	// Re-enabling strict filter
+	engine.ApplyCountryFilter([]string{"KZ"})
+	if !filter.IsActive() {
+		t.Fatal("expected filter to be active for KZ")
+	}
+	if !filter.IsIPBlocked(net.ParseIP("77.88.55.80")) {
+		t.Fatal("expected RU IP to be blocked when only KZ is allowed")
 	}
 }
 

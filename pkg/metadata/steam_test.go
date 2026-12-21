@@ -1,8 +1,10 @@
 package metadata
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFetchAppDetails_RegionLockedGame(t *testing.T) {
@@ -267,5 +269,76 @@ func TestFetchAppTags(t *testing.T) {
 	}
 	if !foundKnownTag {
 		t.Errorf("expected to find known tag in %v", tags)
+	}
+}
+
+func TestEnrichmentPauseResumeAndDetailedStatus(t *testing.T) {
+	service := NewSteamService(nil)
+
+	var emitted []MetadataProgress
+	service.mu.Lock()
+	service.onProgress = func(p MetadataProgress) {
+		emitted = append(emitted, p)
+	}
+	service.progress = MetadataProgress{IsSyncing: true, Current: 5, Total: 10, CurrentGame: "Test Game"}
+	service.mu.Unlock()
+
+	p := service.PauseEnrichment()
+	if !p.IsPaused || !service.IsPaused() {
+		t.Fatalf("expected enrichment to be paused, got %+v", p)
+	}
+
+	// waitIfPaused must block while paused and unblock on ResumeEnrichment
+	unblocked := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		unblocked <- service.waitIfPaused(ctx)
+	}()
+
+	select {
+	case err := <-unblocked:
+		t.Fatalf("waitIfPaused returned early while paused: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	p = service.ResumeEnrichment()
+	if p.IsPaused || service.IsPaused() {
+		t.Fatalf("expected enrichment to be resumed, got %+v", p)
+	}
+
+	select {
+	case err := <-unblocked:
+		if err != nil {
+			t.Fatalf("expected nil error after resume, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatalf("waitIfPaused did not unblock after ResumeEnrichment")
+	}
+
+	// Recent items & backoff counters
+	service.recordBackoff(42)
+	service.recordRecentItem(MetadataRecentItem{GameID: 1, Title: "Alpha", AppID: 100, Status: "steam"})
+	service.recordRecentItem(MetadataRecentItem{GameID: 2, Title: "Beta", AppID: -5, Status: "sgdb"})
+	service.recordRecentItem(MetadataRecentItem{GameID: 3, Title: "Gamma", Status: "not_found"})
+	service.recordRecentItem(MetadataRecentItem{GameID: 4, Title: "Delta", Status: "backoff", Message: "timeout"})
+
+	status := service.GetDetailedStatus()
+	if status.BackoffCount != 1 {
+		t.Errorf("expected BackoffCount=1, got %d", status.BackoffCount)
+	}
+	if status.SessionProcessed != 4 || status.SessionMatched != 1 || status.SessionSgdb != 1 || status.SessionNotFound != 1 || status.SessionErrors != 1 {
+		t.Errorf("unexpected session counters: %+v", status)
+	}
+	if len(status.RecentItems) != 4 || status.RecentItems[0].Title != "Delta" {
+		t.Errorf("expected newest item 'Delta' first, got %+v", status.RecentItems)
+	}
+	if len(emitted) < 2 || !emitted[0].IsPaused || emitted[1].IsPaused {
+		t.Errorf("expected pause then resume events, got %+v", emitted)
+	}
+
+	service.ClearBackoff()
+	if status2 := service.GetDetailedStatus(); status2.BackoffCount != 0 {
+		t.Errorf("expected BackoffCount=0 after ClearBackoff, got %d", status2.BackoffCount)
 	}
 }

@@ -9,7 +9,9 @@ import {
   normalizeTitleKey,
   gameMatchesKeywords,
   isGamepadFriendly,
-  getHeroFeaturedGames
+  getHeroFeaturedGames,
+  type PreparedStorefrontPool,
+  type PreparedGame
 } from './storefrontHelpers';
 
 export interface UserTasteProfile {
@@ -65,8 +67,54 @@ function addWeight(map: Map<string, number>, rawKey: string, delta: number) {
 
 function parseYear(raw?: string): number {
   if (!raw) return 0;
-  const m = raw.match(/\b(19\d\d|20\d\d)\b/);
-  return m ? parseInt(m[1], 10) : 0;
+  const len = raw.length;
+  for (let i = 0; i <= len - 4; i++) {
+    const c0 = raw.charCodeAt(i);
+    const c1 = raw.charCodeAt(i + 1);
+    if ((c0 === 49 && c1 === 57) || (c0 === 50 && c1 === 48)) {
+      const c2 = raw.charCodeAt(i + 2);
+      const c3 = raw.charCodeAt(i + 3);
+      if (c2 >= 48 && c2 <= 57 && c3 >= 48 && c3 <= 57) {
+        const prev = i > 0 ? raw.charCodeAt(i - 1) : 0;
+        const next = i + 4 < len ? raw.charCodeAt(i + 4) : 0;
+        if ((prev < 48 || prev > 57) && (next < 48 || next > 57)) {
+          return (c0 - 48) * 1000 + (c1 - 48) * 100 + (c2 - 48) * 10 + (c3 - 48);
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+function heapPushTop<T extends { score: number }>(heap: T[], entry: T, cap: number) {
+  if (heap.length < cap) {
+    heap.push(entry);
+    let idx = heap.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (heap[parent].score <= heap[idx].score) break;
+      const tmp = heap[parent];
+      heap[parent] = heap[idx];
+      heap[idx] = tmp;
+      idx = parent;
+    }
+    return;
+  }
+  if (entry.score <= heap[0].score) return;
+  heap[0] = entry;
+  let idx = 0;
+  const len = heap.length;
+  while (true) {
+    const left = idx * 2 + 1;
+    if (left >= len) break;
+    const right = left + 1;
+    const smallest = right < len && heap[right].score < heap[left].score ? right : left;
+    if (heap[idx].score <= heap[smallest].score) break;
+    const tmp = heap[idx];
+    heap[idx] = heap[smallest];
+    heap[smallest] = tmp;
+    idx = smallest;
+  }
 }
 
 /**
@@ -78,7 +126,12 @@ export function buildTasteProfile(
   favorites: any[],
   downloadHistory: any[],
   recentlyViewed: ViewedGameSignal[],
-  preferredGenres: string[]
+  preferredGenres: string[],
+  precomputedLookup?: {
+    byId: Map<number, GameEntity>;
+    byAppId: Map<number, GameEntity>;
+    byTitleKey: Map<string, GameEntity>;
+  }
 ): UserTasteProfile {
   const genreWeights = new Map<string, number>();
   const tagWeights = new Map<string, number>();
@@ -87,17 +140,26 @@ export function buildTasteProfile(
   const ownedIds = new Set<number>();
   const ownedKeys = new Set<string>();
 
-  // Fast catalog lookup
-  const byId = new Map<number, GameEntity>();
-  const byAppId = new Map<number, GameEntity>();
-  const byTitleKey = new Map<string, GameEntity>();
-  for (let i = 0; i < allGames.length; i++) {
-    const g = allGames[i];
-    if (!g) continue;
-    if (g.id > 0 && !byId.has(g.id)) byId.set(g.id, g);
-    if (g.steamAppId > 0 && !byAppId.has(g.steamAppId)) byAppId.set(g.steamAppId, g);
-    const tk = normalizeTitleKey(getDisplayTitle(g));
-    if (tk && !byTitleKey.has(tk)) byTitleKey.set(tk, g);
+  // Reuse precomputed lookup maps when available (O(1))
+  let byId: Map<number, GameEntity>;
+  let byAppId: Map<number, GameEntity>;
+  let byTitleKey: Map<string, GameEntity>;
+  if (precomputedLookup) {
+    byId = precomputedLookup.byId;
+    byAppId = precomputedLookup.byAppId;
+    byTitleKey = precomputedLookup.byTitleKey;
+  } else {
+    byId = new Map<number, GameEntity>();
+    byAppId = new Map<number, GameEntity>();
+    byTitleKey = new Map<string, GameEntity>();
+    for (let i = 0; i < allGames.length; i++) {
+      const g = allGames[i];
+      if (!g) continue;
+      if (g.id > 0 && !byId.has(g.id)) byId.set(g.id, g);
+      if (g.steamAppId > 0 && !byAppId.has(g.steamAppId)) byAppId.set(g.steamAppId, g);
+      const tk = normalizeTitleKey(getDisplayTitle(g));
+      if (tk && !byTitleKey.has(tk)) byTitleKey.set(tk, g);
+    }
   }
 
   const resolveCatalogGame = (id?: number, steamAppId?: number, title?: string): GameEntity | null => {
@@ -657,6 +719,388 @@ export function buildSmartHeroItems(params: {
   }
 
   return slides;
+}
+
+/**
+ * Pool-accelerated personalized recommendations (zero regexes, zero string allocations per item).
+ */
+export function getPersonalizedFromPool(
+  pool: PreparedStorefrontPool,
+  profile: UserTasteProfile,
+  opts: {
+    limit?: number;
+    seed?: number;
+    seenIds?: Set<number>;
+    seenKeys?: Set<string>;
+    isExcluded?: (g: GameEntity) => boolean;
+    registerSeen?: boolean;
+  } = {}
+): RecommendedGameItem[] {
+  const {
+    limit = 16,
+    seed = 1,
+    seenIds,
+    seenKeys,
+    isExcluded,
+    registerSeen = true
+  } = opts;
+
+  const src: PreparedGame[] = pool.items;
+  if (!src || src.length === 0) return [];
+
+  const hasWeights = profile.hasPersonalSignals;
+  const topCap = Math.max(limit * 5, 64);
+
+  interface PoolCandidate {
+    item: PreparedGame;
+    score: number;
+    matchedDevTitle: string;
+    bestTag: string;
+    bestGenre: string;
+  }
+
+  const heap: PoolCandidate[] = [];
+
+  // Fast cold-start path: pool.byQuality is already sorted! Only scan top ~128 quality items.
+  if (!hasWeights) {
+    const qSrc = pool.byQuality;
+    const maxScan = Math.min(qSrc.length, limit * 8);
+    for (let i = 0; i < maxScan; i++) {
+      const item = qSrc[i];
+      const g = item.game;
+      if (profile.ownedIds.has(item.id)) continue;
+      if (seenIds && seenIds.has(item.id)) continue;
+      if (item.titleKey && (profile.ownedKeys.has(item.titleKey) || (seenKeys && seenKeys.has(item.titleKey)))) continue;
+      if (isExcluded && isExcluded(g)) continue;
+      if (item.reviewPercent < 70 && item.totalReviews < 20) continue;
+
+      const totalScore = item.qualityScore + (item.hasWideArt ? 6 : 0) + seededHash(seed, item.id) * 6;
+      if (heap.length < topCap || totalScore > heap[0].score) {
+        heapPushTop(heap, { item, score: totalScore, matchedDevTitle: '', bestTag: '', bestGenre: '' }, topCap);
+      }
+    }
+  } else {
+    const hasDevs = profile.devWeights.size > 0;
+    const hasTags = profile.tagWeights.size > 0;
+    const hasGenres = profile.genreWeights.size > 0;
+
+    for (let i = 0; i < src.length; i++) {
+      const item = src[i];
+      const g = item.game;
+      if (profile.ownedIds.has(item.id)) continue;
+      if (seenIds && seenIds.has(item.id)) continue;
+      if (item.titleKey && (profile.ownedKeys.has(item.titleKey) || (seenKeys && seenKeys.has(item.titleKey)))) continue;
+      if (isExcluded && isExcluded(g)) continue;
+
+      let devBonus = 0;
+      let matchedDevTitle = '';
+      if (hasDevs && Array.isArray(g.developers)) {
+        for (let d = 0; d < g.developers.length; d++) {
+          const dev = g.developers[d];
+          const dk = (dev || '').trim().toLowerCase();
+          const w = profile.devWeights.get(dk) || 0;
+          if (w > devBonus) {
+            devBonus = w;
+            matchedDevTitle = profile.devSourceTitle.get(dk) || dev;
+          }
+        }
+      }
+
+      let tagScore = 0;
+      let bestTag = '';
+      let bestTagW = 0;
+      if (hasTags && item.tagsLower.length > 0) {
+        let matchedCount = 0;
+        for (let t = 0; t < item.tagsLower.length && matchedCount < 4; t++) {
+          const w = profile.tagWeights.get(item.tagsLower[t]) || 0;
+          if (w > 0) {
+            tagScore += w * 8;
+            matchedCount++;
+            if (w > bestTagW) {
+              bestTagW = w;
+              bestTag = g.tags![t];
+            }
+          }
+        }
+      }
+
+      let genreScore = 0;
+      let bestGenre = '';
+      let bestGenreW = 0;
+      if (hasGenres && item.genresLower.length > 0) {
+        let matchedCount = 0;
+        for (let j = 0; j < item.genresLower.length && matchedCount < 3; j++) {
+          const w = profile.genreWeights.get(item.genresLower[j]) || 0;
+          if (w > 0) {
+            genreScore += w * 6;
+            matchedCount++;
+            if (w > bestGenreW) {
+              bestGenreW = w;
+              bestGenre = g.genres![j];
+            }
+          }
+        }
+      }
+
+      if (genreScore === 0 && hasGenres && item.tagsLower.length > 0) {
+        for (let t = 0; t < item.tagsLower.length; t++) {
+          const w = profile.genreWeights.get(item.tagsLower[t]) || 0;
+          if (w > 0) {
+            genreScore += w * 4.5;
+            if (!bestGenre) bestGenre = g.tags![t];
+            break;
+          }
+        }
+      }
+
+      const personalBoost = devBonus * 25 + tagScore + genreScore;
+      if (personalBoost === 0 && item.reviewPercent < 75) continue;
+
+      const qualityBase = item.qualityScore * 0.28 + (item.hasWideArt ? 6 : 0);
+      const totalScore = personalBoost + qualityBase + seededHash(seed, item.id) * 6;
+
+      if (heap.length < topCap || totalScore > heap[0].score) {
+        heapPushTop(heap, { item, score: totalScore, matchedDevTitle, bestTag, bestGenre }, topCap);
+      }
+    }
+  }
+
+  heap.sort((a, b) => b.score - a.score);
+
+  const result: RecommendedGameItem[] = [];
+  const localKeys = new Set<string>();
+  for (let i = 0; i < heap.length; i++) {
+    const entry = heap[i];
+    const item = entry.item;
+    const tk = item.titleKey;
+    if (tk && localKeys.has(tk)) continue;
+    if (tk) localKeys.add(tk);
+
+    const g = item.game;
+    let reason = '';
+    if (entry.matchedDevTitle) {
+      reason = `От авторов «${entry.matchedDevTitle}»`;
+    } else if (entry.bestTag) {
+      reason = item.reviewPercent > 0 ? `${entry.bestTag} · ${item.reviewPercent}%` : entry.bestTag;
+    } else if (entry.bestGenre) {
+      reason = item.reviewPercent > 0 ? `${entry.bestGenre} · ${item.reviewPercent}%` : entry.bestGenre;
+    } else {
+      const leadGenre = g.genres?.[0];
+      if (leadGenre && item.reviewPercent > 0) reason = `${leadGenre} · ${item.reviewPercent}% обзоров`;
+      else if (item.reviewPercent > 0) reason = `Рейтинг ${item.reviewPercent}%`;
+      else reason = leadGenre || 'Популярное в каталоге';
+    }
+
+    result.push({ game: g, score: entry.score, reason });
+    if (registerSeen) {
+      if (seenIds) seenIds.add(item.id);
+      if (seenKeys && tk) seenKeys.add(tk);
+    }
+    if (result.length >= limit) break;
+  }
+
+  return result;
+}
+
+/**
+ * Pool-accelerated similarity shelf for an anchor game.
+ */
+export function getSimilarFromPool(
+  pool: PreparedStorefrontPool,
+  anchor: GameEntity,
+  opts: {
+    limit?: number;
+    seed?: number;
+    seenIds?: Set<number>;
+    seenKeys?: Set<string>;
+    ownedIds?: Set<number>;
+    ownedKeys?: Set<string>;
+    isExcluded?: (g: GameEntity) => boolean;
+  } = {}
+): SimilarShelfResult | null {
+  const {
+    limit = 16,
+    seed = 1,
+    seenIds,
+    seenKeys,
+    ownedIds,
+    ownedKeys,
+    isExcluded
+  } = opts;
+
+  const src = pool.items;
+  if (!anchor || !src || src.length === 0) return null;
+
+  const anchorTags = new Set((anchor.tags || []).slice(0, 10).map((t) => t.toLowerCase()));
+  const anchorGenres = new Set((anchor.genres || []).map((g) => g.toLowerCase()));
+  const anchorDevs = new Set((anchor.developers || []).map((d) => d.toLowerCase()));
+  const anchorYear = parseYear(anchor.releaseDate);
+  const anchorKey = normalizeTitleKey(getDisplayTitle(anchor));
+
+  if (anchorTags.size === 0 && anchorGenres.size === 0) return null;
+
+  const topCap = Math.max(limit * 5, 64);
+  const heap: { item: PreparedGame; score: number }[] = [];
+
+  for (let i = 0; i < src.length; i++) {
+    const item = src[i];
+    const g = item.game;
+    if (item.id === anchor.id) continue;
+    if (ownedIds && ownedIds.has(item.id)) continue;
+    if (seenIds && seenIds.has(item.id)) continue;
+    if (item.titleKey === anchorKey) continue;
+    if (item.titleKey && ((ownedKeys && ownedKeys.has(item.titleKey)) || (seenKeys && seenKeys.has(item.titleKey)))) continue;
+    if (isExcluded && isExcluded(g)) continue;
+
+    let tagMatches = 0;
+    for (let t = 0; t < item.tagsLower.length; t++) {
+      if (anchorTags.has(item.tagsLower[t])) tagMatches++;
+    }
+
+    let genreMatches = 0;
+    for (let j = 0; j < item.genresLower.length; j++) {
+      if (anchorGenres.has(item.genresLower[j])) genreMatches++;
+    }
+
+    if (tagMatches === 0 && genreMatches === 0) continue;
+
+    let devMatch = 0;
+    if (anchorDevs.size > 0 && Array.isArray(g.developers)) {
+      for (const dev of g.developers) {
+        if (anchorDevs.has(dev.toLowerCase())) {
+          devMatch = 18;
+          break;
+        }
+      }
+    }
+
+    const y = parseYear(g.releaseDate);
+    const yearBonus = anchorYear > 0 && y > 0 && Math.abs(anchorYear - y) <= 4 ? 3 : 0;
+    const quality = item.qualityScore * 0.25;
+    const jitter = seededHash(seed, item.id) * 2;
+    const totalScore = tagMatches * 7 + genreMatches * 3.5 + devMatch + yearBonus + quality + jitter;
+
+    if (heap.length < topCap || totalScore > heap[0].score) {
+      heapPushTop(heap, { item, score: totalScore }, topCap);
+    }
+  }
+
+  if (heap.length < 4) return null;
+  heap.sort((a, b) => b.score - a.score);
+
+  const picked: GameEntity[] = [];
+  const localKeys = new Set<string>();
+  const sharedTagHits = new Map<string, number>();
+
+  for (let i = 0; i < heap.length; i++) {
+    const item = heap[i].item;
+    if (item.titleKey && localKeys.has(item.titleKey)) continue;
+    if (item.titleKey) localKeys.add(item.titleKey);
+
+    const g = item.game;
+    picked.push(g);
+    if (seenIds) seenIds.add(item.id);
+    if (seenKeys && item.titleKey) seenKeys.add(item.titleKey);
+
+    let recordedTags = 0;
+    for (let t = 0; t < item.tagsLower.length && recordedTags < 2; t++) {
+      if (anchorTags.has(item.tagsLower[t])) {
+        const lbl = g.tags![t];
+        sharedTagHits.set(lbl, (sharedTagHits.get(lbl) || 0) + 1);
+        recordedTags++;
+      }
+    }
+
+    if (picked.length >= limit) break;
+  }
+
+  if (picked.length < 4) return null;
+
+  const topSharedTags = Array.from(sharedTagHits.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([lbl]) => lbl);
+
+  const subtitle =
+    topSharedTags.length > 0
+      ? `Общие теги: ${topSharedTags.join(', ')}`
+      : (anchor.genres || []).slice(0, 2).join(' · ');
+
+  return { anchor, games: picked, subtitle };
+}
+
+/**
+ * Pool-accelerated Spotlight picker: scans top quality games and exits early.
+ */
+export function pickSpotlightFromPool(
+  pool: PreparedStorefrontPool,
+  profile: UserTasteProfile,
+  seed: number,
+  seenIds?: Set<number>,
+  seenKeys?: Set<string>,
+  isExcluded?: (g: GameEntity) => boolean
+): { game: GameEntity; reason: string } | null {
+  const src = pool.byQuality;
+  if (!src || src.length === 0) return null;
+
+  const candidates: { item: PreparedGame; score: number; reason: string }[] = [];
+  const maxInspect = profile.hasPersonalSignals ? Math.min(src.length, 600) : Math.min(src.length, 80);
+
+  for (let i = 0; i < maxInspect; i++) {
+    const item = src[i];
+    const g = item.game;
+    if (!g.shortDescription || item.reviewPercent < 78) continue;
+    if (!item.hasWideArt && !(g.screenshots && g.screenshots.length >= 2)) continue;
+    if (profile.ownedIds.has(item.id)) continue;
+    if (seenIds && seenIds.has(item.id)) continue;
+    if (item.titleKey && (profile.ownedKeys.has(item.titleKey) || (seenKeys && seenKeys.has(item.titleKey)))) continue;
+    if (isExcluded && isExcluded(g)) continue;
+
+    let tasteScore = 0;
+    let matchedLabel = '';
+    if (profile.hasPersonalSignals && profile.tagWeights.size > 0) {
+      for (let t = 0; t < Math.min(5, item.tagsLower.length); t++) {
+        const w = profile.tagWeights.get(item.tagsLower[t]) || 0;
+        if (w > 0) {
+          tasteScore += w * 10;
+          if (!matchedLabel) matchedLabel = g.tags![t];
+        }
+      }
+    }
+    if (profile.hasPersonalSignals && profile.genreWeights.size > 0) {
+      for (let j = 0; j < item.genresLower.length; j++) {
+        const w = profile.genreWeights.get(item.genresLower[j]) || 0;
+        if (w > 0) {
+          tasteScore += w * 7;
+          if (!matchedLabel) matchedLabel = g.genres![j];
+        }
+      }
+    }
+
+    const reason = matchedLabel
+      ? `${matchedLabel} · ${item.reviewPercent}% обзоров`
+      : `${g.genres?.[0] || 'Игра в фокусе'} · ${item.reviewPercent}% обзоров`;
+
+    candidates.push({
+      item,
+      score: tasteScore + item.qualityScore + (g.screenshots?.length ? 15 : 0),
+      reason
+    });
+
+    if (!profile.hasPersonalSignals && candidates.length >= 25) break;
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+
+  const poolSize = Math.min(20, candidates.length);
+  const idx = Math.abs(seed) % poolSize;
+  const chosen = candidates[idx];
+
+  if (seenIds) seenIds.add(chosen.item.id);
+  if (seenKeys && chosen.item.titleKey) seenKeys.add(chosen.item.titleKey);
+
+  return { game: chosen.item.game, reason: chosen.reason };
 }
 
 /**

@@ -26,33 +26,27 @@
   import { EventsOn } from '../../../wailsjs/runtime/runtime';
   import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
   import { sanitizeMediaUrl, getFavoriteStatusLabel } from '../utils/mediaUtils';
-  import { buildCatalogIndex, enrichFavoriteEntity, mergeCatalogPools } from '../utils/catalogLookup';
+  import { enrichFavoriteEntity, mergeCatalogPools, type CatalogIndex } from '../utils/catalogLookup';
   import {
     storefrontStore,
     type StorefrontCollectionPayload
   } from '../stores/storefront.svelte';
   import {
     STOREFRONT_CATEGORIES,
-    getTopRatedGames,
-    getRecentGames,
-    getHiddenGems,
-    getGamepadReadyGames,
-    getCompactHits,
-    getRpgHighlights,
-    getActionHighlights,
-    getIndieHighlights,
-    getStrategyHighlights,
+    prepareStorefrontPool,
+    pickFromPrepared,
+    pickCategoryFromPrepared,
     getGenreTileStats,
     filterGamesByCategory,
-    normalizeTitleKey
+    normalizeTitleKey,
+    type PreparedStorefrontPool
   } from '../utils/storefrontHelpers';
   import {
     buildTasteProfile,
-    getPersonalizedRecommendations,
-    getSimilarGamesForAnchor,
+    getPersonalizedFromPool,
+    getSimilarFromPool,
     buildSmartHeroItems,
-    pickSpotlightGame,
-    type RecommendedGameItem,
+    pickSpotlightFromPool,
     type SimilarShelfResult,
     type HeroSlideItem
   } from '../utils/storefrontRecommendations';
@@ -90,13 +84,72 @@
     onOpenWizard?: () => void;
   } = $props();
 
-  // Unified pool across FTP + Torrent catalogs
-  let allGames = $derived.by<GameEntity[]>(() => {
-    if ((!games || games.length === 0) && (!torrentGames || torrentGames.length === 0)) return [];
-    if (!games || games.length === 0) return torrentGames;
-    if (!torrentGames || torrentGames.length === 0) return games;
-    return mergeCatalogPools(games, torrentGames);
+  // Scroll & background update throttling trackers (non-reactive for zero scroll overhead)
+  let lastScrollTs = 0;
+  let lastPoolCommitTs = 0;
+  let lastTotalInputCount = -1;
+  let poolSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  let scrollMoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Stabilized raw pool: avoids rebuilding 15k-item indexes on every 1s metadata flush or scroll
+  let stableGames = $state.raw<GameEntity[]>([]);
+
+  function commitCatalogPool(ftpList: GameEntity[], torList: GameEntity[]) {
+    if ((!ftpList || ftpList.length === 0) && (!torList || torList.length === 0)) {
+      stableGames = [];
+    } else if (!ftpList || ftpList.length === 0) {
+      stableGames = torList;
+    } else if (!torList || torList.length === 0) {
+      stableGames = ftpList;
+    } else {
+      stableGames = mergeCatalogPools(ftpList, torList);
+    }
+    lastPoolCommitTs = performance.now();
+  }
+
+  $effect(() => {
+    const ftpList = games || [];
+    const torList = torrentGames || [];
+    const totalCount = ftpList.length + torList.length;
+
+    if (poolSyncTimer) {
+      clearTimeout(poolSyncTimer);
+      poolSyncTimer = null;
+    }
+
+    if (totalCount === 0) {
+      if (stableGames.length !== 0) {
+        lastTotalInputCount = 0;
+        commitCatalogPool(ftpList, torList);
+      }
+      return;
+    }
+
+    // Immediate commit on initial data arrival
+    if (stableGames.length === 0) {
+      lastTotalInputCount = totalCount;
+      commitCatalogPool(ftpList, torList);
+      return;
+    }
+
+    const now = performance.now();
+    const countChanged = totalCount !== lastTotalInputCount;
+    const isScrollingRecently = now - lastScrollTs < 1500;
+    const delayMs = isScrollingRecently
+      ? 1600
+      : countChanged
+        ? 350
+        : Math.max(200, 8000 - (now - lastPoolCommitTs));
+
+    poolSyncTimer = setTimeout(() => {
+      poolSyncTimer = null;
+      lastTotalInputCount = totalCount;
+      commitCatalogPool(ftpList, torList);
+    }, delayMs);
   });
+
+  // Single O(N) precomputation of keys, timestamps, quality scores, and pre-sorted buckets
+  let preparedPool = $derived.by<PreparedStorefrontPool>(() => prepareStorefrontPool(stableGames));
 
   // Navigation within Storefront
   let selectedGame = $state<GameEntity | null>(null);
@@ -104,7 +157,7 @@
   let scrollContainerEl: HTMLDivElement | null = $state(null);
 
   // Favorites & Installed state
-  let favorites = $state<any[]>([]);
+  let favorites = $state.raw<any[]>([]);
   let isMounted = true;
 
   async function loadFavorites() {
@@ -118,24 +171,18 @@
     }
   }
 
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
-
   let favoriteLookup = $derived.by(() => {
     const ids = new Set<number>();
     const keys = new Set<string>();
-    const byId = new Map<number, any>();
     for (const f of favorites || []) {
       if (!f) continue;
       const g = f.game || f;
       const id = Number(f.gameId || g?.id || 0);
-      if (id > 0) {
-        ids.add(id);
-        byId.set(id, f);
-      }
+      if (id > 0) ids.add(id);
       const tk = normalizeTitleKey(getDisplayTitle(g));
       if (tk) keys.add(tk);
     }
-    return { ids, keys, byId };
+    return { ids, keys };
   });
 
   let installedLookup = $derived.by(() => {
@@ -155,6 +202,7 @@
 
   function isGameFavorite(g: GameEntity | null | undefined): boolean {
     if (!g) return false;
+    if (favoriteLookup.ids.size === 0 && favoriteLookup.keys.size === 0) return false;
     if (favoriteLookup.ids.has(g.id)) return true;
     const tk = normalizeTitleKey(getDisplayTitle(g));
     return !!(tk && favoriteLookup.keys.has(tk));
@@ -162,6 +210,7 @@
 
   function isGameInstalled(g: GameEntity | null | undefined): boolean {
     if (!g) return false;
+    if (installedLookup.ids.size === 0 && installedLookup.keys.size === 0) return false;
     if (installedLookup.ids.has(g.id)) return true;
     const tk = normalizeTitleKey(getDisplayTitle(g));
     return !!(tk && installedLookup.keys.has(tk));
@@ -174,7 +223,6 @@
     const targetKey = normalizeTitleKey(getDisplayTitle(g));
 
     if (currentlyFav) {
-      // Optimistic removal
       favorites = (favorites || []).filter((f: any) => {
         const fId = Number(f?.gameId || f?.game?.id || 0);
         const fKey = normalizeTitleKey(getDisplayTitle(f?.game || f));
@@ -197,13 +245,20 @@
 
   let backlogGames = $derived.by<Array<{ game: GameEntity; status: string }>>(() => {
     if (!Array.isArray(favorites) || favorites.length === 0) return [];
+    const lightIndex: CatalogIndex = {
+      byId: preparedPool.byId,
+      byAppId: preparedPool.byAppId,
+      byTitle: preparedPool.byTitleKey,
+      byCanonical: preparedPool.byTitleKey,
+      all: stableGames
+    };
     const out: Array<{ game: GameEntity; status: string }> = [];
     const seen = new Set<string>();
     for (const f of favorites) {
       if (!f) continue;
       const status = String(f.status || f.game?.favoriteStatus || 'planned');
       if (status !== 'playing' && status !== 'planned') continue;
-      const enriched = enrichFavoriteEntity(f, catalogIndex);
+      const enriched = enrichFavoriteEntity(f, lightIndex);
       if (!enriched || !enriched.id) continue;
       const tk = normalizeTitleKey(getDisplayTitle(enriched)) || String(enriched.id);
       if (seen.has(tk)) continue;
@@ -237,7 +292,7 @@
   }
 
   async function loadInitialCompilations(force = false) {
-    if (allGames.length === 0) return;
+    if (stableGames.length === 0) return;
     if (storefrontStore.hasLoadedInitialCompilations && !force) return;
 
     try {
@@ -294,7 +349,7 @@
   }
 
   async function loadMoreCompilations() {
-    if (isLoadingMore || isStopGameLoading || allGames.length === 0) return;
+    if (isLoadingMore || isStopGameLoading || stableGames.length === 0) return;
     try {
       isLoadingMore = true;
       const sortKey = STOPGAME_SORTS[storefrontStore.stopGameSortIndex % STOPGAME_SORTS.length];
@@ -336,25 +391,26 @@
     }
   }
 
-  // Taste profile & Deduplicated Storefront Feed
+  // Taste profile (O(1) lookup via preparedPool)
   let tasteProfile = $derived.by(() =>
     buildTasteProfile(
-      allGames,
+      stableGames,
       favorites,
       downloadHistory,
       storefrontStore.recentlyViewed,
-      storefrontStore.preferredGenres
+      storefrontStore.preferredGenres,
+      preparedPool
     )
   );
 
-  let feedData = $derived.by(() => {
+  // Core Catalog Shelves (decoupled from anchorOffset, spotlightOffset, StopGame infinite scroll, and activeTabList)
+  let coreFeed = $derived.by(() => {
     const seed = storefrontStore.shuffleSeed;
     const isExcluded = storefrontStore.isDismissed;
     const seenIds = new Set<number>();
     const seenKeys = new Set<string>();
 
-    // 1. Personalized recommendations (full pool for View All + top 16 for wide shelf)
-    const personalizedFull = getPersonalizedRecommendations(allGames, tasteProfile, {
+    const personalizedFull = getPersonalizedFromPool(preparedPool, tasteProfile, {
       limit: 60,
       seed,
       isExcluded,
@@ -367,11 +423,10 @@
       if (tk) seenKeys.add(tk);
     }
 
-    // 2. Smart Hero slides (uses own mix; register shown hero IDs so shelves below stay fresh)
-    const quickTopForHero = getTopRatedGames(allGames, 10, new Set(), new Set(), isExcluded);
-    const quickRecentForHero = getRecentGames(allGames, 10, new Set(), new Set(), isExcluded);
+    const quickTopForHero = pickFromPrepared(preparedPool.byTopRated, 10, new Set(), new Set(), isExcluded);
+    const quickRecentForHero = pickFromPrepared(preparedPool.byRecent, 10, new Set(), new Set(), isExcluded);
     const heroSlides: HeroSlideItem[] = buildSmartHeroItems({
-      allGames,
+      allGames: stableGames,
       personalized: personalizedFull,
       hasPersonalSignals: tasteProfile.hasPersonalSignals,
       heroCompilation: storefrontStore.heroCompilation,
@@ -387,56 +442,61 @@
       if (tk) seenKeys.add(tk);
     }
 
-    // 3. Similar-to-Anchor Shelf #1
+    const recent = pickFromPrepared(preparedPool.byRecent, 18, seenIds, seenKeys, isExcluded);
+    const hiddenGems = pickFromPrepared(preparedPool.byHiddenGems, 18, seenIds, seenKeys, isExcluded);
+    const gamepadReady = pickFromPrepared(preparedPool.byGamepad, 18, seenIds, seenKeys, isExcluded);
+    const compactHits = pickFromPrepared(preparedPool.byCompact, 18, seenIds, seenKeys, isExcluded);
+
+    return {
+      personalized,
+      personalizedFull,
+      heroSlides,
+      recent,
+      hiddenGems,
+      gamepadReady,
+      compactHits,
+      coreSeenIds: seenIds,
+      coreSeenKeys: seenKeys
+    };
+  });
+
+  // Independent Anchor Shelves ("Похоже на ...")
+  let anchorShelves = $derived.by<{ anchorShelf1: SimilarShelfResult | null; anchorShelf2: SimilarShelfResult | null }>(() => {
     const anchors = tasteProfile.anchorGames;
+    if (anchors.length === 0) return { anchorShelf1: null, anchorShelf2: null };
+
+    const seed = storefrontStore.shuffleSeed;
+    const isExcluded = storefrontStore.isDismissed;
+    const seenIds = new Set<number>(coreFeed.coreSeenIds);
+    const seenKeys = new Set<string>(coreFeed.coreSeenKeys);
+
     let anchorShelf1: SimilarShelfResult | null = null;
     let anchor1Idx = -1;
-    if (anchors.length > 0) {
-      const startIdx = storefrontStore.anchorOffset % anchors.length;
-      for (let attempt = 0; attempt < anchors.length; attempt++) {
-        const idx = (startIdx + attempt) % anchors.length;
-        const res = getSimilarGamesForAnchor(allGames, anchors[idx], {
-          limit: 16,
-          seed,
-          seenIds,
-          seenKeys,
-          ownedIds: tasteProfile.ownedIds,
-          ownedKeys: tasteProfile.ownedKeys,
-          isExcluded
-        });
-        if (res) {
-          anchorShelf1 = res;
-          anchor1Idx = idx;
-          break;
-        }
+    const startIdx = storefrontStore.anchorOffset % anchors.length;
+    for (let attempt = 0; attempt < anchors.length; attempt++) {
+      const idx = (startIdx + attempt) % anchors.length;
+      const res = getSimilarFromPool(preparedPool, anchors[idx], {
+        limit: 16,
+        seed,
+        seenIds,
+        seenKeys,
+        ownedIds: tasteProfile.ownedIds,
+        ownedKeys: tasteProfile.ownedKeys,
+        isExcluded
+      });
+      if (res) {
+        anchorShelf1 = res;
+        anchor1Idx = idx;
+        break;
       }
     }
 
-    // 4. Recent & Hidden Gems
-    const recent = getRecentGames(allGames, 18, seenIds, seenKeys, isExcluded);
-    const hiddenGems = getHiddenGems(allGames, 18, seenIds, seenKeys, isExcluded);
-
-    // 5. Spotlight ("В фокусе")
-    const spotlight = pickSpotlightGame(
-      allGames,
-      tasteProfile,
-      seed + storefrontStore.spotlightOffset,
-      seenIds,
-      seenKeys,
-      isExcluded
-    );
-
-    // 6. Gamepad Ready & Compact Hits <= 10 GB
-    const gamepadReady = getGamepadReadyGames(allGames, 18, seenIds, seenKeys, isExcluded);
-    const compactHits = getCompactHits(allGames, 18, seenIds, seenKeys, isExcluded);
-
-    // 7. Similar-to-Anchor Shelf #2 (different anchor)
     let anchorShelf2: SimilarShelfResult | null = null;
     if (anchors.length > 1) {
       for (let attempt = 1; attempt < anchors.length; attempt++) {
         const idx = (Math.max(0, anchor1Idx) + attempt) % anchors.length;
         if (idx === anchor1Idx) continue;
-        const res = getSimilarGamesForAnchor(allGames, anchors[idx], {
+        const res = getSimilarFromPool(preparedPool, anchors[idx], {
           limit: 16,
           seed: seed + 7,
           seenIds,
@@ -452,72 +512,92 @@
       }
     }
 
-    // 8. Genre Category Tiles (always full catalog counts)
-    const genreTiles = getGenreTileStats(allGames, isExcluded);
-
-    // 9. Extended Top-10 Tabbed Lists (independently deduplicated from each other for rich tabs)
-    const topRatedTab = getTopRatedGames(allGames, 10, new Set(), new Set(), isExcluded);
-    const recentTab = getRecentGames(allGames, 10, new Set(), new Set(), isExcluded);
-    const rpgTab = getRpgHighlights(allGames, 10, new Set(), new Set(), isExcluded);
-    const actionTab = getActionHighlights(allGames, 10, new Set(), new Set(), isExcluded);
-    const indieTab = getIndieHighlights(allGames, 10, new Set(), new Set(), isExcluded);
-    const strategyTab = getStrategyHighlights(allGames, 10, new Set(), new Set(), isExcluded);
-    const gamepadTab = getGamepadReadyGames(allGames, 10, new Set(), new Set(), isExcluded);
-
-    // 10. StopGame shelves filtered to library & non-dismissed
-    function filterCompShelf(comp: CompilationDetail) {
-      const list: CompilationGame[] = [];
-      for (const cg of comp.games || []) {
-        if (!cg || !cg.inLibrary || !cg.duckeGame) continue;
-        if (isExcluded(cg.duckeGame)) continue;
-        const tk = normalizeTitleKey(cg.title);
-        if (seenIds.has(cg.duckeGame.id) || (tk && seenKeys.has(tk))) continue;
-        seenIds.add(cg.duckeGame.id);
-        if (tk) seenKeys.add(tk);
-        list.push(cg);
-      }
-      return {
-        id: comp.id,
-        title: cleanCompilationTitle(comp.title),
-        subtitle: comp.authorName && STOPGAME_SORT_LABELS[comp.authorName] ? comp.authorName : undefined,
-        games: list
-      };
-    }
-
-    const topStopGameShelves = storefrontStore.topCompilations
-      .map(filterCompShelf)
-      .filter((s) => s.games.length >= 3);
-    const bottomStopGameShelves = storefrontStore.bottomCompilations
-      .map(filterCompShelf)
-      .filter((s) => s.games.length >= 3);
-
-    return {
-      personalized,
-      personalizedFull,
-      heroSlides,
-      anchorShelf1,
-      anchorShelf2,
-      recent,
-      hiddenGems,
-      spotlight,
-      gamepadReady,
-      compactHits,
-      genreTiles,
-      tabLists: {
-        topRated: topRatedTab,
-        recent: recentTab,
-        rpg: rpgTab,
-        action: actionTab,
-        indie: indieTab,
-        strategy: strategyTab,
-        gamepad: gamepadTab
-      },
-      topStopGameShelves,
-      bottomStopGameShelves
-    };
+    return { anchorShelf1, anchorShelf2 };
   });
 
-  // Hero Carousel State & Screenshot Caching
+  // Independent Spotlight ("В фокусе")
+  let spotlight = $derived.by(() =>
+    pickSpotlightFromPool(
+      preparedPool,
+      tasteProfile,
+      storefrontStore.shuffleSeed + storefrontStore.spotlightOffset,
+      new Set<number>(coreFeed.coreSeenIds),
+      new Set<string>(coreFeed.coreSeenKeys),
+      storefrontStore.isDismissed
+    )
+  );
+
+  // Instant Genre Tiles (0ms when nothing dismissed)
+  let genreTiles = $derived.by(() => {
+    if (storefrontStore.dismissedCount === 0) return preparedPool.genreTiles;
+    return getGenreTileStats(stableGames, storefrontStore.isDismissed);
+  });
+
+  // Independent StopGame Shelves (appending on scroll NEVER recomputes catalog shelves)
+  function filterCompList(comps: CompilationDetail[]) {
+    const isExcluded = storefrontStore.isDismissed;
+    const seenIds = new Set<number>(coreFeed.coreSeenIds);
+    const seenKeys = new Set<string>(coreFeed.coreSeenKeys);
+
+    return comps
+      .map((comp) => {
+        const list: CompilationGame[] = [];
+        for (const cg of comp.games || []) {
+          if (!cg || !cg.inLibrary || !cg.duckeGame) continue;
+          if (isExcluded(cg.duckeGame)) continue;
+          const tk = normalizeTitleKey(cg.title);
+          if (seenIds.has(cg.duckeGame.id) || (tk && seenKeys.has(tk))) continue;
+          seenIds.add(cg.duckeGame.id);
+          if (tk) seenKeys.add(tk);
+          list.push(cg);
+        }
+        return {
+          id: comp.id,
+          title: cleanCompilationTitle(comp.title),
+          subtitle: comp.authorName && STOPGAME_SORT_LABELS[comp.authorName] ? comp.authorName : undefined,
+          games: list
+        };
+      })
+      .filter((s) => s.games.length >= 3);
+  }
+
+  let topStopGameShelves = $derived.by(() => filterCompList(storefrontStore.topCompilations));
+  let bottomStopGameShelves = $derived.by(() => filterCompList(storefrontStore.bottomCompilations));
+
+  // Lazy Top-10 Tabbed List (computes ONLY the currently active tab)
+  type TabKey = 'topRated' | 'recent' | 'rpg' | 'action' | 'indie' | 'strategy' | 'gamepad';
+  let activeTabList = $state<TabKey>('topRated');
+  const tabDefs: { id: TabKey; label: string }[] = [
+    { id: 'topRated', label: 'Лидеры рейтинга' },
+    { id: 'recent', label: 'Новинки' },
+    { id: 'rpg', label: 'RPG' },
+    { id: 'action', label: 'Экшен' },
+    { id: 'indie', label: 'Инди' },
+    { id: 'strategy', label: 'Стратегии' },
+    { id: 'gamepad', label: 'Геймпад' }
+  ];
+
+  let currentTabListGames = $derived.by<GameEntity[]>(() => {
+    const isExcluded = storefrontStore.isDismissed;
+    switch (activeTabList) {
+      case 'topRated':
+        return pickFromPrepared(preparedPool.byTopRated, 10, new Set(), new Set(), isExcluded);
+      case 'recent':
+        return pickFromPrepared(preparedPool.byRecent, 10, new Set(), new Set(), isExcluded);
+      case 'rpg':
+        return pickCategoryFromPrepared(preparedPool, ['rpg', 'ролевая', 'ролевые'], 10, isExcluded);
+      case 'action':
+        return pickCategoryFromPrepared(preparedPool, ['action', 'экшен', 'боевик', 'shooter', 'шутер'], 10, isExcluded);
+      case 'indie':
+        return pickCategoryFromPrepared(preparedPool, ['indie', 'инди'], 10, isExcluded);
+      case 'strategy':
+        return pickCategoryFromPrepared(preparedPool, ['strategy', 'стратегия', 'стратегии'], 10, isExcluded);
+      case 'gamepad':
+        return pickFromPrepared(preparedPool.byGamepad, 10, new Set(), new Set(), isExcluded);
+    }
+  });
+
+  // Hero Carousel State & Lazy Screenshot Caching (only active + next + spotlight)
   let heroScreensCache = $state<Record<number, string[]>>({});
   let isHeroHovered = $state<boolean>(false);
   let heroTimer: ReturnType<typeof setInterval> | null = null;
@@ -550,34 +630,41 @@
   }
 
   $effect(() => {
-    const slides = feedData.heroSlides;
-    const spot = feedData.spotlight?.game;
-    const list: GameEntity[] = slides.map((s) => s.game);
-    if (spot) list.push(spot);
-    if (list.length > 0) {
-      untrack(() => ensureScreenshotsCached(list));
+    const slides = coreFeed.heroSlides;
+    const idx = storefrontStore.currentHeroIndex;
+    const spot = spotlight?.game;
+    const targets: GameEntity[] = [];
+    if (slides.length > 0) {
+      const cur = slides[idx % slides.length]?.game;
+      const nxt = slides[(idx + 1) % slides.length]?.game;
+      if (cur) targets.push(cur);
+      if (nxt && nxt.id !== cur?.id) targets.push(nxt);
+    }
+    if (spot) targets.push(spot);
+    if (targets.length > 0) {
+      untrack(() => ensureScreenshotsCached(targets));
     }
   });
 
   $effect(() => {
-    if (feedData.heroSlides.length > 0 && storefrontStore.currentHeroIndex >= feedData.heroSlides.length) {
+    if (coreFeed.heroSlides.length > 0 && storefrontStore.currentHeroIndex >= coreFeed.heroSlides.length) {
       storefrontStore.currentHeroIndex = 0;
     }
   });
 
   function nextHero() {
-    const len = feedData.heroSlides.length;
+    const len = coreFeed.heroSlides.length;
     if (len <= 1) return;
     storefrontStore.currentHeroIndex = (storefrontStore.currentHeroIndex + 1) % len;
   }
 
   function prevHero() {
-    const len = feedData.heroSlides.length;
+    const len = coreFeed.heroSlides.length;
     if (len <= 1) return;
     storefrontStore.currentHeroIndex = (storefrontStore.currentHeroIndex - 1 + len) % len;
   }
 
-  // Ambient Dynamic Backdrop (non-reactive tracking prevents reactivity loops)
+  // Ambient Dynamic Backdrop (lightweight top-only layer)
   let bgLayerA = $state<string>('');
   let bgLayerB = $state<string>('');
   let activeLayer = $state<'A' | 'B'>('A');
@@ -600,7 +687,7 @@
   }
 
   $effect(() => {
-    const slides = feedData.heroSlides;
+    const slides = coreFeed.heroSlides;
     if (slides.length === 0) return;
     const curSlide = slides[storefrontStore.currentHeroIndex] || slides[0];
     const curHero = curSlide?.game;
@@ -631,20 +718,6 @@
     }
   });
 
-  // Top-10 Tabbed List
-  type TabKey = 'topRated' | 'recent' | 'rpg' | 'action' | 'indie' | 'strategy' | 'gamepad';
-  let activeTabList = $state<TabKey>('topRated');
-  const tabDefs: { id: TabKey; label: string }[] = [
-    { id: 'topRated', label: 'Лидеры рейтинга' },
-    { id: 'recent', label: 'Новинки' },
-    { id: 'rpg', label: 'RPG' },
-    { id: 'action', label: 'Экшен' },
-    { id: 'indie', label: 'Инди' },
-    { id: 'strategy', label: 'Стратегии' },
-    { id: 'gamepad', label: 'Геймпад' }
-  ];
-  let currentTabListGames = $derived(feedData.tabLists[activeTabList] || []);
-
   // Hover Preview Coordinator (Steam-like popover after 420ms delay)
   let hoverGame = $state<GameEntity | null>(null);
   let hoverRect = $state<DOMRect | null>(null);
@@ -671,11 +744,13 @@
   }
 
   function handleCardHoverEnd() {
-    if (hoverTimer) {
+    if (hoverTimer !== null) {
       clearTimeout(hoverTimer);
       hoverTimer = null;
     }
-    hoverVisible = false;
+    if (hoverVisible) {
+      hoverVisible = false;
+    }
   }
 
   // Navigation & Drilldown Helpers
@@ -709,7 +784,7 @@
   }
 
   function openCategoryById(categoryIdOrLabel: string) {
-    const res = filterGamesByCategory(allGames, categoryIdOrLabel, storefrontStore.isDismissed);
+    const res = filterGamesByCategory(stableGames, categoryIdOrLabel, storefrontStore.isDismissed);
     openCollection({
       id: `cat-${categoryIdOrLabel}`,
       title: res.title,
@@ -737,13 +812,23 @@
   }
 
   function handleMainScroll(e: Event) {
-    handleCardHoverEnd();
+    lastScrollTs = performance.now();
+    if (hoverTimer !== null || hoverVisible) {
+      handleCardHoverEnd();
+    }
     const target = e.currentTarget as HTMLElement;
     if (!target) return;
     storefrontStore.savedScrollTop = target.scrollTop;
-    const { scrollTop, scrollHeight, clientHeight } = target;
-    if (scrollHeight - (scrollTop + clientHeight) < 420) {
-      loadMoreCompilations();
+
+    if (!scrollMoreTimer) {
+      scrollMoreTimer = setTimeout(() => {
+        scrollMoreTimer = null;
+        if (!scrollContainerEl) return;
+        const { scrollTop, scrollHeight, clientHeight } = scrollContainerEl;
+        if (scrollHeight - (scrollTop + clientHeight) < 420) {
+          loadMoreCompilations();
+        }
+      }, 150);
     }
   }
 
@@ -763,7 +848,7 @@
   );
 
   $effect(() => {
-    if (allGames.length > 0 && !storefrontStore.hasLoadedInitialCompilations && !isStopGameLoading) {
+    if (stableGames.length > 0 && !storefrontStore.hasLoadedInitialCompilations && !isStopGameLoading) {
       loadInitialCompilations();
     }
   });
@@ -771,7 +856,7 @@
   onMount(() => {
     isMounted = true;
     loadFavorites();
-    if (allGames.length > 0) {
+    if (stableGames.length > 0) {
       loadInitialCompilations();
     }
     restoreScrollPosition();
@@ -803,6 +888,8 @@
     return () => {
       isMounted = false;
       handleCardHoverEnd();
+      if (poolSyncTimer) clearTimeout(poolSyncTimer);
+      if (scrollMoreTimer) clearTimeout(scrollMoreTimer);
       if (heroTimer) clearInterval(heroTimer);
       if (typeof unsubFav === 'function') unsubFav();
       window.removeEventListener('keydown', handleKeyDown);
@@ -812,6 +899,8 @@
   onDestroy(() => {
     isMounted = false;
     handleCardHoverEnd();
+    if (poolSyncTimer) clearTimeout(poolSyncTimer);
+    if (scrollMoreTimer) clearTimeout(scrollMoreTimer);
     if (heroTimer) clearInterval(heroTimer);
   });
 </script>
@@ -875,33 +964,33 @@
       data-nav-zone="grid"
       class="flex-1 overflow-y-auto custom-scrollbar relative"
     >
-      <!-- Ambient Top Backdrop -->
+      <!-- Lightweight Top Ambient Backdrop (GPU isolated, no mask-image) -->
       <div
-        class="absolute top-0 left-0 right-0 h-[1200px] sm:h-[1400px] pointer-events-none overflow-hidden select-none z-0"
-        style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 45%, rgba(0,0,0,0.3) 80%, rgba(0,0,0,0) 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 45%, rgba(0,0,0,0.3) 80%, rgba(0,0,0,0) 100%);"
+        class="absolute top-0 left-0 right-0 h-[480px] sm:h-[520px] pointer-events-none overflow-hidden select-none z-0"
+        style="contain: strict; transform: translateZ(0);"
       >
         {#if bgLayerA}
           <img
             src={bgLayerA}
             alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-125 filter blur-[90px] brightness-[0.6] saturate-[1.2] transition-opacity duration-1000 ease-in-out {activeLayer === 'A' ? 'opacity-100' : 'opacity-0'}"
+            class="absolute inset-0 w-full h-full object-cover scale-110 filter blur-[40px] brightness-[0.55] saturate-[1.15] transition-opacity duration-700 ease-out {activeLayer === 'A' ? 'opacity-100' : 'opacity-0'}"
           />
         {/if}
         {#if bgLayerB}
           <img
             src={bgLayerB}
             alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-125 filter blur-[90px] brightness-[0.6] saturate-[1.2] transition-opacity duration-1000 ease-in-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
+            class="absolute inset-0 w-full h-full object-cover scale-110 filter blur-[40px] brightness-[0.55] saturate-[1.15] transition-opacity duration-700 ease-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
           />
         {/if}
-        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-[#07080a]/55 via-45% to-[#07080a]"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/60 via-transparent to-[#07080a]/60"></div>
+        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-[#07080a]/65 to-[#07080a]"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/70 via-transparent to-[#07080a]/70"></div>
       </div>
 
       <div class="max-w-[1440px] mx-auto px-5 sm:px-8 py-6 space-y-12 relative z-10">
-        {#if isLoading && allGames.length === 0}
+        {#if isLoading && stableGames.length === 0}
           {@render storefrontSkeleton()}
-        {:else if allGames.length === 0}
+        {:else if stableGames.length === 0}
           <div class="py-24 text-center text-xs space-y-4 max-w-md mx-auto">
             <GameController size={36} weight="regular" class="mx-auto text-white/30" />
             <div class="space-y-1">
@@ -996,7 +1085,7 @@
 
           <!-- 2. SMART HERO -->
           <StorefrontHero
-            slides={feedData.heroSlides}
+            slides={coreFeed.heroSlides}
             bind:currentIndex={storefrontStore.currentHeroIndex}
             {heroScreensCache}
             isFavorite={isGameFavorite}
@@ -1008,9 +1097,9 @@
             onHoverChange={(h) => (isHeroHovered = h)}
           />
 
-          <!-- 3. BACKLOG QUICK RETURN (only if playing/planned games exist) -->
+          <!-- 3. BACKLOG QUICK RETURN -->
           {#if backlogGames.length > 0}
-            <section aria-label="Из вашего бэклога" class="space-y-3.5">
+            <section aria-label="Из вашего бэклога" class="sf-section space-y-3.5">
               {@render shelfHeader('Из вашего бэклога', 'shelf-backlog')}
               <div id="shelf-backlog" class="flex gap-3.5 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each backlogGames as item (item.game.id)}
@@ -1026,15 +1115,16 @@
                     onmousedown={handleCardHoverEnd}
                     class="group flex-shrink-0 w-[210px] sm:w-[228px] cursor-pointer select-none text-left"
                   >
-                    <div class="aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
+                    <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
                       {#if thumb}
                         <img
                           src={thumb}
                           alt={getDisplayTitle(item.game)}
                           loading="lazy"
                           decoding="async"
-                          class="w-full h-full object-cover brightness-[0.9] group-hover:brightness-100 transition-[filter] duration-150"
+                          class="w-full h-full object-cover"
                         />
+                        <div class="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
                       {:else}
                         <div class="w-full h-full flex items-center justify-center text-white/20">
                           <GameController size={22} />
@@ -1054,25 +1144,25 @@
           {/if}
 
           <!-- 4. PERSONALIZED WIDE CARDS ("Подобрано для вас") -->
-          {#if feedData.personalized.length > 0}
-            <section aria-label="Подобрано для вас" class="space-y-3.5">
+          {#if coreFeed.personalized.length > 0}
+            <section aria-label="Подобрано для вас" class="sf-section space-y-3.5">
               {@render shelfHeader(
                 tasteProfile.hasPersonalSignals ? 'Подобрано для вас' : 'Стоит обратить внимание',
                 'shelf-personalized',
                 () => {
                   const reasonMap: Record<number, string> = {};
-                  for (const item of feedData.personalizedFull) reasonMap[item.game.id] = item.reason;
+                  for (const item of coreFeed.personalizedFull) reasonMap[item.game.id] = item.reason;
                   openCollection({
                     id: 'personalized',
                     title: tasteProfile.hasPersonalSignals ? 'Подобрано для вас' : 'Стоит обратить внимание',
                     subtitle: 'На основе ваших жанров и библиотеки',
-                    games: feedData.personalizedFull.map((x) => x.game),
+                    games: coreFeed.personalizedFull.map((x) => x.game),
                     reasonMap
                   });
                 }
               )}
               <div id="shelf-personalized" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
-                {#each feedData.personalized as rec (rec.game.id)}
+                {#each coreFeed.personalized as rec (rec.game.id)}
                   <StorefrontWideCard
                     game={rec.game}
                     reason={rec.reason}
@@ -1089,9 +1179,9 @@
           {/if}
 
           <!-- 5. CONTEXTUAL "SIMILAR TO <GAME 1>" OR WEEKLY STOPGAME -->
-          {#if feedData.anchorShelf1}
-            {@const sim = feedData.anchorShelf1}
-            <section aria-label="Похоже на {getDisplayTitle(sim.anchor)}" class="space-y-3.5">
+          {#if anchorShelves.anchorShelf1}
+            {@const sim = anchorShelves.anchorShelf1}
+            <section aria-label="Похоже на {getDisplayTitle(sim.anchor)}" class="sf-section space-y-3.5">
               <div class="flex items-center justify-between gap-4">
                 <div class="flex items-baseline gap-2.5 min-w-0">
                   <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider shrink-0">
@@ -1144,28 +1234,30 @@
                 {/each}
               </div>
             </section>
-          {:else if feedData.topStopGameShelves.length > 0}
-            {@render stopGameShelf(feedData.topStopGameShelves[0])}
+          {:else if topStopGameShelves.length > 0}
+            {@render stopGameShelf(topStopGameShelves[0])}
           {/if}
 
           <!-- 6. GENRE & CATEGORY TILES -->
-          <StorefrontCategoryGrid
-            categories={feedData.genreTiles}
-            onSelectCategory={openCategoryById}
-          />
+          <div class="sf-section">
+            <StorefrontCategoryGrid
+              categories={genreTiles}
+              onSelectCategory={openCategoryById}
+            />
+          </div>
 
           <!-- 7. CURATED SHELVES #1: RECENT & HIDDEN GEMS -->
-          {#if feedData.recent.length > 0}
-            <section aria-label="Свежие релизы и обновления" class="space-y-3.5">
+          {#if coreFeed.recent.length > 0}
+            <section aria-label="Свежие релизы и обновления" class="sf-section space-y-3.5">
               {@render shelfHeader('Свежие релизы и обновления', 'shelf-recent', () =>
                 openCollection({
                   id: 'recent-all',
                   title: 'Свежие релизы и обновления',
-                  games: getRecentGames(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                  games: pickFromPrepared(preparedPool.byRecent, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
               <div id="shelf-recent" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
-                {#each feedData.recent as g (g.id)}
+                {#each coreFeed.recent as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
                     isFavorite={isGameFavorite(g)}
@@ -1181,18 +1273,18 @@
             </section>
           {/if}
 
-          {#if feedData.hiddenGems.length > 0}
-            <section aria-label="Скрытые жемчужины" class="space-y-3.5">
+          {#if coreFeed.hiddenGems.length > 0}
+            <section aria-label="Скрытые жемчужины" class="sf-section space-y-3.5">
               {@render shelfHeader('Скрытые жемчужины', 'shelf-gems', () =>
                 openCollection({
                   id: 'gems-all',
                   title: 'Скрытые жемчужины',
                   subtitle: 'Высокие оценки при небольшом числе отзывов',
-                  games: getHiddenGems(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                  games: pickFromPrepared(preparedPool.byHiddenGems, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
               <div id="shelf-gems" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
-                {#each feedData.hiddenGems as g (g.id)}
+                {#each coreFeed.hiddenGems as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
                     isFavorite={isGameFavorite(g)}
@@ -1209,43 +1301,47 @@
           {/if}
 
           <!-- 8. SPOTLIGHT BANNER ("В фокусе") -->
-          {#if feedData.spotlight}
-            <StorefrontSpotlight
-              game={feedData.spotlight.game}
-              screens={heroScreensCache[feedData.spotlight.game.id] || feedData.spotlight.game.screenshots || []}
-              reason={feedData.spotlight.reason}
-              isFavorite={isGameFavorite(feedData.spotlight.game)}
-              onSelect={openGameDetail}
-              onDownload={(g) => onStartDownload(g.id, downloadPath)}
-              onToggleFavorite={handleToggleFavorite}
-              onCycle={() => storefrontStore.cycleSpotlight()}
-            />
+          {#if spotlight}
+            <div class="sf-section">
+              <StorefrontSpotlight
+                game={spotlight.game}
+                screens={heroScreensCache[spotlight.game.id] || spotlight.game.screenshots || []}
+                reason={spotlight.reason}
+                isFavorite={isGameFavorite(spotlight.game)}
+                onSelect={openGameDetail}
+                onDownload={(g) => onStartDownload(g.id, downloadPath)}
+                onToggleFavorite={handleToggleFavorite}
+                onCycle={() => storefrontStore.cycleSpotlight()}
+              />
+            </div>
           {/if}
 
           <!-- 9. INTERACTIVE QUICK PICKER ("Во что поиграть?") -->
-          <StorefrontQuickPicker
-            games={allGames}
-            isExcluded={storefrontStore.isDismissed}
-            isFavorite={isGameFavorite}
-            onSelectGame={openGameDetail}
-            onToggleFavorite={handleToggleFavorite}
-            onHoverStart={handleCardHoverStart}
-            onHoverEnd={handleCardHoverEnd}
-          />
+          <div class="sf-section">
+            <StorefrontQuickPicker
+              games={stableGames}
+              isExcluded={storefrontStore.isDismissed}
+              isFavorite={isGameFavorite}
+              onSelectGame={openGameDetail}
+              onToggleFavorite={handleToggleFavorite}
+              onHoverStart={handleCardHoverStart}
+              onHoverEnd={handleCardHoverEnd}
+            />
+          </div>
 
           <!-- 10. CURATED SHELVES #2: GAMEPAD, COMPACT <=10GB, SIMILAR #2 -->
-          {#if feedData.gamepadReady.length > 0}
-            <section aria-label="Для геймпада и Steam Deck" class="space-y-3.5">
+          {#if coreFeed.gamepadReady.length > 0}
+            <section aria-label="Для геймпада и Steam Deck" class="sf-section space-y-3.5">
               {@render shelfHeader('Для геймпада и Steam Deck', 'shelf-gamepad', () =>
                 openCollection({
                   id: 'gamepad-all',
                   title: 'Для геймпада и Steam Deck',
                   subtitle: 'Полная поддержка контроллера',
-                  games: getGamepadReadyGames(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                  games: pickFromPrepared(preparedPool.byGamepad, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
               <div id="shelf-gamepad" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
-                {#each feedData.gamepadReady as g (g.id)}
+                {#each coreFeed.gamepadReady as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
                     isFavorite={isGameFavorite(g)}
@@ -1261,17 +1357,17 @@
             </section>
           {/if}
 
-          {#if feedData.compactHits.length > 0}
-            <section aria-label="Компактные до 10 ГБ" class="space-y-3.5">
+          {#if coreFeed.compactHits.length > 0}
+            <section aria-label="Компактные до 10 ГБ" class="sf-section space-y-3.5">
               {@render shelfHeader('Компактные до 10 ГБ', 'shelf-compact', () =>
                 openCollection({
                   id: 'compact-all',
                   title: 'Компактные до 10 ГБ',
-                  games: getCompactHits(allGames, 120, new Set(), new Set(), storefrontStore.isDismissed)
+                  games: pickFromPrepared(preparedPool.byCompact, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
               <div id="shelf-compact" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
-                {#each feedData.compactHits as g (g.id)}
+                {#each coreFeed.compactHits as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
                     isFavorite={isGameFavorite(g)}
@@ -1287,9 +1383,9 @@
             </section>
           {/if}
 
-          {#if feedData.anchorShelf2}
-            {@const sim2 = feedData.anchorShelf2}
-            <section aria-label="Похоже на {getDisplayTitle(sim2.anchor)}" class="space-y-3.5">
+          {#if anchorShelves.anchorShelf2}
+            {@const sim2 = anchorShelves.anchorShelf2}
+            <section aria-label="Похоже на {getDisplayTitle(sim2.anchor)}" class="sf-section space-y-3.5">
               {@render shelfHeader(`Похоже на «${getDisplayTitle(sim2.anchor)}»`, 'shelf-similar-2', () =>
                 openCollection({
                   id: `similar2-${sim2.anchor.id}`,
@@ -1315,8 +1411,8 @@
             </section>
           {/if}
 
-          <!-- 11. EXTENDED TOP-10 TABBED LIST (7 TABS, NO BORDERS, NO NESTED BOXES) -->
-          <section aria-label="Топ-10 по категориям" class="space-y-4">
+          <!-- 11. EXTENDED TOP-10 TABBED LIST -->
+          <section aria-label="Топ-10 по категориям" class="sf-section space-y-4">
             <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {#each tabDefs as tab (tab.id)}
                 <button
@@ -1393,13 +1489,13 @@
           </section>
 
           <!-- 12. INFINITE SCROLL: MULTI-CATEGORY STOPGAME COMPILATIONS -->
-          {#if feedData.anchorShelf1 && feedData.topStopGameShelves.length > 0}
-            {#each feedData.topStopGameShelves as compShelf (compShelf.id)}
+          {#if anchorShelves.anchorShelf1 && topStopGameShelves.length > 0}
+            {#each topStopGameShelves as compShelf (compShelf.id)}
               {@render stopGameShelf(compShelf)}
             {/each}
           {/if}
 
-          {#each feedData.bottomStopGameShelves as compShelf (compShelf.id)}
+          {#each bottomStopGameShelves as compShelf (compShelf.id)}
             {@render stopGameShelf(compShelf)}
           {/each}
 
@@ -1463,7 +1559,7 @@
 {/snippet}
 
 {#snippet stopGameShelf(compShelf: { id: string; title: string; subtitle?: string; games: CompilationGame[] })}
-  <section aria-label={compShelf.title} class="space-y-3.5">
+  <section aria-label={compShelf.title} class="sf-section space-y-3.5">
     <div class="flex items-center justify-between gap-4">
       <div class="flex items-baseline gap-2.5 min-w-0">
         <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider truncate">
@@ -1539,6 +1635,10 @@
 {/snippet}
 
 <style>
+  .sf-section {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 340px;
+  }
   .custom-scrollbar::-webkit-scrollbar {
     width: 6px;
     height: 6px;

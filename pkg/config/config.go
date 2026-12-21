@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,14 +52,18 @@ type ServerConfig struct {
 
 // TorrentSourceConfig represents a remote Hydra-style torrent source list
 type TorrentSourceConfig struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	URL          string `json:"url"`
-	Enabled      bool   `json:"enabled"`
-	ItemCount    int    `json:"itemCount"`
-	LastSynced   int64  `json:"lastSynced"`
-	ETag         string `json:"etag,omitempty"`
-	LastModified string `json:"lastModified,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	URL            string `json:"url"`
+	Enabled        bool   `json:"enabled"`
+	ItemCount      int    `json:"itemCount"`
+	LastSynced     int64  `json:"lastSynced"`
+	ETag           string `json:"etag,omitempty"`
+	LastModified   string `json:"lastModified,omitempty"`
+	LastStatus     string `json:"lastStatus,omitempty"` // "ok", "not_modified", "error"
+	LastError      string `json:"lastError,omitempty"`
+	ManagedByAddon string `json:"managedByAddon,omitempty"`
+	AddonSourceID  string `json:"addonSourceId,omitempty"`
 }
 
 // AppSettings contains global user preferences
@@ -71,9 +76,10 @@ type AppSettings struct {
 	SteamApiKey        string                `json:"steamApiKey"` // Optional Steam Web API key
 	EnableLogs         bool                  `json:"enableLogs"`  // Toggle system diagnostics logging
 	AutoExtractArchives bool                 `json:"autoExtractArchives"` // Auto extract archives after download
-	ActiveServer       *ServerConfig         `json:"activeServer,omitempty"`
-	SavedServers       []ServerConfig        `json:"savedServers"`
-	TorrentSources     []TorrentSourceConfig `json:"torrentSources"`
+	ActiveServer            *ServerConfig         `json:"activeServer,omitempty"`
+	SavedServers            []ServerConfig        `json:"savedServers"`
+	TorrentSources          []TorrentSourceConfig `json:"torrentSources"`
+	TorrentAllowedCountries []string              `json:"torrentAllowedCountries"`
 }
 
 // Sanitize cleans and normalizes all settings, ensuring valid defaults
@@ -219,6 +225,34 @@ func (s *AppSettings) Sanitize() {
 			src.Name = src.URL
 		}
 	}
+
+	// Sanitize allowed countries for torrent downloads
+	s.TorrentAllowedCountries = sanitizeCountryCodes(s.TorrentAllowedCountries)
+}
+
+func sanitizeCountryCodes(codes []string) []string {
+	if len(codes) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]struct{}, len(codes))
+	out := make([]string, 0, len(codes))
+	for _, raw := range codes {
+		c := strings.ToUpper(strings.TrimSpace(raw))
+		if len(c) != 2 || c[0] < 'A' || c[0] > 'Z' || c[1] < 'A' || c[1] > 'Z' {
+			continue
+		}
+		switch c {
+		case "ZZ", "XX", "AP", "EU", "A1", "A2", "O1":
+			continue
+		}
+		if _, dup := seen[c]; dup {
+			continue
+		}
+		seen[c] = struct{}{}
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func cleanRemotePath(p string) string {
@@ -393,13 +427,14 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 	cm := &ConfigManager{
 		configPath: cfgPath,
 		settings: AppSettings{
-			DownloadPath:       GetDefaultDownloadPath(),
-			MaxConcurrentFiles: 4,
-			MaxSpeedKBps:       0,
-			Theme:              "dark",
-			SteamDeckMode:      IsSteamDeckEnvironment(),
-			AutoExtractArchives: true,
-			SavedServers:       make([]ServerConfig, 0),
+			DownloadPath:            GetDefaultDownloadPath(),
+			MaxConcurrentFiles:      4,
+			MaxSpeedKBps:            0,
+			Theme:                   "dark",
+			SteamDeckMode:           IsSteamDeckEnvironment(),
+			AutoExtractArchives:     true,
+			SavedServers:            make([]ServerConfig, 0),
+			TorrentAllowedCountries: make([]string, 0),
 		},
 	}
 
@@ -418,21 +453,60 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 	return cm, nil
 }
 
+// AppDir returns the configuration/data directory path.
+func (cm *ConfigManager) AppDir() string {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	return filepath.Dir(cm.configPath)
+}
+
 func (cm *ConfigManager) GetSettings() AppSettings {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
-	return cm.settings
+	cp := cm.settings
+	if cm.settings.TorrentSources != nil {
+		cp.TorrentSources = make([]TorrentSourceConfig, len(cm.settings.TorrentSources))
+		copy(cp.TorrentSources, cm.settings.TorrentSources)
+	}
+	if cm.settings.SavedServers != nil {
+		cp.SavedServers = make([]ServerConfig, len(cm.settings.SavedServers))
+		copy(cp.SavedServers, cm.settings.SavedServers)
+	}
+	if cm.settings.TorrentAllowedCountries != nil {
+		cp.TorrentAllowedCountries = make([]string, len(cm.settings.TorrentAllowedCountries))
+		copy(cp.TorrentAllowedCountries, cm.settings.TorrentAllowedCountries)
+	}
+	if cm.settings.ActiveServer != nil {
+		act := *cm.settings.ActiveServer
+		cp.ActiveServer = &act
+	}
+	return cp
 }
 
 func (cm *ConfigManager) SaveSettings(settings AppSettings) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
-	// Prevent accidental wipeout of torrent sources only if caller omitted the field (nil)
+	// Prevent accidental wipeout of torrent sources or allowed countries only if caller omitted the field (nil)
 	if settings.TorrentSources == nil && len(cm.settings.TorrentSources) > 0 {
 		settings.TorrentSources = cm.settings.TorrentSources
 	}
+	if settings.TorrentAllowedCountries == nil && len(cm.settings.TorrentAllowedCountries) > 0 {
+		settings.TorrentAllowedCountries = cm.settings.TorrentAllowedCountries
+	}
 	settings.Sanitize()
 	cm.settings = settings
+	return cm.save()
+}
+
+// SetTorrentAllowedCountries replaces and persists the allowed torrent countries whitelist.
+func (cm *ConfigManager) SetTorrentAllowedCountries(codes []string) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	if codes == nil {
+		codes = make([]string, 0)
+	}
+	cm.settings.TorrentAllowedCountries = codes
+	cm.settings.Sanitize()
 	return cm.save()
 }
 
@@ -444,6 +518,41 @@ func (cm *ConfigManager) SetTorrentSources(sources []TorrentSourceConfig) error 
 		sources = make([]TorrentSourceConfig, 0)
 	}
 	cm.settings.TorrentSources = sources
+	cm.settings.Sanitize()
+	return cm.save()
+}
+
+// UpdateTorrentSources atomically updates torrent sources without overwriting unrelated settings.
+func (cm *ConfigManager) UpdateTorrentSources(fn func(sources []TorrentSourceConfig) bool) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	next := make([]TorrentSourceConfig, len(cm.settings.TorrentSources))
+	copy(next, cm.settings.TorrentSources)
+	if !fn(next) {
+		return nil
+	}
+	cm.settings.TorrentSources = next
+	cm.settings.Sanitize()
+	return cm.save()
+}
+
+// MutateTorrentSources atomically transforms and persists the torrent sources list without lost updates.
+func (cm *ConfigManager) MutateTorrentSources(fn func(sources []TorrentSourceConfig) ([]TorrentSourceConfig, bool, error)) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	base := make([]TorrentSourceConfig, len(cm.settings.TorrentSources))
+	copy(base, cm.settings.TorrentSources)
+	updated, changed, err := fn(base)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	if updated == nil {
+		updated = make([]TorrentSourceConfig, 0)
+	}
+	cm.settings.TorrentSources = updated
 	cm.settings.Sanitize()
 	return cm.save()
 }

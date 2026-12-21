@@ -177,6 +177,10 @@ export namespace config {
 	    lastSynced: number;
 	    etag?: string;
 	    lastModified?: string;
+	    lastStatus?: string;
+	    lastError?: string;
+	    managedByAddon?: string;
+	    addonSourceId?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new TorrentSourceConfig(source);
@@ -192,6 +196,10 @@ export namespace config {
 	        this.lastSynced = source["lastSynced"];
 	        this.etag = source["etag"];
 	        this.lastModified = source["lastModified"];
+	        this.lastStatus = source["lastStatus"];
+	        this.lastError = source["lastError"];
+	        this.managedByAddon = source["managedByAddon"];
+	        this.addonSourceId = source["addonSourceId"];
 	    }
 	}
 	export class ServerConfig {
@@ -234,6 +242,7 @@ export namespace config {
 	    activeServer?: ServerConfig;
 	    savedServers: ServerConfig[];
 	    torrentSources: TorrentSourceConfig[];
+	    torrentAllowedCountries: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -252,6 +261,7 @@ export namespace config {
 	        this.activeServer = this.convertValues(source["activeServer"], ServerConfig);
 	        this.savedServers = this.convertValues(source["savedServers"], ServerConfig);
 	        this.torrentSources = this.convertValues(source["torrentSources"], TorrentSourceConfig);
+	        this.torrentAllowedCountries = source["torrentAllowedCountries"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -544,6 +554,70 @@ export namespace database {
 	}
 	
 	
+	export class MetadataDBStats {
+	    totalGames: number;
+	    syncedGames: number;
+	    matchedSteam: number;
+	    matchedSgdb: number;
+	    unmatchedGames: number;
+	    pendingGames: number;
+	    cachedMetadata: number;
+	    missingIcons: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataDBStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.totalGames = source["totalGames"];
+	        this.syncedGames = source["syncedGames"];
+	        this.matchedSteam = source["matchedSteam"];
+	        this.matchedSgdb = source["matchedSgdb"];
+	        this.unmatchedGames = source["unmatchedGames"];
+	        this.pendingGames = source["pendingGames"];
+	        this.cachedMetadata = source["cachedMetadata"];
+	        this.missingIcons = source["missingIcons"];
+	    }
+	}
+	export class MetadataExportResult {
+	    cancelled: boolean;
+	    filePath: string;
+	    metadataCount: number;
+	    mappingCount: number;
+	    fileSizeBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.filePath = source["filePath"];
+	        this.metadataCount = source["metadataCount"];
+	        this.mappingCount = source["mappingCount"];
+	        this.fileSizeBytes = source["fileSizeBytes"];
+	    }
+	}
+	export class MetadataImportResult {
+	    cancelled: boolean;
+	    filePath: string;
+	    metadataCount: number;
+	    linkedGames: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.filePath = source["filePath"];
+	        this.metadataCount = source["metadataCount"];
+	        this.linkedGames = source["linkedGames"];
+	    }
+	}
 
 }
 
@@ -657,6 +731,61 @@ export namespace downloader {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.magnetUri = source["magnetUri"];
+	    }
+	}
+
+}
+
+export namespace geoip {
+	
+	export class CountryInfo {
+	    code: string;
+	    nameRu: string;
+	    nameEn: string;
+	    popular: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CountryInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.nameRu = source["nameRu"];
+	        this.nameEn = source["nameEn"];
+	        this.popular = source["popular"];
+	    }
+	}
+	export class StatusInfo {
+	    loaded: boolean;
+	    ipv4Ranges: number;
+	    ipv6Ranges: number;
+	    countryCount: number;
+	    updatedAt: number;
+	    source: string;
+	    isCustomUpdated: boolean;
+	    isActive: boolean;
+	    allowedCountries: string[];
+	    blockedCount: number;
+	    allowedCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StatusInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.loaded = source["loaded"];
+	        this.ipv4Ranges = source["ipv4Ranges"];
+	        this.ipv6Ranges = source["ipv6Ranges"];
+	        this.countryCount = source["countryCount"];
+	        this.updatedAt = source["updatedAt"];
+	        this.source = source["source"];
+	        this.isCustomUpdated = source["isCustomUpdated"];
+	        this.isActive = source["isActive"];
+	        this.allowedCountries = source["allowedCountries"];
+	        this.blockedCount = source["blockedCount"];
+	        this.allowedCount = source["allowedCount"];
 	    }
 	}
 
@@ -803,6 +932,78 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class SourceSyncItemReport {
+	    sourceId: string;
+	    sourceName: string;
+	    status: string;
+	    processed: number;
+	    added: number;
+	    updated: number;
+	    unchanged: number;
+	    removed: number;
+	    conflict: number;
+	    error?: string;
+	    durationMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SourceSyncItemReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceId = source["sourceId"];
+	        this.sourceName = source["sourceName"];
+	        this.status = source["status"];
+	        this.processed = source["processed"];
+	        this.added = source["added"];
+	        this.updated = source["updated"];
+	        this.unchanged = source["unchanged"];
+	        this.removed = source["removed"];
+	        this.conflict = source["conflict"];
+	        this.error = source["error"];
+	        this.durationMs = source["durationMs"];
+	    }
+	}
+	export class SourceSyncReport {
+	    totalSources: number;
+	    succeeded: number;
+	    notModified: number;
+	    failed: number;
+	    dataChanged: boolean;
+	    items: SourceSyncItemReport[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SourceSyncReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.totalSources = source["totalSources"];
+	        this.succeeded = source["succeeded"];
+	        this.notModified = source["notModified"];
+	        this.failed = source["failed"];
+	        this.dataChanged = source["dataChanged"];
+	        this.items = this.convertValues(source["items"], SourceSyncItemReport);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class SteamSearchResult {
 	    id: number;
 	    name: string;
@@ -822,11 +1023,36 @@ export namespace main {
 
 export namespace metadata {
 	
+	export class MetadataRecentItem {
+	    gameId: number;
+	    title: string;
+	    appId: number;
+	    status: string;
+	    message?: string;
+	    timestamp: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataRecentItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gameId = source["gameId"];
+	        this.title = source["title"];
+	        this.appId = source["appId"];
+	        this.status = source["status"];
+	        this.message = source["message"];
+	        this.timestamp = source["timestamp"];
+	    }
+	}
 	export class MetadataProgress {
 	    isSyncing: boolean;
+	    isPaused: boolean;
 	    current: number;
 	    total: number;
 	    currentGame: string;
+	    speedPerMin: number;
+	    etaSeconds: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new MetadataProgress(source);
@@ -835,11 +1061,70 @@ export namespace metadata {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.isSyncing = source["isSyncing"];
+	        this.isPaused = source["isPaused"];
 	        this.current = source["current"];
 	        this.total = source["total"];
 	        this.currentGame = source["currentGame"];
+	        this.speedPerMin = source["speedPerMin"];
+	        this.etaSeconds = source["etaSeconds"];
 	    }
 	}
+	export class MetadataDetailedStatus {
+	    progress: MetadataProgress;
+	    stats: database.MetadataDBStats;
+	    isRunning: boolean;
+	    isPaused: boolean;
+	    cooldownSeconds: number;
+	    backoffCount: number;
+	    sessionProcessed: number;
+	    sessionMatched: number;
+	    sessionSgdb: number;
+	    sessionNotFound: number;
+	    sessionErrors: number;
+	    startedAt: number;
+	    recentItems: MetadataRecentItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataDetailedStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.progress = this.convertValues(source["progress"], MetadataProgress);
+	        this.stats = this.convertValues(source["stats"], database.MetadataDBStats);
+	        this.isRunning = source["isRunning"];
+	        this.isPaused = source["isPaused"];
+	        this.cooldownSeconds = source["cooldownSeconds"];
+	        this.backoffCount = source["backoffCount"];
+	        this.sessionProcessed = source["sessionProcessed"];
+	        this.sessionMatched = source["sessionMatched"];
+	        this.sessionSgdb = source["sessionSgdb"];
+	        this.sessionNotFound = source["sessionNotFound"];
+	        this.sessionErrors = source["sessionErrors"];
+	        this.startedAt = source["startedAt"];
+	        this.recentItems = this.convertValues(source["recentItems"], MetadataRecentItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class SteamAnonymizedReview {
 	    id: string;
 	    votedUp: boolean;
@@ -922,6 +1207,271 @@ export namespace metadata {
 		    return a;
 		}
 	}
+
+}
+
+export namespace scrapers {
+	
+	export class SourceView {
+	    id: string;
+	    name: string;
+	    description?: string;
+	    outputFile: string;
+	    supportsUpdate: boolean;
+	    supportsFull: boolean;
+	    enabled: boolean;
+	    settingsSchema?: SettingField[];
+	    settings?: Record<string, any>;
+	    lastRun: number;
+	    lastMode?: string;
+	    lastStatus?: string;
+	    lastError?: string;
+	    lastItemCount: number;
+	    lastDurationMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SourceView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.outputFile = source["outputFile"];
+	        this.supportsUpdate = source["supportsUpdate"];
+	        this.supportsFull = source["supportsFull"];
+	        this.enabled = source["enabled"];
+	        this.settingsSchema = this.convertValues(source["settingsSchema"], SettingField);
+	        this.settings = source["settings"];
+	        this.lastRun = source["lastRun"];
+	        this.lastMode = source["lastMode"];
+	        this.lastStatus = source["lastStatus"];
+	        this.lastError = source["lastError"];
+	        this.lastItemCount = source["lastItemCount"];
+	        this.lastDurationMs = source["lastDurationMs"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SelectOption {
+	    value: string;
+	    label: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SelectOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.value = source["value"];
+	        this.label = source["label"];
+	    }
+	}
+	export class SettingField {
+	    key: string;
+	    label: string;
+	    description?: string;
+	    type: string;
+	    default?: any;
+	    placeholder?: string;
+	    required?: boolean;
+	    min?: number;
+	    max?: number;
+	    options?: SelectOption[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SettingField(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.label = source["label"];
+	        this.description = source["description"];
+	        this.type = source["type"];
+	        this.default = source["default"];
+	        this.placeholder = source["placeholder"];
+	        this.required = source["required"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.options = this.convertValues(source["options"], SelectOption);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class AddonView {
+	    id: string;
+	    name: string;
+	    version: string;
+	    author?: string;
+	    description?: string;
+	    homepage?: string;
+	    dir: string;
+	    isLinked: boolean;
+	    runtimeType: string;
+	    runtimeAvailable: boolean;
+	    runtimeError?: string;
+	    enabled: boolean;
+	    scheduleMode: string;
+	    scheduleHours: number;
+	    settingsSchema?: SettingField[];
+	    settings?: Record<string, any>;
+	    sources: SourceView[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AddonView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.version = source["version"];
+	        this.author = source["author"];
+	        this.description = source["description"];
+	        this.homepage = source["homepage"];
+	        this.dir = source["dir"];
+	        this.isLinked = source["isLinked"];
+	        this.runtimeType = source["runtimeType"];
+	        this.runtimeAvailable = source["runtimeAvailable"];
+	        this.runtimeError = source["runtimeError"];
+	        this.enabled = source["enabled"];
+	        this.scheduleMode = source["scheduleMode"];
+	        this.scheduleHours = source["scheduleHours"];
+	        this.settingsSchema = this.convertValues(source["settingsSchema"], SettingField);
+	        this.settings = source["settings"];
+	        this.sources = this.convertValues(source["sources"], SourceView);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConfigUpdate {
+	    addonId: string;
+	    scheduleMode: string;
+	    scheduleHours: number;
+	    addonSettings?: Record<string, any>;
+	    sourceSettings?: Record<string, any>;
+	    sourceEnabled?: Record<string, boolean>;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigUpdate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.addonId = source["addonId"];
+	        this.scheduleMode = source["scheduleMode"];
+	        this.scheduleHours = source["scheduleHours"];
+	        this.addonSettings = source["addonSettings"];
+	        this.sourceSettings = source["sourceSettings"];
+	        this.sourceEnabled = source["sourceEnabled"];
+	    }
+	}
+	export class LogLine {
+	    timestamp: number;
+	    addonId: string;
+	    sourceId: string;
+	    stream: string;
+	    level: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LogLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.timestamp = source["timestamp"];
+	        this.addonId = source["addonId"];
+	        this.sourceId = source["sourceId"];
+	        this.stream = source["stream"];
+	        this.level = source["level"];
+	        this.message = source["message"];
+	    }
+	}
+	export class RunProgressEvent {
+	    active: boolean;
+	    addonId?: string;
+	    addonName?: string;
+	    sourceId?: string;
+	    sourceName?: string;
+	    mode?: string;
+	    stage?: string;
+	    current: number;
+	    total: number;
+	    message?: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RunProgressEvent(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.active = source["active"];
+	        this.addonId = source["addonId"];
+	        this.addonName = source["addonName"];
+	        this.sourceId = source["sourceId"];
+	        this.sourceName = source["sourceName"];
+	        this.mode = source["mode"];
+	        this.stage = source["stage"];
+	        this.current = source["current"];
+	        this.total = source["total"];
+	        this.message = source["message"];
+	        this.error = source["error"];
+	    }
+	}
+	
+	
 
 }
 
