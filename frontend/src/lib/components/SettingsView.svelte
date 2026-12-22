@@ -23,6 +23,7 @@
     Magnet,
     BookOpen,
     Image as ImageIcon,
+    UsersThree,
     X
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../wailsjs/go/main/App';
@@ -30,6 +31,7 @@
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
   import TorrentCountryFilter from './TorrentCountryFilter.svelte';
   import MetadataSettingsView from './MetadataSettingsView.svelte';
+  import CommunitySettingsPanel from './community/CommunitySettingsPanel.svelte';
   import HelpView from './HelpView.svelte';
 
   interface StorageDrive {
@@ -74,9 +76,10 @@
     savedServers: ServerConfig[];
     torrentSources?: any[];
     torrentAllowedCountries?: string[];
+    community?: any;
   }
 
-  type SettingsTab = 'storage' | 'server' | 'torrents' | 'downloads' | 'metadata' | 'interface' | 'logs' | 'help' | 'about';
+  type SettingsTab = 'storage' | 'server' | 'torrents' | 'community' | 'downloads' | 'metadata' | 'interface' | 'logs' | 'help' | 'about';
 
   interface MetadataProgressProp {
     isSyncing: boolean;
@@ -396,7 +399,15 @@
           savedServers,
           activeServer,
           torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
-          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : []
+          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : [],
+          community: current.community
+            ? {
+                ...current.community,
+                signalingServers: Array.isArray(current.community.signalingServers)
+                  ? [...current.community.signalingServers]
+                  : []
+              }
+            : undefined
         };
 
         if (!selectedServerId && activeServer) {
@@ -829,6 +840,19 @@
             {(localSettings.torrentSources || []).length}
           </span>
         {/if}
+      </button>
+
+      <button
+        data-nav-item
+        type="button"
+        class="relative w-full flex items-center gap-2.5 px-3 py-2 rounded-[7px] text-[13px] transition-colors duration-150 cursor-pointer text-left {activeSubTab === 'community' ? 'bg-white/[0.08] text-white font-medium' : 'text-white/50 hover:text-white/90 hover:bg-white/[0.04]'}"
+        onclick={() => (activeSubTab = 'community')}
+      >
+        {#if activeSubTab === 'community'}
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+        {/if}
+        <UsersThree size={16} weight={activeSubTab === 'community' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'community' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <span>Сообщество</span>
       </button>
 
       <button
@@ -1484,6 +1508,10 @@
           />
         </div>
       </div>
+
+    <!-- COMMUNITY P2P -->
+    {:else if activeSubTab === 'community'}
+      <CommunitySettingsPanel settings={localSettings} onSaveSettings={(s: any) => { localSettings = s; onSaveSettings(s); }} />
 
     <!-- METADATA -->
     {:else if activeSubTab === 'metadata'}

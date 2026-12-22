@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gamevault/pkg/collections"
+	"gamevault/pkg/community"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
@@ -28,7 +29,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.2.7"
+const AppVersion = "1.3.0"
 
 // App struct
 type App struct {
@@ -38,6 +39,7 @@ type App struct {
 	steamService       *metadata.SteamService
 	steamManager       *steam.Manager
 	downloader         *downloader.DownloadManager
+	community          *community.CommunityService
 	collectionsService *collections.StopGameService
 	updater            *updater.Updater
 	scraperManager     *scrapers.Manager
@@ -176,6 +178,16 @@ func (a *App) startup(ctx context.Context) {
 
 	// Initialize external scraper addons manager & background scheduler
 	a.initScraperManager()
+
+	// Initialize Community P2P service and attach its swarm engine to DownloadManager
+	if commSvc, err := community.NewCommunityService(appDataDir, db, cfgMgr, a.steamService, a.emitEvent); err != nil {
+		log.Printf("[Community] Warning: failed to initialize community service: %v", err)
+	} else {
+		a.community = commSvc
+		a.downloader.SetP2PEngine(commSvc.TransferEngine())
+		commSvc.Start(ctx)
+		log.Printf("[Community] P2P service ready (peerId=%s)", commSvc.Identity().PeerID)
+	}
 
 	// Background check for updates after interface finishes initial load (if enabled in settings)
 	go func() {
@@ -383,6 +395,9 @@ func (a *App) shutdown(ctx context.Context) {
 	}
 	if a.steamService != nil {
 		a.steamService.StopBackgroundEnrichment()
+	}
+	if a.community != nil {
+		a.community.Stop()
 	}
 	if a.downloader != nil {
 		a.downloader.Shutdown()
