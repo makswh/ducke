@@ -253,6 +253,10 @@
   });
 
   onDestroy(() => {
+    const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if (fsEl && (fsEl === playerContainer || fsEl === videoElement)) {
+      document.exitFullscreen?.().catch(() => {});
+    }
     destroyHls();
   });
 
@@ -317,11 +321,42 @@
 
   onMount(() => {
     const handleFs = () => {
-      isFullscreen = !!document.fullscreenElement;
+      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      isFullscreen = !!fsEl && (fsEl === playerContainer || fsEl === videoElement);
+    };
+    const handleFsKeyDown = (e: KeyboardEvent) => {
+      if (!isFullscreen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        document.exitFullscreen?.().catch(() => {});
+      } else if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleFullscreen(e);
+      } else if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePlay(e);
+      } else if (e.key === 'm' || e.key === 'M' || e.key === 'ь' || e.key === 'Ь') {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMute(e);
+      }
     };
     document.addEventListener('fullscreenchange', handleFs);
+    document.addEventListener('webkitfullscreenchange', handleFs);
+    window.addEventListener('keydown', handleFsKeyDown);
     return () => {
       document.removeEventListener('fullscreenchange', handleFs);
+      document.removeEventListener('webkitfullscreenchange', handleFs);
+      window.removeEventListener('keydown', handleFsKeyDown);
     };
   });
 
@@ -349,7 +384,7 @@
 
 <div
   bind:this={playerContainer}
-  class="relative w-full h-full bg-black flex items-center justify-center overflow-hidden group select-none {className}"
+  class="relative bg-black flex items-center justify-center overflow-hidden group select-none {isFullscreen ? 'w-screen h-screen max-w-none max-h-none rounded-none' : 'w-full h-full'} {className}"
 >
   <!-- HTML5 Video Element -->
   <video

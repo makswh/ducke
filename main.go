@@ -20,9 +20,13 @@ var assets embed.FS
 //go:embed build/appicon.png
 var icon []byte
 
+//go:embed build/windows/icon.ico
+var trayIconICO []byte
+
 func main() {
 	// Create an instance of the app structure
 	app := NewApp()
+	app.trayIconICO = trayIconICO
 
 	// Enable WebView2 GPU hardware acceleration by default for smooth 60fps animations and hardware video decoding.
 	// Can be disabled via --disable-gpu flag or DUCKE_DISABLE_GPU=1 environment variable if troubleshooting virtual display drivers.
@@ -58,6 +62,7 @@ func main() {
 		OnDomReady: func(ctx context.Context) {
 			wailsRuntime.WindowCenter(ctx)
 			wailsRuntime.WindowShow(ctx)
+			app.onWindowReady()
 			go func() {
 				time.Sleep(100 * time.Millisecond)
 				if app.cfgManager != nil {
@@ -66,7 +71,8 @@ func main() {
 				wailsRuntime.EventsEmit(ctx, "torrents:updated", nil)
 			}()
 		},
-		OnShutdown: app.shutdown,
+		OnBeforeClose: app.beforeClose,
+		OnShutdown:    app.shutdown,
 		Bind: []interface{}{
 			app,
 		},

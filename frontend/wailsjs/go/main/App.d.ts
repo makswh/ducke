@@ -152,6 +152,8 @@ export function PauseDownload(arg1:string):Promise<void>;
 
 export function PauseMetadataSync():Promise<metadata.MetadataProgress>;
 
+export function QuitApp():Promise<void>;
+
 export function RefreshScraperAddons():Promise<Array<scrapers.AddonView>>;
 
 export function RemoveFromFavorites(arg1:number):Promise<void>;
@@ -201,6 +203,10 @@ export function SetFavoriteLaunchConfig(arg1:number,arg2:string,arg3:string):Pro
 export function SetFavoriteStatus(arg1:number,arg2:string):Promise<void>;
 
 export function SetScraperAddonEnabled(arg1:string,arg2:boolean):Promise<void>;
+
+export function ShowFromTray():Promise<void>;
+
+export function StartAutoUpdate():Promise<void>;
 
 export function StartDDLDownload(arg1:number,arg2:string,arg3:string):Promise<string>;
 

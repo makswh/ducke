@@ -11,8 +11,9 @@
   import { sound } from '../../../navigation/audio';
 
   let {
-    appInfo = { name: 'Ducke', version: '1.2.3' },
+    appInfo = { name: 'Ducke', version: '1.2.6' },
     enableLogs = $bindable(false),
+    autoCheckUpdates = $bindable(true),
     isClearingCache = false,
     cacheClearMessage = null as string | null,
     isCheckingUpdate = false,
@@ -21,10 +22,13 @@
     updateProgress = null as any,
     isDownloadingUpdate = false,
     isUpdateReadyToInstall = false,
+    isApplyingUpdate = false,
     updateErrorMessage = $bindable<string | null>(null),
     onCheckUpdates = (() => {}) as () => void,
     onStartDownloadUpdate = (() => {}) as () => void,
     onApplyUpdate = (() => {}) as () => void,
+    onOpenReleaseUrl = ((_url: string) => {}) as (url: string) => void,
+    onToggleAutoCheckUpdates = (() => {}) as () => void,
     onOpenConfigFolder = (() => {}) as () => void,
     onClearCache = (() => {}) as () => void,
     onToggleLogs = (() => {}) as () => void,
@@ -33,6 +37,7 @@
   }: {
     appInfo?: { name: string; version: string };
     enableLogs?: boolean;
+    autoCheckUpdates?: boolean;
     isClearingCache?: boolean;
     cacheClearMessage?: string | null;
     isCheckingUpdate?: boolean;
@@ -41,10 +46,13 @@
     updateProgress?: any;
     isDownloadingUpdate?: boolean;
     isUpdateReadyToInstall?: boolean;
+    isApplyingUpdate?: boolean;
     updateErrorMessage?: string | null;
     onCheckUpdates?: () => void;
     onStartDownloadUpdate?: () => void;
     onApplyUpdate?: () => void;
+    onOpenReleaseUrl?: (url: string) => void;
+    onToggleAutoCheckUpdates?: () => void;
     onOpenConfigFolder?: () => void;
     onClearCache?: () => void;
     onToggleLogs?: () => void;
@@ -74,12 +82,28 @@
         <button
           data-nav-item
           type="button"
-          disabled={isCheckingUpdate || isDownloadingUpdate}
+          disabled={isCheckingUpdate || isDownloadingUpdate || isApplyingUpdate}
           class="px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-2 disabled:opacity-50"
           onclick={onCheckUpdates}
         >
           <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin' : ''}" />
           <span>{isCheckingUpdate ? 'Проверка...' : 'Проверить обновления'}</span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between pt-2">
+        <div>
+          <span class="text-sm font-bold text-white font-mono">Проверять обновления при запуске</span>
+          <p class="text-xs text-[#64748b] font-mono">Автоматически искать новые версии при открытии Ducke</p>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Проверять обновления при запуске"
+          class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {autoCheckUpdates ? 'bg-sky-500' : 'bg-white/10'}"
+          onclick={onToggleAutoCheckUpdates}
+        >
+          <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {autoCheckUpdates ? 'left-7' : 'left-1'}"></span>
         </button>
       </div>
 
@@ -101,7 +125,25 @@
         </div>
       {/if}
 
-      {#if updateCheckResult?.hasUpdate}
+      {#if updateCheckResult?.assetMissing}
+        <div class="p-3 rounded-[10px] bg-white/[0.04] border border-white/10 text-xs font-mono text-[#cbd5e1] flex items-center justify-between gap-3">
+          <span>
+            Релиз v{String(updateCheckResult.latestVersion || '').replace(/^v/i, '')} опубликован на GitHub, но сборка для этой ОС ещё не загружена.
+          </span>
+          {#if updateCheckResult.releaseUrl}
+            <button
+              data-nav-item
+              type="button"
+              class="px-3 py-1.5 rounded-[8px] bg-white/10 hover:bg-white/20 text-white text-xs font-mono font-bold cursor-pointer transition-colors shrink-0"
+              onclick={() => onOpenReleaseUrl(updateCheckResult.releaseUrl)}
+            >
+              Открыть релиз
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if updateCheckResult?.hasUpdate && updateCheckResult?.downloadUrl}
         <div class="p-4 rounded-[14px] bg-[#0c1017] border border-sky-500/30 space-y-3">
           <div class="flex items-center justify-between gap-4">
             <div class="flex items-center gap-2">
@@ -115,7 +157,12 @@
               {/if}
             </div>
 
-            {#if !isDownloadingUpdate && !isUpdateReadyToInstall}
+            {#if isApplyingUpdate}
+              <div class="flex items-center gap-2 text-xs font-mono text-white">
+                <RefreshCw class="w-3.5 h-3.5 animate-spin text-sky-400" />
+                <span>Установка и перезапуск...</span>
+              </div>
+            {:else if !isDownloadingUpdate && !isUpdateReadyToInstall}
               <button
                 data-nav-item
                 type="button"
@@ -123,7 +170,7 @@
                 onclick={onStartDownloadUpdate}
               >
                 <Download class="w-4 h-4 stroke-[2.5]" />
-                <span>Скачать обновление</span>
+                <span>Обновить</span>
               </button>
             {:else if isUpdateReadyToInstall}
               <button
@@ -133,7 +180,7 @@
                 onclick={onApplyUpdate}
               >
                 <Check class="w-4 h-4 stroke-[3]" />
-                <span>Перезапустить и обновить</span>
+                <span>Перезапустить</span>
               </button>
             {/if}
           </div>

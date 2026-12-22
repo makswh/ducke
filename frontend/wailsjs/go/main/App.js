@@ -282,6 +282,10 @@ export function PauseMetadataSync() {
   return window['go']['main']['App']['PauseMetadataSync']();
 }
 
+export function QuitApp() {
+  return window['go']['main']['App']['QuitApp']();
+}
+
 export function RefreshScraperAddons() {
   return window['go']['main']['App']['RefreshScraperAddons']();
 }
@@ -380,6 +384,14 @@ export function SetFavoriteStatus(arg1, arg2) {
 
 export function SetScraperAddonEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetScraperAddonEnabled'](arg1, arg2);
+}
+
+export function ShowFromTray() {
+  return window['go']['main']['App']['ShowFromTray']();
+}
+
+export function StartAutoUpdate() {
+  return window['go']['main']['App']['StartAutoUpdate']();
 }
 
 export function StartDDLDownload(arg1, arg2, arg3) {

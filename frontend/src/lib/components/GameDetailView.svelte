@@ -1500,7 +1500,7 @@
     window.addEventListener('pointerdown', handleWindowPointerDown, true);
 
     const onFsChange = () => {
-      isScreenshotFullscreen = !!document.fullscreenElement;
+      isScreenshotFullscreen = document.fullscreenElement === screenshotViewport;
     };
     document.addEventListener('fullscreenchange', onFsChange);
 
@@ -1841,7 +1841,7 @@
             <!-- Viewport -->
             <div
               bind:this={screenshotViewport}
-              class="relative w-full aspect-video max-h-[480px] rounded-[10px] overflow-hidden bg-black/50 group/viewer flex items-center justify-center select-none"
+              class="relative w-full aspect-video overflow-hidden group/viewer flex items-center justify-center select-none {isScreenshotFullscreen ? 'w-screen h-screen max-w-none max-h-none rounded-none bg-black' : 'max-h-[480px] rounded-[10px] bg-black/50'}"
             >
               {#if activeMedia?.type === 'video'}
                 <VideoPlayer

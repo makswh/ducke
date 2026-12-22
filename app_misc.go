@@ -71,6 +71,64 @@ func (a *App) ApplyUpdateAndRestart() error {
 	return a.updater.ApplyUpdateAndRestart()
 }
 
+// StartAutoUpdate downloads the latest installable update, applies it, and restarts the application.
+func (a *App) StartAutoUpdate() error {
+	if a.updater == nil {
+		return fmt.Errorf("updater service not initialized")
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[Updater] Recovered from panic in auto-update goroutine: %v", r)
+				if a.ctx != nil {
+					wailsRuntime.EventsEmit(a.ctx, "update:error", fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
+				}
+			}
+		}()
+
+		st := a.updater.GetStatus()
+		if st.UpdateInfo == nil || !st.UpdateInfo.HasUpdate || st.UpdateInfo.DownloadURL == "" {
+			checkCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			info, err := a.updater.CheckForUpdates(checkCtx)
+			cancel()
+			if err != nil {
+				if a.ctx != nil {
+					wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
+				}
+				return
+			}
+			if info == nil || !info.HasUpdate || info.DownloadURL == "" {
+				if a.ctx != nil {
+					wailsRuntime.EventsEmit(a.ctx, "update:error", "Обновление для этой ОС недоступно для скачивания")
+				}
+				return
+			}
+		}
+
+		_, err := a.updater.DownloadUpdate(context.Background(), func(p updater.UpdateProgress) {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "update:progress", p)
+			}
+		})
+		if err != nil {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
+			}
+			return
+		}
+
+		if a.ctx != nil {
+			wailsRuntime.EventsEmit(a.ctx, "update:applying", true)
+		}
+		if err := a.updater.ApplyUpdateAndRestart(); err != nil {
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
+			}
+		}
+	}()
+	return nil
+}
+
 // GetUpdateStatus returns current updater status
 func (a *App) GetUpdateStatus() updater.UpdateStatus {
 	if a.updater == nil {

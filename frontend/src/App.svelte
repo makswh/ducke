@@ -17,6 +17,7 @@
   import { catalogStore } from './lib/stores/catalog.svelte';
   import ErrorBoundary from './lib/components/ErrorBoundary.svelte';
   import WelcomeWizardView from './lib/components/WelcomeWizardView.svelte';
+  import UpdateModal from './lib/components/UpdateModal.svelte';
 
   import {
     GetCatalog,
@@ -50,16 +51,23 @@
     ExportLogs,
     GetAppInfo,
     GetMetadataProgress,
-    UpdateSpeedLimit
+    UpdateSpeedLimit,
+    QuitApp,
+    StartAutoUpdate,
+    GetUpdateStatus
   } from '../wailsjs/go/main/App';
 
-  import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen } from '../wailsjs/runtime/runtime';
+  import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from '../wailsjs/runtime/runtime';
 
   // Application State (Svelte 5 Runes)
   let displayMode = $state<'desktop' | 'bigpicture'>('desktop');
   let activeTab = $state<'home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings'>('storefront');
 
   function switchToBigPicture() {
+    enteredWindowFullscreenForMedia = false;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
     displayMode = 'bigpicture';
     if (activeTab === 'catalog' || activeTab === 'torrents' || activeTab === 'favorites') {
       activeTab = 'library';
@@ -74,6 +82,10 @@
   }
 
   function switchToDesktop() {
+    enteredWindowFullscreenForMedia = false;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
     displayMode = 'desktop';
     if (activeTab === 'home' || activeTab === 'library') {
       activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'settings');
@@ -101,8 +113,14 @@
   let isShortcutsHelpOpen = $state<boolean>(false);
   let isWelcomeWizardOpen = $state<boolean>(false);
   let hasDismissedWizard = $state<boolean>(false);
-  let appVersion = $state<string>('1.2.3');
+  let appVersion = $state<string>('1.2.6');
   let availableUpdateVersion = $state<string>('');
+  let isUpdateModalOpen = $state<boolean>(false);
+  let updateModalInfo = $state<any>(null);
+  let updateModalStatus = $state<'available' | 'downloading' | 'applying' | 'error'>('available');
+  let updateModalProgress = $state<any>(null);
+  let updateModalError = $state<string>('');
+  let dismissedUpdateVersion = $state<string>('');
   let metadataProgress = $state<{
     isSyncing: boolean;
     isPaused?: boolean;
@@ -597,16 +615,58 @@
     activeTab = 'favorites';
   }
 
+  function openUpdateModal(info: any, force = false) {
+    if (!info || !info.hasUpdate || !info.downloadUrl) return;
+    const cleanVer = String(info.latestVersion || '').replace(/^v/i, '');
+    if (!force && dismissedUpdateVersion && dismissedUpdateVersion === cleanVer) {
+      return;
+    }
+    updateModalInfo = info;
+    if (updateModalStatus !== 'downloading' && updateModalStatus !== 'applying') {
+      updateModalStatus = 'available';
+      updateModalError = '';
+      updateModalProgress = null;
+    }
+    isUpdateModalOpen = true;
+  }
+
+  function handleStartAutoUpdate() {
+    updateModalStatus = 'downloading';
+    updateModalError = '';
+    updateModalProgress = {
+      downloadedBytes: 0,
+      totalBytes: updateModalInfo?.assetSize || 0,
+      percent: 0,
+      speedBytesPerSec: 0,
+      done: false
+    };
+    StartAutoUpdate().catch((e: any) => {
+      updateModalStatus = 'error';
+      updateModalError = e?.message || String(e) || 'Не удалось запустить обновление';
+    });
+  }
+
+  function handleDismissUpdateModal() {
+    if (updateModalStatus === 'downloading' || updateModalStatus === 'applying') return;
+    if (updateModalInfo?.latestVersion) {
+      dismissedUpdateVersion = String(updateModalInfo.latestVersion).replace(/^v/i, '');
+    }
+    isUpdateModalOpen = false;
+  }
+
   async function handleCheckForUpdates() {
     showToast('Проверка обновлений...');
     try {
       const res = await CheckForUpdates();
-      if (res && (res.hasUpdate || (res as any).updateAvailable)) {
+      if (res && res.hasUpdate && res.downloadUrl) {
         const cleanVer = String(res.latestVersion || '').replace(/^v/i, '');
-        showToast(`Доступно обновление: v${cleanVer}`);
-        handleOpenSettingsSubTab('about');
+        availableUpdateVersion = cleanVer;
+        openUpdateModal(res, true);
+      } else if (res && (res as any).assetMissing) {
+        const latestVer = String(res.latestVersion || '').replace(/^v/i, '');
+        showToast(`Релиз v${latestVer} найден, но сборка для этой ОС ещё не загружена`);
       } else {
-        const curVer = String(res?.currentVersion || '1.2.3').replace(/^v/i, '');
+        const curVer = String(res?.currentVersion || appVersion).replace(/^v/i, '');
         showToast(`Установлена последняя версия (v${curVer})`);
       }
     } catch (e: any) {
@@ -663,10 +723,48 @@
 
   let handleGlobalShortcuts: ((e: KeyboardEvent) => void) | null = null;
   let handleAppNavigate: ((e: any) => void) | null = null;
+  let handleFullscreenChange: (() => void) | null = null;
+  let enteredWindowFullscreenForMedia = false;
+  let mediaFullscreenSeq = 0;
   let torrentsUpdatedDebounce: any = null;
   const eventUnsubscribers: Array<() => void> = [];
 
   onMount(() => {
+    handleFullscreenChange = () => {
+      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      if (fsEl) {
+        const seq = ++mediaFullscreenSeq;
+        WindowIsFullscreen()
+          .then((alreadyWindowFs) => {
+            if (seq !== mediaFullscreenSeq) return;
+            const currentFsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+            if (!currentFsEl) return;
+            if (!alreadyWindowFs && displayMode !== 'bigpicture') {
+              enteredWindowFullscreenForMedia = true;
+              WindowFullscreen();
+            }
+          })
+          .catch(() => {
+            if (seq !== mediaFullscreenSeq) return;
+            const currentFsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+            if (currentFsEl && displayMode !== 'bigpicture') {
+              enteredWindowFullscreenForMedia = true;
+              WindowFullscreen();
+            }
+          });
+      } else {
+        mediaFullscreenSeq++;
+        if (enteredWindowFullscreenForMedia) {
+          enteredWindowFullscreenForMedia = false;
+          if (displayMode !== 'bigpicture') {
+            WindowUnfullscreen();
+          }
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+
     handleAppNavigate = (e: any) => {
       if (e?.detail?.tab) {
         activeTab = e.detail.tab;
@@ -730,11 +828,26 @@
 
     // Listen to background update notifications
     eventUnsubscribers.push(EventsOn('update:available', (info: any) => {
-      if (info && info.hasUpdate) {
+      if (info && info.hasUpdate && info.downloadUrl) {
         const cleanVer = String(info.latestVersion || '').replace(/^v/i, '');
         availableUpdateVersion = cleanVer;
-        showToast(`Доступна новая версия Ducke v${cleanVer}`);
+        openUpdateModal(info, false);
       }
+    }));
+    eventUnsubscribers.push(EventsOn('update:progress', (prog: any) => {
+      if (prog) {
+        updateModalProgress = prog;
+        if (updateModalStatus !== 'applying') {
+          updateModalStatus = 'downloading';
+        }
+      }
+    }));
+    eventUnsubscribers.push(EventsOn('update:applying', () => {
+      updateModalStatus = 'applying';
+    }));
+    eventUnsubscribers.push(EventsOn('update:error', (err: any) => {
+      updateModalStatus = 'error';
+      updateModalError = typeof err === 'string' ? err : (err?.message || 'Ошибка обновления');
     }));
 
     // Listen to real-time torrent catalog updates with debouncing
@@ -753,6 +866,15 @@
 
     loadInitialData();
     downloadsStore.init();
+    GetUpdateStatus()
+      .then((status: any) => {
+        if (status?.state === 'available' && status.updateInfo?.hasUpdate && status.updateInfo?.downloadUrl) {
+          const cleanVer = String(status.updateInfo.latestVersion || '').replace(/^v/i, '');
+          availableUpdateVersion = cleanVer;
+          openUpdateModal(status.updateInfo, false);
+        }
+      })
+      .catch(() => {});
     GetMetadataProgress()
       .then((p: any) => {
         if (p) {
@@ -889,6 +1011,18 @@
   });
 
   onDestroy(() => {
+    if (handleFullscreenChange) {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    }
+    if (enteredWindowFullscreenForMedia) {
+      enteredWindowFullscreenForMedia = false;
+      try {
+        WindowUnfullscreen();
+      } catch {
+        // ignore
+      }
+    }
     if (handleAppNavigate) {
       window.removeEventListener('app:navigate', handleAppNavigate);
     }
@@ -944,7 +1078,7 @@
     onOpenConfigFolder={handleOpenConfigFolder}
     onClearMetadataCache={handleClearMetadataCache}
     onSwitchToDesktop={switchToDesktop}
-    onCloseApp={() => Quit()}
+    onCloseApp={() => QuitApp().catch(() => Quit())}
   />
 {:else}
   <!-- Full-viewport Master-Detail Application Shell (Desktop View) -->
@@ -1177,4 +1311,14 @@
     <GamepadHUD isVisible={isGamepadConnected} />
   </div>
 {/if}
+
+<UpdateModal
+  isOpen={isUpdateModalOpen}
+  updateInfo={updateModalInfo}
+  status={updateModalStatus}
+  progress={updateModalProgress}
+  errorMessage={updateModalError}
+  onUpdate={handleStartAutoUpdate}
+  onDismiss={handleDismissUpdateModal}
+/>
 </ErrorBoundary>

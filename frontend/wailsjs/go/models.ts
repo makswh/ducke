@@ -239,6 +239,7 @@ export namespace config {
 	    steamApiKey: string;
 	    enableLogs: boolean;
 	    autoExtractArchives: boolean;
+	    autoCheckUpdates: boolean;
 	    activeServer?: ServerConfig;
 	    savedServers: ServerConfig[];
 	    torrentSources: TorrentSourceConfig[];
@@ -258,6 +259,7 @@ export namespace config {
 	        this.steamApiKey = source["steamApiKey"];
 	        this.enableLogs = source["enableLogs"];
 	        this.autoExtractArchives = source["autoExtractArchives"];
+	        this.autoCheckUpdates = source["autoCheckUpdates"];
 	        this.activeServer = this.convertValues(source["activeServer"], ServerConfig);
 	        this.savedServers = this.convertValues(source["savedServers"], ServerConfig);
 	        this.torrentSources = this.convertValues(source["torrentSources"], TorrentSourceConfig);
@@ -1516,6 +1518,7 @@ export namespace updater {
 	    downloadUrl: string;
 	    assetName: string;
 	    assetSize: number;
+	    assetMissing?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new UpdateInfo(source);
@@ -1533,6 +1536,7 @@ export namespace updater {
 	        this.downloadUrl = source["downloadUrl"];
 	        this.assetName = source["assetName"];
 	        this.assetSize = source["assetSize"];
+	        this.assetMissing = source["assetMissing"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

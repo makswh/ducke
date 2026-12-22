@@ -19,11 +19,13 @@ const (
 	DefaultTimeout    = 30 * time.Second
 )
 
-// GitHubRelease represents relevant fields from GitHub /releases/latest endpoint
+// GitHubRelease represents relevant fields from GitHub releases API endpoints
 type GitHubRelease struct {
 	TagName     string        `json:"tag_name"`
 	Name        string        `json:"name"`
 	Body        string        `json:"body"`
+	Draft       bool          `json:"draft"`
+	Prerelease  bool          `json:"prerelease"`
 	PublishedAt time.Time     `json:"published_at"`
 	HTMLURL     string        `json:"html_url"`
 	Assets      []GitHubAsset `json:"assets"`
@@ -44,6 +46,7 @@ type Updater struct {
 	Repo           string
 	CurrentVersion string
 	AppDataDir     string
+	APIBaseURL     string
 	HTTPClient     *http.Client
 	DownloadClient *http.Client
 	BeforeExit     func()
@@ -77,6 +80,7 @@ func NewUpdater(repo, currentVersion, appDataDir string) *Updater {
 		Repo:           repo,
 		CurrentVersion: currentVersion,
 		AppDataDir:     appDataDir,
+		APIBaseURL:     "https://api.github.com",
 		HTTPClient: &http.Client{
 			Timeout: DefaultTimeout,
 		},
@@ -120,13 +124,17 @@ func (u *Updater) GetStatus() UpdateStatus {
 	return u.status
 }
 
-// CheckForUpdates queries GitHub API for the latest release
+// CheckForUpdates queries GitHub API for recent releases and picks the newest installable release for this OS/arch.
 func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 	u.mu.Lock()
 	u.status = UpdateStatus{State: "checking"}
 	u.mu.Unlock()
 
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", u.Repo)
+	baseURL := strings.TrimRight(u.APIBaseURL, "/")
+	if baseURL == "" {
+		baseURL = "https://api.github.com"
+	}
+	apiURL := fmt.Sprintf("%s/repos/%s/releases?per_page=10", baseURL, u.Repo)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
@@ -160,44 +168,85 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 		return nil, err
 	}
 
-	var rel GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	var releases []GitHubRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		u.setError(fmt.Sprintf("Не удалось разобрать ответ GitHub: %v", err))
 		return nil, err
 	}
 
-	hasUpdate := IsNewerVersion(u.CurrentVersion, rel.TagName)
+	var bestInstallable *GitHubRelease
+	var bestInstallableAsset *GitHubAsset
+	var newestOverall *GitHubRelease
 
-	// Locate appropriate asset for current OS/Arch
-	matchedAsset := u.findMatchingAsset(rel.Assets)
-
-	info := &UpdateInfo{
-		CurrentVersion: u.CurrentVersion,
-		LatestVersion:  rel.TagName,
-		HasUpdate:      hasUpdate,
-		ReleaseName:    rel.Name,
-		ReleaseNotes:   rel.Body,
-		ReleaseDate:    rel.PublishedAt,
-		ReleaseURL:     rel.HTMLURL,
+	for i := range releases {
+		rel := &releases[i]
+		if rel.Draft || rel.Prerelease || strings.TrimSpace(rel.TagName) == "" {
+			continue
+		}
+		if newestOverall == nil || CompareVersions(rel.TagName, newestOverall.TagName) > 0 {
+			newestOverall = rel
+		}
+		if !IsNewerVersion(u.CurrentVersion, rel.TagName) {
+			continue
+		}
+		if asset := u.findMatchingAsset(rel.Assets); asset != nil {
+			if bestInstallable == nil || CompareVersions(rel.TagName, bestInstallable.TagName) > 0 {
+				bestInstallable = rel
+				bestInstallableAsset = asset
+			}
+		}
 	}
 
-	if matchedAsset != nil {
-		info.DownloadURL = matchedAsset.BrowserDownloadURL
-		info.AssetName = matchedAsset.Name
-		info.AssetSize = matchedAsset.Size
-	}
-
-	u.mu.Lock()
-	if hasUpdate {
+	var info *UpdateInfo
+	if bestInstallable != nil && bestInstallableAsset != nil {
+		info = &UpdateInfo{
+			CurrentVersion: u.CurrentVersion,
+			LatestVersion:  bestInstallable.TagName,
+			HasUpdate:      true,
+			AssetMissing:   false,
+			ReleaseName:    bestInstallable.Name,
+			ReleaseNotes:   bestInstallable.Body,
+			ReleaseDate:    bestInstallable.PublishedAt,
+			ReleaseURL:     bestInstallable.HTMLURL,
+			DownloadURL:    bestInstallableAsset.BrowserDownloadURL,
+			AssetName:      bestInstallableAsset.Name,
+			AssetSize:      bestInstallableAsset.Size,
+		}
+		u.mu.Lock()
 		u.status = UpdateStatus{
 			State:      "available",
 			UpdateInfo: info,
 		}
-	} else {
-		u.status = UpdateStatus{
-			State:      "up_to_date",
-			UpdateInfo: info,
+		u.mu.Unlock()
+		return info, nil
+	}
+
+	if newestOverall != nil && IsNewerVersion(u.CurrentVersion, newestOverall.TagName) {
+		info = &UpdateInfo{
+			CurrentVersion: u.CurrentVersion,
+			LatestVersion:  newestOverall.TagName,
+			HasUpdate:      false,
+			AssetMissing:   true,
+			ReleaseName:    newestOverall.Name,
+			ReleaseNotes:   newestOverall.Body,
+			ReleaseDate:    newestOverall.PublishedAt,
+			ReleaseURL:     newestOverall.HTMLURL,
 		}
+	} else {
+		info = &UpdateInfo{
+			CurrentVersion: u.CurrentVersion,
+			HasUpdate:      false,
+		}
+		if newestOverall != nil {
+			info.LatestVersion = newestOverall.TagName
+			info.ReleaseURL = newestOverall.HTMLURL
+		}
+	}
+
+	u.mu.Lock()
+	u.status = UpdateStatus{
+		State:      "up_to_date",
+		UpdateInfo: info,
 	}
 	u.mu.Unlock()
 
@@ -300,8 +349,17 @@ func (u *Updater) findMatchingAssetForEnv(assets []GitHubAsset, osName, archName
 // DownloadUpdate downloads the release asset file to temporary updates directory
 func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallback) (string, error) {
 	u.mu.Lock()
+	if u.status.State == "downloading" || u.status.State == "applying" {
+		u.mu.Unlock()
+		return "", fmt.Errorf("обновление уже выполняется")
+	}
 	info := u.status.UpdateInfo
 	if info == nil || info.DownloadURL == "" {
+		u.status = UpdateStatus{
+			State:        "error",
+			ErrorMessage: "нет ссылки для загрузки обновления",
+			UpdateInfo:   info,
+		}
 		u.mu.Unlock()
 		return "", fmt.Errorf("нет ссылки для загрузки обновления")
 	}
@@ -390,6 +448,8 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, wErr := out.Write(buf[:n]); wErr != nil {
+				_ = out.Close()
+				_ = os.Remove(tempPath)
 				u.setError(wErr.Error())
 				return "", wErr
 			}
@@ -429,6 +489,8 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 			if rErr == io.EOF {
 				break
 			}
+			_ = out.Close()
+			_ = os.Remove(tempPath)
 			u.setError(rErr.Error())
 			return "", rErr
 		}

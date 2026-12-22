@@ -14,6 +14,7 @@ type UpdateInfo struct {
 	DownloadURL    string    `json:"downloadUrl"`
 	AssetName      string    `json:"assetName"`
 	AssetSize      int64     `json:"assetSize"`
+	AssetMissing   bool      `json:"assetMissing,omitempty"`
 }
 
 // UpdateProgress models streaming progress during asset download
@@ -28,7 +29,7 @@ type UpdateProgress struct {
 
 // UpdateStatus represents the state machine of the updater
 type UpdateStatus struct {
-	State        string      `json:"state"` // "idle", "checking", "available", "up_to_date", "downloading", "ready_to_install", "error"
+	State        string      `json:"state"` // "idle", "checking", "available", "up_to_date", "downloading", "ready_to_install", "applying", "error"
 	ErrorMessage string      `json:"errorMessage,omitempty"`
 	UpdateInfo   *UpdateInfo `json:"updateInfo,omitempty"`
 }

@@ -72,14 +72,57 @@ func (u *Updater) ApplyUpdateAndRestart() error {
 	batchPath := filepath.Join(scriptDir, "ducke_updater.bat")
 	pid := os.Getpid()
 
-	batchContent := fmt.Sprintf(`@echo off
+	batchContent := buildWindowsUpdaterBatch(pid, tempExtractedExe, currentExe, oldExe, downloadedFile, installDir)
+
+	if err := os.WriteFile(batchPath, []byte(batchContent), 0755); err != nil {
+		return fmt.Errorf("не удалось создать скрипт обновления: %w", err)
+	}
+
+	u.mu.Lock()
+	prevStatus := u.status
+	u.status = UpdateStatus{
+		State:      "applying",
+		UpdateInfo: u.status.UpdateInfo,
+	}
+	u.mu.Unlock()
+
+	cmd := exec.Command("cmd.exe")
+	cmd.Dir = installDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CmdLine:       fmt.Sprintf(`cmd.exe /D /C ""%s""`, batchPath),
+		CreationFlags: 0x08000000 | 0x00000200, // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+	}
+
+	if err := cmd.Start(); err != nil {
+		u.mu.Lock()
+		u.status = prevStatus
+		u.mu.Unlock()
+		u.setError(fmt.Sprintf("не удалось запустить процесс обновления: %v", err))
+		return fmt.Errorf("не удалось запустить процесс обновления: %w", err)
+	}
+
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		if u.BeforeExit != nil {
+			u.BeforeExit()
+		}
+		os.Exit(0)
+	}()
+
+	return nil
+}
+
+func buildWindowsUpdaterBatch(pid int, tempExtractedExe, currentExe, oldExe, downloadedFile, installDir string) string {
+	return fmt.Sprintf(`@echo off
+setlocal enabledelayedexpansion
 chcp 65001 >nul
-set /aTRIES=0
+set /a TRIES=0
 :WAIT_PID
 tasklist /FI "PID eq %d" 2>NUL | findstr /R /C:"\<%d\>" >NUL
 if not errorlevel 1 (
     set /a TRIES+=1
-    if %%TRIES%% lss 30 (
+    if !TRIES! lss 30 (
         ping 127.0.0.1 -n 2 >nul
         goto WAIT_PID
     )
@@ -87,22 +130,22 @@ if not errorlevel 1 (
 
 ping 127.0.0.1 -n 2 >nul
 
+if not exist "%s" goto AFTER_MOVE
+set /a MOVETRIES=0
+:RETRY_MOVE
+move /Y "%s" "%s" >nul 2>&1
+if errorlevel 1 (
+    copy /Y /B "%s" "%s" >nul 2>&1
+    if not errorlevel 1 del /F /Q "%s" >nul 2>&1
+)
 if exist "%s" (
-    set /a MOVETRIES=0
-    :RETRY_MOVE
-    move /Y "%s" "%s" >nul 2>&1
-    if errorlevel 1 (
-        copy /Y /B "%s" "%s" >nul 2>&1
-        if not errorlevel 1 del /F /Q "%s" >nul 2>&1
-    )
-    if exist "%s" (
-        set /a MOVETRIES+=1
-        if %%MOVETRIES%% lss 10 (
-            ping 127.0.0.1 -n 2 >nul
-            goto RETRY_MOVE
-        )
+    set /a MOVETRIES+=1
+    if !MOVETRIES! lss 10 (
+        ping 127.0.0.1 -n 2 >nul
+        goto RETRY_MOVE
     )
 )
+:AFTER_MOVE
 
 if exist "%s" del /F /Q "%s" >nul 2>&1
 if exist "%s" del /F /Q "%s" >nul 2>&1
@@ -119,31 +162,6 @@ start "" /D "%s" "%s"
 		downloadedFile, downloadedFile,
 		installDir, currentExe,
 	)
-
-	if err := os.WriteFile(batchPath, []byte(batchContent), 0755); err != nil {
-		return fmt.Errorf("не удалось создать скрипт обновления: %w", err)
-	}
-
-	cmd := exec.Command("cmd.exe", "/C", batchPath)
-	cmd.Dir = installDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: 0x08000000 | 0x00000200, // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-	}
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("не удалось запустить процесс обновления: %w", err)
-	}
-
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		if u.BeforeExit != nil {
-			u.BeforeExit()
-		}
-		os.Exit(0)
-	}()
-
-	return nil
 }
 
 func prepareWindowsBinary(downloadedFile, destExePath string) error {

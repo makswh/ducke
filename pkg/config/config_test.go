@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -194,5 +195,45 @@ func TestUpdateTorrentSources_ConcurrentNoLostUpdates(t *testing.T) {
 	}
 	if len(final.TorrentAllowedCountries) != 1 || final.TorrentAllowedCountries[0] != "RU" {
 		t.Errorf("expected allowed countries [RU], got %v", final.TorrentAllowedCountries)
+	}
+}
+
+func TestConfigManager_AutoCheckUpdatesDefaultAndPersist(t *testing.T) {
+	// 1. Fresh config defaults to true
+	freshDir := t.TempDir()
+	cm, err := NewConfigManager(freshDir)
+	if err != nil {
+		t.Fatalf("NewConfigManager failed: %v", err)
+	}
+	if !cm.GetSettings().AutoCheckUpdates {
+		t.Fatalf("expected fresh config AutoCheckUpdates to default to true")
+	}
+
+	// 2. Saving false persists and reloads as false
+	s := cm.GetSettings()
+	s.AutoCheckUpdates = false
+	if err := cm.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	cmReloaded, err := NewConfigManager(freshDir)
+	if err != nil {
+		t.Fatalf("reload NewConfigManager failed: %v", err)
+	}
+	if cmReloaded.GetSettings().AutoCheckUpdates {
+		t.Fatalf("expected reloaded AutoCheckUpdates to be false")
+	}
+
+	// 3. Legacy JSON without autoCheckUpdates field defaults to true
+	legacyDir := t.TempDir()
+	legacyJSON := `{"downloadPath":"` + filepath.ToSlash(legacyDir) + `","maxConcurrentFiles":4,"theme":"dark"}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.json"), []byte(legacyJSON), 0644); err != nil {
+		t.Fatalf("failed to write legacy config: %v", err)
+	}
+	cmLegacy, err := NewConfigManager(legacyDir)
+	if err != nil {
+		t.Fatalf("legacy NewConfigManager failed: %v", err)
+	}
+	if !cmLegacy.GetSettings().AutoCheckUpdates {
+		t.Fatalf("expected legacy config without autoCheckUpdates to default to true")
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"gamevault/pkg/database"
+	"gamevault/pkg/downloader"
+	"gamevault/pkg/winshell"
 )
 
 func TestCleanSteamTitle(t *testing.T) {
@@ -136,5 +138,100 @@ func TestUpdateAllCachedGameItems(t *testing.T) {
 
 	if app.torrentCache[0].SteamAppID != 200 || app.torrentCache[0].IconURL != "https://icon.torrent.png" {
 		t.Errorf("expected torrentCache to update, got %+v", app.torrentCache[0])
+	}
+}
+
+func TestComputeDownloadShellProgress(t *testing.T) {
+	tests := []struct {
+		name        string
+		tasks       []downloader.DownloadProgressEvent
+		wantState   winshell.ProgressState
+		wantDone    uint64
+		wantTotal   uint64
+		wantTooltip string
+	}{
+		{
+			name:        "empty list",
+			tasks:       nil,
+			wantState:   winshell.ProgressNone,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke",
+		},
+		{
+			name: "active downloading with bytes",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusDownloading, DownloadedBytes: 50, TotalBytes: 200, ProgressPercent: 25},
+			},
+			wantState:   winshell.ProgressNormal,
+			wantDone:    2500,
+			wantTotal:   10000,
+			wantTooltip: "Ducke — Загрузка 25%",
+		},
+		{
+			name: "active downloading unknown total and percent",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusDownloading, DownloadedBytes: 0, TotalBytes: 0, ProgressPercent: 0},
+			},
+			wantState:   winshell.ProgressIndeterminate,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke — Подготовка загрузки...",
+		},
+		{
+			name: "scanning status",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusScanning},
+			},
+			wantState:   winshell.ProgressIndeterminate,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke — Подготовка загрузки...",
+		},
+		{
+			name: "queued status",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusQueued},
+			},
+			wantState:   winshell.ProgressIndeterminate,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke — Подготовка загрузки...",
+		},
+		{
+			name: "paused completed failed cancelled only",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusPaused, DownloadedBytes: 50, TotalBytes: 100},
+				{Status: downloader.StatusCompleted, DownloadedBytes: 100, TotalBytes: 100},
+				{Status: downloader.StatusFailed},
+				{Status: downloader.StatusCancelled},
+			},
+			wantState:   winshell.ProgressNone,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke",
+		},
+		{
+			name: "mix of paused and downloading prioritizes downloading",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusPaused, DownloadedBytes: 90, TotalBytes: 100},
+				{Status: downloader.StatusDownloading, DownloadedBytes: 100, TotalBytes: 400},
+			},
+			wantState:   winshell.ProgressNormal,
+			wantDone:    2500,
+			wantTotal:   10000,
+			wantTooltip: "Ducke — Загрузка 25%",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotState, gotDone, gotTotal, gotTooltip := computeDownloadShellProgress(tc.tasks)
+			if gotState != tc.wantState || gotDone != tc.wantDone || gotTotal != tc.wantTotal || gotTooltip != tc.wantTooltip {
+				t.Errorf("got (%v, %d, %d, %q); want (%v, %d, %d, %q)",
+					gotState, gotDone, gotTotal, gotTooltip,
+					tc.wantState, tc.wantDone, tc.wantTotal, tc.wantTooltip)
+			}
+		})
 	}
 }

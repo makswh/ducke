@@ -8,6 +8,7 @@
     WindowIsMaximised,
     Quit
   } from '../../../wailsjs/runtime/runtime';
+  import { QuitApp } from '../../../wailsjs/go/main/App';
 
   let {
     onToggleBigPicture = () => {},
@@ -68,6 +69,19 @@
     }
   }
 
+  function handleQuitApp() {
+    try {
+      QuitApp().catch(() => Quit());
+    } catch (e) {
+      console.error(e);
+      try {
+        Quit();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   onMount(() => {
     checkMaximised();
     window.addEventListener('resize', checkMaximised);
@@ -106,7 +120,7 @@
       {onExportLogs}
       {onOpenShortcutsHelp}
       {onOpenWizard}
-      onQuit={handleClose}
+      onQuit={handleQuitApp}
     />
   </div>
 

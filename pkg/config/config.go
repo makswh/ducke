@@ -74,8 +74,9 @@ type AppSettings struct {
 	Theme              string                `json:"theme"`        // "dark" or "light"
 	SteamDeckMode      bool                  `json:"steamDeckMode"`
 	SteamApiKey        string                `json:"steamApiKey"` // Optional Steam Web API key
-	EnableLogs         bool                  `json:"enableLogs"`  // Toggle system diagnostics logging
-	AutoExtractArchives bool                 `json:"autoExtractArchives"` // Auto extract archives after download
+	EnableLogs              bool                  `json:"enableLogs"`          // Toggle system diagnostics logging
+	AutoExtractArchives     bool                  `json:"autoExtractArchives"` // Auto extract archives after download
+	AutoCheckUpdates        bool                  `json:"autoCheckUpdates"`    // Auto check for updates on startup
 	ActiveServer            *ServerConfig         `json:"activeServer,omitempty"`
 	SavedServers            []ServerConfig        `json:"savedServers"`
 	TorrentSources          []TorrentSourceConfig `json:"torrentSources"`
@@ -433,6 +434,7 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 			Theme:                   "dark",
 			SteamDeckMode:           IsSteamDeckEnvironment(),
 			AutoExtractArchives:     true,
+			AutoCheckUpdates:        true,
 			SavedServers:            make([]ServerConfig, 0),
 			TorrentAllowedCountries: make([]string, 0),
 		},
