@@ -429,7 +429,7 @@
         data-nav-item
         type="button"
         disabled={isBusy}
-        class="h-8 px-3.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150"
+        class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150"
         onclick={() => {
           sound.playSelect();
           pendingInstall = { kind: 'zip' };
@@ -454,7 +454,7 @@
         data-nav-item
         type="button"
         disabled={isBusy}
-        class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150 {showUrlForm ? 'bg-white text-[#07080a]' : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 hover:text-white'}"
+        class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150 {showUrlForm ? 'bg-white text-canvas' : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 hover:text-white'}"
         onclick={() => {
           sound.playSelect();
           showUrlForm = !showUrlForm;
@@ -469,7 +469,7 @@
       <button
         data-nav-item
         type="button"
-        class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150 {showLogs ? 'bg-white text-[#07080a]' : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 hover:text-white'}"
+        class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150 {showLogs ? 'bg-white text-canvas' : 'bg-white/[0.04] hover:bg-white/[0.09] text-white/75 hover:text-white'}"
         onclick={() => {
           sound.playSelect();
           showLogs = !showLogs;
@@ -499,7 +499,7 @@
         title="Пересканировать модули"
         aria-label="Пересканировать модули"
       >
-        <ArrowClockwise size={15} weight="regular" class={isBusy ? 'animate-spin text-[#66c0f4]' : ''} />
+        <ArrowClockwise size={15} weight="regular" class={isBusy ? 'animate-spin text-accent' : ''} />
       </button>
     </div>
   </div>
@@ -523,7 +523,7 @@
         data-nav-item
         type="button"
         disabled={isBusy || !installUrl.trim()}
-        class="h-8 px-3.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 disabled:opacity-40 text-[#66c0f4] text-xs font-medium cursor-pointer transition-colors duration-150 shrink-0"
+        class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 disabled:opacity-40 text-accent text-xs font-medium cursor-pointer transition-colors duration-150 shrink-0"
         onclick={() => {
           sound.playSelect();
           pendingInstall = { kind: 'url', url: installUrl.trim() };
@@ -547,7 +547,7 @@
         <button
           data-nav-item
           type="button"
-          class="h-8 px-3.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-xs font-medium cursor-pointer transition-colors duration-150"
+          class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium cursor-pointer transition-colors duration-150"
           onclick={confirmExternalInstall}
         >
           Доверяю, продолжить
@@ -580,7 +580,7 @@
           data-nav-item
           type="checkbox"
           bind:checked={pendingRemove.deleteData}
-          class="accent-[#66c0f4]"
+          class="accent-accent"
         />
         <span>Также удалить импортированные игры из каталога</span>
       </label>
@@ -643,7 +643,7 @@
       </div>
       {#if activeRun.total > 0}
         <div class="h-1.5 w-full bg-white/[0.06] rounded-full overflow-hidden">
-          <div class="h-full bg-[#66c0f4] rounded-full transition-all duration-150" style="width: {progressPercent(activeRun)}%"></div>
+          <div class="h-full bg-accent rounded-full transition-all duration-150" style="width: {progressPercent(activeRun)}%"></div>
         </div>
       {/if}
     </div>
@@ -709,10 +709,10 @@
                 data-nav-item
                 type="button"
                 aria-label={addon.enabled ? 'Отключить модуль' : 'Включить модуль'}
-                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {addon.enabled ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {addon.enabled ? 'bg-accent' : 'bg-white/[0.10]'}"
                 onclick={() => handleToggleAddon(addon)}
               >
-                <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {addon.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {addon.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
 
               <button
@@ -745,7 +745,7 @@
                     <button
                       data-nav-item
                       type="button"
-                      class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {draftScheduleMode === sched.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+                      class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {draftScheduleMode === sched.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
                       onclick={() => (draftScheduleMode = sched.id)}
                     >
                       {sched.label}
@@ -781,7 +781,7 @@
                             data-nav-item
                             type="checkbox"
                             bind:checked={draftAddonSettings[field.key]}
-                            class="accent-[#66c0f4]"
+                            class="accent-accent"
                           />
                           <span>{field.description || 'Включить'}</span>
                         </label>
@@ -792,7 +792,7 @@
                           class="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] px-2.5 py-1.5 rounded-[6px] text-xs text-white focus:outline-none transition-colors duration-150"
                         >
                           {#each field.options || [] as opt (opt.value)}
-                            <option value={opt.value} class="bg-[#0d1117] text-white">{opt.label}</option>
+                            <option value={opt.value} class="bg-panel text-white">{opt.label}</option>
                           {/each}
                         </select>
                       {:else if field.type === 'number'}
@@ -855,7 +855,7 @@
                               data-nav-item
                               type="checkbox"
                               bind:checked={draftSourceSettings[src.id][field.key]}
-                              class="accent-[#66c0f4]"
+                              class="accent-accent"
                             />
                             <span>{field.description || 'Включить'}</span>
                           </label>
@@ -866,7 +866,7 @@
                             class="w-full bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] px-2.5 py-1.5 rounded-[6px] text-xs text-white focus:outline-none transition-colors duration-150"
                           >
                             {#each field.options || [] as opt (opt.value)}
-                              <option value={opt.value} class="bg-[#0d1117] text-white">{opt.label}</option>
+                              <option value={opt.value} class="bg-panel text-white">{opt.label}</option>
                             {/each}
                           </select>
                         {:else if field.type === 'number'}
@@ -920,7 +920,7 @@
                   data-nav-item
                   type="button"
                   disabled={isSavingConfig}
-                  class="h-8 px-3.5 rounded-[6px] bg-white hover:bg-white/90 text-[#07080a] text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150"
+                  class="h-8 px-3.5 rounded-[6px] bg-white hover:bg-white/90 text-canvas text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors duration-150"
                   onclick={() => saveSettings(addon)}
                 >
                   <Check size={14} weight="bold" />

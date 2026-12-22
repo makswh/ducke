@@ -61,6 +61,7 @@
 </script>
 
 <div
+  data-surface="dark"
   bind:this={cardEl}
   data-nav-item
   role="button"
@@ -78,7 +79,7 @@
   onmouseenter={() => cardEl && onHoverStart?.(game, cardEl)}
   onmouseleave={() => onHoverEnd?.()}
   onmousedown={() => onHoverEnd?.()}
-  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none bg-[#0e1118] text-left transition-opacity duration-150 [contain:layout_style_paint]"
+  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none bg-panel text-left transition-opacity duration-150 [contain:layout_style_paint]"
 >
   {#if coverSrc && !allCoversFailed}
     <img
@@ -90,7 +91,7 @@
       class="absolute inset-0 w-full h-full object-cover"
     />
   {:else}
-    <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-[#111520] px-3 text-center">
+    <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-card px-3 text-center">
       <span class="text-xl font-medium text-white/30 tracking-wider">{getInitials(displayTitle)}</span>
     </div>
   {/if}
@@ -106,7 +107,7 @@
         </span>
       {/if}
       {#if isFavorite}
-        <span class="w-5 h-5 rounded-[5px] bg-black/60 flex items-center justify-center text-[#66c0f4]" title="В избранном">
+        <span class="w-5 h-5 rounded-[5px] bg-black/60 flex items-center justify-center text-accent" title="В избранном">
           <BookmarkSimple size={12} weight="fill" />
         </span>
       {/if}
@@ -123,7 +124,7 @@
         e.stopPropagation();
         onToggleFavorite(game);
       }}
-      class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-[#66c0f4]' : 'text-white/80 hover:text-white'}"
+      class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
     >
       <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
     </button>

@@ -66,14 +66,32 @@ type TorrentSourceConfig struct {
 	AddonSourceID  string `json:"addonSourceId,omitempty"`
 }
 
+// CommunitySettings configures the P2P E2EE Community feature.
+type CommunitySettings struct {
+	Enabled            bool     `json:"enabled"`
+	Nickname           string   `json:"nickname"`
+	SignalingServers   []string `json:"signalingServers"`
+	ActiveSignalingURL string   `json:"activeSignalingUrl"`
+	CustomSTUNServers  []string `json:"customStunServers"`
+	AllowTurnFallback  bool     `json:"allowTurnFallback"`
+	AutoSeedDownloads  bool     `json:"autoSeedDownloads"`
+	MaxUploadKBps      int      `json:"maxUploadKBps"`
+	MaxActiveSeeding   int      `json:"maxActiveSeeding"`
+	CatchupHistoryDays int      `json:"catchupHistoryDays"`
+	MuteNotifySound    bool     `json:"muteNotifySound"`
+	MuteDesktopNotify  bool     `json:"muteDesktopNotify"`
+	initialized        bool
+}
+
 // AppSettings contains global user preferences
 type AppSettings struct {
-	DownloadPath       string                `json:"downloadPath"`
-	MaxConcurrentFiles int                   `json:"maxConcurrentFiles"`
-	MaxSpeedKBps       int                   `json:"maxSpeedKBps"` // 0 = unlimited
-	Theme              string                `json:"theme"`        // "dark" or "light"
-	SteamDeckMode      bool                  `json:"steamDeckMode"`
-	SteamApiKey        string                `json:"steamApiKey"` // Optional Steam Web API key
+	DownloadPath            string                `json:"downloadPath"`
+	MaxConcurrentFiles      int                   `json:"maxConcurrentFiles"`
+	MaxSpeedKBps            int                   `json:"maxSpeedKBps"` // 0 = unlimited
+	Theme                   string                `json:"theme"`        // "dark", "light", or "system"
+	AccentColor             string                `json:"accentColor"`  // preset ID or "#rrggbb"
+	SteamDeckMode           bool                  `json:"steamDeckMode"`
+	SteamApiKey             string                `json:"steamApiKey"`         // Optional Steam Web API key
 	EnableLogs              bool                  `json:"enableLogs"`          // Toggle system diagnostics logging
 	AutoExtractArchives     bool                  `json:"autoExtractArchives"` // Auto extract archives after download
 	AutoCheckUpdates        bool                  `json:"autoCheckUpdates"`    // Auto check for updates on startup
@@ -81,6 +99,7 @@ type AppSettings struct {
 	SavedServers            []ServerConfig        `json:"savedServers"`
 	TorrentSources          []TorrentSourceConfig `json:"torrentSources"`
 	TorrentAllowedCountries []string              `json:"torrentAllowedCountries"`
+	Community               CommunitySettings     `json:"community"`
 }
 
 // Sanitize cleans and normalizes all settings, ensuring valid defaults
@@ -145,9 +164,11 @@ func (s *AppSettings) Sanitize() {
 		s.MaxSpeedKBps = 0
 	}
 
-	if s.Theme != "light" {
+	s.Theme = strings.ToLower(strings.TrimSpace(s.Theme))
+	if s.Theme != "light" && s.Theme != "system" {
 		s.Theme = "dark"
 	}
+	s.AccentColor = sanitizeAccentColor(s.AccentColor)
 
 	// Sanitize saved servers (filter out empty hosts)
 	validServers := make([]ServerConfig, 0, len(s.SavedServers))
@@ -229,6 +250,91 @@ func (s *AppSettings) Sanitize() {
 
 	// Sanitize allowed countries for torrent downloads
 	s.TorrentAllowedCountries = sanitizeCountryCodes(s.TorrentAllowedCountries)
+
+	// Sanitize community P2P settings with safe defaults on first boot
+	s.Community.Sanitize()
+}
+
+// Sanitize normalizes CommunitySettings and fills defaults when unset.
+func (c *CommunitySettings) Sanitize() {
+	if !c.initialized && c.CatchupHistoryDays == 0 && len(c.SignalingServers) == 0 && c.ActiveSignalingURL == "" && c.MaxActiveSeeding == 0 {
+		c.Enabled = true
+		c.AllowTurnFallback = true
+		c.AutoSeedDownloads = true
+		c.MaxActiveSeeding = 5
+		c.CatchupHistoryDays = 7
+	}
+	c.initialized = true
+
+	c.Nickname = strings.TrimSpace(c.Nickname)
+	if len([]rune(c.Nickname)) > 32 {
+		c.Nickname = string([]rune(c.Nickname)[:32])
+	}
+
+	cleanedURLs := make([]string, 0, len(c.SignalingServers))
+	seen := make(map[string]struct{})
+	for _, raw := range c.SignalingServers {
+		u := strings.TrimSpace(raw)
+		if u == "" || (!strings.HasPrefix(u, "ws://") && !strings.HasPrefix(u, "wss://")) {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		cleanedURLs = append(cleanedURLs, u)
+	}
+	c.SignalingServers = cleanedURLs
+	c.ActiveSignalingURL = strings.TrimSpace(c.ActiveSignalingURL)
+	if c.ActiveSignalingURL != "" && !strings.HasPrefix(c.ActiveSignalingURL, "ws://") && !strings.HasPrefix(c.ActiveSignalingURL, "wss://") {
+		c.ActiveSignalingURL = ""
+	}
+	if c.ActiveSignalingURL == "" && len(c.SignalingServers) > 0 {
+		c.ActiveSignalingURL = c.SignalingServers[0]
+	} else if c.ActiveSignalingURL != "" {
+		if _, ok := seen[c.ActiveSignalingURL]; !ok {
+			c.SignalingServers = append([]string{c.ActiveSignalingURL}, c.SignalingServers...)
+		}
+	}
+
+	if c.CustomSTUNServers == nil {
+		c.CustomSTUNServers = []string{}
+	}
+	if c.MaxUploadKBps < 0 {
+		c.MaxUploadKBps = 0
+	}
+	if c.MaxActiveSeeding < 1 {
+		c.MaxActiveSeeding = 5
+	} else if c.MaxActiveSeeding > 50 {
+		c.MaxActiveSeeding = 50
+	}
+	if c.CatchupHistoryDays < 1 {
+		c.CatchupHistoryDays = 7
+	} else if c.CatchupHistoryDays > 90 {
+		c.CatchupHistoryDays = 90
+	}
+}
+
+func sanitizeAccentColor(raw string) string {
+	val := strings.ToLower(strings.TrimSpace(raw))
+	switch val {
+	case "steam", "cobalt", "emerald", "teal", "amber", "rose", "violet", "slate":
+		return val
+	}
+	if len(val) == 7 && val[0] == '#' {
+		valid := true
+		for i := 1; i < 7; i++ {
+			c := val[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return val
+		}
+	}
+	return "steam"
 }
 
 func sanitizeCountryCodes(codes []string) []string {
@@ -432,6 +538,7 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 			MaxConcurrentFiles:      4,
 			MaxSpeedKBps:            0,
 			Theme:                   "dark",
+			AccentColor:             "steam",
 			SteamDeckMode:           IsSteamDeckEnvironment(),
 			AutoExtractArchives:     true,
 			AutoCheckUpdates:        true,

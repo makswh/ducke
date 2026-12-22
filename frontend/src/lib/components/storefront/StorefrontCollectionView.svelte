@@ -147,7 +147,7 @@
             <button
               type="button"
               onclick={() => (sortMode = opt.id as SortMode)}
-              class="px-3 py-1.5 rounded-[6px] text-[11.5px] whitespace-nowrap transition-colors cursor-pointer {sortMode === opt.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
+              class="px-3 py-1.5 rounded-[6px] text-[11.5px] whitespace-nowrap transition-colors cursor-pointer {sortMode === opt.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
             >
               {opt.label}
             </button>

@@ -1,0 +1,3 @@
+signal.example.com {
+    reverse_proxy ducke-signal:8080
+}

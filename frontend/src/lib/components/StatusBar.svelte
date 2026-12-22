@@ -30,7 +30,7 @@
     downloadPath = 'C:\\Ducke',
     maxSpeedKBps = 0,
     isGamepadConnected = false,
-    appVersion = '1.2.3',
+    appVersion = '1.3.1',
     availableUpdateVersion = '',
     onNavigateDownloads = () => {},
     onOpenSources = () => {},
@@ -314,7 +314,7 @@
 
 <footer
   bind:this={rootEl}
-  class="relative h-7 w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 bg-[#07080a] text-[11px] text-white/40 select-none flex-shrink-0 z-30"
+  class="relative h-7 w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 bg-canvas text-[11px] text-white/40 select-none flex-shrink-0 z-30"
 >
   <!-- Left Zone: Catalog Count & Active Metadata Progress -->
   <div class="flex items-center gap-2 min-w-0 justify-self-start overflow-hidden max-w-full">
@@ -329,7 +329,7 @@
           : 'Источники игр не настроены — открыть настройки'}
     >
       {#if isCatalogLoading || isRefreshing || catalogStatusText !== ''}
-        <ArrowsClockwise size={12} class="text-[#66c0f4] animate-spin flex-shrink-0" />
+        <ArrowsClockwise size={12} class="text-accent animate-spin flex-shrink-0" />
         <span class="truncate max-w-[180px] text-white/75">
           {catalogStatusText || 'Обновление...'}
         </span>
@@ -365,7 +365,7 @@
               out:fade={{ duration: 180 }}
               class="[grid-area:1/1] flex items-center gap-1.5 text-white/75 whitespace-nowrap"
             >
-              <Check size={11} weight="bold" class="text-[#66c0f4] flex-shrink-0" />
+              <Check size={11} weight="bold" class="text-accent flex-shrink-0" />
               <span>Метаданные обновлены</span>
             </span>
           {:else if metadataProgress.isPaused}
@@ -391,11 +391,11 @@
             >
               <span class="w-16 h-1 rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
                 <span
-                  class="block h-full bg-[#66c0f4] transition-all duration-300"
+                  class="block h-full bg-accent transition-all duration-300"
                   style="width: {metaPercent}%"
                 ></span>
               </span>
-              <span class="font-mono tabular-nums text-[#66c0f4] text-[10px]">
+              <span class="font-mono tabular-nums text-accent text-[10px]">
                 {metadataProgress.current}/{metadataProgress.total}
               </span>
             </span>
@@ -406,9 +406,9 @@
               class="[grid-area:1/1] flex items-center gap-1.5 min-w-0 max-w-[185px]"
             >
               {#if metadataProgress.total <= 0}
-                <ArrowsClockwise size={11} class="text-[#66c0f4] animate-spin flex-shrink-0" />
+                <ArrowsClockwise size={11} class="text-accent animate-spin flex-shrink-0" />
               {:else}
-                <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4] flex-shrink-0"></span>
+                <span class="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0"></span>
               {/if}
               {#if metadataProgress.currentGame}
                 <span class="text-white/40 flex-shrink-0 hidden sm:inline">Метаданные</span>
@@ -472,7 +472,7 @@
             </span>
             <div class="w-14 h-[3px] rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
               <div
-                class="h-full transition-all duration-300 bg-[#66c0f4]/65"
+                class="h-full transition-all duration-300 bg-accent/65"
                 style="width: {dlPercent}%"
               ></div>
             </div>
@@ -529,7 +529,7 @@
 
         {#if openPopover === 'speed'}
           <div
-            class="absolute bottom-7 left-1/2 -translate-x-1/2 w-48 p-1.5 rounded-[8px] bg-[#141821] z-50 flex flex-col gap-0.5 animate-fade-in"
+            class="absolute bottom-7 left-1/2 -translate-x-1/2 w-48 p-1.5 rounded-[8px] bg-elevated z-50 flex flex-col gap-0.5 animate-fade-in"
             role="menu"
           >
             <div class="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white/35">
@@ -539,7 +539,7 @@
               {@const isSelected = (maxSpeedKBps || 0) === preset.kbps}
               <button
                 type="button"
-                class="w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-[12px] transition-colors duration-150 cursor-pointer {isSelected ? 'bg-white/[0.08] text-[#66c0f4] font-medium' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'}"
+                class="w-full px-2.5 py-1.5 rounded-[6px] flex items-center justify-between text-[12px] transition-colors duration-150 cursor-pointer {isSelected ? 'bg-white/[0.08] text-accent font-medium' : 'text-white/75 hover:bg-white/[0.06] hover:text-white'}"
                 onclick={() => {
                   onUpdateSpeedLimit(preset.kbps);
                   openPopover = null;
@@ -578,7 +578,7 @@
 
       {#if openPopover === 'storage'}
         <div
-          class="absolute bottom-7 right-0 w-72 p-3 rounded-[8px] bg-[#141821] z-50 flex flex-col gap-3 animate-fade-in"
+          class="absolute bottom-7 right-0 w-72 p-3 rounded-[8px] bg-elevated z-50 flex flex-col gap-3 animate-fade-in"
           role="dialog"
           aria-label="Хранилище загрузок"
         >
@@ -605,13 +605,13 @@
                     <span class="text-white/90 font-medium truncate max-w-[140px]">
                       {d.label || d.path}
                     </span>
-                    <span class="font-mono tabular-nums text-[10px] {active ? 'text-[#66c0f4]' : 'text-white/45'}">
+                    <span class="font-mono tabular-nums text-[10px] {active ? 'text-accent' : 'text-white/45'}">
                       {d.freeGB} своб.
                     </span>
                   </div>
                   <div class="w-full h-1 rounded-full bg-white/[0.08] overflow-hidden">
                     <div
-                      class="h-full {usedPct >= 90 ? 'bg-amber-400' : active ? 'bg-[#66c0f4]' : 'bg-white/30'}"
+                      class="h-full {usedPct >= 90 ? 'bg-amber-400' : active ? 'bg-accent' : 'bg-white/30'}"
                       style="width: {usedPct}%"
                     ></div>
                   </div>
@@ -652,7 +652,7 @@
     {#if isGamepadConnected}
       <button
         type="button"
-        class="flex items-center gap-1 px-2 h-5 rounded-[6px] text-[#66c0f4] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
+        class="flex items-center gap-1 px-2 h-5 rounded-[6px] text-accent hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
         onclick={() => onToggleBigPicture()}
         title="Геймпад подключён — открыть Big Picture (F11)"
       >
@@ -664,7 +664,7 @@
     <!-- Version / Update Indicator -->
     <button
       type="button"
-      class="flex items-center gap-1 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer {availableUpdateVersion ? 'text-[#66c0f4]' : 'text-white/35 hover:text-white/80'}"
+      class="flex items-center gap-1 px-2 h-5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer {availableUpdateVersion ? 'text-accent' : 'text-white/35 hover:text-white/80'}"
       onclick={() => (availableUpdateVersion ? onOpenAbout() : onCheckForUpdates())}
       title={availableUpdateVersion ? `Доступно обновление v${availableUpdateVersion}` : `Версия v${appVersion} — проверить обновления`}
     >

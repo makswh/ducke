@@ -43,11 +43,11 @@
 <div class="space-y-6">
   <div class="border-b border-white/[0.06] pb-4">
     <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">Загрузки и Консоль</h1>
-    <p class="text-xs text-[#8e95a2] mt-1 font-mono">Скорость, многопоточность и поведение режима Big Picture</p>
+    <p class="text-xs text-muted mt-1 font-mono">Скорость, многопоточность и поведение режима Big Picture</p>
   </div>
 
   <!-- Concurrent & Speed Controls -->
-  <div class="p-6 rounded-[18px] bg-[#0d1017] border border-white/[0.08] space-y-6">
+  <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-6">
     <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
       <div>
         <span class="text-sm font-bold text-white font-mono">Одновременных файлов</span>
@@ -84,7 +84,7 @@
           <button
             data-nav-item
             type="button"
-            class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {maxSpeedKBps === preset.kbps ? 'bg-sky-500 text-slate-950' : 'bg-white/10 text-[#8e95a2] hover:text-white'}"
+            class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {maxSpeedKBps === preset.kbps ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
             onclick={() => setSpeedLimit(preset.kbps)}
           >
             {preset.label}
@@ -110,7 +110,7 @@
           onTriggerSave();
         }}
       >
-        <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {autoExtractArchives ? 'left-7' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {autoExtractArchives ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
 
@@ -127,7 +127,7 @@
         class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {bpPreferences.soundEnabled ? 'bg-sky-500' : 'bg-white/10'}"
         onclick={() => bpPreferences.setSoundEnabled(!bpPreferences.soundEnabled)}
       >
-        <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {bpPreferences.soundEnabled ? 'left-7' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {bpPreferences.soundEnabled ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
 
@@ -146,7 +146,7 @@
           bpPreferences.setAmbientTrailersEnabled(!bpPreferences.ambientTrailersEnabled);
         }}
       >
-        <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {bpPreferences.ambientTrailersEnabled ? 'left-7' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {bpPreferences.ambientTrailersEnabled ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
 
@@ -166,7 +166,7 @@
           onTriggerSave();
         }}
       >
-        <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {steamDeckMode ? 'left-7' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {steamDeckMode ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
 

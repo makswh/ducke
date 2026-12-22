@@ -27,6 +27,7 @@ func main() {
 	// Create an instance of the app structure
 	app := NewApp()
 	app.trayIconICO = trayIconICO
+	app.appIconPNG = icon
 
 	// Enable WebView2 GPU hardware acceleration by default for smooth 60fps animations and hardware video decoding.
 	// Can be disabled via --disable-gpu flag or DUCKE_DISABLE_GPU=1 environment variable if troubleshooting virtual display drivers.
@@ -61,6 +62,9 @@ func main() {
 		OnStartup:        app.startup,
 		OnDomReady: func(ctx context.Context) {
 			wailsRuntime.WindowCenter(ctx)
+			if app.cfgManager != nil {
+				app.applyWindowTheme(app.cfgManager.GetSettings().Theme)
+			}
 			wailsRuntime.WindowShow(ctx)
 			app.onWindowReady()
 			go func() {

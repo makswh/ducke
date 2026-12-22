@@ -43,7 +43,7 @@
 
 <svg class="w-full h-[90px]" viewBox="0 0 {WIDTH} {HEIGHT}" preserveAspectRatio="none">
   {#each bars as bar}
-    <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="#1a9fff" opacity="0.85" />
+    <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="var(--color-accent)" opacity="0.85" />
   {/each}
   {#if diskPath}
     <path d={diskPath} fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />

@@ -113,6 +113,7 @@
     <div class="grid grid-cols-12 gap-5 lg:gap-7 items-stretch">
       <!-- Left Main Stage -->
       <div
+        data-surface="dark"
         role="button"
         tabindex="0"
         onclick={() => onSelectGame(hero)}
@@ -226,7 +227,7 @@
             {#if hero.reviewScoreDesc || hero.reviewPercent}
               <div class="flex items-center justify-between gap-2">
                 <span class="text-white/45">Обзоры</span>
-                <span class="{(hero.reviewPercent || 0) >= 70 ? 'text-[#66c0f4]' : 'text-amber-400'}">
+                <span class="{(hero.reviewPercent || 0) >= 70 ? 'text-accent' : 'text-amber-400'}">
                   {hero.reviewScoreDesc || `${hero.reviewPercent}%`}
                   {#if hero.totalReviews}
                     <span class="text-[11px] font-mono text-white/40 ml-1 tabular-nums">
@@ -261,7 +262,7 @@
           <button
             type="button"
             onclick={() => onSelectGame(hero)}
-            class="flex-1 h-10 px-5 rounded-[6px] bg-white text-[#07080a] font-medium text-[12.5px] hover:bg-white/90 transition-colors cursor-pointer"
+            class="flex-1 h-10 px-5 rounded-[6px] bg-white text-canvas font-medium text-[12.5px] hover:bg-white/90 transition-colors cursor-pointer"
           >
             Открыть страницу
           </button>
@@ -271,7 +272,7 @@
             onclick={() => onToggleFavorite(hero)}
             title={fav ? 'Убрать из избранного' : 'В избранное'}
             aria-label={fav ? 'Убрать из избранного' : 'В избранное'}
-            class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors cursor-pointer flex items-center justify-center {fav ? 'text-[#66c0f4]' : 'text-white/80 hover:text-white'}"
+            class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors cursor-pointer flex items-center justify-center {fav ? 'text-accent' : 'text-white/80 hover:text-white'}"
           >
             <BookmarkSimple size={16} weight={fav ? 'fill' : 'regular'} />
           </button>

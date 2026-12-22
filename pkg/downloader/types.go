@@ -43,10 +43,16 @@ type DownloadProgressEvent struct {
 	MagnetURI        string         `json:"magnetUri,omitempty"`
 	TorrentSeeds     int            `json:"torrentSeeds"`
 	TorrentPeers     int            `json:"torrentPeers"`
-	IsDDL            bool           `json:"isDdl"`
-	DDLHost          string         `json:"ddlHost,omitempty"`
-	CurrentPart      int            `json:"currentPart,omitempty"`
-	TotalParts       int            `json:"totalParts,omitempty"`
+	IsDDL                 bool   `json:"isDdl"`
+	DDLHost               string `json:"ddlHost,omitempty"`
+	CurrentPart           int    `json:"currentPart,omitempty"`
+	TotalParts            int    `json:"totalParts,omitempty"`
+	IsP2P                 bool   `json:"isP2p"`
+	CommunityRoomID       string `json:"communityRoomId,omitempty"`
+	CommunityShareID      string `json:"communityShareId,omitempty"`
+	CommunityManifestHash string `json:"communityManifestHash,omitempty"`
+	P2PSeeds              int    `json:"p2pSeeds"`
+	P2PPeers              int    `json:"p2pPeers"`
 }
 
 type DownloadTask struct {
@@ -75,6 +81,14 @@ type DownloadTask struct {
 	CurrentPart  atomic.Int32
 	TotalParts   int
 
+	// Community P2P fields
+	IsP2P                 bool
+	CommunityRoomID       string
+	CommunityShareID      string
+	CommunityManifestHash string
+	P2PSeeds              int
+	P2PPeers              int
+
 	// Runtime metrics
 	speedBytesPerSec atomic.Int64
 	smoothedSpeed    float64
@@ -100,6 +114,8 @@ func (t *DownloadTask) resetTransferTelemetryLocked() {
 	t.lastWireBytes = 0
 	t.TorrentSeeds = 0
 	t.TorrentPeers = 0
+	t.P2PSeeds = 0
+	t.P2PPeers = 0
 }
 
 // SetSpeedLimit dynamically updates speed limit for this task
@@ -161,9 +177,15 @@ func (t *DownloadTask) ToEvent() DownloadProgressEvent {
 		MagnetURI:        t.MagnetURI,
 		TorrentSeeds:     t.TorrentSeeds,
 		TorrentPeers:     t.TorrentPeers,
-		IsDDL:            t.IsDDL,
-		DDLHost:          t.DDLHost,
-		CurrentPart:      int(t.CurrentPart.Load()),
-		TotalParts:       t.TotalParts,
+		IsDDL:                 t.IsDDL,
+		DDLHost:               t.DDLHost,
+		CurrentPart:           int(t.CurrentPart.Load()),
+		TotalParts:            t.TotalParts,
+		IsP2P:                 t.IsP2P,
+		CommunityRoomID:       t.CommunityRoomID,
+		CommunityShareID:      t.CommunityShareID,
+		CommunityManifestHash: t.CommunityManifestHash,
+		P2PSeeds:              t.P2PSeeds,
+		P2PPeers:              t.P2PPeers,
 	}
 }

@@ -303,10 +303,10 @@
   });
 </script>
 
-<div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-[#07080a] text-[#ededed] font-sans">
+<div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-canvas text-white font-sans">
   {#if activeBackgroundUrl}
     <div
-      class="absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 select-none"
+      class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 select-none"
       style="mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.7) 35%, rgba(0,0,0,0.2) 75%, rgba(0,0,0,0) 100%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.7) 35%, rgba(0,0,0,0.2) 75%, rgba(0,0,0,0) 100%);"
     >
       <img
@@ -316,8 +316,8 @@
         class="w-full h-full object-cover object-top brightness-60 contrast-105 opacity-70"
         onerror={() => (imageLoadFailed[activeBackgroundUrl] = true)}
       />
-      <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/40 via-[#07080a]/75 to-[#07080a]"></div>
-      <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/80 via-transparent to-[#07080a]/80"></div>
+      <div class="absolute inset-0 bg-gradient-to-b from-canvas/40 via-canvas/75 to-canvas"></div>
+      <div class="absolute inset-0 bg-gradient-to-r from-canvas/80 via-transparent to-canvas/80"></div>
     </div>
   {/if}
 
@@ -331,12 +331,13 @@
     {@const logoUrl = getArtwork(currentDownload.gameId, currentDownload.gameTitle, 'logo')}
     {@const bannerUrl = getArtwork(currentDownload.gameId, currentDownload.gameTitle, 'banner', currentDownload.coverImage)}
 
-    <div class="relative z-10 w-full bg-[#0d1117] border-b border-white/[0.06] overflow-hidden flex flex-col md:flex-row items-stretch min-h-[175px]">
+    <div class="relative z-10 w-full bg-panel border-b border-white/[0.06] overflow-hidden flex flex-col md:flex-row items-stretch min-h-[175px]">
       <button
+        data-surface="dark"
         data-nav-item
         type="button"
         onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-        class="relative w-full md:w-[400px] lg:w-[460px] shrink-0 h-[175px] overflow-hidden bg-[#07080a] text-left cursor-pointer group focus:outline-none focus:ring-1 focus:ring-white/40"
+        class="relative w-full md:w-[400px] lg:w-[460px] shrink-0 h-[175px] overflow-hidden bg-canvas text-left cursor-pointer group focus:outline-none focus:ring-1 focus:ring-white/40"
         title="Страница игры"
       >
         {#if bannerUrl && !imageLoadFailed[bannerUrl]}
@@ -352,7 +353,7 @@
           />
         {/if}
         <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
-        <div class="absolute top-0 bottom-0 right-0 w-16 bg-gradient-to-r from-transparent to-[#0d1117] hidden md:block"></div>
+        <div class="absolute top-0 bottom-0 right-0 w-16 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
 
         <div class="absolute bottom-3.5 left-5 right-5 flex items-end z-20">
           {#if logoUrl && !imageLoadFailed[logoUrl]}
@@ -383,7 +384,7 @@
         <button
           data-nav-item
           type="button"
-          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-[#8f98a0] hover:text-white transition-colors cursor-pointer"
+          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-muted hover:text-white transition-colors cursor-pointer"
           onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
           title="Страница игры"
         >
@@ -393,7 +394,7 @@
           <button
             data-nav-item
             type="button"
-            class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-[#8f98a0] hover:text-white transition-colors cursor-pointer"
+            class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-muted hover:text-white transition-colors cursor-pointer"
             onclick={() => {
               sound.playSelect();
               onOpenFolder(currentDownload.localPath);
@@ -406,7 +407,7 @@
         <button
           data-nav-item
           type="button"
-          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-rose-500/20 focus:ring-1 focus:ring-rose-400 focus:outline-none flex items-center justify-center text-[#8f98a0] hover:text-rose-400 transition-colors cursor-pointer"
+          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-rose-500/20 focus:ring-1 focus:ring-rose-400 focus:outline-none flex items-center justify-center text-muted hover:text-rose-400 transition-colors cursor-pointer"
           onclick={() => {
             sound.playBack();
             onCancel(currentDownload.downloadId);
@@ -418,7 +419,7 @@
       </div>
 
       <!-- Right Progress & Speed Panel -->
-      <div class="flex-1 min-w-0 md:max-w-[480px] ml-auto flex flex-col justify-between px-5 sm:px-7 py-4 bg-[#0d1117] relative z-20 border-t md:border-t-0 md:border-l border-white/[0.06]">
+      <div class="flex-1 min-w-0 md:max-w-[480px] ml-auto flex flex-col justify-between px-5 sm:px-7 py-4 bg-panel relative z-20 border-t md:border-t-0 md:border-l border-white/[0.06]">
         <div class="flex flex-col items-start min-w-0">
           <div class="flex items-center gap-5 text-xs font-mono tabular-nums">
             <div class="flex flex-col">
@@ -445,7 +446,7 @@
           </div>
 
           {#if diskSpace}
-            <div class="text-[11px] font-sans text-[#8e95a2] mt-1.5 flex items-center gap-1.5">
+            <div class="text-[11px] font-sans text-muted mt-1.5 flex items-center gap-1.5">
               <HardDrive class="w-3.5 h-3.5 text-[#64748b]" />
               <span>Свободно: <strong class="text-white font-mono font-medium tabular-nums">{diskSpace.freeGB}</strong></span>
             </div>
@@ -455,9 +456,9 @@
         <div class="space-y-2 my-2">
           <div class="flex items-center justify-between text-xs font-mono tabular-nums">
             <span class="text-white font-bold">{percent}%</span>
-            <div class="flex items-center gap-1.5 text-xs font-mono text-[#cbd5e1]">
+            <div class="flex items-center gap-1.5 text-xs font-mono text-subtle">
               <span>{formatBytesRu(currentDownload.downloadedBytes)} / {formatBytesRu(currentDownload.totalBytes)}</span>
-              <Download class="w-3.5 h-3.5 text-[#8e95a2]" />
+              <Download class="w-3.5 h-3.5 text-muted" />
             </div>
           </div>
           <div class="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
@@ -474,14 +475,14 @@
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-1 min-w-0">
-          <span class="text-xs font-mono text-[#8e95a2] truncate tabular-nums">
+          <span class="text-xs font-mono text-muted truncate tabular-nums">
             {#if isPaused}Пауза{:else if isDownloading}{currentDownload.etaSeconds > 0 ? `Осталось ${formatEta(currentDownload.etaSeconds)}` : 'Загрузка...'}{:else if isScanning}Проверка файлов...{:else if isFailed}<span class="text-rose-400">Ошибка: {currentDownload.errorMessage || 'Сбой'}</span>{:else}В очереди{/if}
           </span>
 
           <button
             data-nav-item
             type="button"
-            class="w-11 h-11 bg-[#1a9fff] hover:bg-[#28a8ff] focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center rounded-[12px] transition-all cursor-pointer shrink-0"
+            class="w-11 h-11 bg-accent hover:bg-accent-hover focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center rounded-[12px] transition-all cursor-pointer shrink-0"
             onclick={() => {
               sound.playSelect();
               if (isDownloading || isScanning) onPause(currentDownload.downloadId);
@@ -499,11 +500,11 @@
       </div>
     </div>
   {:else}
-    <div class="relative z-10 w-full bg-[#0d1117] border-b border-white/[0.06] px-8 py-7 flex flex-col sm:flex-row items-center justify-between gap-6">
+    <div class="relative z-10 w-full bg-panel border-b border-white/[0.06] px-8 py-7 flex flex-col sm:flex-row items-center justify-between gap-6">
       <div class="space-y-1 text-center sm:text-left">
         <h2 class="text-base font-bold text-white uppercase tracking-wider">Очередь пуста</h2>
         {#if diskSpace}
-          <p class="text-xs text-[#8e95a2]">
+          <p class="text-xs text-muted">
             Свободно на диске: <span class="text-white font-mono font-semibold tabular-nums">{diskSpace.freeGB}</span>
           </p>
         {/if}
@@ -526,7 +527,7 @@
   <!-- Lower Queued & Completed History -->
   <div class="relative z-10 w-full flex-1 flex flex-col px-6 sm:px-10 lg:px-12 py-8 space-y-8 pb-24">
     <div class="flex items-center justify-between flex-wrap gap-4 border-b border-white/[0.06] pb-4">
-      <div class="flex items-center gap-3 text-xs text-[#8e95a2] font-mono">
+      <div class="flex items-center gap-3 text-xs text-muted font-mono">
         <span>В очереди: <strong class="text-white font-bold">{safeActiveDownloads.length}</strong></span>
         <span>•</span>
         <span>В архиве: <strong class="text-white font-bold">{safeDownloadHistory.length}</strong></span>
@@ -552,7 +553,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-4 py-2 rounded-[10px] bg-[#1a9fff] hover:bg-[#28a8ff] text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-4 py-2 rounded-[10px] bg-accent hover:bg-accent-hover text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playSelect();
               onResumeAll();
@@ -567,7 +568,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-rose-500/20 text-[#8e95a2] hover:text-rose-300 text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-rose-500/20 text-muted hover:text-rose-300 text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playBack();
               onClearCompleted();
@@ -583,14 +584,14 @@
     {#if queuedDownloads.length > 0}
       <section class="space-y-4">
         <div class="flex items-center gap-3">
-          <span class="text-xs font-semibold uppercase text-[#8e95a2] tracking-wider whitespace-nowrap">Далее ({queuedDownloads.length})</span>
+          <span class="text-xs font-semibold uppercase text-muted tracking-wider whitespace-nowrap">Далее ({queuedDownloads.length})</span>
           <div class="flex-1 h-px bg-white/[0.06]"></div>
         </div>
 
         <div class="space-y-2.5">
           {#each queuedDownloads as qItem, idx (qItem.downloadId)}
             {@const qCover = getArtwork(qItem.gameId, qItem.gameTitle, 'cover', qItem.coverImage)}
-            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-[#0d1117] hover:bg-[#11141c] border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
+            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-panel hover:bg-card border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
               <div
                 role="button"
                 tabindex="0"
@@ -618,7 +619,7 @@
                 </div>
                 <div class="min-w-0">
                   <h4 class="text-sm font-semibold text-white group-hover/title:text-sky-300 transition-colors truncate">{qItem.gameTitle}</h4>
-                  <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">{formatBytesRu(qItem.totalBytes)}</span>
+                  <span class="text-[11px] font-mono text-muted block mt-0.5 tabular-nums">{formatBytesRu(qItem.totalBytes)}</span>
                 </div>
               </div>
 
@@ -626,7 +627,7 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="h-9 px-3.5 rounded-[10px] bg-white/[0.06] hover:bg-[#1a9fff] hover:text-white text-[#cbd5e1] flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  class="h-9 px-3.5 rounded-[10px] bg-white/[0.06] hover:bg-accent hover:text-white text-subtle flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playSelect();
                     onResume(qItem.downloadId);
@@ -638,7 +639,7 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="w-9 h-9 rounded-[10px] bg-white/[0.06] hover:bg-rose-600/30 text-[#8e95a2] hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-9 h-9 rounded-[10px] bg-white/[0.06] hover:bg-rose-600/30 text-muted hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playBack();
                     onCancel(qItem.downloadId);
@@ -656,7 +657,7 @@
 
     <section class="space-y-4">
       <div class="flex items-center gap-3">
-        <span class="text-xs font-semibold uppercase text-[#8e95a2] tracking-wider whitespace-nowrap">
+        <span class="text-xs font-semibold uppercase text-muted tracking-wider whitespace-nowrap">
           Завершено ({safeDownloadHistory.length})
         </span>
         <div class="flex-1 h-px bg-white/[0.06]"></div>
@@ -664,7 +665,7 @@
           <button
             data-nav-item
             type="button"
-            class="h-8 bg-white/[0.05] hover:bg-white/10 {historySourceFilter !== 'all' ? 'text-white bg-white/10' : 'text-[#9ca3af]'} text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
+            class="h-8 bg-white/[0.05] hover:bg-white/10 {historySourceFilter !== 'all' ? 'text-white bg-white/10' : 'text-muted'} text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
             onclick={cycleHistorySource}
           >
             {#if historySourceFilter === 'all'}Все источники{:else if historySourceFilter === 'ddl'}DDL{:else if historySourceFilter === 'torrent'}Торрент{:else}FTP{/if}
@@ -672,7 +673,7 @@
           <button
             data-nav-item
             type="button"
-            class="h-8 bg-white/[0.05] hover:bg-white/10 text-[#9ca3af] hover:text-white text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
+            class="h-8 bg-white/[0.05] hover:bg-white/10 text-muted hover:text-white text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
             onclick={cycleHistorySort}
             title="Сортировка [Y]"
           >
@@ -687,7 +688,7 @@
         <div class="space-y-2.5">
           {#each sortedDownloadHistory as record (record.id)}
             {@const rCover = getArtwork(record.gameId, record.gameTitle, 'cover')}
-            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-[#0d1117] hover:bg-[#11141c] border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
+            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-panel hover:bg-card border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
               <div
                 role="button"
                 tabindex="0"
@@ -707,20 +708,20 @@
                       }}
                     />
                   {:else}
-                    <div class="w-full h-full bg-[#11141c] flex items-center justify-center text-[#64748b]">
+                    <div class="w-full h-full bg-card flex items-center justify-center text-[#64748b]">
                       <GameController size={18} />
                     </div>
                   {/if}
                 </div>
                 <div class="min-w-0">
                   <h4 class="text-sm font-semibold text-white group-hover/hist:text-sky-300 transition-colors truncate">{record.gameTitle}</h4>
-                  <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">
+                  <span class="text-[11px] font-mono text-muted block mt-0.5 tabular-nums">
                     {formatBytesRu(record.downloadedBytes || record.totalBytes)}
                   </span>
                 </div>
               </div>
 
-              <div class="text-[11px] font-mono text-[#8e95a2] hidden sm:block whitespace-nowrap tabular-nums">
+              <div class="text-[11px] font-mono text-muted hidden sm:block whitespace-nowrap tabular-nums">
                 {formatDownloadDate(record.updatedAt)}
               </div>
 
@@ -742,13 +743,13 @@
                     <button
                       data-nav-item
                       type="button"
-                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] hover:text-white text-xs font-medium px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="bg-white/[0.06] hover:bg-white/[0.12] text-subtle hover:text-white text-xs font-medium px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 transition-colors cursor-pointer"
                       onclick={() => {
                         sound.playSelect();
                         onOpenFolder(record.localPath);
                       }}
                     >
-                      <FolderOpen class="w-3.5 h-3.5 text-[#8e95a2]" />
+                      <FolderOpen class="w-3.5 h-3.5 text-muted" />
                       <span>Папка</span>
                     </button>
                   {/if}
@@ -756,7 +757,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="bg-[#1a9fff] hover:bg-[#2cb2ff] text-white text-xs font-bold px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    class="bg-accent hover:bg-[#2cb2ff] text-white text-xs font-bold px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 cursor-pointer transition-colors"
                     onclick={() => {
                       sound.playSelect();
                       onResume(record.id);

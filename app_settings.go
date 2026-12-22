@@ -86,8 +86,34 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 		a.emitEvent("torrents:updated", nil)
 	}
 
+	// Hot-reload community P2P settings (signaling URL, upload speed limit, enable toggle)
+	if a.community != nil {
+		a.community.ApplySettings(newSettings.Community)
+	}
+
+	// Sync native window theme when theme setting changes
+	if oldSettings.Theme != newSettings.Theme {
+		a.applyWindowTheme(newSettings.Theme)
+	}
+
 	a.emitEvent("settings:updated", newSettings)
 	return nil
+}
+
+func (a *App) applyWindowTheme(theme string) {
+	if a.ctx == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case "light":
+		wailsRuntime.WindowSetLightTheme(a.ctx)
+		wailsRuntime.WindowSetBackgroundColour(a.ctx, 243, 245, 248, 255)
+	case "system":
+		wailsRuntime.WindowSetSystemDefaultTheme(a.ctx)
+	default:
+		wailsRuntime.WindowSetDarkTheme(a.ctx)
+		wailsRuntime.WindowSetBackgroundColour(a.ctx, 7, 8, 10, 255)
+	}
 }
 
 // UpdateSpeedLimit adjusts speed limit dynamically in config and active downloader

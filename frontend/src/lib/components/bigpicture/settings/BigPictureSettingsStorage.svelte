@@ -39,22 +39,22 @@
 <div class="space-y-8">
   <div class="border-b border-white/[0.06] pb-4">
     <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">Управление хранилищем</h1>
-    <p class="text-xs text-[#8e95a2] mt-1 font-mono">Выберите накопитель и каталог для сохранения игр</p>
+    <p class="text-xs text-muted mt-1 font-mono">Выберите накопитель и каталог для сохранения игр</p>
   </div>
 
   {#if isLoadingDrives}
-    <div class="p-8 rounded-[18px] bg-[#0d1017] border border-white/[0.06] flex items-center justify-center gap-3 text-xs font-mono text-[#8e95a2]">
+    <div class="p-8 rounded-[18px] bg-panel border border-white/[0.06] flex items-center justify-center gap-3 text-xs font-mono text-muted">
       <RefreshCw class="w-5 h-5 animate-spin text-sky-400" />
       <span>Определение накопителей и свободного места...</span>
     </div>
   {:else if storageDrives.length === 0}
-    <div class="p-6 rounded-[18px] bg-[#0d1017] border border-white/[0.06] space-y-4">
+    <div class="p-6 rounded-[18px] bg-panel border border-white/[0.06] space-y-4">
       <div class="flex items-center justify-between gap-4">
         <div class="flex items-center gap-3">
           <HardDrive class="w-6 h-6 text-sky-400" />
           <span class="text-base font-bold text-white font-mono">Каталог загрузки</span>
         </div>
-        <span class="text-xs font-mono text-[#8e95a2] truncate">{downloadPath}</span>
+        <span class="text-xs font-mono text-muted truncate">{downloadPath}</span>
       </div>
       <button
         data-nav-item
@@ -73,7 +73,7 @@
         {@const otherBytes = Math.max(0, drive.usedBytes - drive.duckeBytes)}
         {@const otherPct = Math.min(100 - duckePct, Math.max(0, (otherBytes / total) * 100))}
 
-        <div class="p-6 rounded-[18px] bg-[#0d1017] border border-white/[0.08] space-y-5">
+        <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-5">
           <div class="flex items-center justify-between gap-4">
             <div class="flex items-center gap-3 min-w-0">
               <HardDrive class="w-6 h-6 text-sky-400 flex-shrink-0" />
@@ -110,17 +110,17 @@
             <div class="flex items-center gap-2 text-sky-400">
               <span class="text-sm leading-none">●</span>
               <span class="text-white font-bold">DUCKE</span>
-              <span class="text-[#94a3b8] font-normal lowercase">{drive.duckeGB}</span>
+              <span class="text-muted font-normal lowercase">{drive.duckeGB}</span>
             </div>
             <div class="flex items-center gap-2 text-amber-400">
               <span class="text-sm leading-none">●</span>
               <span class="text-white font-bold">ДРУГИЕ ДАННЫЕ</span>
-              <span class="text-[#94a3b8] font-normal lowercase">{formatBytesRu(otherBytes)}</span>
+              <span class="text-muted font-normal lowercase">{formatBytesRu(otherBytes)}</span>
             </div>
             <div class="flex items-center gap-2 text-[#64748b]">
               <span class="text-sm leading-none">●</span>
               <span class="text-white font-bold">СВОБОДНО</span>
-              <span class="text-[#94a3b8] font-normal lowercase">{drive.freeGB}</span>
+              <span class="text-muted font-normal lowercase">{drive.freeGB}</span>
             </div>
           </div>
 
@@ -148,7 +148,7 @@
             <button
               data-nav-item
               type="button"
-              class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none text-[#8e95a2] hover:text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-1.5"
+              class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none text-muted hover:text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-1.5"
               onclick={() => {
                 sound.playSelect();
                 onOpenFolder(drive.isDefault ? downloadPath : drive.path);

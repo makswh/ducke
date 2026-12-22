@@ -1,0 +1,552 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import { Plus, Trash, Copy, Key, CheckCircle, WarningCircle, Check, X } from 'phosphor-svelte';
+  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import { communityStore } from '../../stores/community.svelte';
+  import { playMessageSound } from '../../utils/notifySound';
+  import type { SignalTestResult } from '../../types/community';
+
+  let {
+    settings,
+    onSaveSettings = (_s: any) => {}
+  }: {
+    settings: any;
+    onSaveSettings: (s: any) => void;
+  } = $props();
+
+  let nickname = $state('');
+  let newServerUrl = $state('');
+  let activeUrl = $state('');
+  let servers = $state<string[]>([]);
+  let allowTurnFallback = $state(true);
+  let autoSeedDownloads = $state(true);
+  let notifySound = $state(true);
+  let notifyDesktop = $state(true);
+  let maxUploadKBps = $state(0);
+  let testResult = $state<SignalTestResult | null>(null);
+  let isTesting = $state(false);
+  let backupPass = $state('');
+  let backupNotice = $state('');
+  let noticeType = $state<'info' | 'success' | 'error'>('info');
+  let isSaved = $state(false);
+  let copiedPeerId = $state(false);
+
+  onMount(() => {
+    communityStore.init();
+    syncFromSettings();
+  });
+
+  function syncFromSettings(c: any = settings?.community || {}) {
+    const nextServers = Array.isArray(c.signalingServers) ? [...c.signalingServers] : [];
+    nickname = c.nickname || communityStore.status.nickname || '';
+    servers = nextServers;
+    activeUrl = c.activeSignalingUrl || nextServers[0] || '';
+    allowTurnFallback = c.allowTurnFallback ?? true;
+    autoSeedDownloads = c.autoSeedDownloads ?? true;
+    notifySound = !c.muteNotifySound;
+    notifyDesktop = !c.muteDesktopNotify;
+    maxUploadKBps = c.maxUploadKBps || 0;
+  }
+
+  $effect(() => {
+    const c = settings?.community;
+    if (c) {
+      untrack(() => syncFromSettings(c));
+    }
+  });
+
+  function showNotice(text: string, type: 'info' | 'success' | 'error' = 'info') {
+    backupNotice = text;
+    noticeType = type;
+  }
+
+  async function save(silent = false) {
+    const next = {
+      ...settings,
+      community: {
+        ...(settings?.community || {}),
+        enabled: true,
+        nickname: nickname.trim(),
+        signalingServers: servers,
+        activeSignalingUrl: activeUrl,
+        allowTurnFallback,
+        autoSeedDownloads,
+        muteNotifySound: !notifySound,
+        muteDesktopNotify: !notifyDesktop,
+        maxUploadKBps: Number(maxUploadKBps) || 0,
+        maxActiveSeeding: settings?.community?.maxActiveSeeding || 5,
+        catchupHistoryDays: settings?.community?.catchupHistoryDays || 7
+      }
+    };
+    onSaveSettings(next);
+    if (nickname.trim()) {
+      await AppAPI.UpdateCommunityProfile(nickname.trim(), '').catch(() => {});
+    }
+    if (!silent) {
+      isSaved = true;
+      setTimeout(() => {
+        isSaved = false;
+      }, 2000);
+    }
+  }
+
+  function copyPeerId() {
+    const id = communityStore.status.peerId;
+    if (!id) return;
+    navigator.clipboard?.writeText(id).catch(() => {});
+    copiedPeerId = true;
+    setTimeout(() => {
+      copiedPeerId = false;
+    }, 1500);
+  }
+
+  function addServer() {
+    const u = newServerUrl.trim();
+    if (!u || (!u.startsWith('ws://') && !u.startsWith('wss://'))) {
+      showNotice('URL должен начинаться с ws:// или wss://', 'error');
+      return;
+    }
+    if (!servers.includes(u)) {
+      servers = [...servers, u];
+    }
+    if (!activeUrl) activeUrl = u;
+    newServerUrl = '';
+    backupNotice = '';
+    save(true);
+  }
+
+  function removeServer(url: string) {
+    servers = servers.filter((s) => s !== url);
+    if (activeUrl === url) activeUrl = servers[0] || '';
+    save(true);
+  }
+
+  function selectServer(url: string) {
+    activeUrl = url;
+    save(true);
+  }
+
+  async function testServer(url: string) {
+    if (!url) return;
+    isTesting = true;
+    testResult = null;
+    try {
+      testResult = await AppAPI.TestSignalingServer(url);
+    } catch (e: any) {
+      testResult = { ok: false, url, latencyMs: 0, turnEnabled: false, publicDir: false, error: String(e) };
+    } finally {
+      isTesting = false;
+    }
+  }
+
+  async function exportKey() {
+    if (backupPass.length < 6) {
+      showNotice('Пароль резервной копии должен быть не короче 6 символов', 'error');
+      return;
+    }
+    try {
+      const path = await AppAPI.ExportCommunityKey(backupPass);
+      if (path) {
+        showNotice(`Ключ сохранён: ${path}`, 'success');
+        backupPass = '';
+      }
+    } catch (e: any) {
+      showNotice(e?.message || String(e), 'error');
+    }
+  }
+
+  async function importKey() {
+    if (backupPass.length < 6) {
+      showNotice('Введите пароль резервной копии перед импортом', 'error');
+      return;
+    }
+    try {
+      const peerId = await AppAPI.ImportCommunityKey(backupPass);
+      if (peerId) {
+        showNotice(`Ключ восстановлен (${peerId.slice(0, 12)}…)`, 'success');
+        backupPass = '';
+        await communityStore.refreshAll();
+      }
+    } catch (e: any) {
+      showNotice(e?.message || String(e), 'error');
+    }
+  }
+</script>
+
+<div class="space-y-8">
+  <!-- Header & Save Action -->
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="space-y-1">
+      <h2 class="text-lg font-semibold text-white tracking-tight">Сообщество</h2>
+      <p class="text-[12px] text-white/40">
+        Локальный криптоключ, сигнальные серверы и параметры P2P-обмена
+      </p>
+    </div>
+
+    <button
+      data-nav-item
+      type="button"
+      onclick={() => save(false)}
+      class="h-8 px-3.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0 {isSaved
+        ? 'bg-emerald-500/20 text-emerald-300'
+        : 'bg-white text-canvas hover:bg-white/90'}"
+    >
+      {#if isSaved}
+        <Check size={14} weight="bold" />
+        <span>Сохранено</span>
+      {:else}
+        <span>Сохранить</span>
+      {/if}
+    </button>
+  </div>
+
+  {#if backupNotice}
+    <div
+      class="px-3.5 py-2.5 rounded-[8px] text-xs flex items-center justify-between gap-3 {noticeType === 'success'
+        ? 'bg-emerald-500/10 text-emerald-300'
+        : noticeType === 'error'
+          ? 'bg-rose-500/10 text-rose-300'
+          : 'bg-white/[0.05] text-white/75'}"
+    >
+      <span class="break-all">{backupNotice}</span>
+      <button
+        type="button"
+        onclick={() => (backupNotice = '')}
+        aria-label="Скрыть уведомление"
+        class="opacity-60 hover:opacity-100 p-0.5 cursor-pointer flex-shrink-0"
+      >
+        <X size={14} />
+      </button>
+    </div>
+  {/if}
+
+  <!-- Profile & Identity -->
+  <div class="space-y-4">
+    <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
+      Профиль и ключ
+    </div>
+
+    <div class="space-y-4">
+      <!-- Nickname -->
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Никнейм</span>
+          <span class="text-[11.5px] text-white/40">Отображается в комнатах и личных сообщениях</span>
+        </div>
+        <input
+          data-nav-item
+          type="text"
+          bind:value={nickname}
+          onchange={() => save(true)}
+          maxlength="32"
+          placeholder="Ducke User"
+          class="w-72 max-w-[60%] h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-right text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+        />
+      </div>
+
+      <!-- PeerID -->
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div class="min-w-0">
+          <span class="text-[13px] text-white/85 font-medium block">PeerID</span>
+          <span class="text-[11.5px] font-mono text-white/40 truncate block">
+            {communityStore.status.peerId || '—'}
+          </span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          onclick={copyPeerId}
+          disabled={!communityStore.status.peerId}
+          class="h-8 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/80 hover:text-white font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-40 shrink-0"
+        >
+          {#if copiedPeerId}
+            <Check size={13} weight="bold" class="text-accent" />
+            <span>Скопировано</span>
+          {:else}
+            <Copy size={13} class="text-white/60" />
+            <span>Копировать</span>
+          {/if}
+        </button>
+      </div>
+
+      <!-- Key Backup -->
+      <div class="space-y-2.5 pt-1">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium flex items-center gap-1.5">
+            <Key size={13} class="text-white/45" />
+            Резервная копия ключа (.ducke-key)
+          </span>
+          <span class="text-[11.5px] text-white/40 block mt-0.5">
+            Экспорт или восстановление крипто-идентичности с шифрованием по паролю
+          </span>
+        </div>
+        <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <input
+            data-nav-item
+            type="password"
+            bind:value={backupPass}
+            placeholder="Пароль шифрования (мин. 6 символов)"
+            class="flex-1 min-w-[200px] h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+          />
+          <button
+            data-nav-item
+            type="button"
+            onclick={exportKey}
+            class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            Экспорт
+          </button>
+          <button
+            data-nav-item
+            type="button"
+            onclick={importKey}
+            class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            Импорт
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Signaling Servers -->
+  <div class="space-y-4">
+    <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
+      Сигнальные серверы
+    </div>
+
+    <div class="flex gap-2">
+      <input
+        data-nav-item
+        type="text"
+        bind:value={newServerUrl}
+        onkeydown={(e) => e.key === 'Enter' && addServer()}
+        placeholder="wss://signal.example.com/ws"
+        class="flex-1 h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+      />
+      <button
+        data-nav-item
+        type="button"
+        onclick={addServer}
+        class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer shrink-0"
+      >
+        <Plus size={14} />
+        <span>Добавить</span>
+      </button>
+    </div>
+
+    {#if servers.length === 0}
+      <p class="text-xs text-white/35">
+        Сигнальные серверы не добавлены. Укажите адрес wss:// для подключения к комнатам.
+      </p>
+    {:else}
+      <div class="-mx-3 space-y-0.5">
+        {#each servers as url (url)}
+          {@const isActive = activeUrl === url}
+          <div
+            class="px-3 py-2 rounded-[6px] flex items-center justify-between gap-3 transition-colors duration-150 {isActive
+              ? 'bg-white/[0.06]'
+              : 'hover:bg-white/[0.04]'}"
+          >
+            <button
+              data-nav-item
+              type="button"
+              onclick={() => selectServer(url)}
+              class="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+            >
+              <span class="w-1.5 h-1.5 rounded-full flex-shrink-0 {isActive ? 'bg-accent' : 'bg-white/20'}"></span>
+              <span class="text-xs font-mono truncate {isActive ? 'text-white' : 'text-white/65'}">{url}</span>
+            </button>
+
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                data-nav-item
+                type="button"
+                disabled={isTesting}
+                onclick={() => testServer(url)}
+                class="h-7 px-2.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-[11.5px] text-white/75 hover:text-white transition-colors duration-150 cursor-pointer disabled:opacity-40"
+              >
+                Тест
+              </button>
+              <button
+                data-nav-item
+                type="button"
+                onclick={() => removeServer(url)}
+                aria-label="Удалить сервер"
+                class="h-7 w-7 rounded-[6px] text-white/40 hover:text-rose-300 hover:bg-rose-500/15 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+              >
+                <Trash size={14} />
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if testResult}
+      <div class="flex items-center gap-2 text-xs {testResult.ok ? 'text-accent' : 'text-rose-300'}">
+        {#if testResult.ok}
+          <CheckCircle size={15} class="flex-shrink-0" />
+          <span>Доступен ({testResult.latencyMs} мс) · v{testResult.version} · TURN: {testResult.turnEnabled ? 'да' : 'нет'}</span>
+        {:else}
+          <WarningCircle size={15} class="flex-shrink-0" />
+          <span>{testResult.error}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
+
+  <!-- Network & Seeding Policy -->
+  <div class="space-y-4">
+    <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
+      Сеть и раздача файлов
+    </div>
+
+    <div class="space-y-5">
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Использовать TURN для чата и ЛС</span>
+          <span class="text-[11.5px] text-white/40">
+            Только для текстовых сообщений при жёстком Symmetric NAT; файлы и медиа передаются напрямую по P2P
+          </span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Использовать TURN для чата и ЛС"
+          aria-pressed={allowTurnFallback}
+          onclick={() => {
+            allowTurnFallback = !allowTurnFallback;
+            save(true);
+          }}
+          class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {allowTurnFallback
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {allowTurnFallback
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Автоматически раздавать скачанные папки</span>
+          <span class="text-[11.5px] text-white/40">
+            Ускоряет загрузку для других участников комнаты (можно отключить на любой папке)
+          </span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Автоматически раздавать скачанные папки"
+          aria-pressed={autoSeedDownloads}
+          onclick={() => {
+            autoSeedDownloads = !autoSeedDownloads;
+            save(true);
+          }}
+          class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {autoSeedDownloads
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {autoSeedDownloads
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Лимит скорости отдачи</span>
+          <span class="text-[11.5px] text-white/40">КБ/с, 0 — без ограничений</span>
+        </div>
+        <input
+          data-nav-item
+          type="number"
+          min="0"
+          bind:value={maxUploadKBps}
+          onchange={() => save(true)}
+          class="w-28 h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono tabular-nums text-white text-right focus:outline-none transition-colors duration-150"
+        />
+      </div>
+    </div>
+  </div>
+
+  <!-- Notifications -->
+  <div class="space-y-4">
+    <div class="flex items-center justify-between gap-3">
+      <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
+        Уведомления
+      </div>
+      <button
+        data-nav-item
+        type="button"
+        onclick={async () => {
+          playMessageSound('room');
+          await (AppAPI as any).TestCommunityNotification?.().catch(() => {});
+        }}
+        class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-[11.5px] text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+      >
+        Проверить
+      </button>
+    </div>
+
+    <div class="space-y-5">
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Звук новых сообщений</span>
+          <span class="text-[11.5px] text-white/40">Короткий сигнал при новых сообщениях в комнатах и ЛС</span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Звук новых сообщений"
+          aria-pressed={notifySound}
+          onclick={() => {
+            notifySound = !notifySound;
+            save(true);
+          }}
+          class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {notifySound
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {notifySound
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span class="text-[13px] text-white/85 font-medium block">Системные уведомления</span>
+          <span class="text-[11.5px] text-white/40">Нативные уведомления Windows и Linux, когда окно не в фокусе</span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Системные уведомления"
+          aria-pressed={notifyDesktop}
+          onclick={() => {
+            notifyDesktop = !notifyDesktop;
+            save(true);
+          }}
+          class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {notifyDesktop
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {notifyDesktop
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

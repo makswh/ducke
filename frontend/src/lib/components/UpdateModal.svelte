@@ -84,7 +84,7 @@
       role="dialog"
       aria-modal="true"
       aria-labelledby="update-modal-title"
-      class="w-full max-w-md rounded-[10px] bg-[#0d1117] border border-white/10 text-white p-5 space-y-4"
+      class="w-full max-w-md rounded-[10px] bg-panel border border-white/10 text-white p-5 space-y-4"
     >
       <!-- Header -->
       <div class="flex items-start justify-between gap-3">
@@ -92,14 +92,14 @@
           <h2 id="update-modal-title" class="text-[15px] font-semibold tracking-tight text-white">
             Доступно обновление
           </h2>
-          <div class="flex items-center gap-2 text-xs font-mono tabular-nums text-[#94a3b8]">
+          <div class="flex items-center gap-2 text-xs font-mono tabular-nums text-muted">
             {#if currentVer}
               <span>v{currentVer}</span>
               <span class="text-white/30">→</span>
             {/if}
-            <span class="text-[#66c0f4] font-semibold">v{latestVer}</span>
+            <span class="text-accent font-semibold">v{latestVer}</span>
             {#if assetSizeMB}
-              <span class="text-[#8e95a2]">({assetSizeMB} МБ)</span>
+              <span class="text-muted">({assetSizeMB} МБ)</span>
             {/if}
           </div>
         </div>
@@ -118,8 +118,8 @@
       <!-- Release Notes -->
       {#if updateInfo.releaseNotes && status !== 'applying'}
         <div class="space-y-1.5">
-          <div class="text-[11px] uppercase tracking-wider text-[#8e95a2]">Изменения</div>
-          <div class="max-h-48 overflow-y-auto custom-scrollbar rounded-[6px] bg-[#11141c] border border-white/5 p-3 text-xs text-[#94a3b8] whitespace-pre-wrap leading-relaxed">
+          <div class="text-[11px] uppercase tracking-wider text-muted">Изменения</div>
+          <div class="max-h-48 overflow-y-auto custom-scrollbar rounded-[6px] bg-card border border-white/5 p-3 text-xs text-muted whitespace-pre-wrap leading-relaxed">
             {updateInfo.releaseNotes}
           </div>
         </div>
@@ -128,21 +128,21 @@
       <!-- Status area -->
       {#if status === 'downloading'}
         <div class="space-y-2 pt-1">
-          <div class="flex items-center justify-between text-xs font-mono tabular-nums text-[#94a3b8]">
+          <div class="flex items-center justify-between text-xs font-mono tabular-nums text-muted">
             <span class="text-white/85">Загрузка обновления...</span>
             <span>{percent.toFixed(0)}%</span>
           </div>
           <div class="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
-            <div class="h-full bg-[#66c0f4] rounded-full transition-all duration-150" style="width: {percent}%"></div>
+            <div class="h-full bg-accent rounded-full transition-all duration-150" style="width: {percent}%"></div>
           </div>
-          <div class="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8e95a2]">
+          <div class="flex items-center justify-between text-[11px] font-mono tabular-nums text-muted">
             <span>{downloadedMB}{totalMB !== '0.0' ? ` / ${totalMB}` : ''} МБ</span>
             <span>{speedMB} МБ/с</span>
           </div>
         </div>
       {:else if status === 'applying'}
         <div class="flex items-center gap-2.5 py-2 text-xs text-white/90">
-          <ArrowClockwise size={16} class="text-[#66c0f4] animate-spin flex-shrink-0" />
+          <ArrowClockwise size={16} class="text-accent animate-spin flex-shrink-0" />
           <span>Установка обновления и перезапуск...</span>
         </div>
       {:else if status === 'error'}
@@ -166,7 +166,7 @@
           <button
             data-nav-item
             type="button"
-            class="h-8 px-4 rounded-[6px] bg-[#66c0f4] hover:bg-[#7ccbf8] text-[#07080a] text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+            class="h-8 px-4 rounded-[6px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
             onclick={onUpdate}
           >
             <DownloadSimple size={14} weight="bold" />

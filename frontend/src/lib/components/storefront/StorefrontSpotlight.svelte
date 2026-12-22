@@ -76,6 +76,7 @@
       <!-- Left Media -->
       <div class="col-span-12 lg:col-span-7 space-y-2.5">
         <div
+          data-surface="dark"
           role="button"
           tabindex="0"
           onclick={() => onSelect(game)}
@@ -162,7 +163,7 @@
           <button
             type="button"
             onclick={() => onSelect(game)}
-            class="h-10 px-5 rounded-[6px] bg-white text-[#07080a] font-medium text-[12.5px] hover:bg-white/90 transition-colors cursor-pointer"
+            class="h-10 px-5 rounded-[6px] bg-white text-canvas font-medium text-[12.5px] hover:bg-white/90 transition-colors cursor-pointer"
           >
             Открыть страницу
           </button>
@@ -172,7 +173,7 @@
             onclick={() => onToggleFavorite(game)}
             title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
             aria-label={isFavorite ? 'Убрать из избранного' : 'В избранное'}
-            class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors cursor-pointer flex items-center justify-center {isFavorite ? 'text-[#66c0f4]' : 'text-white/80 hover:text-white'}"
+            class="h-10 w-10 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors cursor-pointer flex items-center justify-center {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
           >
             <BookmarkSimple size={16} weight={isFavorite ? 'fill' : 'regular'} />
           </button>

@@ -51,6 +51,7 @@
 
 {#if currentUrl}
   <div
+    data-surface="dark"
     data-nav-zone="modal"
     class="fixed inset-0 z-50 bg-black/95 backdrop-blur-md bp-modal-backdrop-3d flex flex-col items-center justify-center p-4 select-none"
     onclick={close}
@@ -111,7 +112,7 @@
       <img src={currentUrl} alt="Скриншот" class="w-full h-full object-contain max-h-[85vh]" />
     </div>
 
-    <div class="mt-4 text-xs font-mono text-[#cbd5e1] tabular-nums">
+    <div class="mt-4 text-xs font-mono text-subtle tabular-nums">
       {activeIndex + 1} / {images.length}
     </div>
   </div>

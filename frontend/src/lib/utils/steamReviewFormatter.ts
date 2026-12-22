@@ -23,20 +23,20 @@ export function formatSteamReviewBBCode(raw: string): string {
 
   // Basic formatting
   text = text.replace(/\[b\]([\s\S]*?)\[\/b\]/gi, '<strong class="text-white font-semibold">$1</strong>');
-  text = text.replace(/\[i\]([\s\S]*?)\[\/i\]/gi, '<em class="italic text-[#cbd5e1]">$1</em>');
+  text = text.replace(/\[i\]([\s\S]*?)\[\/i\]/gi, '<em class="italic text-subtle">$1</em>');
   text = text.replace(/\[u\]([\s\S]*?)\[\/u\]/gi, '<span class="underline underline-offset-2">$1</span>');
-  text = text.replace(/\[strike\]([\s\S]*?)\[\/strike\]/gi, '<span class="line-through text-[#64748b]">$1</span>');
+  text = text.replace(/\[strike\]([\s\S]*?)\[\/strike\]/gi, '<span class="line-through text-muted">$1</span>');
 
   // Spoilers (interactive hidden block)
   text = text.replace(
     /\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi,
-    '<span class="bg-[#1c222d] hover:bg-[#252e3d] text-transparent hover:text-white rounded-[4px] px-1.5 py-0.5 border border-white/10 transition-colors duration-150 cursor-pointer select-none hover:select-text" title="Спойлер (наведите для просмотра)">$1</span>'
+    '<span class="bg-card hover:bg-white/10 text-transparent hover:text-white rounded-[4px] px-1.5 py-0.5 border border-white/10 transition-colors duration-150 cursor-pointer select-none hover:select-text" title="Спойлер (наведите для просмотра)">$1</span>'
   );
 
   // Quotes
   text = text.replace(
     /\[quote(?:=[^\]]*)?\]([\s\S]*?)\[\/quote\]/gi,
-    '<blockquote class="border-l-2 border-sky-400/40 bg-white/[0.03] pl-3 py-1.5 my-2 text-[#94a3b8] italic rounded-r text-[12px] leading-relaxed">$1</blockquote>'
+    '<blockquote class="border-l-2 border-accent/40 bg-white/[0.03] pl-3 py-1.5 my-2 text-muted italic rounded-r text-[12px] leading-relaxed">$1</blockquote>'
   );
 
   // Lists
@@ -44,8 +44,8 @@ export function formatSteamReviewBBCode(raw: string): string {
   text = text.replace(/\[\*\](.*?)(\n|\[\*\]|\[\/list\]|$)/gi, '<li>$1</li>');
 
   // Links (neutralized safely without opening arbitrary third party pages)
-  text = text.replace(/\[url=[^\]]*\]([\s\S]*?)\[\/url\]/gi, '<span class="text-sky-400 font-medium">$1</span>');
-  text = text.replace(/\[url\]([\s\S]*?)\[\/url\]/gi, '<span class="text-sky-400 font-medium">$1</span>');
+  text = text.replace(/\[url=[^\]]*\]([\s\S]*?)\[\/url\]/gi, '<span class="text-accent font-medium">$1</span>');
+  text = text.replace(/\[url\]([\s\S]*?)\[\/url\]/gi, '<span class="text-accent font-medium">$1</span>');
 
   // Line breaks
   text = text.replace(/\r\n/g, '<br>').replace(/\n/g, '<br>');

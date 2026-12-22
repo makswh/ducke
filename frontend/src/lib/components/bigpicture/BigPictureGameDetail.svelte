@@ -873,7 +873,7 @@
   });
 </script>
 
-<div class="w-full h-full relative overflow-hidden bg-[#07080a] select-none text-white">
+<div class="w-full h-full relative overflow-hidden bg-canvas select-none text-white">
   <BigPictureMediaPlayer
     bind:this={mediaPlayerRef}
     gameKey={game?.id || 0}
@@ -889,6 +889,7 @@
 
   <!-- Main Detail Layout -->
   <div
+    data-surface="dark"
     data-nav-zone="detail"
     class="relative z-10 w-full h-full flex flex-col justify-between p-6 sm:p-8 lg:p-10 overflow-hidden select-none {isTheaterMode ? 'hidden pointer-events-none' : ''}"
   >
@@ -935,7 +936,7 @@
             {/if}
           </div>
 
-          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-[#8e95a2]">
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-muted">
             {#if activeGame.genres?.length}
               <span class="text-white/90">{activeGame.genres.slice(0, 3).join(', ')}</span>
             {/if}
@@ -956,7 +957,7 @@
 
             {#if activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr}
               <span class="text-white/20 select-none">•</span>
-              <span class="font-mono text-[#cbd5e1]">{activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr}</span>
+              <span class="font-mono text-subtle">{activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr}</span>
             {/if}
 
             {#if currentFavoriteStatus}
@@ -994,7 +995,7 @@
             <button
               data-nav-item
               type="button"
-              class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-[#cbd5e1] hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
+              class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-subtle hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
               onclick={toggleActionMenu}
               title="Дополнительные действия [X]"
             >
@@ -1006,7 +1007,7 @@
 
         {#if currentCoverUrl}
           <div class="hidden sm:flex flex-col items-center flex-shrink-0 self-end mr-2 sm:mr-4 lg:mr-8 mb-1">
-            <div class="w-52 md:w-60 lg:w-72 xl:w-80 aspect-[2/3] rounded-[20px] overflow-hidden border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.9)] bg-[#0d1117]">
+            <div class="w-52 md:w-60 lg:w-72 xl:w-80 aspect-[2/3] rounded-[20px] overflow-hidden border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.9)] bg-panel">
               <img
                 src={currentCoverUrl}
                 alt={displayTitle}

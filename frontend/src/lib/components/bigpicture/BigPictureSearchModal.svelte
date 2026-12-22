@@ -131,7 +131,7 @@
     }}
     role="presentation"
   >
-    <div class="bp-modal-content-3d w-full max-w-3xl bg-[#0d1117] border border-white/10 rounded-[18px] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]">
+    <div class="bp-modal-content-3d w-full max-w-3xl bg-panel border border-white/10 rounded-[18px] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]">
       <!-- Top Input Row -->
       <div class="px-5 py-4 border-b border-white/[0.06] flex items-center gap-3.5">
         <Search class="w-5 h-5 text-sky-400 flex-shrink-0" />
@@ -162,7 +162,7 @@
           <button
             data-nav-item
             type="button"
-            class="p-1.5 rounded-[8px] text-[#8e95a2] hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            class="p-1.5 rounded-[8px] text-muted hover:text-white hover:bg-white/[0.06] cursor-pointer"
             onclick={() => {
               searchQuery = '';
               inputEl?.focus();
@@ -186,11 +186,11 @@
       <div class="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
         {#if !debouncedQuery.trim()}
           <div class="px-6 py-10 text-center text-xs text-[#64748b] space-y-1.5">
-            <p class="text-sm font-medium text-[#cbd5e1]">Начните вводить название игры</p>
+            <p class="text-sm font-medium text-subtle">Начните вводить название игры</p>
             <p>Поиск сразу проверяет каталог FTP и все торрент-источники (с учётом раскладки и опечаток)</p>
           </div>
         {:else if searchResults.items.length === 0}
-          <div class="px-6 py-10 text-center text-xs text-[#8e95a2]">
+          <div class="px-6 py-10 text-center text-xs text-muted">
             По запросу «{debouncedQuery}» ничего не найдено
           </div>
         {:else}
@@ -224,7 +224,7 @@
                   <div class="text-sm font-semibold text-white truncate group-hover:text-sky-300 transition-colors">
                     {title}
                   </div>
-                  <div class="flex items-center gap-2 text-[11px] text-[#8e95a2] mt-0.5">
+                  <div class="flex items-center gap-2 text-[11px] text-muted mt-0.5">
                     <span>{item.sourceType === 'torrent' || item.magnetUri ? 'Торрент' : 'Каталог'}</span>
                     {#if item.sizeDisplay}
                       <span class="text-white/20">·</span>
@@ -232,7 +232,7 @@
                     {/if}
                     {#if item.reviewPercent && item.reviewPercent > 0}
                       <span class="text-white/20">·</span>
-                      <span class="font-mono {item.reviewPercent >= 70 ? 'text-sky-400' : 'text-[#94a3b8]'}">★ {item.reviewPercent}%</span>
+                      <span class="font-mono {item.reviewPercent >= 70 ? 'text-sky-400' : 'text-muted'}">★ {item.reviewPercent}%</span>
                     {/if}
                   </div>
                 </div>
@@ -246,8 +246,8 @@
 
       <!-- Footer Action to Filter Full Library -->
       {#if searchResults.total > 0}
-        <div class="px-5 py-3 border-t border-white/[0.06] bg-[#090c12] flex items-center justify-between">
-          <span class="text-xs text-[#8e95a2] font-mono tabular-nums">
+        <div class="px-5 py-3 border-t border-white/[0.06] bg-panel flex items-center justify-between">
+          <span class="text-xs text-muted font-mono tabular-nums">
             Найдено: {searchResults.total}
           </span>
           <button

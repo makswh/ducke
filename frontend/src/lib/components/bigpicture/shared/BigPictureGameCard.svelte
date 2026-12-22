@@ -43,13 +43,13 @@
   data-grid-index={gridIndex}
   type="button"
   use:measureAction
-  class="group relative flex flex-col rounded-[14px] overflow-hidden text-left cursor-pointer transition-all duration-150 focus:scale-[1.04] focus:ring-2 focus:ring-white focus:outline-none focus:z-20 hover:scale-[1.02] bg-[#0d1117] border border-white/[0.06] focus:border-white"
+  class="group relative flex flex-col rounded-[14px] overflow-hidden text-left cursor-pointer transition-all duration-150 focus:scale-[1.04] focus:ring-2 focus:ring-white focus:outline-none focus:z-20 hover:scale-[1.02] bg-panel border border-white/[0.06] focus:border-white"
   onclick={() => {
     sound.playSelect();
     onSelect(game);
   }}
 >
-  <div class="relative aspect-[2/3] w-full bg-[#11141c] overflow-hidden">
+  <div data-surface="dark" class="relative aspect-[2/3] w-full bg-card overflow-hidden">
     {#if cover && !isFailed}
       <img
         src={cover}
@@ -63,7 +63,7 @@
           })}
       />
     {:else}
-      <div class="w-full h-full flex flex-col items-center justify-between p-4 text-center bg-gradient-to-b from-[#181d28] via-[#10141d] to-[#0a0c12]">
+      <div class="w-full h-full flex flex-col items-center justify-between p-4 text-center bg-gradient-to-b from-card via-card to-canvas">
         <div class="w-full flex justify-end">
           <GameController size={16} class="text-white/20" />
         </div>
@@ -71,7 +71,7 @@
           <div class="text-2xl font-black text-white/75 tracking-tight select-none">
             {getInitials(title)}
           </div>
-          <span class="text-xs font-bold text-[#e2e8f0] line-clamp-3 leading-snug px-1">
+          <span class="text-xs font-bold text-white line-clamp-3 leading-snug px-1">
             {title}
           </span>
         </div>
@@ -82,30 +82,30 @@
     {/if}
 
     {#if isDownloading}
-      <div class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[6px] bg-[#07080a]/90 text-sky-400 text-[9px] font-bold tracking-wider flex items-center gap-1 z-20">
+      <div class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[6px] bg-canvas/90 text-sky-400 text-[9px] font-bold tracking-wider flex items-center gap-1 z-20">
         <Download class="w-3 h-3" />
         <span>СКАЧИВАЕТСЯ</span>
       </div>
     {:else if showFavoriteStatus && game?.favoriteStatus}
-      <div class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[6px] bg-[#07080a]/90 text-[10px] font-semibold z-20 {getFavoriteStatusTextClass(game.favoriteStatus)}">
+      <div class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[6px] bg-canvas/90 text-[10px] font-semibold z-20 {getFavoriteStatusTextClass(game.favoriteStatus)}">
         {getFavoriteStatusLabel(game.favoriteStatus)}
       </div>
     {/if}
 
     {#if game?.reviewPercent && game.reviewPercent > 0}
-      <div class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-[6px] bg-[#07080a]/90 text-[10px] font-mono font-bold z-20 {game.reviewPercent >= 70 ? 'text-sky-400' : 'text-[#94a3b8]'}">
+      <div class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-[6px] bg-canvas/90 text-[10px] font-mono font-bold z-20 {game.reviewPercent >= 70 ? 'text-sky-400' : 'text-muted'}">
         ★ {game.reviewPercent}%
       </div>
     {/if}
 
     {#if game?.sizeDisplay}
-      <div class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[6px] bg-[#07080a]/90 text-[10px] font-mono text-white/90 z-20">
+      <div class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[6px] bg-canvas/90 text-[10px] font-mono text-white/90 z-20">
         {game.sizeDisplay}
       </div>
     {/if}
   </div>
 
-  <div class="p-3 bg-[#07080a] flex flex-col space-y-1">
+  <div class="p-3 bg-canvas flex flex-col space-y-1">
     <span class="text-xs font-bold text-white truncate group-hover:text-sky-400 transition-colors">
       {title}
     </span>

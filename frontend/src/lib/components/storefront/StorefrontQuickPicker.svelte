@@ -100,7 +100,7 @@
           <button
             type="button"
             onclick={() => (selectedGenreId = chip.id)}
-            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {selectedGenreId === chip.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {selectedGenreId === chip.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
           >
             {chip.label}
           </button>
@@ -116,7 +116,7 @@
           <button
             type="button"
             onclick={() => (maxSizeGb = sizeOpt.val)}
-            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {maxSizeGb === sizeOpt.val ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {maxSizeGb === sizeOpt.val ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
           >
             {sizeOpt.label}
           </button>
@@ -125,7 +125,7 @@
         <button
           type="button"
           onclick={() => (gamepadOnly = !gamepadOnly)}
-          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer flex items-center gap-1.5 {gamepadOnly ? 'bg-[#66c0f4] text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer flex items-center gap-1.5 {gamepadOnly ? 'bg-accent text-accent-fg font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
         >
           <GameController size={13} weight="regular" />
           <span>Геймпад</span>
@@ -134,7 +134,7 @@
         <button
           type="button"
           onclick={() => (highRatedOnly = !highRatedOnly)}
-          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {highRatedOnly ? 'bg-[#66c0f4] text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {highRatedOnly ? 'bg-accent text-accent-fg font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
         >
           80%+ рейтинг
         </button>
@@ -197,7 +197,7 @@
                 <span>{g.genres.slice(0, 3).join(' · ')}</span>
               {/if}
               {#if g.reviewPercent}
-                <span class="font-mono text-[#66c0f4] tabular-nums">{g.reviewPercent}%</span>
+                <span class="font-mono text-accent tabular-nums">{g.reviewPercent}%</span>
               {/if}
               {#if g.sizeDisplay}
                 <span class="font-mono tabular-nums">{g.sizeDisplay}</span>
@@ -215,7 +215,7 @@
             }}
             title={fav ? 'Убрать из избранного' : 'В избранное'}
             aria-label={fav ? 'Убрать из избранного' : 'В избранное'}
-            class="h-9 w-9 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center transition-colors cursor-pointer {fav ? 'text-[#66c0f4]' : 'text-white/75 hover:text-white'}"
+            class="h-9 w-9 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center transition-colors cursor-pointer {fav ? 'text-accent' : 'text-white/75 hover:text-white'}"
           >
             <BookmarkSimple size={15} weight={fav ? 'fill' : 'regular'} />
           </button>
@@ -239,7 +239,7 @@
               onHoverEnd?.();
               onSelectGame(g);
             }}
-            class="h-9 px-4 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            class="h-9 px-4 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <span>Открыть</span>
             <ArrowRight size={13} weight="bold" />

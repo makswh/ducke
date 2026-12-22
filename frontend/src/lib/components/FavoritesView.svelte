@@ -176,7 +176,7 @@
 
 </script>
 
-<div data-nav-zone="favorites" class="flex-1 flex h-full overflow-hidden bg-[#07080a] text-white font-sans">
+<div data-nav-zone="favorites" class="flex-1 flex h-full overflow-hidden bg-canvas text-white font-sans">
   <!-- 1. LEFT SIDEBAR: Reusable Dark Tactile Game List Sidebar -->
   <GameListSidebar
     title="Избранное"
@@ -195,7 +195,7 @@
   <!-- 2. RIGHT DETAIL PANE: Full Window Height -->
   <div class="flex-1 flex overflow-hidden min-w-0 h-full">
     {#if isLoading}
-      <div class="flex-1 flex items-center justify-center p-8 text-xs text-[#8e95a2]">
+      <div class="flex-1 flex items-center justify-center p-8 text-xs text-muted">
         <span>Загрузка...</span>
       </div>
     {:else if favorites.length === 0}
@@ -206,14 +206,14 @@
         </div>
         <div class="space-y-1 max-w-sm">
           <h3 class="text-sm font-semibold text-white">Избранное пусто</h3>
-          <p class="text-xs text-[#8e95a2]">
+          <p class="text-xs text-muted">
             Добавляйте игры в список со страницы любой игры.
           </p>
         </div>
         <button
           data-nav-item
           type="button"
-          class="px-4 py-2 rounded-[6px] bg-white text-slate-950 text-xs font-semibold hover:bg-white/90 transition-colors active:scale-[0.98] cursor-pointer flex items-center gap-2"
+          class="px-4 py-2 rounded-[6px] bg-white text-canvas text-xs font-semibold hover:bg-white/90 transition-colors active:scale-[0.98] cursor-pointer flex items-center gap-2"
           onclick={() => onOpenCatalog()}
         >
           <SquaresFour size={15} weight="bold" />
@@ -230,7 +230,7 @@
         favoriteItem={selectedItem}
       />
     {:else}
-      <div class="flex-1 flex items-center justify-center text-xs text-[#8e95a2]">
+      <div class="flex-1 flex items-center justify-center text-xs text-muted">
         <span>Выберите игру из списка</span>
       </div>
     {/if}

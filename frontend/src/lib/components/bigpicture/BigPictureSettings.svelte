@@ -8,7 +8,8 @@
     Check,
     Terminal,
     BookOpen,
-    Magnet
+    Magnet,
+    Palette
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
@@ -21,12 +22,14 @@
   import BigPictureSettingsDownloads from './settings/BigPictureSettingsDownloads.svelte';
   import BigPictureSettingsLogs, { type LogEntry } from './settings/BigPictureSettingsLogs.svelte';
   import BigPictureSettingsAbout from './settings/BigPictureSettingsAbout.svelte';
+  import BigPictureSettingsAppearance from './settings/BigPictureSettingsAppearance.svelte';
 
   interface AppSettings {
     downloadPath: string;
     maxConcurrentFiles: number;
     maxSpeedKBps: number;
     theme: string;
+    accentColor?: string;
     steamDeckMode: boolean;
     steamApiKey: string;
     enableLogs?: boolean;
@@ -71,7 +74,7 @@
     onCloseApp = () => {}
   }: Props = $props();
 
-  type SettingsCategory = 'storage' | 'server' | 'torrents' | 'downloads' | 'logs' | 'help' | 'about';
+  type SettingsCategory = 'storage' | 'server' | 'torrents' | 'downloads' | 'appearance' | 'logs' | 'help' | 'about';
   let activeCategory = $state<SettingsCategory>('storage');
 
   let localSettings = $state<AppSettings>({
@@ -79,6 +82,7 @@
     maxConcurrentFiles: 4,
     maxSpeedKBps: 0,
     theme: 'dark',
+    accentColor: 'steam',
     steamDeckMode: true,
     steamApiKey: '',
     enableLogs: false,
@@ -101,7 +105,7 @@
   });
 
   let selectedServerId = $state<string>('');
-  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.2.3' });
+  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.3.1' });
   let storageDrives = $state<StorageDrive[]>([]);
   let isLoadingDrives = $state<boolean>(true);
   let isTestingConnection = $state<boolean>(false);
@@ -153,6 +157,7 @@
           maxConcurrentFiles: current.maxConcurrentFiles || 4,
           maxSpeedKBps: current.maxSpeedKBps || 0,
           theme: current.theme || 'dark',
+          accentColor: current.accentColor || 'steam',
           steamDeckMode: current.steamDeckMode ?? true,
           steamApiKey: current.steamApiKey || '',
           enableLogs: !!current.enableLogs,
@@ -612,11 +617,11 @@
   }
 </script>
 
-<div class="flex-1 flex h-full overflow-hidden bg-[#07080a] text-white select-none">
+<div class="flex-1 flex h-full overflow-hidden bg-canvas text-white select-none">
   <!-- Categories Sidebar -->
-  <aside data-nav-zone="list" class="w-72 lg:w-80 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-[#0d1117]">
+  <aside data-nav-zone="list" class="w-72 lg:w-80 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-panel">
     <div class="px-8 pt-8 pb-6 border-b border-white/[0.04]">
-      <h2 class="text-xs font-semibold uppercase tracking-wider text-[#8e95a2]">Настройки</h2>
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-muted">Настройки</h2>
     </div>
 
     <nav class="flex-1 px-4 py-4 space-y-1.5 overflow-y-auto">
@@ -625,6 +630,7 @@
         { id: 'server', label: 'Серверы', icon: Server },
         { id: 'torrents', label: 'Торренты', icon: Magnet, count: (localSettings.torrentSources || []).length },
         { id: 'downloads', label: 'Загрузки и Консоль', icon: DownloadCloud },
+        { id: 'appearance', label: 'Оформление', icon: Palette },
         ...(localSettings.enableLogs ? [{ id: 'logs', label: 'Логи', icon: Terminal, count: logEntries.length }] : []),
         { id: 'help', label: 'Справка', icon: BookOpen },
         { id: 'about', label: 'О системе', icon: Info }
@@ -633,13 +639,13 @@
         <button
           data-nav-item
           type="button"
-          class="w-full flex items-center gap-3.5 px-4 py-3 rounded-[12px] text-sm font-bold transition-all cursor-pointer text-left {activeCategory === item.id ? 'bg-white/15 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+          class="w-full flex items-center gap-3.5 px-4 py-3 rounded-[12px] text-sm font-bold transition-all cursor-pointer text-left {activeCategory === item.id ? 'bg-white/15 text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => selectCategory(item.id as SettingsCategory)}
         >
           <IconComp class="w-5 h-5 flex-shrink-0 {activeCategory === item.id ? 'text-sky-400' : ''}" />
           <span>{item.label}</span>
           {#if item.count && item.count > 0}
-            <span class="ml-auto text-xs font-mono text-[#8e95a2]">{item.count}</span>
+            <span class="ml-auto text-xs font-mono text-muted">{item.count}</span>
           {/if}
         </button>
       {/each}
@@ -700,6 +706,12 @@
           bind:steamDeckMode={localSettings.steamDeckMode}
           bind:autoExtractArchives={localSettings.autoExtractArchives}
           bind:torrentAllowedCountries={localSettings.torrentAllowedCountries}
+          onTriggerSave={triggerSave}
+        />
+      {:else if activeCategory === 'appearance'}
+        <BigPictureSettingsAppearance
+          bind:theme={localSettings.theme}
+          bind:accentColor={localSettings.accentColor}
           onTriggerSave={triggerSave}
         />
       {:else if activeCategory === 'help'}

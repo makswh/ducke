@@ -446,7 +446,7 @@
 <!-- SIDEBAR: Master Game List (Dark Tactile Control Panel Style) -->
 <aside
   data-nav-zone="list"
-  class="panel-master relative w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-[#0d1117] border-r border-white/[0.06] font-sans"
+  class="panel-master relative w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-panel border-r border-white/[0.06] font-sans"
 >
   <!-- Compact Flat Controls Header -->
   <div class="px-3 pt-3 pb-2.5 flex flex-col gap-2 flex-shrink-0 border-b border-white/[0.06]">
@@ -454,12 +454,12 @@
     <div class="flex items-center justify-between gap-2 w-full">
       <div class="flex items-baseline gap-1.5 min-w-0 flex-shrink-0">
         <span class="text-xs font-bold uppercase tracking-wider text-white">{title}</span>
-        <span class="text-[11px] font-mono text-[#8e95a2]">{games.length.toLocaleString('ru-RU')}</span>
+        <span class="text-[11px] font-mono text-muted">{games.length.toLocaleString('ru-RU')}</span>
       </div>
 
       <!-- Sort Selector -->
       <div class="h-7 rounded-[5px] bg-white/[0.04] px-2 flex items-center gap-1.5 relative cursor-pointer hover:bg-white/[0.08] transition-colors min-w-0">
-        <ArrowsDownUp size={12} weight="regular" class="text-[#8e95a2] flex-shrink-0 pointer-events-none" />
+        <ArrowsDownUp size={12} weight="regular" class="text-muted flex-shrink-0 pointer-events-none" />
         <span class="text-[11px] font-medium text-white/85 truncate max-w-[140px]">{getSortLabel(selectedSort)}</span>
         <CaretDown size={10} weight="regular" class="text-white/40 flex-shrink-0 pointer-events-none" />
         <select
@@ -470,7 +470,7 @@
           title="Сортировка"
         >
           {#each sortOptions as opt}
-            <option value={opt.id} class="bg-[#0d1117] text-white">{opt.label}</option>
+            <option value={opt.id} class="bg-panel text-white">{opt.label}</option>
           {/each}
         </select>
       </div>
@@ -479,7 +479,7 @@
     <!-- Row 2: Always-visible Search Input + Filter Button -->
     <div class="flex items-center gap-1.5 w-full">
       <div class="relative flex-1 flex items-center h-8 rounded-[6px] bg-white/[0.03] border border-white/[0.06] focus-within:border-white/20 focus-within:bg-white/[0.05] px-2.5 transition-colors">
-        <MagnifyingGlass size={14} weight="regular" class="text-[#8e95a2] mr-2 flex-shrink-0 pointer-events-none" />
+        <MagnifyingGlass size={14} weight="regular" class="text-muted mr-2 flex-shrink-0 pointer-events-none" />
         <input
           type="text"
           data-nav-item
@@ -506,12 +506,12 @@
           data-nav-item
           data-nav-filter
           onclick={onOpenFilters}
-          class="h-8 px-2.5 flex-shrink-0 rounded-[6px] flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer {activeFilterCount > 0 ? 'bg-white/[0.12] text-white' : 'bg-white/[0.04] text-[#8e95a2] hover:text-white hover:bg-white/[0.08]'}"
+          class="h-8 px-2.5 flex-shrink-0 rounded-[6px] flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer {activeFilterCount > 0 ? 'bg-white/[0.12] text-white' : 'bg-white/[0.04] text-muted hover:text-white hover:bg-white/[0.08]'}"
           title="Фильтры"
         >
           <Sliders size={14} weight="regular" />
           {#if activeFilterCount > 0}
-            <span class="text-[10px] font-mono font-bold text-[#66c0f4]">{activeFilterCount}</span>
+            <span class="text-[10px] font-mono font-bold text-accent">{activeFilterCount}</span>
           {/if}
         </button>
       {/if}
@@ -527,7 +527,7 @@
               selectedStatus = st.id;
               onSelectStatus(st.id);
             }}
-            class="px-2.5 py-1 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {selectedStatus === st.id ? 'bg-white/[0.12] text-white border border-white/15' : 'bg-white/[0.03] text-[#8e95a2] hover:text-white hover:bg-white/[0.06] border border-transparent'}"
+            class="px-2.5 py-1 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {selectedStatus === st.id ? 'bg-white/[0.12] text-white border border-white/15' : 'bg-white/[0.03] text-muted hover:text-white hover:bg-white/[0.06] border border-transparent'}"
           >
             <span>{st.label}</span>
             {#if st.count !== undefined}
@@ -659,7 +659,7 @@
     <!-- Bottom Fade (64px linear-gradient to #0d1117) -->
     <div
       class="absolute bottom-0 left-0 right-0 h-[64px] pointer-events-none z-10"
-      style="background: linear-gradient(to bottom, transparent, #0d1117);"
+      style="background: linear-gradient(to bottom, transparent, var(--color-panel));"
     ></div>
 
     <!-- Scrollable Virtual List (Native scrollbar completely hidden, px-3 aligns perfectly with upper controls) -->

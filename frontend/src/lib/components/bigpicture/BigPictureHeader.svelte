@@ -1,5 +1,5 @@
 <script module lang="ts">
-  export type BpTabType = 'home' | 'library' | 'downloads' | 'settings';
+  export type BpTabType = 'home' | 'library' | 'community' | 'downloads' | 'settings';
 </script>
 
 <script lang="ts">
@@ -7,6 +7,7 @@
   import {
     House,
     SquaresFour,
+    UsersThree,
     DownloadSimple,
     Gear,
     MagnifyingGlass,
@@ -57,7 +58,7 @@
   });
 </script>
 
-<header data-nav-zone="header" class="h-14 sm:h-16 w-full bg-[#07080a] border-b border-white/[0.06] flex items-center justify-between px-4 sm:px-6 select-none flex-shrink-0 z-40">
+<header data-nav-zone="header" class="h-14 sm:h-16 w-full bg-canvas border-b border-white/[0.06] flex items-center justify-between px-4 sm:px-6 select-none flex-shrink-0 z-40">
   <!-- Left: Logo, Clock & Controller Status -->
   <div class="flex items-center gap-3 sm:gap-4 min-w-0">
     <button
@@ -76,7 +77,7 @@
       <span class="text-xs font-black tracking-widest text-white uppercase hidden md:inline">DUCKE</span>
     </button>
 
-    <div class="flex items-center gap-1.5 text-xs font-mono font-bold text-[#8e95a2] pl-2 border-l border-white/[0.08]">
+    <div class="flex items-center gap-1.5 text-xs font-mono font-bold text-muted pl-2 border-l border-white/[0.08]">
       <Clock size={14} class="text-[#64748b]" />
       <span>{currentTime}</span>
     </div>
@@ -91,12 +92,12 @@
 
   <!-- Center: 4-Tab Console Navigation -->
   <nav class="flex items-center gap-1 sm:gap-1.5">
-    <span class="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] text-[9px] font-mono font-bold text-[#8e95a2] hidden xl:inline">LB</span>
+    <span class="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] text-[9px] font-mono font-bold text-muted hidden xl:inline">LB</span>
 
     <button
       data-nav-item
       type="button"
-      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'home' ? 'bg-white/[0.10] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'home' ? 'bg-white/[0.10] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
       onclick={() => {
         sound.playTab();
         onTabChange('home');
@@ -109,7 +110,7 @@
     <button
       data-nav-item
       type="button"
-      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'library' ? 'bg-white/[0.10] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'library' ? 'bg-white/[0.10] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
       onclick={() => {
         sound.playTab();
         onTabChange('library');
@@ -122,7 +123,20 @@
     <button
       data-nav-item
       type="button"
-      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'downloads' ? 'bg-white/[0.10] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'community' ? 'bg-white/[0.10] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
+      onclick={() => {
+        sound.playTab();
+        onTabChange('community');
+      }}
+    >
+      <UsersThree size={15} class={activeTab === 'community' ? 'text-sky-400' : 'text-[#64748b]'} />
+      <span class="hidden sm:inline">Сообщество</span>
+    </button>
+
+    <button
+      data-nav-item
+      type="button"
+      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'downloads' ? 'bg-white/[0.10] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
       onclick={() => {
         sound.playTab();
         onTabChange('downloads');
@@ -140,7 +154,7 @@
     <button
       data-nav-item
       type="button"
-      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'settings' ? 'bg-white/[0.10] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+      class="px-3.5 sm:px-4 py-2 rounded-[12px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 {activeTab === 'settings' ? 'bg-white/[0.10] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
       onclick={() => {
         sound.playTab();
         onTabChange('settings');
@@ -153,7 +167,7 @@
       {/if}
     </button>
 
-    <span class="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] text-[9px] font-mono font-bold text-[#8e95a2] hidden xl:inline">RB</span>
+    <span class="px-1.5 py-0.5 rounded-[6px] bg-white/[0.04] text-[9px] font-mono font-bold text-muted hidden xl:inline">RB</span>
   </nav>
 
   <!-- Right: Global Search, Switch to Desktop, Close -->
@@ -167,13 +181,13 @@
     >
       <MagnifyingGlass size={15} class="text-sky-400" />
       <span class="hidden sm:inline">Поиск</span>
-      <span class="w-4 h-4 rounded-full bg-sky-400 text-black text-[10px] font-black flex items-center justify-center leading-none">X</span>
+      <span class="w-4 h-4 rounded-full bg-sky-400 text-accent-fg text-[10px] font-black flex items-center justify-center leading-none">X</span>
     </button>
 
     <button
       data-nav-item
       type="button"
-      class="px-3 sm:px-3.5 py-2 rounded-[12px] bg-white/[0.04] hover:bg-white/[0.08] text-[#8e95a2] hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+      class="px-3 sm:px-3.5 py-2 rounded-[12px] bg-white/[0.04] hover:bg-white/[0.08] text-muted hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
       onclick={onSwitchToDesktop}
       title="Переключить в режим рабочего стола [F11]"
     >
@@ -184,7 +198,7 @@
     <button
       data-nav-item
       type="button"
-      class="p-2 rounded-[8px] text-[#8e95a2] hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
+      class="p-2 rounded-[8px] text-muted hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
       onclick={onCloseApp}
       title="Закрыть приложение"
     >

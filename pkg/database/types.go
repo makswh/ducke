@@ -146,12 +146,16 @@ type DownloadRecord struct {
 	ErrorMessage    string `json:"errorMessage"`
 	IsTorrent       bool   `json:"isTorrent"`
 	MagnetURI       string `json:"magnetUri,omitempty"`
-	IsDDL           bool   `json:"isDdl"`
-	DDLHost         string `json:"ddlHost,omitempty"`
-	CurrentPart     int    `json:"currentPart,omitempty"`
-	TotalParts      int    `json:"totalParts,omitempty"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	IsDDL                 bool   `json:"isDdl"`
+	DDLHost               string `json:"ddlHost,omitempty"`
+	CurrentPart           int    `json:"currentPart,omitempty"`
+	TotalParts            int    `json:"totalParts,omitempty"`
+	IsP2P                 bool   `json:"isP2p"`
+	CommunityRoomID       string `json:"communityRoomId,omitempty"`
+	CommunityShareID      string `json:"communityShareId,omitempty"`
+	CommunityManifestHash string `json:"communityManifestHash,omitempty"`
+	CreatedAt             int64  `json:"createdAt"`
+	UpdatedAt             int64  `json:"updatedAt"`
 }
 
 // MissingIconItem represents an entity needing an authentic Steam game icon

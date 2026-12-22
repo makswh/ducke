@@ -1,0 +1,377 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { ArrowLeft, DownloadSimple, FolderOpen, Users, Trash, PencilSimple } from 'phosphor-svelte';
+  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import { communityStore } from '../../stores/community.svelte';
+  import { buildShareFileTree, collectAllDirIds, defaultExpandedDirs } from '../../utils/shareFileTree';
+  import ShareFileTree from './ShareFileTree.svelte';
+  import type { ShareDTO, ShareFileEntry } from '../../types/community';
+
+  let {
+    share,
+    onClose = () => {},
+    onEdit = (_s: ShareDTO) => {},
+    onRefresh = () => {},
+    onToast = (_msg: string) => {}
+  }: {
+    share: ShareDTO;
+    onClose: () => void;
+    onEdit: (s: ShareDTO) => void;
+    onRefresh: () => void;
+    onToast: (msg: string) => void;
+  } = $props();
+
+  let files = $state<ShareFileEntry[]>([]);
+  let expanded = $state<Set<string>>(new Set());
+  let lastShareId = '';
+  let isLoadingFiles = $state(false);
+  let destPath = $state('');
+  let coverUrl = $state('');
+  let isDownloading = $state(false);
+  let errorMsg = $state('');
+
+  let fileTree = $derived(buildShareFileTree(files));
+  let allDirIds = $derived(collectAllDirIds(fileTree));
+  let allExpanded = $derived(allDirIds.length > 0 && expanded.size >= allDirIds.length);
+  let needsFullList = $derived(files.length < share.fileCount || (!share.localPath && files.length === 0));
+
+  $effect(() => {
+    const s = share;
+    const nextFiles = s.files || [];
+    const switchedShare = s.shareId !== lastShareId;
+    files = nextFiles;
+    if (switchedShare) {
+      lastShareId = s.shareId;
+      untrack(() => {
+        expanded = defaultExpandedDirs(buildShareFileTree(nextFiles));
+      });
+    }
+    if (s.customCoverHash) {
+      const hash = s.customCoverHash;
+      untrack(() => {
+        communityStore.loadMedia(hash).then((u) => {
+          coverUrl = u;
+        });
+      });
+    } else if (s.steamHeaderUrl) {
+      coverUrl = s.steamHeaderUrl;
+    } else if (s.steamAppId > 0) {
+      coverUrl = `https://cdn.akamai.steamstatic.com/steam/apps/${s.steamAppId}/header.jpg`;
+    } else {
+      coverUrl = '';
+    }
+  });
+
+  function formatBytes(bytes: number): string {
+    if (!bytes) return '0 Б';
+    const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+    let i = 0;
+    let v = bytes;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
+  function toggleDir(id: string) {
+    const next = new Set(expanded);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    expanded = next;
+  }
+
+  function toggleExpandAll() {
+    if (allExpanded) {
+      expanded = new Set();
+    } else {
+      expanded = new Set(allDirIds);
+    }
+  }
+
+  async function loadFullFiles() {
+    isLoadingFiles = true;
+    errorMsg = '';
+    try {
+      const m = await AppAPI.FetchShareManifestDetails(share.roomId, share.shareId);
+      if (m?.files) files = m.files;
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    } finally {
+      isLoadingFiles = false;
+    }
+  }
+
+  async function pickDest() {
+    try {
+      const d = await AppAPI.SelectDirectory();
+      if (d) destPath = d;
+    } catch {}
+  }
+
+  async function startDownload() {
+    isDownloading = true;
+    errorMsg = '';
+    try {
+      await AppAPI.StartCommunityShareDownload(share.roomId, share.shareId, destPath);
+      onToast(`Загрузка «${share.title}» добавлена в очередь`);
+      onClose();
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    } finally {
+      isDownloading = false;
+    }
+  }
+
+  async function toggleSeeding() {
+    try {
+      await AppAPI.ToggleShareSeeding(share.shareId, !share.isSeeding);
+      onRefresh();
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+
+  async function deleteShare() {
+    try {
+      await AppAPI.DeleteSharedFolder(share.roomId, share.shareId);
+      onRefresh();
+      onClose();
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+</script>
+
+<div class="h-full w-full overflow-y-auto custom-scrollbar">
+  <div class="w-full max-w-5xl px-6 py-5 lg:px-8 pb-16 space-y-6">
+    <!-- Top Bar -->
+    <div class="flex items-center justify-between gap-3">
+      <button
+        type="button"
+        onclick={onClose}
+        class="inline-flex items-center gap-1.5 text-xs text-white/45 hover:text-white transition-colors duration-150 cursor-pointer"
+      >
+        <ArrowLeft size={14} />
+        <span>Назад</span>
+      </button>
+
+      <div class="flex items-center gap-1.5">
+        {#if share.isOwner}
+          <button
+            type="button"
+            onclick={() => onEdit(share)}
+            class="h-8 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+          >
+            <PencilSimple size={14} />
+            <span>Редактировать</span>
+          </button>
+        {/if}
+        <button
+          type="button"
+          onclick={deleteShare}
+          title="Удалить из списка"
+          aria-label="Удалить из списка"
+          class="h-8 px-3 rounded-[6px] bg-white/[0.04] text-xs text-white/45 hover:text-rose-300 hover:bg-rose-500/15 flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+        >
+          <Trash size={14} />
+          <span>Удалить</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Main 2-Column Content -->
+    <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-8 items-start">
+      <!-- Left Column: Title, Cover, Description, Files -->
+      <div class="space-y-5 min-w-0">
+        <div class="space-y-2.5">
+          <h3 class="text-xl font-semibold text-white tracking-tight">{share.title}</h3>
+
+          <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-white/70">
+            {#if share.version}
+              <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] font-mono">{share.version}</span>
+            {/if}
+            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] font-mono tabular-nums">{formatBytes(share.totalBytes)}</span>
+            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] tabular-nums">{share.fileCount} файлов</span>
+            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] flex items-center gap-1 tabular-nums">
+              <Users size={12} class="text-accent" />
+              <span>Сидеры: {share.onlineSeeders}</span>
+            </span>
+          </div>
+
+          {#if share.tags?.length}
+            <div class="flex flex-wrap gap-1.5">
+              {#each share.tags as tag}
+                <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.04] text-[11px] text-white/50">
+                  {tag}
+                </span>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        {#if coverUrl}
+          <div class="w-full max-w-2xl aspect-[16/9] rounded-[8px] overflow-hidden bg-white/[0.03]">
+            <img src={coverUrl} alt={share.title} class="w-full h-full object-cover" />
+          </div>
+        {/if}
+
+        {#if share.description}
+          <p class="text-[13px] text-white/75 leading-relaxed whitespace-pre-wrap">{share.description}</p>
+        {/if}
+
+        <div class="space-y-2 pt-1">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-white/45 tabular-nums">
+              Содержимое ({files.length > 0 && files.length < share.fileCount
+                ? `${files.length} из ${share.fileCount}`
+                : files.length || share.fileCount})
+            </span>
+            <div class="flex items-center gap-3">
+              {#if allDirIds.length > 0}
+                <button
+                  type="button"
+                  onclick={toggleExpandAll}
+                  class="text-xs text-white/45 hover:text-white transition-colors duration-150 cursor-pointer"
+                >
+                  {allExpanded ? 'Свернуть всё' : 'Развернуть всё'}
+                </button>
+              {/if}
+              {#if needsFullList}
+                <button
+                  type="button"
+                  onclick={loadFullFiles}
+                  disabled={isLoadingFiles}
+                  class="text-xs text-accent hover:text-white transition-colors duration-150 cursor-pointer disabled:opacity-50"
+                >
+                  {isLoadingFiles ? 'Загрузка...' : 'Запросить список'}
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          {#if files.length > 0}
+            <ShareFileTree
+              tree={fileTree}
+              {expanded}
+              onToggleDir={toggleDir}
+              {formatBytes}
+            />
+          {:else}
+            <div class="text-xs text-white/35">
+              {share.localPath ? 'Список файлов недоступен.' : 'Нажмите «Запросить список», чтобы увидеть файлы раздачи.'}
+            </div>
+          {/if}
+        </div>
+      </div>
+
+      <!-- Right Column: Actions, Destination/Seeding, Metadata -->
+      <div class="space-y-5">
+        {#if !share.localPath}
+          <button
+            type="button"
+            disabled={isDownloading}
+            onclick={startDownload}
+            class="w-full h-10 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 flex items-center justify-center gap-2 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+          >
+            <DownloadSimple size={15} weight="bold" />
+            <span>{isDownloading ? 'Запуск...' : 'Скачать'}</span>
+          </button>
+        {:else}
+          <button
+            type="button"
+            onclick={() => AppAPI.OpenLocalFolder(share.localPath!)}
+            class="w-full h-10 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.12] text-white text-xs font-medium flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
+          >
+            <FolderOpen size={15} />
+            <span>Открыть папку</span>
+          </button>
+        {/if}
+
+        {#if errorMsg}
+          <div class="px-3.5 py-2.5 rounded-[8px] bg-rose-500/10 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        {/if}
+
+        {#if share.localPath}
+          <div class="space-y-2.5">
+            <div class="text-[11px] font-medium uppercase tracking-wider text-white/45">Локальная копия</div>
+            <div class="text-xs font-mono text-white/75 break-all">{share.localPath}</div>
+            {#if share.driveOffline}
+              <div class="text-xs text-amber-300/85">
+                Диск отключён — раздача на паузе до подключения накопителя
+              </div>
+            {/if}
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-xs text-white/70">Раздавать комнате</span>
+              <button
+                type="button"
+                onclick={toggleSeeding}
+                aria-label="Переключить раздачу"
+                aria-pressed={share.isSeeding}
+                class="w-10 h-5 rounded-full transition-colors duration-150 relative cursor-pointer flex-shrink-0 {share.isSeeding
+                  ? 'bg-accent'
+                  : 'bg-white/[0.10]'}"
+              >
+                <span
+                  class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {share.isSeeding
+                    ? 'left-[22px]'
+                    : 'left-[3px]'}"
+                ></span>
+              </button>
+            </div>
+          </div>
+        {:else}
+          <div class="space-y-1.5">
+            <span class="text-[11px] font-medium uppercase tracking-wider text-white/45">Папка сохранения</span>
+            <div class="flex gap-2">
+              <input
+                type="text"
+                readonly
+                value={destPath}
+                placeholder="По умолчанию из настроек"
+                class="flex-1 min-w-0 h-9 px-3 rounded-[6px] bg-white/[0.04] text-xs text-white placeholder:text-white/30 focus:outline-none"
+              />
+              <button
+                type="button"
+                onclick={pickDest}
+                aria-label="Выбрать папку"
+                class="h-9 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer flex-shrink-0"
+              >
+                <FolderOpen size={15} />
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        <div class="space-y-2.5 text-xs">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-white/45">Информация</div>
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-white/40">Автор</span>
+            <span class="text-white/85 truncate">{share.ownerNickname || share.ownerPeerId.slice(0, 10)}</span>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-white/40">Сидеры</span>
+            <span class="font-mono tabular-nums text-accent">{share.onlineSeeders}</span>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-white/40">Размер</span>
+            <span class="font-mono tabular-nums text-white/80">{formatBytes(share.totalBytes)}</span>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-white/40">Файлы</span>
+            <span class="font-mono tabular-nums text-white/80">{share.fileCount}</span>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-white/40">BLAKE3</span>
+            <span class="font-mono text-white/65">{share.manifestHash.slice(0, 12)}…</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

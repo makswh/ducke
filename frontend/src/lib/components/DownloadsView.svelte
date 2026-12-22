@@ -59,6 +59,10 @@
     ddlHost?: string;
     currentPart?: number;
     totalParts?: number;
+    isP2p?: boolean;
+    p2pSeeds?: number;
+    p2pPeers?: number;
+    communityShareId?: string;
   }
 
   interface DownloadRecord {
@@ -77,6 +81,8 @@
     ddlHost?: string;
     currentPart?: number;
     totalParts?: number;
+    isP2p?: boolean;
+    communityShareId?: string;
     createdAt: number;
     updatedAt: number;
   }
@@ -516,9 +522,9 @@
   <!-- ========================================== -->
   <!-- NATIVE FULL GAME PAGE FROM DOWNLOADS       -->
   <!-- ========================================== -->
-  <div class="flex-1 flex flex-col h-full overflow-hidden bg-[#07080a] text-slate-200 select-none font-sans">
+  <div class="flex-1 flex flex-col h-full overflow-hidden bg-canvas text-slate-200 select-none font-sans">
     <!-- Breadcrumb Navigation Bar -->
-    <header class="px-6 py-3 bg-[#07080a] flex items-center justify-between gap-4 flex-shrink-0 z-20">
+    <header class="px-6 py-3 bg-canvas flex items-center justify-between gap-4 flex-shrink-0 z-20">
       <button
         type="button"
         onclick={() => (selectedGame = null)}
@@ -529,7 +535,7 @@
       </button>
 
       <div class="flex items-center gap-2 text-xs text-white/50 truncate max-w-[500px]">
-        <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4] shrink-0"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0"></span>
         <span class="text-white/80 font-medium truncate">{selectedGame.cleanTitle || selectedGame.rawName}</span>
       </div>
     </header>
@@ -545,12 +551,12 @@
     </div>
   </div>
 {:else}
-  <div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto custom-scrollbar relative select-none bg-[#07080a] text-[#ededed] font-sans">
+  <div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto custom-scrollbar relative select-none bg-canvas text-white font-sans">
   
   <!-- Atmospheric Steam Backdrop with dark scrim for crisp typography contrast -->
   {#if activeBackgroundUrl}
     <div
-      class="absolute top-0 left-0 right-0 h-[460px] overflow-hidden pointer-events-none z-0 select-none"
+      class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[460px] overflow-hidden pointer-events-none z-0 select-none"
       style="contain: strict; transform: translateZ(0);"
     >
       <img
@@ -563,8 +569,8 @@
         }}
       />
       <!-- Dark Scrim Gradients matching Ducke sidebar base -->
-      <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/30 via-[#07080a]/75 to-[#07080a]"></div>
-      <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/80 via-transparent to-[#07080a]/80"></div>
+      <div class="absolute inset-0 bg-gradient-to-b from-canvas/30 via-canvas/75 to-canvas"></div>
+      <div class="absolute inset-0 bg-gradient-to-r from-canvas/80 via-transparent to-canvas/80"></div>
     </div>
   {/if}
 
@@ -584,12 +590,13 @@
       ? 'bg-rose-500'
       : isPaused
         ? 'bg-amber-400/80'
-        : 'bg-[#66c0f4]'}
+        : 'bg-accent'}
 
-    <div class="relative z-30 w-full bg-[#0d1117] flex flex-col md:flex-row items-stretch">
+    <div class="relative z-30 w-full bg-panel flex flex-col md:flex-row items-stretch">
 
       <!-- Left Artwork Column (fixed aspect proportion, cleanly blended right edge) -->
       <button
+        data-surface="dark"
         type="button"
         onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
         class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left cursor-pointer group focus:outline-none"
@@ -614,7 +621,7 @@
         {/if}
 
         <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"></div>
-        <div class="absolute inset-y-0 right-0 w-20 bg-gradient-to-r from-transparent to-[#0d1117] hidden md:block"></div>
+        <div class="absolute inset-y-0 right-0 w-20 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
 
         <!-- Logo overlay (if resolved) or subtle hover prompt -->
         {#if logoUrl && !imageLoadFailed[logoUrl]}
@@ -646,7 +653,7 @@
             <button
               type="button"
               onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-              class="text-base sm:text-lg font-semibold text-white hover:text-[#66c0f4] transition-colors truncate text-left cursor-pointer"
+              class="text-base sm:text-lg font-semibold text-white hover:text-accent transition-colors truncate text-left cursor-pointer"
               title={currentDownload.gameTitle}
             >
               {currentDownload.gameTitle}
@@ -663,7 +670,7 @@
                   type="button"
                   onclick={() => onGoToSettings()}
                   title="Активен строгий фильтр стран: {codes.join(', ')}"
-                  class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] shrink-0 transition-colors duration-150 cursor-pointer"
+                  class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-accent/15 hover:bg-accent/25 text-accent shrink-0 transition-colors duration-150 cursor-pointer"
                 >
                   GEO: {preview}
                 </button>
@@ -671,6 +678,10 @@
             {:else if currentDownload.isDdl}
               <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
                 DDL{currentDownload.ddlHost ? ` · ${currentDownload.ddlHost}` : ''}
+              </span>
+            {:else if currentDownload.isP2p}
+              <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-accent shrink-0">
+                P2P
               </span>
             {:else}
               <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
@@ -689,9 +700,9 @@
                 onclick={() => (isSpeedMenuOpen = !isSpeedMenuOpen)}
                 title="Ограничение скорости загрузки"
               >
-                <Sliders class="w-3.5 h-3.5 text-[#8e95a2]" />
+                <Sliders class="w-3.5 h-3.5 text-muted" />
                 <span>{speedLimitKB > 0 ? formatSpeedRu(speedLimitKB * 1024) : 'Без лимита'}</span>
-                <CaretDown class="w-3 h-3 text-[#8e95a2]" />
+                <CaretDown class="w-3 h-3 text-muted" />
               </button>
 
               {#if isSpeedMenuOpen}
@@ -702,7 +713,7 @@
                   class="fixed inset-0 z-40 cursor-default bg-transparent p-0 outline-none"
                   onclick={() => (isSpeedMenuOpen = false)}
                 ></button>
-                <div class="absolute right-0 top-9 z-50 w-48 rounded-[8px] bg-[#141821] p-1.5 space-y-0.5 text-xs font-sans">
+                <div class="absolute right-0 top-9 z-50 w-48 rounded-[8px] bg-elevated p-1.5 space-y-0.5 text-xs font-sans">
                   <div class="px-2.5 py-1 text-[10px] font-medium text-white/35 uppercase tracking-wider">
                     Лимит скорости
                   </div>
@@ -714,7 +725,7 @@
                     >
                       <span>{preset.label}</span>
                       {#if speedLimitKB === preset.value}
-                        <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
+                        <Check class="w-3.5 h-3.5 text-accent" />
                       {/if}
                     </button>
                   {/each}
@@ -754,7 +765,7 @@
             {#if isDownloading || isScanning}
               <button
                 type="button"
-                class="ml-1 h-8 px-3.5 bg-[#66c0f4] hover:bg-[#7ccbf7] text-[#07080a] flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
+                class="ml-1 h-8 px-3.5 bg-accent hover:bg-accent-hover text-accent-fg flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
                 onclick={() => onPause(currentDownload.downloadId)}
                 title="Пауза"
               >
@@ -764,7 +775,7 @@
             {:else}
               <button
                 type="button"
-                class="ml-1 h-8 px-3.5 bg-[#66c0f4] hover:bg-[#7ccbf7] text-[#07080a] flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
+                class="ml-1 h-8 px-3.5 bg-accent hover:bg-accent-hover text-accent-fg flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
                 onclick={() => onResume(currentDownload.downloadId)}
                 title="Продолжить"
               >
@@ -779,8 +790,8 @@
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div class="flex items-center gap-6 sm:gap-8 text-xs font-mono tabular-nums shrink-0">
             <div>
-              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-[#8e95a2]">
-                <ChartBar size={11} weight="bold" class="text-[#66c0f4]" />
+              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-muted">
+                <ChartBar size={11} weight="bold" class="text-accent" />
                 <span>Сеть</span>
               </div>
               <div class="text-sm font-semibold text-white mt-0.5">
@@ -789,21 +800,21 @@
             </div>
 
             <div>
-              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-[#8e95a2]">
-                <ChartLineUp size={11} weight="bold" class="text-[#66c0f4]/80" />
+              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-muted">
+                <ChartLineUp size={11} weight="bold" class="text-accent/80" />
                 <span>Пик</span>
               </div>
-              <div class="text-sm font-semibold text-[#cbd5e1] mt-0.5">
+              <div class="text-sm font-semibold text-subtle mt-0.5">
                 {formatSpeedRu(peakSpeedBytes)}
               </div>
             </div>
 
             <div>
-              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-[#8e95a2]">
+              <div class="flex items-center gap-1.5 text-[10px] font-sans font-medium uppercase tracking-wider text-muted">
                 <span class="w-2.5 h-[2px] bg-emerald-400 inline-block"></span>
                 <span>Диск</span>
               </div>
-              <div class="text-sm font-semibold text-[#cbd5e1] mt-0.5">
+              <div class="text-sm font-semibold text-subtle mt-0.5">
                 {formatSpeedRu(isDownloading ? Math.round(totalSpeedBytes * 0.96) : 0)}
               </div>
             </div>
@@ -816,7 +827,7 @@
           >
             <svg class="w-full h-[44px] overflow-visible" viewBox="0 0 {graphContainerWidth || 400} 44">
               {#each getHistBars(graphContainerWidth || 400, 44) as bar}
-                <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="#66c0f4" opacity="0.75" rx="0.5" />
+                <rect x={bar.x} y={bar.y} width={bar.w} height={bar.h} fill="var(--color-accent)" opacity="0.75" rx="0.5" />
               {/each}
               {#if hasGraphActivity}
                 <path d={getDiskLine(graphContainerWidth || 400, 44)} fill="none" stroke="#34d399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.85" />
@@ -846,6 +857,8 @@
                     {:else}
                       {currentDownload.currentFile || 'Загрузка...'}
                     {/if}
+                  {:else if currentDownload.isP2p}
+                    Сидеры: {currentDownload.p2pSeeds || 0} (пиры: {currentDownload.p2pPeers || 0}){#if currentDownload.currentFile}&nbsp;·&nbsp;{currentDownload.currentFile}{/if}
                   {:else}
                     {currentDownload.currentFile || 'Загрузка...'}
                     {#if currentDownload.totalFiles && currentDownload.totalFiles > 1}
@@ -858,10 +871,10 @@
               </span>
             </div>
 
-            <div class="flex items-center gap-3 shrink-0 text-[11px] text-[#cbd5e1]">
+            <div class="flex items-center gap-3 shrink-0 text-[11px] text-subtle">
               <span>{formatBytesRu(currentDownload.downloadedBytes)} / {formatBytesRu(currentDownload.totalBytes)}</span>
               {#if isDownloading && currentDownload.etaSeconds > 0}
-                <span class="text-[#8e95a2]">Осталось {formatEta(currentDownload.etaSeconds)}</span>
+                <span class="text-muted">Осталось {formatEta(currentDownload.etaSeconds)}</span>
               {/if}
             </div>
           </div>
@@ -878,7 +891,7 @@
     </div>
   {:else}
     <!-- Clean Flush Empty State Bar when no active download -->
-    <div class="relative z-10 w-full bg-[#0d1117] px-6 sm:px-8 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+    <div class="relative z-10 w-full bg-panel px-6 sm:px-8 lg:px-10 py-5 flex flex-col sm:flex-row items-center justify-between gap-4">
       <div class="space-y-0.5 text-center sm:text-left">
         <h2 class="text-[13px] font-medium text-white/80">Очередь пуста</h2>
         {#if diskSpace}
@@ -948,7 +961,7 @@
                 onclick={() => handleOpenGame(qItem.gameId, qItem.gameTitle)}
                 onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem.gameId, qItem.gameTitle)}
               >
-                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-[#0e1118] overflow-hidden shrink-0">
+                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
                   {#if qCover && !imageLoadFailed[qCover]}
                     <img
                       src={qCover}
@@ -974,7 +987,7 @@
                     </span>
                     <h3 class="text-[13.5px] font-medium text-white/90 group-hover/q:text-white transition-colors duration-150 truncate">{qItem.gameTitle}</h3>
                     <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
-                      {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : 'FTP'}
+                      {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : qItem.isP2p ? 'P2P' : 'FTP'}
                     </span>
                   </div>
                   {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.localPath}
@@ -1046,7 +1059,7 @@
                   data-nav-item
                   type="button"
                   title={opt.label}
-                  class="h-7 px-2.5 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {historySourceFilter === opt.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+                  class="h-7 px-2.5 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {historySourceFilter === opt.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
                   onclick={() => (historySourceFilter = opt.id)}
                 >
                   {opt.shortLabel}
@@ -1074,7 +1087,7 @@
                   class="fixed inset-0 z-40 cursor-default bg-transparent p-0 outline-none"
                   onclick={() => (isSortMenuOpen = false)}
                 ></button>
-                <div class="absolute right-0 top-8 z-50 w-44 rounded-[8px] bg-[#141821] p-1.5 space-y-0.5 text-xs font-sans">
+                <div class="absolute right-0 top-8 z-50 w-44 rounded-[8px] bg-elevated p-1.5 space-y-0.5 text-xs font-sans">
                   {#each historySortOptions as opt (opt.id)}
                     <button
                       type="button"
@@ -1086,7 +1099,7 @@
                     >
                       <span>{opt.label}</span>
                       {#if historySort === opt.id}
-                        <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
+                        <Check class="w-3.5 h-3.5 text-accent" />
                       {/if}
                     </button>
                   {/each}
@@ -1115,7 +1128,7 @@
           <span>Нет завершённых загрузок для выбранного источника</span>
           <button
             type="button"
-            class="text-[#66c0f4] hover:text-white transition-colors duration-150 cursor-pointer"
+            class="text-accent hover:text-white transition-colors duration-150 cursor-pointer"
             onclick={() => (historySourceFilter = 'all')}
           >
             Показать все
@@ -1126,7 +1139,7 @@
           {#each sortedDownloadHistory as record (record.id)}
             {@const rCover = getRecordCover(record)}
             {@const dlBytes = record.status === 'completed' ? (record.totalBytes || record.downloadedBytes) : (record.downloadedBytes || record.totalBytes)}
-            {@const sourceLabel = record.isTorrent ? 'TORRENT' : record.isDdl ? `DDL${record.ddlHost ? ` · ${record.ddlHost}` : ''}` : 'FTP'}
+            {@const sourceLabel = record.isTorrent ? 'TORRENT' : record.isDdl ? `DDL${record.ddlHost ? ` · ${record.ddlHost}` : ''}` : record.isP2p ? 'P2P' : 'FTP'}
             <div class="group rounded-[8px] overflow-hidden pr-3 hover:bg-white/[0.04] transition-colors duration-150 flex items-stretch justify-between gap-4">
 
               <!-- Game Thumbnail, Title, Source Tag & Destination Path -->
@@ -1137,7 +1150,7 @@
                 onclick={() => handleOpenGame(record.gameId, record.gameTitle)}
                 onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record.gameId, record.gameTitle)}
               >
-                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-[#0e1118] overflow-hidden shrink-0">
+                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
                   {#if rCover && !imageLoadFailed[rCover]}
                     <img
                       src={rCover}
@@ -1217,7 +1230,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-7 px-2.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                    class="h-7 px-2.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
                     onclick={() => onResume(record.id)}
                   >
                     <RefreshCw class="w-3 h-3" />

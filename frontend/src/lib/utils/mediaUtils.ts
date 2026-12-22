@@ -220,8 +220,8 @@ export function getRatingColor(percentOrGame: number | any): string {
   if (desc.includes('смешан') || desc.includes('mixed') || (percent >= 40 && percent < 70)) {
     return 'text-amber-400';
   }
-  if (typeof percent !== 'number' || percent <= 0) return 'text-[#8e95a2]';
-  return 'text-[#66c0f4]';
+  if (typeof percent !== 'number' || percent <= 0) return 'text-muted';
+  return 'text-accent';
 }
 
 export function getFavoriteStatusLabel(status: string | undefined | null): string {
@@ -240,7 +240,7 @@ export function getFavoriteStatusLabel(status: string | undefined | null): strin
 export function getFavoriteStatusTextClass(status: string | undefined | null): string {
   switch (status) {
     case 'playing':
-      return 'text-sky-400';
+      return 'text-accent';
     case 'completed':
       return 'text-emerald-400';
     case 'planned':

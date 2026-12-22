@@ -422,6 +422,7 @@
 
 <!-- Background Ambient + Theater Layer -->
 <div
+  data-surface="dark"
   class="{isTheaterMode
     ? 'fixed inset-0 z-[90] w-screen h-screen bg-black pointer-events-auto'
     : 'absolute inset-0 z-0 pointer-events-none'} overflow-hidden"
@@ -471,8 +472,8 @@
   {/if}
 
   {#if !isTheaterMode}
-    <div class="absolute inset-0 bg-gradient-to-t from-[#07080a] via-[#07080a]/75 to-transparent z-10 pointer-events-none"></div>
-    <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/95 via-[#07080a]/60 to-transparent z-10 pointer-events-none"></div>
+    <div class="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/75 to-transparent z-10 pointer-events-none"></div>
+    <div class="absolute inset-0 bg-gradient-to-r from-canvas/95 via-canvas/60 to-transparent z-10 pointer-events-none"></div>
   {/if}
 </div>
 
@@ -481,7 +482,7 @@
   <div data-nav-zone="modal" class="fixed inset-0 z-[100] pointer-events-none flex flex-col justify-between p-6 sm:p-10 select-none">
     <!-- Top Info Bar -->
     <div class="flex items-start justify-between">
-      <div class="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-[8px] bg-[#07080a]/90 text-white text-xs font-bold border border-white/10 max-w-xl">
+      <div class="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-[8px] bg-canvas/90 text-white text-xs font-bold border border-white/10 max-w-xl">
         {#if activeMedia?.type === 'video'}
           <Film class="w-4 h-4 text-sky-400 flex-shrink-0" />
         {:else}
@@ -489,7 +490,7 @@
         {/if}
         <span class="truncate">{activeMedia?.title || 'Медиагалерея'}</span>
         {#if unifiedMediaList.length > 1}
-          <span class="text-[#8e95a2] font-mono tabular-nums">({currentMediaIndex + 1}/{unifiedMediaList.length})</span>
+          <span class="text-muted font-mono tabular-nums">({currentMediaIndex + 1}/{unifiedMediaList.length})</span>
         {/if}
       </div>
 
@@ -531,7 +532,7 @@
 
     <!-- Bottom Controls -->
     <div class="flex items-center justify-between gap-4">
-      <div class="pointer-events-auto flex items-center gap-2 bg-[#07080a]/95 p-1.5 rounded-[12px] border border-white/10">
+      <div class="pointer-events-auto flex items-center gap-2 bg-canvas/95 p-1.5 rounded-[12px] border border-white/10">
         {#if activeMedia?.type === 'video'}
           <button
             data-nav-item
@@ -584,7 +585,7 @@
         {/if}
       </div>
 
-      <div class="pointer-events-auto hidden sm:flex items-center gap-3 px-3.5 py-2 rounded-[10px] bg-[#07080a]/95 text-xs text-[#8e95a2] border border-white/10">
+      <div class="pointer-events-auto hidden sm:flex items-center gap-3 px-3.5 py-2 rounded-[10px] bg-canvas/95 text-xs text-muted border border-white/10">
         <span>[← / →] Медиа</span>
         <span>·</span>
         <span>[A / Space] Пауза</span>

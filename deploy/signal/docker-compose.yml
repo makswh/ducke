@@ -1,0 +1,37 @@
+services:
+  ducke-signal:
+    build:
+      context: ../..
+      dockerfile: deploy/signal/Dockerfile
+    restart: unless-stopped
+    environment:
+      SIGNAL_LISTEN: ":8080"
+      SIGNAL_ENABLE_STUN: "true"
+      SIGNAL_ENABLE_TURN: "false"
+      SIGNAL_TURN_MAX_KBPS: "${SIGNAL_TURN_MAX_KBPS:-32}"
+      SIGNAL_PUBLIC_IP: "${PUBLIC_IP:-}"
+      SIGNAL_TURN_PORT: "3478"
+      SIGNAL_TURN_SECRET: "${TURN_SECRET:-}"
+      SIGNAL_ALLOW_PUBLIC_DIR: "true"
+      SIGNAL_MAX_PEERS: "10000"
+    ports:
+      - "3478:3478/udp"
+      # Uncomment if SIGNAL_ENABLE_TURN=true
+      # - "49152-50152:49152-50152/udp"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - ducke-signal
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

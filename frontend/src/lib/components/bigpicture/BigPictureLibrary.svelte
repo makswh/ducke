@@ -535,14 +535,14 @@
   });
 </script>
 
-<div data-nav-zone="grid" class="flex-1 flex flex-col h-full overflow-hidden bg-[#07080a] text-white select-none relative">
+<div data-nav-zone="grid" class="flex-1 flex flex-col h-full overflow-hidden bg-canvas text-white select-none relative">
   <!-- Top Controls Ribbon -->
   <div class="px-8 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-10 border-b border-white/[0.04]">
     <div class="flex items-center gap-1.5 flex-wrap">
       <button
         data-nav-item
         type="button"
-        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'all' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'all' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
         onclick={() => {
           sound.playFocus();
           activeFilter = 'all';
@@ -554,7 +554,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 {activeFilter === 'favorites' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 {activeFilter === 'favorites' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
         onclick={() => {
           sound.playFocus();
           activeFilter = 'favorites';
@@ -571,7 +571,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'ftp' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+          class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'ftp' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
           onclick={() => {
             sound.playFocus();
             activeFilter = 'ftp';
@@ -585,7 +585,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'torrent' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+          class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'torrent' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
           onclick={() => {
             sound.playFocus();
             activeFilter = 'torrent';
@@ -598,7 +598,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 {activeFilter === 'downloading' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 {activeFilter === 'downloading' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
         onclick={() => {
           sound.playFocus();
           activeFilter = 'downloading';
@@ -613,7 +613,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'has_steam' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+        class="px-3.5 py-2 rounded-[10px] text-xs font-bold transition-colors cursor-pointer {activeFilter === 'has_steam' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.05]'}"
         onclick={() => {
           sound.playFocus();
           activeFilter = 'has_steam';
@@ -631,7 +631,7 @@
           <button
             data-nav-item
             type="button"
-            class="hover:text-white text-[#8e95a2] cursor-pointer"
+            class="hover:text-white text-muted cursor-pointer"
             onclick={() => (searchQuery = '')}
             title="Сбросить поиск"
           >
@@ -642,7 +642,7 @@
         <button
           data-nav-item
           type="button"
-          class="h-9 px-3 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[#cbd5e1] hover:text-white flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors"
+          class="h-9 px-3 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-subtle hover:text-white flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors"
           onclick={onOpenSearch}
           title="Поиск [X]"
         >
@@ -692,7 +692,7 @@
 
   <!-- Sub-Ribbon: Favorites Backlog Statuses (only when Избранное active) -->
   {#if activeFilter === 'favorites'}
-    <div class="px-8 py-2 flex items-center gap-2 border-b border-white/[0.04] bg-[#07080a] flex-shrink-0">
+    <div class="px-8 py-2 flex items-center gap-2 border-b border-white/[0.04] bg-canvas flex-shrink-0">
       <span class="text-[11px] font-bold text-[#64748b] uppercase tracking-wider mr-1">Статус:</span>
       {#each [
         { id: 'all', label: 'Все', count: favCounts.all, cls: 'text-white' },
@@ -705,7 +705,7 @@
           type="button"
           class="px-3 py-1 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 {favoriteStatusTab === st.id
             ? 'bg-white/[0.12] text-white'
-            : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+            : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => {
             sound.playFocus();
             favoriteStatusTab = st.id as FavoriteStatusTab;
@@ -720,7 +720,7 @@
 
   <!-- Genres Strip -->
   {#if availableGenres.length > 0}
-    <div class="px-8 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-white/[0.04] bg-[#07080a] flex-shrink-0">
+    <div class="px-8 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar border-b border-white/[0.04] bg-canvas flex-shrink-0">
       <span class="text-[11px] font-bold text-[#64748b] uppercase tracking-wider mr-1 flex items-center gap-1 flex-shrink-0">
         <Layers class="w-3.5 h-3.5" />
         Жанр:
@@ -728,7 +728,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-3 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex-shrink-0 {selectedGenre === 'all' ? 'bg-white/[0.12] text-white font-bold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+        class="px-3 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex-shrink-0 {selectedGenre === 'all' ? 'bg-white/[0.12] text-white font-bold' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
         onclick={() => {
           sound.playFocus();
           selectedGenre = 'all';
@@ -740,7 +740,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex-shrink-0 {selectedGenre.toLowerCase() === item.name.toLowerCase() ? 'bg-white/[0.12] text-white font-bold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+          class="px-3 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex-shrink-0 {selectedGenre.toLowerCase() === item.name.toLowerCase() ? 'bg-white/[0.12] text-white font-bold' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => {
             sound.playFocus();
             selectedGenre = item.name;
@@ -759,12 +759,12 @@
     class="flex-1 overflow-y-auto p-8 pt-6 relative focus:outline-none"
   >
     {#if (isLoading || (activeFilter === 'favorites' && isLoadingFavorites)) && filteredGames.length === 0}
-      <div class="h-64 flex flex-col items-center justify-center text-center space-y-3 text-[#8e95a2]">
+      <div class="h-64 flex flex-col items-center justify-center text-center space-y-3 text-muted">
         <div class="w-10 h-10 rounded-full border border-sky-400 border-t-transparent animate-spin"></div>
         <p class="text-sm font-semibold text-white">Загрузка библиотеки...</p>
       </div>
     {:else if filteredGames.length === 0}
-      <div class="h-80 flex flex-col items-center justify-center text-center space-y-4 text-[#8e95a2]">
+      <div class="h-80 flex flex-col items-center justify-center text-center space-y-4 text-muted">
         <Gamepad2 size={42} weight="duotone" class="text-white/25" />
         <div class="space-y-1">
           <p class="text-base font-bold text-white">

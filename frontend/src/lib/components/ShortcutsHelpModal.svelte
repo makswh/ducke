@@ -28,14 +28,14 @@
     role="presentation"
   >
     <div
-      class="w-full max-w-xl bg-[#07080a]/85 backdrop-blur-2xl rounded-[12px] overflow-hidden flex flex-col text-white/85"
+      class="w-full max-w-xl bg-canvas/85 backdrop-blur-2xl rounded-[12px] overflow-hidden flex flex-col text-white/85"
       role="dialog"
       aria-modal="true"
     >
       <!-- Modal Header -->
       <div class="px-6 pt-5 pb-4 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <Command size={15} weight="regular" class="text-[#66c0f4]" />
+          <Command size={15} weight="regular" class="text-accent" />
           <h2 class="text-xs font-medium uppercase tracking-wider text-white/90">Управление и клавиши</h2>
         </div>
         <button
@@ -87,7 +87,7 @@
         <!-- Section 2: Gamepad -->
         <div class="space-y-2">
           <div class="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-white/40">
-            <GameController size={14} class="text-[#66c0f4]" />
+            <GameController size={14} class="text-accent" />
             <span>Геймпад</span>
           </div>
 
@@ -95,7 +95,7 @@
             <div class="flex items-center justify-between py-1.5">
               <span class="text-white/75">Выбрать / Открыть</span>
               <div class="flex items-center gap-1.5 font-mono">
-                <span class="px-2 py-0.5 rounded-[5px] bg-white text-[#07080a] font-semibold text-[11px]">A</span>
+                <span class="px-2 py-0.5 rounded-[5px] bg-white text-canvas font-semibold text-[11px]">A</span>
                 <span class="text-white/35 text-[11px]">(✕)</span>
               </div>
             </div>

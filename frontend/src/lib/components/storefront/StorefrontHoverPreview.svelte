@@ -158,10 +158,10 @@
   <div
     aria-hidden="true"
     style="left: {position.left}px; top: {position.top}px; width: {PREVIEW_WIDTH}px;"
-    class="fixed z-50 rounded-[10px] bg-[#141821] pointer-events-none select-none overflow-hidden transition-opacity duration-150"
+    class="fixed z-50 rounded-[10px] bg-elevated pointer-events-none select-none overflow-hidden transition-opacity duration-150"
   >
     <!-- 16:9 Cycling Screenshots Viewport -->
-    <div class="relative w-full aspect-[16/9] bg-[#0b0e14] overflow-hidden">
+    <div class="relative w-full aspect-[16/9] bg-panel overflow-hidden">
       {#each screenshots as src, idx (src)}
         <img
           {src}
@@ -176,7 +176,7 @@
         </div>
       {/if}
 
-      <div class="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#141821] to-transparent"></div>
+      <div class="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-elevated to-transparent"></div>
 
       {#if screenshots.length > 1}
         <div class="absolute bottom-2 left-3 right-3 flex items-center gap-1">
@@ -222,7 +222,7 @@
       </div>
 
       {#if reason}
-        <div class="text-[11px] text-[#66c0f4] truncate">{reason}</div>
+        <div class="text-[11px] text-accent truncate">{reason}</div>
       {/if}
 
       {#if effectiveGame.shortDescription}

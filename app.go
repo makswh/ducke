@@ -20,6 +20,7 @@ import (
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/logger"
 	"gamevault/pkg/metadata"
+	"gamevault/pkg/notify"
 	"gamevault/pkg/scrapers"
 	"gamevault/pkg/steam"
 	"gamevault/pkg/updater"
@@ -29,7 +30,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.0"
+const AppVersion = "1.3.1"
 
 // App struct
 type App struct {
@@ -69,6 +70,8 @@ type App struct {
 	syncCancel     context.CancelFunc
 
 	trayIconICO []byte
+	appIconPNG  []byte
+	notifier    *notify.Notifier
 	winShell    *winshell.Controller
 	forceQuit   atomic.Bool
 }
@@ -157,6 +160,19 @@ func (a *App) startup(ctx context.Context) {
 		a.forceQuit.Store(true)
 		a.shutdown(a.ctx)
 	}
+
+	// Initialize native OS notifications (Windows Toast / Linux D-Bus + notify-send)
+	iconPath := ""
+	if len(a.appIconPNG) > 0 {
+		p := filepath.Join(appDataDir, "appicon.png")
+		if _, statErr := os.Stat(p); os.IsNotExist(statErr) {
+			_ = os.WriteFile(p, a.appIconPNG, 0644)
+		}
+		if _, statErr := os.Stat(p); statErr == nil {
+			iconPath = p
+		}
+	}
+	a.notifier = notify.New("Ducke", iconPath)
 
 	// Initialize Windows system tray icon and taskbar progress integration
 	a.winShell = winshell.NewController("Ducke", a.trayIconICO, winshell.TrayCallbacks{

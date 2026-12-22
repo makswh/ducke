@@ -230,7 +230,7 @@
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
     <div>
       <h2 class="{isBigPicture ? 'text-xl' : 'text-lg'} font-semibold text-white tracking-tight flex items-center gap-2">
-        <Magnet size={isBigPicture ? 20 : 18} weight="regular" class="text-[#66c0f4]" />
+        <Magnet size={isBigPicture ? 20 : 18} weight="regular" class="text-accent" />
         <span>Источники торрентов</span>
       </h2>
       <p class="text-[12px] text-white/40 mt-0.5">
@@ -258,7 +258,7 @@
         class="h-8 px-3.5 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.13] text-xs font-medium text-white cursor-pointer flex items-center gap-2 disabled:opacity-40 transition-colors duration-150"
         onclick={() => handleSyncAllTorrents(false)}
       >
-        <ArrowClockwise size={14} weight="regular" class={isSyncingTorrents && !isForceSyncing ? 'animate-spin text-[#66c0f4]' : ''} />
+        <ArrowClockwise size={14} weight="regular" class={isSyncingTorrents && !isForceSyncing ? 'animate-spin text-accent' : ''} />
         <span>{isSyncingTorrents && !isForceSyncing ? 'Синхронизация...' : 'Обновить всё'}</span>
       </button>
       {/if}
@@ -270,7 +270,7 @@
     <button
       data-nav-item
       type="button"
-      class="h-8 px-3.5 rounded-[6px] text-xs cursor-pointer transition-colors duration-150 {activeSubView === 'catalogs' ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+      class="h-8 px-3.5 rounded-[6px] text-xs cursor-pointer transition-colors duration-150 {activeSubView === 'catalogs' ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
       onclick={() => {
         sound.playSelect();
         activeSubView = 'catalogs';
@@ -281,7 +281,7 @@
     <button
       data-nav-item
       type="button"
-      class="h-8 px-3.5 rounded-[6px] text-xs cursor-pointer transition-colors duration-150 {activeSubView === 'addons' ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+      class="h-8 px-3.5 rounded-[6px] text-xs cursor-pointer transition-colors duration-150 {activeSubView === 'addons' ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
       onclick={() => {
         sound.playSelect();
         activeSubView = 'addons';
@@ -343,11 +343,11 @@
         data-nav-item
         type="button"
         disabled={isAddingSource || !newTorrentUrl.trim()}
-        class="h-8 px-4 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 disabled:opacity-40 text-[#66c0f4] text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150 shrink-0"
+        class="h-8 px-4 rounded-[6px] bg-accent/15 hover:bg-accent/25 disabled:opacity-40 text-accent text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150 shrink-0"
         onclick={() => handleAddTorrentSource()}
       >
         {#if isAddingSource}
-          <ArrowClockwise size={14} weight="regular" class="animate-spin text-[#66c0f4]" />
+          <ArrowClockwise size={14} weight="regular" class="animate-spin text-accent" />
           <span>Загрузка...</span>
         {:else}
           <Plus size={14} weight="regular" />
@@ -421,17 +421,17 @@
                 title="Обновить этот источник"
                 aria-label="Обновить этот источник"
               >
-                <ArrowClockwise size={15} weight="regular" class={active ? 'animate-spin text-[#66c0f4]' : ''} />
+                <ArrowClockwise size={15} weight="regular" class={active ? 'animate-spin text-accent' : ''} />
               </button>
 
               <button
                 data-nav-item
                 type="button"
                 aria-label={src.enabled ? "Отключить" : "Включить"}
-                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {src.enabled ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {src.enabled ? 'bg-accent' : 'bg-white/[0.10]'}"
                 onclick={() => handleToggleTorrentSource(src.id, src.enabled)}
               >
-                <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {src.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {src.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
 
               <button

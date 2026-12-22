@@ -68,7 +68,7 @@
   <div class="flex items-center justify-between border-b border-white/[0.06] pb-4 gap-4">
     <div>
       <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">FTP / SFTP Серверы</h1>
-      <p class="text-xs text-[#8e95a2] mt-1 font-mono">Управление удалёнными хранилищами с играми</p>
+      <p class="text-xs text-muted mt-1 font-mono">Управление удалёнными хранилищами с играми</p>
     </div>
 
     <div class="flex items-center gap-3">
@@ -88,7 +88,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-4 py-2 rounded-[10px] bg-sky-500 hover:bg-sky-400 focus:ring-1 focus:ring-white focus:outline-none text-slate-950 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+        class="px-4 py-2 rounded-[10px] bg-sky-500 hover:bg-sky-400 focus:ring-1 focus:ring-white focus:outline-none text-accent-fg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
         onclick={onAddServer}
       >
         <Plus class="w-3.5 h-3.5" />
@@ -107,7 +107,7 @@
           type="button"
           class="px-4 py-2.5 rounded-[12px] text-xs font-mono transition-all cursor-pointer flex items-center gap-2.5 flex-shrink-0 focus:ring-1 focus:ring-white focus:outline-none {isSelected
             ? 'bg-white/15 text-white font-bold'
-            : 'bg-white/[0.04] text-[#8e95a2] hover:bg-white/[0.08] hover:text-white'}"
+            : 'bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-white'}"
           onclick={() => onSelectServer(srv.id)}
         >
           <span>{srv.name || srv.host || 'Сервер'}</span>
@@ -120,7 +120,7 @@
   {/if}
 
   {#if selectedServer}
-    <div class="p-6 rounded-[18px] bg-[#0d1017] border border-white/[0.08] space-y-5">
+    <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-5">
       <div class="flex items-center justify-between pb-3 border-b border-white/[0.06]">
         <div>
           {#if activeServerId === selectedServer.id}
@@ -144,7 +144,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-3 py-1.5 rounded-[10px] text-xs font-mono text-[#8e95a2] hover:text-rose-400 hover:bg-rose-500/10 focus:ring-1 focus:ring-rose-400 focus:outline-none transition-colors cursor-pointer flex items-center gap-1.5"
+            class="px-3 py-1.5 rounded-[10px] text-xs font-mono text-muted hover:text-rose-400 hover:bg-rose-500/10 focus:ring-1 focus:ring-rose-400 focus:outline-none transition-colors cursor-pointer flex items-center gap-1.5"
             onclick={() => onDeleteServer(selectedServer!)}
           >
             <Trash2 class="w-3.5 h-3.5" />
@@ -161,7 +161,7 @@
           bind:value={selectedServer.name}
           onchange={onTriggerSave}
           placeholder="Основной SFTP"
-          class="w-72 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
         />
       </div>
 
@@ -171,7 +171,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'sftp' ? 'bg-sky-500 text-slate-950' : 'bg-white/10 text-[#8e95a2] hover:text-white'}"
+            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'sftp' ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -186,7 +186,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'ftp' ? 'bg-sky-500 text-slate-950' : 'bg-white/10 text-[#8e95a2] hover:text-white'}"
+            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'ftp' ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -204,7 +204,7 @@
       <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
         <div class="flex flex-col">
           <span class="text-sm font-bold text-white font-mono">Хост / IP-адрес</span>
-          <span class="text-[11px] text-[#8e95a2] font-mono">Поддерживает URL (ftp://host/path)</span>
+          <span class="text-[11px] text-muted font-mono">Поддерживает URL (ftp://host/path)</span>
         </div>
         <input
           data-nav-item
@@ -213,7 +213,7 @@
           onchange={onTriggerSave}
           onblur={onTriggerSave}
           placeholder="192.168.1.100 или ftp.example.com"
-          class="w-72 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
         />
       </div>
 
@@ -224,14 +224,14 @@
           type="number"
           bind:value={selectedServer.port}
           onchange={onTriggerSave}
-          class="w-32 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-32 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
         />
       </div>
 
       <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
         <div class="flex flex-col">
           <span class="text-sm font-bold text-white font-mono">Анонимный вход</span>
-          <span class="text-[11px] text-[#8e95a2] font-mono">Вход без пароля (для открытых FTP)</span>
+          <span class="text-[11px] text-muted font-mono">Вход без пароля (для открытых FTP)</span>
         </div>
         <button
           data-nav-item
@@ -240,14 +240,14 @@
           onclick={onToggleAnonymous}
           aria-label="Переключить анонимный вход"
         >
-          <span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white transition {isAnonymous ? 'translate-x-5' : 'translate-x-0'}"></span>
+          <span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-pure-white transition {isAnonymous ? 'translate-x-5' : 'translate-x-0'}"></span>
         </button>
       </div>
 
       <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
         <span class="text-sm font-bold text-white font-mono">Пользователь</span>
         {#if isAnonymous}
-          <div class="flex items-center gap-2 text-xs font-mono text-[#8e95a2]">
+          <div class="flex items-center gap-2 text-xs font-mono text-muted">
             <span class="text-white font-bold">anonymous</span>
             <span>(гостевой доступ)</span>
           </div>
@@ -258,7 +258,7 @@
             bind:value={selectedServer.user}
             onchange={onTriggerSave}
             placeholder="Логин"
-            class="w-72 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+            class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
           />
         {/if}
       </div>
@@ -266,13 +266,13 @@
       <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
         <span class="text-sm font-bold text-white font-mono">Пароль</span>
         {#if isAnonymous}
-          <div class="text-xs font-mono text-[#8e95a2] py-1.5">Пароль не требуется (anonymous@)</div>
+          <div class="text-xs font-mono text-muted py-1.5">Пароль не требуется (anonymous@)</div>
         {:else}
           <div class="flex items-center gap-2">
             <button
               data-nav-item
               type="button"
-              class="p-2 rounded-[8px] text-[#8e95a2] hover:text-white cursor-pointer"
+              class="p-2 rounded-[8px] text-muted hover:text-white cursor-pointer"
               onclick={() => (showPassword = !showPassword)}
               title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
             >
@@ -288,7 +288,7 @@
               bind:value={selectedServer.password}
               onchange={onTriggerSave}
               placeholder="••••••••"
-              class="w-64 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+              class="w-64 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
             />
           </div>
         {/if}
@@ -302,7 +302,7 @@
           bind:value={selectedServer.remoteDir}
           onchange={onTriggerSave}
           placeholder="/public"
-          class="w-72 bg-[#07080a] border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
         />
       </div>
 

@@ -182,7 +182,7 @@
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="space-y-0.5 min-w-0">
       <div class="flex items-center gap-2">
-        <Globe class="w-4 h-4 text-[#66c0f4] shrink-0" />
+        <Globe class="w-4 h-4 text-accent shrink-0" />
         <span class="{isBigPicture ? 'text-sm font-semibold text-white' : 'text-[13.5px] text-white font-medium'}">
           Страны для торрент-загрузки
         </span>
@@ -198,7 +198,7 @@
           Все страны
         </span>
       {:else}
-        <span class="px-2.5 py-1 rounded-[6px] bg-[#66c0f4]/15 text-[11px] font-mono font-medium text-[#66c0f4] tabular-nums">
+        <span class="px-2.5 py-1 rounded-[6px] bg-accent/15 text-[11px] font-mono font-medium text-accent tabular-nums">
           Выбрано: {selectedSet.size}
         </span>
         <button
@@ -222,9 +222,9 @@
           type="button"
           onclick={() => toggleCountry(code)}
           title="Убрать страну {code}"
-          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-xs text-white transition-colors duration-150 cursor-pointer"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-xs text-white transition-colors duration-150 cursor-pointer"
         >
-          <span class="font-mono font-semibold text-[#66c0f4]">{code}</span>
+          <span class="font-mono font-semibold text-accent">{code}</span>
           <span class="text-white/85">{countryNameByCode.get(code) || code}</span>
           <X class="w-3 h-3 text-white/50 hover:text-white" />
         </button>
@@ -265,9 +265,9 @@
             data-nav-item
             type="button"
             onclick={() => toggleCountry(c.code)}
-            class="h-7 px-2.5 rounded-[6px] text-[11px] transition-colors duration-150 cursor-pointer flex items-center gap-1.5 {active ? 'bg-[#66c0f4]/20 text-white font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
+            class="h-7 px-2.5 rounded-[6px] text-[11px] transition-colors duration-150 cursor-pointer flex items-center gap-1.5 {active ? 'bg-accent/20 text-white font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
           >
-            <span class="font-mono {active ? 'text-[#66c0f4]' : 'text-white/45'}">{c.code}</span>
+            <span class="font-mono {active ? 'text-accent' : 'text-white/45'}">{c.code}</span>
             <span>{c.nameRu}</span>
           </button>
         {/each}
@@ -288,13 +288,13 @@
           data-nav-item
           type="button"
           onclick={() => toggleCountry(c.code)}
-          class="w-full flex items-center justify-between px-2.5 py-2 rounded-[6px] text-left text-xs transition-colors duration-150 cursor-pointer {checked ? 'bg-[#66c0f4]/10 text-white' : 'text-white/75 hover:bg-white/[0.04] hover:text-white'}"
+          class="w-full flex items-center justify-between px-2.5 py-2 rounded-[6px] text-left text-xs transition-colors duration-150 cursor-pointer {checked ? 'bg-accent/10 text-white' : 'text-white/75 hover:bg-white/[0.04] hover:text-white'}"
         >
           <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-colors duration-150 {checked ? 'bg-[#66c0f4] text-[#07080a]' : 'bg-white/[0.08] text-transparent'}">
+            <span class="w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-colors duration-150 {checked ? 'bg-accent text-accent-fg' : 'bg-white/[0.08] text-transparent'}">
               <Check class="w-3 h-3" weight="bold" />
             </span>
-            <span class="font-mono text-[11px] font-medium w-7 shrink-0 {checked ? 'text-[#66c0f4]' : 'text-white/45'}">{c.code}</span>
+            <span class="font-mono text-[11px] font-medium w-7 shrink-0 {checked ? 'text-accent' : 'text-white/45'}">{c.code}</span>
             <span class="truncate {checked ? 'font-medium text-white' : ''}">{c.nameRu}</span>
           </div>
           <span class="text-[11px] text-white/30 truncate ml-3 hidden sm:inline">{c.nameEn}</span>
@@ -324,7 +324,7 @@
       onclick={handleUpdateGeoDB}
       class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer flex items-center gap-1.5 self-start sm:self-auto disabled:opacity-50"
     >
-      <ArrowClockwise class="w-3.5 h-3.5 {isUpdatingDb ? 'animate-spin text-[#66c0f4]' : ''}" />
+      <ArrowClockwise class="w-3.5 h-3.5 {isUpdatingDb ? 'animate-spin text-accent' : ''}" />
       <span>{isUpdatingDb ? 'Обновление...' : 'Обновить базу GeoIP'}</span>
     </button>
   </div>

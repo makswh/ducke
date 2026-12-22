@@ -9,6 +9,32 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600&family=Google+Sans:wght@400;500;700&family=Google+Sans+Text:wght@400;500;700&display=swap" rel="stylesheet">
     <title>Ducke</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('ducke_theme') || 'dark';
+          var resolved = mode === 'system'
+            ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+            : (mode === 'light' ? 'light' : 'dark');
+          document.documentElement.dataset.theme = resolved;
+          var accent = localStorage.getItem('ducke_accent') || 'steam';
+          var presets = {
+            steam: ['#66c0f4', '#0284c7'],
+            cobalt: ['#60a5fa', '#2563eb'],
+            emerald: ['#34d399', '#059669'],
+            teal: ['#2dd4bf', '#0d9488'],
+            amber: ['#fbbf24', '#d97706'],
+            rose: ['#fb7185', '#e11d48'],
+            violet: ['#a78bfa', '#7c3aed'],
+            slate: ['#cbd5e1', '#334155']
+          };
+          var pair = presets[accent];
+          var hex = pair ? (resolved === 'light' ? pair[1] : pair[0]) : (/^#[0-9a-f]{6}$/i.test(accent) ? accent : (resolved === 'light' ? '#0284c7' : '#66c0f4'));
+          document.documentElement.style.setProperty('--color-accent', hex);
+          document.documentElement.style.setProperty('--accent-primary', hex);
+        } catch (e) {}
+      })();
+    </script>
 </head>
 <body>
 <div id="app"></div>

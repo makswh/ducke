@@ -166,8 +166,484 @@ export namespace collections {
 
 }
 
+export namespace community {
+	
+	export class CommunityStatus {
+	    enabled: boolean;
+	    state: string;
+	    signalUrl: string;
+	    peerId: string;
+	    nickname: string;
+	    avatarHash: string;
+	    turnEnabled: boolean;
+	    publicDir: boolean;
+	    connectedPeers: number;
+	    totalUnread: number;
+	    lastError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommunityStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.state = source["state"];
+	        this.signalUrl = source["signalUrl"];
+	        this.peerId = source["peerId"];
+	        this.nickname = source["nickname"];
+	        this.avatarHash = source["avatarHash"];
+	        this.turnEnabled = source["turnEnabled"];
+	        this.publicDir = source["publicDir"];
+	        this.connectedPeers = source["connectedPeers"];
+	        this.totalUnread = source["totalUnread"];
+	        this.lastError = source["lastError"];
+	    }
+	}
+	export class CreateRoomRequest {
+	    title: string;
+	    description: string;
+	    tags: string[];
+	    isPublic: boolean;
+	    requiresPassword: boolean;
+	    password?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreateRoomRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.isPublic = source["isPublic"];
+	        this.requiresPassword = source["requiresPassword"];
+	        this.password = source["password"];
+	    }
+	}
+	export class CreateShareRequest {
+	    roomId: string;
+	    localPath: string;
+	    title: string;
+	    description: string;
+	    version: string;
+	    tags: string[];
+	    steamAppId: number;
+	    customCoverPath?: string;
+	    postInChat: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreateShareRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.roomId = source["roomId"];
+	        this.localPath = source["localPath"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.version = source["version"];
+	        this.tags = source["tags"];
+	        this.steamAppId = source["steamAppId"];
+	        this.customCoverPath = source["customCoverPath"];
+	        this.postInChat = source["postInChat"];
+	    }
+	}
+	export class IndexTaskDTO {
+	    taskId: string;
+	    roomId: string;
+	    title: string;
+	    localPath: string;
+	    status: string;
+	    currentFile: string;
+	    processedBytes: number;
+	    totalBytes: number;
+	    progressPercent: number;
+	    speedBps: number;
+	    shareId?: string;
+	    error?: string;
+	    startedAt: number;
+	    updatedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new IndexTaskDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.taskId = source["taskId"];
+	        this.roomId = source["roomId"];
+	        this.title = source["title"];
+	        this.localPath = source["localPath"];
+	        this.status = source["status"];
+	        this.currentFile = source["currentFile"];
+	        this.processedBytes = source["processedBytes"];
+	        this.totalBytes = source["totalBytes"];
+	        this.progressPercent = source["progressPercent"];
+	        this.speedBps = source["speedBps"];
+	        this.shareId = source["shareId"];
+	        this.error = source["error"];
+	        this.startedAt = source["startedAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class RoomMemberDTO {
+	    peerId: string;
+	    nickname: string;
+	    avatarHash: string;
+	    role: string;
+	    online: boolean;
+	    connType: string;
+	    isSelf: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RoomMemberDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.peerId = source["peerId"];
+	        this.nickname = source["nickname"];
+	        this.avatarHash = source["avatarHash"];
+	        this.role = source["role"];
+	        this.online = source["online"];
+	        this.connType = source["connType"];
+	        this.isSelf = source["isSelf"];
+	    }
+	}
+	export class RoomSummaryDTO {
+	    roomId: string;
+	    rendezvousId: string;
+	    signalUrl: string;
+	    title: string;
+	    description: string;
+	    tags: string[];
+	    isPublic: boolean;
+	    keyEpoch: number;
+	    ownerPeerId: string;
+	    moderators: string[];
+	    bannedPeers: string[];
+	    onlineCount: number;
+	    unreadCount: number;
+	    isOwner: boolean;
+	    isModerator: boolean;
+	    isMeshLarge: boolean;
+	    updatedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RoomSummaryDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.roomId = source["roomId"];
+	        this.rendezvousId = source["rendezvousId"];
+	        this.signalUrl = source["signalUrl"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.isPublic = source["isPublic"];
+	        this.keyEpoch = source["keyEpoch"];
+	        this.ownerPeerId = source["ownerPeerId"];
+	        this.moderators = source["moderators"];
+	        this.bannedPeers = source["bannedPeers"];
+	        this.onlineCount = source["onlineCount"];
+	        this.unreadCount = source["unreadCount"];
+	        this.isOwner = source["isOwner"];
+	        this.isModerator = source["isModerator"];
+	        this.isMeshLarge = source["isMeshLarge"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class ShareFileEntry {
+	    relPath: string;
+	    size: number;
+	    blake3: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ShareFileEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.relPath = source["relPath"];
+	        this.size = source["size"];
+	        this.blake3 = source["blake3"];
+	    }
+	}
+	export class ShareDTO {
+	    shareId: string;
+	    roomId: string;
+	    ownerPeerId: string;
+	    ownerNickname: string;
+	    manifestHash: string;
+	    title: string;
+	    description: string;
+	    version: string;
+	    tags: string[];
+	    steamAppId: number;
+	    customCoverHash?: string;
+	    steamCapsuleUrl?: string;
+	    steamHeaderUrl?: string;
+	    totalBytes: number;
+	    fileCount: number;
+	    localPath?: string;
+	    isSeeding: boolean;
+	    driveOffline?: boolean;
+	    isOwner: boolean;
+	    onlineSeeders: number;
+	    seederPeerIds: string[];
+	    files?: ShareFileEntry[];
+	    createdAt: number;
+	    updatedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ShareDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.shareId = source["shareId"];
+	        this.roomId = source["roomId"];
+	        this.ownerPeerId = source["ownerPeerId"];
+	        this.ownerNickname = source["ownerNickname"];
+	        this.manifestHash = source["manifestHash"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.version = source["version"];
+	        this.tags = source["tags"];
+	        this.steamAppId = source["steamAppId"];
+	        this.customCoverHash = source["customCoverHash"];
+	        this.steamCapsuleUrl = source["steamCapsuleUrl"];
+	        this.steamHeaderUrl = source["steamHeaderUrl"];
+	        this.totalBytes = source["totalBytes"];
+	        this.fileCount = source["fileCount"];
+	        this.localPath = source["localPath"];
+	        this.isSeeding = source["isSeeding"];
+	        this.driveOffline = source["driveOffline"];
+	        this.isOwner = source["isOwner"];
+	        this.onlineSeeders = source["onlineSeeders"];
+	        this.seederPeerIds = source["seederPeerIds"];
+	        this.files = this.convertValues(source["files"], ShareFileEntry);
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class SharedFolderManifest {
+	    shareId: string;
+	    roomId: string;
+	    ownerPeerId: string;
+	    ownerPubKey: string;
+	    manifestHash: string;
+	    title: string;
+	    description: string;
+	    version: string;
+	    tags: string[];
+	    steamAppId: number;
+	    customCoverHash?: string;
+	    totalBytes: number;
+	    fileCount: number;
+	    pieceSize: number;
+	    pieceCount: number;
+	    pieceHashes?: string[];
+	    files?: ShareFileEntry[];
+	    createdAt: number;
+	    updatedAt: number;
+	    ownerSignature: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SharedFolderManifest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.shareId = source["shareId"];
+	        this.roomId = source["roomId"];
+	        this.ownerPeerId = source["ownerPeerId"];
+	        this.ownerPubKey = source["ownerPubKey"];
+	        this.manifestHash = source["manifestHash"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.version = source["version"];
+	        this.tags = source["tags"];
+	        this.steamAppId = source["steamAppId"];
+	        this.customCoverHash = source["customCoverHash"];
+	        this.totalBytes = source["totalBytes"];
+	        this.fileCount = source["fileCount"];
+	        this.pieceSize = source["pieceSize"];
+	        this.pieceCount = source["pieceCount"];
+	        this.pieceHashes = source["pieceHashes"];
+	        this.files = this.convertValues(source["files"], ShareFileEntry);
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	        this.ownerSignature = source["ownerSignature"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SignalTestResult {
+	    ok: boolean;
+	    url: string;
+	    latencyMs: number;
+	    turnEnabled: boolean;
+	    publicDir: boolean;
+	    version?: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SignalTestResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.url = source["url"];
+	        this.latencyMs = source["latencyMs"];
+	        this.turnEnabled = source["turnEnabled"];
+	        this.publicDir = source["publicDir"];
+	        this.version = source["version"];
+	        this.error = source["error"];
+	    }
+	}
+	export class UpdateShareRequest {
+	    shareId: string;
+	    roomId: string;
+	    title: string;
+	    description: string;
+	    version: string;
+	    tags: string[];
+	    steamAppId: number;
+	    customCoverPath?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateShareRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.shareId = source["shareId"];
+	        this.roomId = source["roomId"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.version = source["version"];
+	        this.tags = source["tags"];
+	        this.steamAppId = source["steamAppId"];
+	        this.customCoverPath = source["customCoverPath"];
+	    }
+	}
+	export class UploadSessionDTO {
+	    sessionKey: string;
+	    roomId: string;
+	    shareId: string;
+	    manifestHash: string;
+	    title: string;
+	    peerId: string;
+	    peerNickname: string;
+	    uploadedBytes: number;
+	    totalBytes: number;
+	    speedBps: number;
+	    piecesServed: number;
+	    totalPieces: number;
+	    active: boolean;
+	    lastActiveAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UploadSessionDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionKey = source["sessionKey"];
+	        this.roomId = source["roomId"];
+	        this.shareId = source["shareId"];
+	        this.manifestHash = source["manifestHash"];
+	        this.title = source["title"];
+	        this.peerId = source["peerId"];
+	        this.peerNickname = source["peerNickname"];
+	        this.uploadedBytes = source["uploadedBytes"];
+	        this.totalBytes = source["totalBytes"];
+	        this.speedBps = source["speedBps"];
+	        this.piecesServed = source["piecesServed"];
+	        this.totalPieces = source["totalPieces"];
+	        this.active = source["active"];
+	        this.lastActiveAt = source["lastActiveAt"];
+	    }
+	}
+
+}
+
 export namespace config {
 	
+	export class CommunitySettings {
+	    enabled: boolean;
+	    nickname: string;
+	    signalingServers: string[];
+	    activeSignalingUrl: string;
+	    customStunServers: string[];
+	    allowTurnFallback: boolean;
+	    autoSeedDownloads: boolean;
+	    maxUploadKBps: number;
+	    maxActiveSeeding: number;
+	    catchupHistoryDays: number;
+	    muteNotifySound: boolean;
+	    muteDesktopNotify: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommunitySettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.nickname = source["nickname"];
+	        this.signalingServers = source["signalingServers"];
+	        this.activeSignalingUrl = source["activeSignalingUrl"];
+	        this.customStunServers = source["customStunServers"];
+	        this.allowTurnFallback = source["allowTurnFallback"];
+	        this.autoSeedDownloads = source["autoSeedDownloads"];
+	        this.maxUploadKBps = source["maxUploadKBps"];
+	        this.maxActiveSeeding = source["maxActiveSeeding"];
+	        this.catchupHistoryDays = source["catchupHistoryDays"];
+	        this.muteNotifySound = source["muteNotifySound"];
+	        this.muteDesktopNotify = source["muteDesktopNotify"];
+	    }
+	}
 	export class TorrentSourceConfig {
 	    id: string;
 	    name: string;
@@ -235,6 +711,7 @@ export namespace config {
 	    maxConcurrentFiles: number;
 	    maxSpeedKBps: number;
 	    theme: string;
+	    accentColor: string;
 	    steamDeckMode: boolean;
 	    steamApiKey: string;
 	    enableLogs: boolean;
@@ -244,6 +721,7 @@ export namespace config {
 	    savedServers: ServerConfig[];
 	    torrentSources: TorrentSourceConfig[];
 	    torrentAllowedCountries: string[];
+	    community: CommunitySettings;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -255,6 +733,7 @@ export namespace config {
 	        this.maxConcurrentFiles = source["maxConcurrentFiles"];
 	        this.maxSpeedKBps = source["maxSpeedKBps"];
 	        this.theme = source["theme"];
+	        this.accentColor = source["accentColor"];
 	        this.steamDeckMode = source["steamDeckMode"];
 	        this.steamApiKey = source["steamApiKey"];
 	        this.enableLogs = source["enableLogs"];
@@ -264,6 +743,7 @@ export namespace config {
 	        this.savedServers = this.convertValues(source["savedServers"], ServerConfig);
 	        this.torrentSources = this.convertValues(source["torrentSources"], TorrentSourceConfig);
 	        this.torrentAllowedCountries = source["torrentAllowedCountries"];
+	        this.community = this.convertValues(source["community"], CommunitySettings);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -285,11 +765,96 @@ export namespace config {
 		}
 	}
 	
+	
 
 }
 
 export namespace database {
 	
+	export class CommunityDMConversation {
+	    peerId: string;
+	    nickname: string;
+	    avatarHash: string;
+	    lastMessage: string;
+	    lastTimestamp: number;
+	    lastKind: string;
+	    unreadCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommunityDMConversation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.peerId = source["peerId"];
+	        this.nickname = source["nickname"];
+	        this.avatarHash = source["avatarHash"];
+	        this.lastMessage = source["lastMessage"];
+	        this.lastTimestamp = source["lastTimestamp"];
+	        this.lastKind = source["lastKind"];
+	        this.unreadCount = source["unreadCount"];
+	    }
+	}
+	export class CommunityDMRecord {
+	    msgId: string;
+	    peerId: string;
+	    direction: string;
+	    timestamp: number;
+	    kind: string;
+	    body: string;
+	    replyToMsgId?: string;
+	    attachmentJson?: string;
+	    deliveryStatus: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommunityDMRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.msgId = source["msgId"];
+	        this.peerId = source["peerId"];
+	        this.direction = source["direction"];
+	        this.timestamp = source["timestamp"];
+	        this.kind = source["kind"];
+	        this.body = source["body"];
+	        this.replyToMsgId = source["replyToMsgId"];
+	        this.attachmentJson = source["attachmentJson"];
+	        this.deliveryStatus = source["deliveryStatus"];
+	    }
+	}
+	export class CommunityMessageRecord {
+	    msgId: string;
+	    roomId: string;
+	    senderPeerId: string;
+	    keyEpoch: number;
+	    lamportClock: number;
+	    timestamp: number;
+	    kind: string;
+	    body: string;
+	    replyToMsgId?: string;
+	    attachmentJson?: string;
+	    createdAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommunityMessageRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.msgId = source["msgId"];
+	        this.roomId = source["roomId"];
+	        this.senderPeerId = source["senderPeerId"];
+	        this.keyEpoch = source["keyEpoch"];
+	        this.lamportClock = source["lamportClock"];
+	        this.timestamp = source["timestamp"];
+	        this.kind = source["kind"];
+	        this.body = source["body"];
+	        this.replyToMsgId = source["replyToMsgId"];
+	        this.attachmentJson = source["attachmentJson"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
 	export class DownloadRecord {
 	    id: string;
 	    gameId: number;
@@ -306,6 +871,10 @@ export namespace database {
 	    ddlHost?: string;
 	    currentPart?: number;
 	    totalParts?: number;
+	    isP2p: boolean;
+	    communityRoomId?: string;
+	    communityShareId?: string;
+	    communityManifestHash?: string;
 	    createdAt: number;
 	    updatedAt: number;
 	
@@ -330,6 +899,10 @@ export namespace database {
 	        this.ddlHost = source["ddlHost"];
 	        this.currentPart = source["currentPart"];
 	        this.totalParts = source["totalParts"];
+	        this.isP2p = source["isP2p"];
+	        this.communityRoomId = source["communityRoomId"];
+	        this.communityShareId = source["communityShareId"];
+	        this.communityManifestHash = source["communityManifestHash"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
 	    }
@@ -651,6 +1224,12 @@ export namespace downloader {
 	    ddlHost?: string;
 	    currentPart?: number;
 	    totalParts?: number;
+	    isP2p: boolean;
+	    communityRoomId?: string;
+	    communityShareId?: string;
+	    communityManifestHash?: string;
+	    p2pSeeds: number;
+	    p2pPeers: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new DownloadProgressEvent(source);
@@ -683,6 +1262,12 @@ export namespace downloader {
 	        this.ddlHost = source["ddlHost"];
 	        this.currentPart = source["currentPart"];
 	        this.totalParts = source["totalParts"];
+	        this.isP2p = source["isP2p"];
+	        this.communityRoomId = source["communityRoomId"];
+	        this.communityShareId = source["communityShareId"];
+	        this.communityManifestHash = source["communityManifestHash"];
+	        this.p2pSeeds = source["p2pSeeds"];
+	        this.p2pPeers = source["p2pPeers"];
 	    }
 	}
 	export class StorageDriveInfo {
@@ -1474,6 +2059,41 @@ export namespace scrapers {
 	}
 	
 	
+
+}
+
+export namespace signalproto {
+	
+	export class PublicRoomCard {
+	    roomId: string;
+	    rendezvousId: string;
+	    ownerPubKey: string;
+	    title: string;
+	    description: string;
+	    tags: string[];
+	    requiresPassword: boolean;
+	    onlineCount?: number;
+	    updatedAt: number;
+	    signature: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PublicRoomCard(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.roomId = source["roomId"];
+	        this.rendezvousId = source["rendezvousId"];
+	        this.ownerPubKey = source["ownerPubKey"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.requiresPassword = source["requiresPassword"];
+	        this.onlineCount = source["onlineCount"];
+	        this.updatedAt = source["updatedAt"];
+	        this.signature = source["signature"];
+	    }
+	}
 
 }
 

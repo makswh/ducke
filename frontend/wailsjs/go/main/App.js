@@ -14,8 +14,16 @@ export function ApplyUpdateAndRestart() {
   return window['go']['main']['App']['ApplyUpdateAndRestart']();
 }
 
+export function BanRoomPeer(arg1, arg2) {
+  return window['go']['main']['App']['BanRoomPeer'](arg1, arg2);
+}
+
 export function CancelAllDownloads() {
   return window['go']['main']['App']['CancelAllDownloads']();
+}
+
+export function CancelCommunityIndexTask(arg1) {
+  return window['go']['main']['App']['CancelCommunityIndexTask'](arg1);
 }
 
 export function CancelDownload(arg1) {
@@ -30,6 +38,10 @@ export function CheckGameInSteam(arg1) {
   return window['go']['main']['App']['CheckGameInSteam'](arg1);
 }
 
+export function ClearCommunityIndexTasks(arg1) {
+  return window['go']['main']['App']['ClearCommunityIndexTasks'](arg1);
+}
+
 export function ClearCompletedDownloads() {
   return window['go']['main']['App']['ClearCompletedDownloads']();
 }
@@ -42,8 +54,20 @@ export function ClearMetadataCache() {
   return window['go']['main']['App']['ClearMetadataCache']();
 }
 
+export function ClearRoomUploadActivity(arg1) {
+  return window['go']['main']['App']['ClearRoomUploadActivity'](arg1);
+}
+
 export function ClearScraperLogs() {
   return window['go']['main']['App']['ClearScraperLogs']();
+}
+
+export function CreateCommunityRoom(arg1) {
+  return window['go']['main']['App']['CreateCommunityRoom'](arg1);
+}
+
+export function CreateSharedFolder(arg1) {
+  return window['go']['main']['App']['CreateSharedFolder'](arg1);
 }
 
 export function DeleteDownloadRecord(arg1, arg2) {
@@ -54,8 +78,16 @@ export function DeleteServer(arg1) {
   return window['go']['main']['App']['DeleteServer'](arg1);
 }
 
+export function DeleteSharedFolder(arg1, arg2) {
+  return window['go']['main']['App']['DeleteSharedFolder'](arg1, arg2);
+}
+
 export function EnrichGameNow(arg1) {
   return window['go']['main']['App']['EnrichGameNow'](arg1);
+}
+
+export function ExportCommunityKey(arg1) {
+  return window['go']['main']['App']['ExportCommunityKey'](arg1);
 }
 
 export function ExportLogs(arg1) {
@@ -68,6 +100,10 @@ export function ExportMetadataDatabase(arg1) {
 
 export function ExtractDominantColor(arg1) {
   return window['go']['main']['App']['ExtractDominantColor'](arg1);
+}
+
+export function FetchShareManifestDetails(arg1, arg2) {
+  return window['go']['main']['App']['FetchShareManifestDetails'](arg1, arg2);
 }
 
 export function FindGameExecutables(arg1) {
@@ -88,6 +124,30 @@ export function GetAvailableCountries() {
 
 export function GetCatalog(arg1) {
   return window['go']['main']['App']['GetCatalog'](arg1);
+}
+
+export function GetCommunityIndexTasks(arg1) {
+  return window['go']['main']['App']['GetCommunityIndexTasks'](arg1);
+}
+
+export function GetCommunityMediaDataURL(arg1) {
+  return window['go']['main']['App']['GetCommunityMediaDataURL'](arg1);
+}
+
+export function GetCommunityRooms() {
+  return window['go']['main']['App']['GetCommunityRooms']();
+}
+
+export function GetCommunityStatus() {
+  return window['go']['main']['App']['GetCommunityStatus']();
+}
+
+export function GetDMConversations() {
+  return window['go']['main']['App']['GetDMConversations']();
+}
+
+export function GetDMMessages(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetDMMessages'](arg1, arg2, arg3);
 }
 
 export function GetDiskSpaceInfo(arg1) {
@@ -140,6 +200,26 @@ export function GetMetadataProgress() {
 
 export function GetMetadataStatus() {
   return window['go']['main']['App']['GetMetadataStatus']();
+}
+
+export function GetRoomInviteLink(arg1) {
+  return window['go']['main']['App']['GetRoomInviteLink'](arg1);
+}
+
+export function GetRoomMembers(arg1) {
+  return window['go']['main']['App']['GetRoomMembers'](arg1);
+}
+
+export function GetRoomMessages(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetRoomMessages'](arg1, arg2, arg3);
+}
+
+export function GetRoomShares(arg1) {
+  return window['go']['main']['App']['GetRoomShares'](arg1);
+}
+
+export function GetRoomUploadActivity(arg1) {
+  return window['go']['main']['App']['GetRoomUploadActivity'](arg1);
 }
 
 export function GetScraperActiveRun() {
@@ -198,6 +278,10 @@ export function GetUpdateStatus() {
   return window['go']['main']['App']['GetUpdateStatus']();
 }
 
+export function ImportCommunityKey(arg1) {
+  return window['go']['main']['App']['ImportCommunityKey'](arg1);
+}
+
 export function ImportFileZillaFile() {
   return window['go']['main']['App']['ImportFileZillaFile']();
 }
@@ -230,6 +314,14 @@ export function IsLinuxSystem() {
   return window['go']['main']['App']['IsLinuxSystem']();
 }
 
+export function JoinCommunityRoomByInvite(arg1) {
+  return window['go']['main']['App']['JoinCommunityRoomByInvite'](arg1);
+}
+
+export function JoinPublicCommunityRoom(arg1, arg2) {
+  return window['go']['main']['App']['JoinPublicCommunityRoom'](arg1, arg2);
+}
+
 export function LaunchGame(arg1) {
   return window['go']['main']['App']['LaunchGame'](arg1);
 }
@@ -246,8 +338,20 @@ export function LaunchLinuxInstaller(arg1) {
   return window['go']['main']['App']['LaunchLinuxInstaller'](arg1);
 }
 
+export function LeaveCommunityRoom(arg1) {
+  return window['go']['main']['App']['LeaveCommunityRoom'](arg1);
+}
+
+export function ListPublicCommunityRooms(arg1, arg2) {
+  return window['go']['main']['App']['ListPublicCommunityRooms'](arg1, arg2);
+}
+
 export function LogMessage(arg1, arg2, arg3) {
   return window['go']['main']['App']['LogMessage'](arg1, arg2, arg3);
+}
+
+export function MarkRoomRead(arg1) {
+  return window['go']['main']['App']['MarkRoomRead'](arg1);
 }
 
 export function OpenConfigFolder() {
@@ -358,12 +462,36 @@ export function SearchSteamCandidates(arg1) {
   return window['go']['main']['App']['SearchSteamCandidates'](arg1);
 }
 
+export function SearchSteamForShare(arg1) {
+  return window['go']['main']['App']['SearchSteamForShare'](arg1);
+}
+
 export function SelectDirectory() {
   return window['go']['main']['App']['SelectDirectory']();
 }
 
 export function SelectGameExeFile(arg1) {
   return window['go']['main']['App']['SelectGameExeFile'](arg1);
+}
+
+export function SelectImageFile() {
+  return window['go']['main']['App']['SelectImageFile']();
+}
+
+export function SendDirectImage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendDirectImage'](arg1, arg2, arg3);
+}
+
+export function SendDirectMessage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendDirectMessage'](arg1, arg2, arg3);
+}
+
+export function SendRoomImage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendRoomImage'](arg1, arg2, arg3);
+}
+
+export function SendRoomMessage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendRoomMessage'](arg1, arg2, arg3);
 }
 
 export function SetActiveServer(arg1) {
@@ -382,8 +510,16 @@ export function SetFavoriteStatus(arg1, arg2) {
   return window['go']['main']['App']['SetFavoriteStatus'](arg1, arg2);
 }
 
+export function SetRoomModerator(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetRoomModerator'](arg1, arg2, arg3);
+}
+
 export function SetScraperAddonEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetScraperAddonEnabled'](arg1, arg2);
+}
+
+export function ShowCommunityNotification(arg1, arg2) {
+  return window['go']['main']['App']['ShowCommunityNotification'](arg1, arg2);
 }
 
 export function ShowFromTray() {
@@ -392,6 +528,10 @@ export function ShowFromTray() {
 
 export function StartAutoUpdate() {
   return window['go']['main']['App']['StartAutoUpdate']();
+}
+
+export function StartCommunityShareDownload(arg1, arg2, arg3) {
+  return window['go']['main']['App']['StartCommunityShareDownload'](arg1, arg2, arg3);
 }
 
 export function StartDDLDownload(arg1, arg2, arg3) {
@@ -404,6 +544,10 @@ export function StartDownload(arg1, arg2) {
 
 export function StartMetadataSync() {
   return window['go']['main']['App']['StartMetadataSync']();
+}
+
+export function StartSharedFolderIndex(arg1) {
+  return window['go']['main']['App']['StartSharedFolderIndex'](arg1);
 }
 
 export function StartTorrentDownload(arg1, arg2) {
@@ -434,8 +578,20 @@ export function SyncTorrentSourcesDetailed(arg1) {
   return window['go']['main']['App']['SyncTorrentSourcesDetailed'](arg1);
 }
 
+export function TestCommunityNotification() {
+  return window['go']['main']['App']['TestCommunityNotification']();
+}
+
 export function TestConnection(arg1) {
   return window['go']['main']['App']['TestConnection'](arg1);
+}
+
+export function TestSignalingServer(arg1) {
+  return window['go']['main']['App']['TestSignalingServer'](arg1);
+}
+
+export function ToggleShareSeeding(arg1, arg2) {
+  return window['go']['main']['App']['ToggleShareSeeding'](arg1, arg2);
 }
 
 export function ToggleTorrentSource(arg1, arg2) {
@@ -444,6 +600,14 @@ export function ToggleTorrentSource(arg1, arg2) {
 
 export function TriggerSteamOSKeyboard() {
   return window['go']['main']['App']['TriggerSteamOSKeyboard']();
+}
+
+export function UpdateCommunityProfile(arg1, arg2) {
+  return window['go']['main']['App']['UpdateCommunityProfile'](arg1, arg2);
+}
+
+export function UpdateCommunityRoom(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['UpdateCommunityRoom'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function UpdateDownloadPath(arg1) {
@@ -456,6 +620,10 @@ export function UpdateGeoIPDatabase() {
 
 export function UpdateScraperAddonConfig(arg1) {
   return window['go']['main']['App']['UpdateScraperAddonConfig'](arg1);
+}
+
+export function UpdateSharedFolder(arg1) {
+  return window['go']['main']['App']['UpdateSharedFolder'](arg1);
 }
 
 export function UpdateSpeedLimit(arg1) {

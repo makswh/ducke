@@ -64,10 +64,10 @@
 <div class="space-y-6">
   <div class="border-b border-white/[0.06] pb-4">
     <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">О системе</h1>
-    <p class="text-xs text-[#8e95a2] mt-1 font-mono">Информация о Ducke и управление приложением</p>
+    <p class="text-xs text-muted mt-1 font-mono">Информация о Ducke и управление приложением</p>
   </div>
 
-  <div class="p-6 rounded-[18px] bg-[#0d1017] border border-white/[0.08] space-y-4">
+  <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-4">
     <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
       <span class="text-sm font-bold text-white font-mono">Приложение</span>
       <span class="text-sm font-mono font-bold text-sky-400">{appInfo.name}</span>
@@ -77,7 +77,7 @@
       <div class="flex items-center justify-between">
         <div>
           <span class="text-sm font-bold text-white font-mono block">Версия</span>
-          <span class="text-xs font-mono text-[#8e95a2]">v{appInfo.version}</span>
+          <span class="text-xs font-mono text-muted">v{appInfo.version}</span>
         </div>
         <button
           data-nav-item
@@ -103,12 +103,12 @@
           class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {autoCheckUpdates ? 'bg-sky-500' : 'bg-white/10'}"
           onclick={onToggleAutoCheckUpdates}
         >
-          <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {autoCheckUpdates ? 'left-7' : 'left-1'}"></span>
+          <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {autoCheckUpdates ? 'left-7' : 'left-1'}"></span>
         </button>
       </div>
 
       {#if updateCheckMessage}
-        <div class="p-3 rounded-[10px] bg-white/[0.04] text-xs font-mono text-[#cbd5e1] flex items-center justify-between">
+        <div class="p-3 rounded-[10px] bg-white/[0.04] text-xs font-mono text-subtle flex items-center justify-between">
           <span>{updateCheckMessage}</span>
           <button type="button" onclick={() => (updateCheckMessage = null)} class="text-white/40 hover:text-white p-1">
             <X class="w-3.5 h-3.5" />
@@ -126,7 +126,7 @@
       {/if}
 
       {#if updateCheckResult?.assetMissing}
-        <div class="p-3 rounded-[10px] bg-white/[0.04] border border-white/10 text-xs font-mono text-[#cbd5e1] flex items-center justify-between gap-3">
+        <div class="p-3 rounded-[10px] bg-white/[0.04] border border-white/10 text-xs font-mono text-subtle flex items-center justify-between gap-3">
           <span>
             Релиз v{String(updateCheckResult.latestVersion || '').replace(/^v/i, '')} опубликован на GitHub, но сборка для этой ОС ещё не загружена.
           </span>
@@ -151,7 +151,7 @@
                 Доступна новая версия: {updateCheckResult.latestVersion}
               </span>
               {#if updateCheckResult.assetSize}
-                <span class="text-xs font-mono text-[#8e95a2]">
+                <span class="text-xs font-mono text-muted">
                   ({(updateCheckResult.assetSize / (1024 * 1024)).toFixed(1)} МБ)
                 </span>
               {/if}
@@ -166,7 +166,7 @@
               <button
                 data-nav-item
                 type="button"
-                class="px-4 py-2 rounded-[10px] bg-sky-500 hover:bg-sky-400 text-black text-xs font-mono font-black cursor-pointer transition-colors flex items-center gap-2"
+                class="px-4 py-2 rounded-[10px] bg-sky-500 hover:bg-sky-400 text-accent-fg text-xs font-mono font-black cursor-pointer transition-colors flex items-center gap-2"
                 onclick={onStartDownloadUpdate}
               >
                 <Download class="w-4 h-4 stroke-[2.5]" />
@@ -187,7 +187,7 @@
 
           {#if isDownloadingUpdate && updateProgress}
             <div class="space-y-1.5 pt-1">
-              <div class="flex items-center justify-between text-xs font-mono text-[#cbd5e1]">
+              <div class="flex items-center justify-between text-xs font-mono text-subtle">
                 <span>Загрузка обновления...</span>
                 <span>{updateProgress.percent.toFixed(0)}% ({((updateProgress.speedBytesPerSec || 0) / (1024 * 1024)).toFixed(1)} МБ/с)</span>
               </div>
@@ -199,8 +199,8 @@
 
           {#if updateCheckResult.releaseNotes}
             <div class="pt-2 border-t border-white/[0.06]">
-              <div class="text-[11px] font-mono text-[#8e95a2] uppercase tracking-wider mb-1">Что нового:</div>
-              <div class="max-h-36 overflow-y-auto text-xs font-mono text-[#94a3b8] whitespace-pre-wrap leading-relaxed">
+              <div class="text-[11px] font-mono text-muted uppercase tracking-wider mb-1">Что нового:</div>
+              <div class="max-h-36 overflow-y-auto text-xs font-mono text-muted whitespace-pre-wrap leading-relaxed">
                 {updateCheckResult.releaseNotes}
               </div>
             </div>
@@ -262,7 +262,7 @@
         class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {enableLogs ? 'bg-sky-500' : 'bg-white/10'}"
         onclick={onToggleLogs}
       >
-        <span class="w-4 h-4 rounded-full bg-white transition-transform absolute top-1 {enableLogs ? 'left-7' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {enableLogs ? 'left-7' : 'left-1'}"></span>
       </button>
     </div>
 

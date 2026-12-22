@@ -9,12 +9,16 @@
   import FavoritesView from './lib/components/FavoritesView.svelte';
   import CollectionsView from './lib/components/CollectionsView.svelte';
   import StorefrontView from './lib/components/StorefrontView.svelte';
+  import CommunityView from './lib/components/community/CommunityView.svelte';
   import GamepadHUD from './lib/components/GamepadHUD.svelte';
   import ShortcutsHelpModal from './lib/components/ShortcutsHelpModal.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
   import { gamepad } from './lib/navigation/gamepad';
   import { downloadsStore } from './lib/stores/downloads.svelte';
   import { catalogStore } from './lib/stores/catalog.svelte';
+  import { communityStore } from './lib/stores/community.svelte';
+  import { themeStore } from './lib/stores/theme.svelte';
+  import { unlockNotificationAudio } from './lib/utils/notifySound';
   import ErrorBoundary from './lib/components/ErrorBoundary.svelte';
   import WelcomeWizardView from './lib/components/WelcomeWizardView.svelte';
   import UpdateModal from './lib/components/UpdateModal.svelte';
@@ -61,7 +65,37 @@
 
   // Application State (Svelte 5 Runes)
   let displayMode = $state<'desktop' | 'bigpicture'>('desktop');
-  let activeTab = $state<'home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings'>('storefront');
+  let activeTab = $state<'home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings'>('storefront');
+
+  $effect(() => {
+    communityStore.isViewVisible = activeTab === 'community';
+  });
+
+  $effect(() => {
+    if (settings?.community) {
+      communityStore.applyNotificationSettings(settings.community);
+    }
+  });
+
+  $effect(() => {
+    if (settings) {
+      themeStore.syncFromSettings(settings);
+    }
+  });
+
+  async function handleQuickToggleTheme() {
+    const nextTheme = themeStore.resolvedTheme === 'light' ? 'dark' : 'light';
+    themeStore.apply(nextTheme);
+    if (settings) {
+      const updated = { ...settings, theme: nextTheme };
+      settings = updated;
+      try {
+        await SaveSettings(updated);
+      } catch (e: any) {
+        showToast('Ошибка сохранения темы: ' + (e?.message || e));
+      }
+    }
+  }
 
   function switchToBigPicture() {
     enteredWindowFullscreenForMedia = false;
@@ -71,7 +105,7 @@
     displayMode = 'bigpicture';
     if (activeTab === 'catalog' || activeTab === 'torrents' || activeTab === 'favorites') {
       activeTab = 'library';
-    } else if (activeTab !== 'downloads' && activeTab !== 'settings') {
+    } else if (activeTab !== 'downloads' && activeTab !== 'settings' && activeTab !== 'community') {
       activeTab = 'home';
     }
     try {
@@ -110,6 +144,17 @@
   let toastMessage = $state<string>('');
   let activeSettingsSubTab = $state<string>('storage');
   let activeFavoritesTab = $state<string>('all');
+  let hasFavorites = $state<boolean>(false);
+
+  async function refreshHasFavorites() {
+    try {
+      const favs = await GetFavorites();
+      hasFavorites = Array.isArray(favs) && favs.length > 0;
+      if (!hasFavorites && activeTab === 'favorites') {
+        activeTab = 'storefront';
+      }
+    } catch {}
+  }
   let isShortcutsHelpOpen = $state<boolean>(false);
   let isWelcomeWizardOpen = $state<boolean>(false);
   let hasDismissedWizard = $state<boolean>(false);
@@ -865,7 +910,19 @@
     }));
 
     loadInitialData();
+    refreshHasFavorites();
     downloadsStore.init();
+    communityStore.init();
+    eventUnsubscribers.push(EventsOn('favorites:updated', () => {
+      refreshHasFavorites();
+    }));
+    const unlockAudioOnce = () => {
+      unlockNotificationAudio();
+      window.removeEventListener('pointerdown', unlockAudioOnce);
+      window.removeEventListener('keydown', unlockAudioOnce);
+    };
+    window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+    window.addEventListener('keydown', unlockAudioOnce, { passive: true });
     GetUpdateStatus()
       .then((status: any) => {
         if (status?.state === 'available' && status.updateInfo?.hasUpdate && status.updateInfo?.downloadUrl) {
@@ -956,14 +1013,15 @@
 
     // Setup Gamepad Navigation
     gamepad.onTabChange = (dir) => {
-      const tabs: ('home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings')[] =
+      const tabs: ('home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] =
         displayMode === 'bigpicture'
-          ? ['home', 'library', 'downloads', 'settings']
+          ? ['home', 'library', 'community', 'downloads', 'settings']
           : (() => {
-              const list: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'downloads' | 'settings')[] = ['storefront'];
+              const list: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] = ['storefront'];
               if (hasFtpServers) list.push('catalog');
               if (hasTorrentSources) list.push('torrents');
-              list.push('collections', 'favorites', 'downloads', 'settings');
+              if (hasFavorites) list.push('favorites');
+              list.push('community', 'downloads', 'settings');
               return list;
             })();
 
@@ -1039,6 +1097,7 @@
     }
     gamepad.stop();
     downloadsStore.destroy();
+    communityStore.destroy();
     for (const unsub of eventUnsubscribers) {
       if (typeof unsub === 'function') unsub();
     }
@@ -1082,12 +1141,14 @@
   />
 {:else}
   <!-- Full-viewport Master-Detail Application Shell (Desktop View) -->
-  <div class="h-screen w-screen flex flex-col overflow-hidden bg-[#07080a] text-white selection:bg-[#38bdf8] selection:text-black font-sans-ui">
+  <div class="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-white selection:bg-accent selection:text-accent-fg font-sans-ui">
     <!-- Custom Window Control Bar with Steam Top Menu Bar -->
     <TitleBar
       onToggleBigPicture={switchToBigPicture}
       onFocusSearch={handleFocusSearch}
       {activeTab}
+      currentTheme={themeStore.resolvedTheme}
+      onToggleTheme={handleQuickToggleTheme}
       downloadPath={settings?.downloadPath || 'C:\\Ducke'}
       hasActiveDownloads={(activeDownloads || []).some((d) => d && (d.status === 'downloading' || d.status === 'queued'))}
       hasPausedDownloads={(activeDownloads || []).some((d) => d && d.status === 'paused')}
@@ -1119,7 +1180,9 @@
         bind:activeTab
         {hasFtpServers}
         {hasTorrentSources}
+        {hasFavorites}
         activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
+        communityUnreadCount={communityStore.totalUnread}
         isCatalogLoading={isCatalogLoading || isTorrentsLoading}
       />
 
@@ -1201,6 +1264,19 @@
           onSelectFolder={SelectDirectory}
           onUpdateDownloadPath={handleUpdateDownloadPath}
           onOpenCatalog={() => (activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'settings'))}
+        />
+      {:else if activeTab === 'community'}
+        <CommunityView
+          onOpenSettings={() => {
+            activeSettingsSubTab = 'community';
+            activeTab = 'settings';
+          }}
+          onToast={(msg: string) => {
+            toastMessage = msg;
+            setTimeout(() => {
+              if (toastMessage === msg) toastMessage = '';
+            }, 3000);
+          }}
         />
       {:else if activeTab === 'downloads'}
         <DownloadsView
@@ -1295,8 +1371,8 @@
 
     <!-- Toast Notification (Lightweight Flat Surface) -->
     {#if toastMessage}
-      <div class="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#141821] text-white/90 text-xs font-medium animate-fade-in flex items-center gap-2">
-        <span class="w-1.5 h-1.5 rounded-full bg-[#66c0f4]"></span>
+      <div class="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-elevated text-white/90 text-xs font-medium animate-fade-in flex items-center gap-2">
+        <span class="w-1.5 h-1.5 rounded-full bg-accent"></span>
         <span>{toastMessage}</span>
       </div>
     {/if}

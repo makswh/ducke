@@ -56,7 +56,7 @@
         <Terminal class="w-6 h-6 text-sky-400" />
         <span>Журнал работы Ducke</span>
       </h1>
-      <p class="text-xs text-[#8e95a2] mt-1 font-mono">Диагностические логи SFTP, загрузок и метаданных</p>
+      <p class="text-xs text-muted mt-1 font-mono">Диагностические логи SFTP, загрузок и метаданных</p>
     </div>
 
     <div class="flex items-center gap-3">
@@ -97,7 +97,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3.5 py-1.5 rounded-[8px] text-xs font-mono font-bold uppercase transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {selectedLogLevel === lvl ? 'bg-white/20 text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/5'}"
+          class="px-3.5 py-1.5 rounded-[8px] text-xs font-mono font-bold uppercase transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {selectedLogLevel === lvl ? 'bg-white/20 text-white' : 'text-muted hover:text-white hover:bg-white/5'}"
           onclick={() => {
             sound.playFocus();
             selectedLogLevel = lvl;
@@ -131,7 +131,7 @@
       <button
         data-nav-item
         type="button"
-        class="px-3 py-1.5 rounded-[10px] text-xs font-mono transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {autoScrollLogs ? 'bg-sky-500/20 text-sky-300' : 'bg-white/5 text-[#8e95a2]'}"
+        class="px-3 py-1.5 rounded-[10px] text-xs font-mono transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {autoScrollLogs ? 'bg-sky-500/20 text-sky-300' : 'bg-white/5 text-muted'}"
         onclick={() => {
           sound.playSelect();
           autoScrollLogs = !autoScrollLogs;
@@ -159,7 +159,7 @@
             {entry.level}
           </span>
           <span class="text-slate-400 text-xs font-bold flex-shrink-0 select-none">[{entry.source}]</span>
-          <span class="text-[#cbd5e1] whitespace-pre-wrap">{entry.message}</span>
+          <span class="text-subtle whitespace-pre-wrap">{entry.message}</span>
         </div>
       {/each}
     {/if}

@@ -14,6 +14,8 @@
     onToggleBigPicture = () => {},
     onFocusSearch = () => {},
     activeTab = 'catalog',
+    currentTheme = 'dark' as 'dark' | 'light',
+    onToggleTheme = () => {},
     downloadPath = 'C:\\Ducke',
     hasActiveDownloads = false,
     hasPausedDownloads = false,
@@ -94,13 +96,15 @@
 <!-- Lightweight Seamless Window Titlebar (40px, no bottom border) -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
-  class="h-10 w-full bg-[#07080a] flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
+  class="h-10 w-full bg-canvas flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
   style="--wails-draggable: drag;"
   ondblclick={handleToggleMaximise}
 >
   <!-- Left: Menu Bar -->
   <div class="flex items-center">
     <TopMenuBar
+      {currentTheme}
+      {onToggleTheme}
       {downloadPath}
       {hasActiveDownloads}
       {hasPausedDownloads}
@@ -150,7 +154,7 @@
       title="Big Picture (F11)"
       aria-label="Big Picture"
     >
-      <TelevisionSimple size={14} weight="regular" class="text-[#66c0f4]/85" />
+      <TelevisionSimple size={14} weight="regular" class="text-accent/85" />
       <span class="hidden sm:inline">Big Picture</span>
     </button>
 
@@ -183,7 +187,7 @@
     <!-- Close -->
     <button
       type="button"
-      class="h-7 w-7 rounded-[6px] flex items-center justify-center text-white/45 hover:text-white hover:bg-rose-500/80 transition-colors duration-150 cursor-pointer"
+      class="h-7 w-7 rounded-[6px] flex items-center justify-center text-white/45 hover:text-pure-white hover:bg-rose-500/80 transition-colors duration-150 cursor-pointer"
       onclick={handleClose}
       title="Закрыть"
       aria-label="Закрыть"

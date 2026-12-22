@@ -21,10 +21,15 @@
     Database,
     Magnet,
     BookOpen,
-    Compass
+    Compass,
+    Sun,
+    Moon,
+    Palette
   } from 'phosphor-svelte';
 
   let {
+    currentTheme = 'dark' as 'dark' | 'light',
+    onToggleTheme = () => {},
     downloadPath = 'C:\\Ducke',
     hasActiveDownloads = false,
     hasPausedDownloads = false,
@@ -116,7 +121,7 @@
 
     {#if activeMenu === 'ducke'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#141821] p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-elevated p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
       >
         <div>
           <div class="px-2.5 py-1 text-[10px] uppercase tracking-wider text-white/35 font-medium">
@@ -186,7 +191,7 @@
             onclick={() => handleAction(() => onToggleBigPicture())}
           >
             <span class="flex items-center gap-2">
-              <TelevisionSimple size={14} class="text-[#66c0f4]" />
+              <TelevisionSimple size={14} class="text-accent" />
               <span>Big Picture</span>
             </span>
             <kbd class="text-[10px] font-mono text-white/35">F11</kbd>
@@ -226,7 +231,7 @@
 
     {#if activeMenu === 'view'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#141821] p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-elevated p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
       >
         <div>
           <button
@@ -267,7 +272,7 @@
             class="w-full text-left px-2.5 py-1.5 rounded-[6px] flex items-center gap-2 hover:bg-white/[0.06] hover:text-white transition-colors duration-150 cursor-pointer"
             onclick={() => handleAction(() => onOpenFavoritesFilter('playing'))}
           >
-            <BookmarkSimple size={14} class="text-[#66c0f4]" />
+            <BookmarkSimple size={14} class="text-accent" />
             <span>Прохожу</span>
           </button>
           <button
@@ -277,6 +282,33 @@
           >
             <CheckCircle size={14} class="text-white/45" />
             <span>Пройдено</span>
+          </button>
+        </div>
+
+        <div>
+          <div class="px-2.5 py-1 text-[10px] uppercase tracking-wider text-white/35 font-medium">
+            Оформление
+          </div>
+          <button
+            type="button"
+            class="w-full text-left px-2.5 py-1.5 rounded-[6px] flex items-center gap-2 hover:bg-white/[0.06] hover:text-white transition-colors duration-150 cursor-pointer"
+            onclick={() => handleAction(() => onToggleTheme())}
+          >
+            {#if currentTheme === 'light'}
+              <Moon size={14} class="text-white/45" />
+              <span>Тёмная тема</span>
+            {:else}
+              <Sun size={14} class="text-white/45" />
+              <span>Светлая тема</span>
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="w-full text-left px-2.5 py-1.5 rounded-[6px] flex items-center gap-2 hover:bg-white/[0.06] hover:text-white transition-colors duration-150 cursor-pointer"
+            onclick={() => handleAction(() => onOpenSettingsSubTab('interface'))}
+          >
+            <Palette size={14} class="text-white/45" />
+            <span>Оформление...</span>
           </button>
         </div>
 
@@ -310,7 +342,7 @@
 
     {#if activeMenu === 'tools'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#141821] p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-elevated p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
       >
         <div>
           <div class="px-2.5 py-1 text-[10px] uppercase tracking-wider text-white/35 font-medium">
@@ -390,7 +422,7 @@
 
     {#if activeMenu === 'help'}
       <div
-        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-[#141821] p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
+        class="absolute left-0 top-full mt-1.5 z-50 w-56 rounded-[8px] bg-elevated p-1.5 text-[12px] text-white/80 font-sans space-y-2 animate-fade-in"
       >
         <div>
           <button

@@ -254,7 +254,7 @@
 </script>
 
 <!-- SteamOS Flat Minimalist Wizard Shell (Zero Scrollbar Flash) -->
-<div class="flex-1 flex flex-col h-full w-full bg-[#07080a] text-white font-sans select-none overflow-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+<div class="flex-1 flex flex-col h-full w-full bg-canvas text-white font-sans select-none overflow-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
 
   <!-- Top Slim Step Progress Bar -->
   <header class="w-full max-w-2xl mx-auto px-6 pt-8 pb-4 flex items-center justify-between text-xs shrink-0">
@@ -321,7 +321,7 @@
           {#if currentStep === 1}
             <div class="space-y-1">
               <h1 class="text-2xl font-bold tracking-tight text-white">Источники игр</h1>
-              <p class="text-xs text-[#8e95a2]">
+              <p class="text-xs text-muted">
                 JSON-каталоги (Hydra / BitTorrent / DDL) или FTP/SFTP-сервер
               </p>
             </div>
@@ -332,7 +332,7 @@
                 data-nav-item
                 type="button"
                 disabled={isAddingSource}
-                class="pb-2.5 transition-colors cursor-pointer border-b-2 -mb-px flex items-center gap-2 {sourceChoice === 'torrents' ? 'border-sky-400 text-white font-semibold' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+                class="pb-2.5 transition-colors cursor-pointer border-b-2 -mb-px flex items-center gap-2 {sourceChoice === 'torrents' ? 'border-sky-400 text-white font-semibold' : 'border-transparent text-muted hover:text-white'}"
                 onclick={() => {
                   sound.playFocus();
                   sourceChoice = 'torrents';
@@ -349,7 +349,7 @@
                 data-nav-item
                 type="button"
                 disabled={isAddingSource}
-                class="pb-2.5 transition-colors cursor-pointer border-b-2 -mb-px flex items-center gap-2 {sourceChoice === 'server' ? 'border-sky-400 text-white font-semibold' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+                class="pb-2.5 transition-colors cursor-pointer border-b-2 -mb-px flex items-center gap-2 {sourceChoice === 'server' ? 'border-sky-400 text-white font-semibold' : 'border-transparent text-muted hover:text-white'}"
                 onclick={() => {
                   sound.playFocus();
                   sourceChoice = 'server';
@@ -371,7 +371,7 @@
                       disabled={isAddingSource}
                       bind:value={newTorrentUrl}
                       placeholder="https://.../source.json"
-                      class="flex-1 bg-[#0d1117] border border-white/10 focus:border-white/25 rounded-[6px] px-3.5 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      class="flex-1 bg-panel border border-white/10 focus:border-white/25 rounded-[6px] px-3.5 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       onkeydown={(e) => {
                         if (e.key === 'Enter' && newTorrentUrl.trim() && !isAddingSource) handleAddTorrentUrl();
                       }}
@@ -380,11 +380,11 @@
                       data-nav-item
                       type="button"
                       disabled={isAddingSource || !newTorrentUrl.trim()}
-                      class="px-4 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 {newTorrentUrl.trim() && !isAddingSource ? 'bg-white text-slate-950 hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed opacity-40'}"
+                      class="px-4 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 {newTorrentUrl.trim() && !isAddingSource ? 'bg-white text-canvas hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed opacity-40'}"
                       onclick={() => handleAddTorrentUrl()}
                     >
                       {#if isAddingSource}
-                        <ArrowClockwise size={14} class="animate-spin text-slate-950" />
+                        <ArrowClockwise size={14} class="animate-spin text-canvas" />
                         <span>Загрузка...</span>
                       {:else}
                         <Plus size={14} weight="bold" />
@@ -411,7 +411,7 @@
                     data-nav-item
                     type="button"
                     disabled={isAddingSource}
-                    class="text-[#8e95a2] hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="text-muted hover:text-white transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
                     onclick={handleImportJsonFile}
                   >
                     <FileText size={14} />
@@ -464,11 +464,11 @@
               <div class="space-y-3 pt-1 text-xs">
                 <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
                   <div class="sm:col-span-3 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Протокол</span>
+                    <span class="text-muted text-[11px]">Протокол</span>
                     <select
                       data-nav-item
                       bind:value={serverConfig.protocol}
-                      class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/25"
+                      class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/25"
                     >
                       <option value="sftp">SFTP</option>
                       <option value="ftp">FTP</option>
@@ -476,46 +476,46 @@
                   </div>
 
                   <div class="sm:col-span-6 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Хост / IP</span>
+                    <span class="text-muted text-[11px]">Хост / IP</span>
                     <input
                       data-nav-item
                       type="text"
                       bind:value={serverConfig.host}
                       placeholder="192.168.1.100"
-                      class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+                      class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
                     />
                   </div>
 
                   <div class="sm:col-span-3 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Порт</span>
+                    <span class="text-muted text-[11px]">Порт</span>
                     <input
                       data-nav-item
                       type="number"
                       bind:value={serverConfig.port}
-                      class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/25"
+                      class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-white/25"
                     />
                   </div>
 
                   <div class="sm:col-span-6 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Пользователь</span>
+                    <span class="text-muted text-[11px]">Пользователь</span>
                     <input
                       data-nav-item
                       type="text"
                       bind:value={serverConfig.user}
                       placeholder="anonymous"
-                      class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+                      class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
                     />
                   </div>
 
                   <div class="sm:col-span-6 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Пароль</span>
+                    <span class="text-muted text-[11px]">Пароль</span>
                     <div class="relative">
                       <input
                         data-nav-item
                         type={showPassword ? 'text' : 'password'}
                         bind:value={serverConfig.password}
                         placeholder="••••••••"
-                        class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 pr-8 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+                        class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 pr-8 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
                       />
                       <button
                         type="button"
@@ -532,13 +532,13 @@
                   </div>
 
                   <div class="sm:col-span-12 space-y-1">
-                    <span class="text-[#8e95a2] text-[11px]">Каталог</span>
+                    <span class="text-muted text-[11px]">Каталог</span>
                     <input
                       data-nav-item
                       type="text"
                       bind:value={serverConfig.remoteDir}
                       placeholder="/games"
-                      class="w-full bg-[#0d1117] border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
+                      class="w-full bg-panel border border-white/10 rounded-[6px] px-3 py-2 text-xs font-mono text-white placeholder:text-[#64748b] focus:outline-none focus:border-white/25"
                     />
                   </div>
                 </div>
@@ -572,14 +572,14 @@
           {:else if currentStep === 2}
             <div class="space-y-1">
               <h1 class="text-2xl font-bold tracking-tight text-white">Папка загрузок</h1>
-              <p class="text-xs text-[#8e95a2]">
+              <p class="text-xs text-muted">
                 Путь можно изменить позже в Настройках
               </p>
             </div>
 
             <div class="space-y-3 pt-4">
               <div class="flex flex-col sm:flex-row gap-2">
-                <div class="flex-1 bg-[#0d1117] border border-white/10 rounded-[6px] px-4 py-2.5 text-sm font-mono font-semibold text-white truncate">
+                <div class="flex-1 bg-panel border border-white/10 rounded-[6px] px-4 py-2.5 text-sm font-mono font-semibold text-white truncate">
                   {downloadPath}
                 </div>
                 <button
@@ -598,24 +598,24 @@
           {:else if currentStep === 3}
             <div class="space-y-1">
               <h1 class="text-2xl font-bold tracking-tight text-white">Всё готово</h1>
-              <p class="text-xs text-[#8e95a2]">
+              <p class="text-xs text-muted">
                 Параметры будут сохранены при запуске
               </p>
             </div>
 
             <div class="space-y-3 pt-4 border-t border-b border-white/10 py-4 text-xs">
               <div class="flex items-center justify-between">
-                <span class="text-[#8e95a2]">Источники JSON</span>
+                <span class="text-muted">Источники JSON</span>
                 <span class="text-white font-mono font-bold tabular-nums">{torrentSources.length}</span>
               </div>
 
               <div class="flex items-center justify-between">
-                <span class="text-[#8e95a2]">Сервер</span>
+                <span class="text-muted">Сервер</span>
                 <span class="text-white font-mono font-semibold">{serverConfig.host ? `${serverConfig.protocol.toUpperCase()}://${serverConfig.host}` : '—'}</span>
               </div>
 
               <div class="flex items-center justify-between">
-                <span class="text-[#8e95a2]">Папка</span>
+                <span class="text-muted">Папка</span>
                 <span class="text-white font-mono font-semibold truncate max-w-xs">{downloadPath}</span>
               </div>
             </div>
@@ -635,7 +635,7 @@
           data-nav-item
           type="button"
           disabled={isAddingSource}
-          class="px-4 py-2 rounded-[6px] text-[#8e95a2] hover:text-white transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+          class="px-4 py-2 rounded-[6px] text-muted hover:text-white transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
           onclick={() => goToStep((currentStep - 1) as 1 | 2)}
         >
           <ArrowLeft size={14} />
@@ -650,7 +650,7 @@
           data-nav-item
           type="button"
           disabled={!canProceedToStep2 || isAddingSource}
-          class="px-5 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-2 {canProceedToStep2 && !isAddingSource ? 'bg-white text-slate-950 hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed'}"
+          class="px-5 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-2 {canProceedToStep2 && !isAddingSource ? 'bg-white text-canvas hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed'}"
           onclick={() => goToStep(2)}
         >
           <span>Далее</span>
@@ -661,7 +661,7 @@
           data-nav-item
           type="button"
           disabled={!canProceedToStep3 || isAddingSource}
-          class="px-5 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-2 {canProceedToStep3 && !isAddingSource ? 'bg-white text-slate-950 hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed'}"
+          class="px-5 py-2 rounded-[6px] text-xs font-semibold transition-all flex items-center gap-2 {canProceedToStep3 && !isAddingSource ? 'bg-white text-canvas hover:bg-white/90 cursor-pointer active:scale-[0.98]' : 'bg-white/10 text-white/30 cursor-not-allowed'}"
           onclick={() => goToStep(3)}
         >
           <span>Далее</span>
@@ -671,7 +671,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-5 py-2 rounded-[6px] bg-white text-slate-950 hover:bg-white/90 text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 active:scale-[0.98]"
+          class="px-5 py-2 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 active:scale-[0.98]"
           onclick={handleFinish}
         >
           <span>Открыть</span>

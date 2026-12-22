@@ -3,6 +3,7 @@
   import BigPictureHeader, { type BpTabType } from './BigPictureHeader.svelte';
   import BigPictureHomeShelves from './BigPictureHomeShelves.svelte';
   import BigPictureLibrary from './BigPictureLibrary.svelte';
+  import BigPictureCommunity from './BigPictureCommunity.svelte';
   import BigPictureGameDetail from './BigPictureGameDetail.svelte';
   import BigPictureDownloads from './BigPictureDownloads.svelte';
   import BigPictureSettings from './BigPictureSettings.svelte';
@@ -80,7 +81,7 @@
   // Keep reference to bpPreferences initialized early so sound mute syncs cleanly
   void bpPreferences;
 
-  const BP_TABS: BpTabType[] = ['home', 'library', 'downloads', 'settings'];
+  const BP_TABS: BpTabType[] = ['home', 'library', 'community', 'downloads', 'settings'];
 
   let currentBpTab = $derived<BpTabType>(
     BP_TABS.includes(activeTab as BpTabType) ? (activeTab as BpTabType) : 'home'
@@ -236,7 +237,7 @@
   });
 </script>
 
-<div class="h-screen w-screen flex flex-col overflow-hidden bg-[#07080a] text-white selection:bg-[#38bdf8] selection:text-black font-sans-ui select-none">
+<div class="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-white selection:bg-accent selection:text-accent-fg font-sans-ui select-none">
   {#if !isTheaterActive}
     <BigPictureHeader
       activeTab={currentBpTab}
@@ -290,6 +291,8 @@
         onSelectGame={handleSelectGame}
         onOpenSearch={() => (isSearchOpen = true)}
       />
+    {:else if currentBpTab === 'community'}
+      <BigPictureCommunity />
     {:else if currentBpTab === 'downloads'}
       <BigPictureDownloads
         {games}
@@ -343,15 +346,15 @@
     <div class="flex items-center gap-1.5">
       <span
         class="h-4 min-w-4 px-1.5 rounded-[5px] text-[10px] font-mono font-bold flex items-center justify-center {primary
-          ? 'bg-white text-black'
+          ? 'bg-white text-canvas'
           : 'bg-white/[0.1] border border-white/10 text-white'}"
       >{key}</span>
-      <span class="text-[#cbd5e1]">{label}</span>
+      <span class="text-subtle">{label}</span>
     </div>
   {/snippet}
 
   <!-- SteamOS Gamepad Footer HUD -->
-  <footer class="h-10 px-6 sm:px-8 flex items-center justify-between bg-[#07080a] border-t border-white/[0.06] text-[#8e95a2] text-xs font-medium z-30 select-none flex-shrink-0">
+  <footer class="h-10 px-6 sm:px-8 flex items-center justify-between bg-canvas border-t border-white/[0.06] text-muted text-xs font-medium z-30 select-none flex-shrink-0">
     <div class="flex items-center gap-5 sm:gap-6 flex-wrap">
       {#if isTheaterActive}
         {@render hudAction('A', 'Пауза', true)}
@@ -376,6 +379,10 @@
         {@render hudAction('Y', 'Сортировка')}
         {@render hudAction('LB / RB', 'Вкладки')}
         {@render hudAction('LT / RT', 'Страница')}
+      {:else if currentBpTab === 'community'}
+        {@render hudAction('A', 'Открыть', true)}
+        {@render hudAction('B', 'Назад')}
+        {@render hudAction('LB / RB', 'Вкладки')}
       {:else if currentBpTab === 'downloads'}
         {@render hudAction('A', 'Действие', true)}
         {@render hudAction('B', 'Главная')}

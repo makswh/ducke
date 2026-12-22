@@ -83,21 +83,21 @@
   <!-- 3-Step Setup -->
   <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
     <div class="space-y-1.5">
-      <span class="text-[#66c0f4] font-medium block">1. Ссылка или файл</span>
+      <span class="text-accent font-medium block">1. Ссылка или файл</span>
       <span class="text-white/55 leading-relaxed block">
         Скопируйте URL на .json каталог или выберите локальный файл.
       </span>
     </div>
 
     <div class="space-y-1.5">
-      <span class="text-[#66c0f4] font-medium block">2. Добавление</span>
+      <span class="text-accent font-medium block">2. Добавление</span>
       <span class="text-white/55 leading-relaxed block">
         Добавьте источник в разделе «Настройки → Торренты».
       </span>
     </div>
 
     <div class="space-y-1.5">
-      <span class="text-[#66c0f4] font-medium block">3. Синхронизация</span>
+      <span class="text-accent font-medium block">3. Синхронизация</span>
       <span class="text-white/55 leading-relaxed block">
         Ducke подтянет постеры, отзывы и требования из Steam.
       </span>
@@ -138,37 +138,37 @@
 
     <div class="-mx-3 space-y-1 text-xs">
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">name</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">name</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
         <span class="text-white/75 text-xs flex-1">Название источника</span>
       </div>
 
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">downloads</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">downloads</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">array</span>
         <span class="text-white/75 text-xs flex-1">Список релизов</span>
       </div>
 
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">title</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">title</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
         <span class="text-white/75 text-xs flex-1">Название игры</span>
       </div>
 
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">fileSize</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">fileSize</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string</span>
         <span class="text-white/75 text-xs flex-1">Размер (напр. "45.2 GB")</span>
       </div>
 
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">uploadDate</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">uploadDate</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">ISO 8601</span>
         <span class="text-white/75 text-xs flex-1">Дата публикации</span>
       </div>
 
       <div class="flex items-start justify-between px-3 py-2 rounded-[6px] hover:bg-white/[0.03] transition-colors gap-4">
-        <span class="text-[#66c0f4] font-mono font-medium w-28 shrink-0">uris</span>
+        <span class="text-accent font-mono font-medium w-28 shrink-0">uris</span>
         <span class="text-white/35 font-mono text-[11px] w-20 shrink-0">string[]</span>
         <span class="text-white/75 text-xs flex-1">Magnet, .torrent или прямые ссылки</span>
       </div>

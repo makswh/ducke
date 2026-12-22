@@ -1,0 +1,20 @@
+[Unit]
+Description=Ducke P2P Signaling Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ducke-signal
+Group=ducke-signal
+ExecStart=/usr/local/bin/ducke-signal --listen=127.0.0.1:8080 --enable-stun=true --enable-turn=false --allow-public-dir=true
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

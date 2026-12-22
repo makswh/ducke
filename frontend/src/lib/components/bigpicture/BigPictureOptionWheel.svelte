@@ -432,7 +432,7 @@
 
         <!-- Tactile A Button Prompt on right -->
         <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-white/10 text-white text-[11px] font-bold">
-          <span class="w-4 h-4 rounded-full bg-white text-black text-[9px] font-black flex items-center justify-center">A</span>
+          <span class="w-4 h-4 rounded-full bg-white text-canvas text-[9px] font-black flex items-center justify-center">A</span>
           <span>Применить</span>
         </div>
       </div>
@@ -457,14 +457,14 @@
             type="button"
             data-nav-item
             aria-selected={selectedIndex === index}
-            class="bp-wheel-option absolute top-1/2 left-7 sm:left-9 flex items-center gap-3.5 px-4 py-2.5 rounded-[12px] whitespace-nowrap cursor-pointer transition-colors will-change-transform z-10 {selectedIndex === index ? 'text-white font-bold text-base sm:text-lg' : 'text-[#8e95a2] font-semibold text-sm sm:text-base'}"
+            class="bp-wheel-option absolute top-1/2 left-7 sm:left-9 flex items-center gap-3.5 px-4 py-2.5 rounded-[12px] whitespace-nowrap cursor-pointer transition-colors will-change-transform z-10 {selectedIndex === index ? 'text-white font-bold text-base sm:text-lg' : 'text-muted font-semibold text-sm sm:text-base'}"
             style="font-size: {fontSize}rem;"
             onclick={() => handleItemClick(index)}
           >
             {#if item.icon}
               {@const Icon = item.icon}
               <Icon
-                class="w-5 h-5 flex-shrink-0 transition-transform {item.danger ? 'text-rose-400' : (selectedIndex === index ? 'text-sky-400 scale-110' : 'text-[#8e95a2]')}"
+                class="w-5 h-5 flex-shrink-0 transition-transform {item.danger ? 'text-rose-400' : (selectedIndex === index ? 'text-sky-400 scale-110' : 'text-muted')}"
               />
             {/if}
             <span class="truncate">{item.label}</span>
@@ -474,18 +474,18 @@
     </div>
 
     <!-- Bottom Tactile Action HUD Bar -->
-    <div class="flex items-center gap-6 pt-4 border-t border-white/[0.08] text-xs font-semibold text-[#8e95a2] bp-wheel-footer">
+    <div class="flex items-center gap-6 pt-4 border-t border-white/[0.08] text-xs font-semibold text-muted bp-wheel-footer">
       <div class="flex items-center gap-1.5">
         <span class="w-5 h-5 rounded-full bg-emerald-500 text-black font-black text-[10px] flex items-center justify-center shadow-sm">A</span>
         <span class="text-white">Выбрать</span>
       </div>
       <div class="flex items-center gap-1.5">
         <span class="w-5 h-5 rounded-full bg-rose-500 text-white font-black text-[10px] flex items-center justify-center shadow-sm">B</span>
-        <span class="text-[#cbd5e1]">Закрыть</span>
+        <span class="text-subtle">Закрыть</span>
       </div>
       <div class="flex items-center gap-1.5">
         <span class="px-2 py-0.5 rounded-[6px] bg-white/[0.08] border border-white/10 text-white font-mono text-[10px] font-bold">↑ / ↓</span>
-        <span class="text-[#cbd5e1]">Вращение</span>
+        <span class="text-subtle">Вращение</span>
       </div>
     </div>
 

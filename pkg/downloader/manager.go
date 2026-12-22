@@ -24,6 +24,7 @@ type DownloadManager struct {
 	onEvent                func(event DownloadProgressEvent)
 	onListChanged          func()
 	torrentEngine          *TorrentEngine
+	p2pEngine              P2PTransferEngine
 	countryFilter          *geoip.CountryFilter
 	scraper                *TrackerScraper
 	ticker                 *time.Ticker
@@ -140,10 +141,14 @@ func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, st
 		Status:         status,
 		IsTorrent:      rec.IsTorrent,
 		MagnetURI:      rec.MagnetURI,
-		IsDDL:          rec.IsDDL,
-		DDLHost:        rec.DDLHost,
-		TotalParts:     rec.TotalParts,
-		lastSampleTime: time.Now(),
+		IsDDL:                 rec.IsDDL,
+		DDLHost:               rec.DDLHost,
+		TotalParts:            rec.TotalParts,
+		IsP2P:                 rec.IsP2P,
+		CommunityRoomID:       rec.CommunityRoomID,
+		CommunityShareID:      rec.CommunityShareID,
+		CommunityManifestHash: rec.CommunityManifestHash,
+		lastSampleTime:        time.Now(),
 	}
 	task.CurrentPart.Store(int32(rec.CurrentPart))
 	if gameEntity != nil && len(gameEntity.URIs) > 0 {
@@ -168,10 +173,14 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 		Status:          string(status),
 		IsTorrent:       t.IsTorrent,
 		MagnetURI:       t.MagnetURI,
-		IsDDL:           t.IsDDL,
-		DDLHost:         t.DDLHost,
-		CurrentPart:     int(t.CurrentPart.Load()),
-		TotalParts:      t.TotalParts,
+		IsDDL:                 t.IsDDL,
+		DDLHost:               t.DDLHost,
+		CurrentPart:           int(t.CurrentPart.Load()),
+		TotalParts:            t.TotalParts,
+		IsP2P:                 t.IsP2P,
+		CommunityRoomID:       t.CommunityRoomID,
+		CommunityShareID:      t.CommunityShareID,
+		CommunityManifestHash: t.CommunityManifestHash,
 	}
 }
 

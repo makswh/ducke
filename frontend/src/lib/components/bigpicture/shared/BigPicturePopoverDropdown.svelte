@@ -62,7 +62,7 @@
     type="button"
     class="h-9 px-3.5 rounded-[10px] flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors {highlighted
       ? 'bg-white/[0.12] text-white'
-      : 'bg-white/[0.05] hover:bg-white/[0.09] text-[#cbd5e1] hover:text-white'}"
+      : 'bg-white/[0.05] hover:bg-white/[0.09] text-subtle hover:text-white'}"
     onclick={toggle}
     {title}
   >
@@ -83,7 +83,7 @@
 
     <div
       data-nav-zone="modal"
-      class="absolute right-0 top-full mt-2 z-50 w-56 rounded-[14px] bg-[#0d1117] border border-white/10 shadow-2xl p-1.5 space-y-0.5 bp-popover-3d"
+      class="absolute right-0 top-full mt-2 z-50 w-56 rounded-[14px] bg-panel border border-white/10 shadow-2xl p-1.5 space-y-0.5 bp-popover-3d"
     >
       {#each options as opt (opt.id)}
         <button
@@ -91,7 +91,7 @@
           type="button"
           class="w-full text-left flex items-center justify-between px-3 py-2 rounded-[10px] text-xs transition-colors cursor-pointer {selectedId === opt.id
             ? 'bg-white/15 text-white font-bold'
-            : 'text-[#8e95a2] hover:bg-white/[0.06] hover:text-white'}"
+            : 'text-muted hover:bg-white/[0.06] hover:text-white'}"
           onclick={() => {
             sound.playSelect();
             selectedId = opt.id;

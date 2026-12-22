@@ -24,8 +24,18 @@
     BookOpen,
     Image as ImageIcon,
     UsersThree,
-    X
+    X,
+    Sun,
+    Moon,
+    Desktop
   } from 'phosphor-svelte';
+  import {
+    themeStore,
+    ACCENT_PRESETS,
+    getAccentLabel,
+    getPresetSwatchColor,
+    type ThemeMode
+  } from '../stores/theme.svelte';
   import * as AppAPI from '../../../wailsjs/go/main/App';
   import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime';
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
@@ -67,6 +77,7 @@
     maxConcurrentFiles: number;
     maxSpeedKBps: number;
     theme: string;
+    accentColor?: string;
     steamDeckMode: boolean;
     steamApiKey: string;
     enableLogs?: boolean;
@@ -129,6 +140,7 @@
     maxConcurrentFiles: 4,
     maxSpeedKBps: 0,
     theme: 'dark',
+    accentColor: 'steam',
     steamDeckMode: false,
     steamApiKey: '',
     enableLogs: false,
@@ -151,7 +163,7 @@
   });
 
   let selectedServerId = $state<string>('');
-  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.2.3' });
+  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.3.1' });
   let storageDrives = $state<StorageDrive[]>([]);
   let isLoadingDrives = $state<boolean>(true);
   let isTestingConnection = $state<boolean>(false);
@@ -391,6 +403,7 @@
           maxConcurrentFiles: current.maxConcurrentFiles || 4,
           maxSpeedKBps: current.maxSpeedKBps || 0,
           theme: current.theme || 'dark',
+          accentColor: current.accentColor || 'steam',
           steamDeckMode: !!current.steamDeckMode,
           steamApiKey: current.steamApiKey || '',
           enableLogs: !!current.enableLogs,
@@ -765,6 +778,18 @@
     }
   }
 
+  function handleSetTheme(mode: ThemeMode) {
+    localSettings.theme = mode;
+    themeStore.apply(mode, localSettings.accentColor);
+    handleSave();
+  }
+
+  function handleSetAccent(accent: string) {
+    localSettings.accentColor = accent;
+    themeStore.apply(localSettings.theme as ThemeMode, accent);
+    handleSave();
+  }
+
   function handleSave() {
     handleServerFieldChange();
     onSaveSettings(localSettings);
@@ -784,10 +809,10 @@
 </script>
 
 <!-- SteamOS Flat Borderless Settings Shell -->
-<div class="flex-1 flex h-full overflow-hidden bg-[#07080a] text-white font-sans select-none">
+<div class="flex-1 flex h-full overflow-hidden bg-canvas text-white font-sans select-none">
   
   <!-- Left Navigation Column -->
-  <aside data-nav-zone="list" class="relative w-[228px] lg:w-[244px] flex flex-col flex-shrink-0 h-full select-none bg-[#07080a]">
+  <aside data-nav-zone="list" class="relative w-[228px] lg:w-[244px] flex flex-col flex-shrink-0 h-full select-none bg-canvas">
     <!-- Top Header -->
     <div class="px-4 pt-5 pb-3 flex-shrink-0">
       <div class="flex items-center gap-2">
@@ -805,9 +830,9 @@
         onclick={() => (activeSubTab = 'storage')}
       >
         {#if activeSubTab === 'storage'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <HardDrive size={16} weight={activeSubTab === 'storage' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'storage' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <HardDrive size={16} weight={activeSubTab === 'storage' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'storage' ? 'text-accent' : 'text-white/40'}" />
         <span>Хранилище</span>
       </button>
 
@@ -818,9 +843,9 @@
         onclick={() => (activeSubTab = 'server')}
       >
         {#if activeSubTab === 'server'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <Database size={16} weight={activeSubTab === 'server' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'server' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <Database size={16} weight={activeSubTab === 'server' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'server' ? 'text-accent' : 'text-white/40'}" />
         <span>Серверы</span>
       </button>
 
@@ -831,9 +856,9 @@
         onclick={() => (activeSubTab = 'torrents')}
       >
         {#if activeSubTab === 'torrents'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <Magnet size={16} weight={activeSubTab === 'torrents' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'torrents' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <Magnet size={16} weight={activeSubTab === 'torrents' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'torrents' ? 'text-accent' : 'text-white/40'}" />
         <span>Торренты</span>
         {#if (localSettings.torrentSources || []).length > 0}
           <span class="ml-auto text-[10.5px] font-mono text-white/45 bg-white/[0.05] px-1.5 py-0.5 rounded-[4px] tabular-nums">
@@ -849,9 +874,9 @@
         onclick={() => (activeSubTab = 'community')}
       >
         {#if activeSubTab === 'community'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <UsersThree size={16} weight={activeSubTab === 'community' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'community' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <UsersThree size={16} weight={activeSubTab === 'community' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'community' ? 'text-accent' : 'text-white/40'}" />
         <span>Сообщество</span>
       </button>
 
@@ -862,9 +887,9 @@
         onclick={() => (activeSubTab = 'downloads')}
       >
         {#if activeSubTab === 'downloads'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <DownloadCloud size={16} weight={activeSubTab === 'downloads' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'downloads' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <DownloadCloud size={16} weight={activeSubTab === 'downloads' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'downloads' ? 'text-accent' : 'text-white/40'}" />
         <span>Загрузки</span>
       </button>
 
@@ -875,14 +900,14 @@
         onclick={() => (activeSubTab = 'metadata')}
       >
         {#if activeSubTab === 'metadata'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <ImageIcon size={16} weight={activeSubTab === 'metadata' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'metadata' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <ImageIcon size={16} weight={activeSubTab === 'metadata' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'metadata' ? 'text-accent' : 'text-white/40'}" />
         <span>Метаданные</span>
         {#if metadataProgress.isPaused}
           <span class="ml-auto w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" title="На паузе"></span>
         {:else if metadataProgress.isSyncing}
-          <span class="ml-auto w-1.5 h-1.5 rounded-full bg-[#66c0f4] flex-shrink-0" title="Синхронизация"></span>
+          <span class="ml-auto w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" title="Синхронизация"></span>
         {/if}
       </button>
 
@@ -893,9 +918,9 @@
         onclick={() => (activeSubTab = 'interface')}
       >
         {#if activeSubTab === 'interface'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <Sliders size={16} weight={activeSubTab === 'interface' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'interface' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <Sliders size={16} weight={activeSubTab === 'interface' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'interface' ? 'text-accent' : 'text-white/40'}" />
         <span>Интерфейс</span>
       </button>
 
@@ -910,9 +935,9 @@
           }}
         >
           {#if activeSubTab === 'logs'}
-            <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+            <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
           {/if}
-          <Terminal size={16} weight={activeSubTab === 'logs' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'logs' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+          <Terminal size={16} weight={activeSubTab === 'logs' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'logs' ? 'text-accent' : 'text-white/40'}" />
           <span>Логи</span>
           {#if logEntries.length > 0}
             <span class="ml-auto text-[10.5px] font-mono text-white/45 bg-white/[0.05] px-1.5 py-0.5 rounded-[4px] tabular-nums">
@@ -929,9 +954,9 @@
         onclick={() => (activeSubTab = 'help')}
       >
         {#if activeSubTab === 'help'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <BookOpen size={16} weight={activeSubTab === 'help' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'help' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <BookOpen size={16} weight={activeSubTab === 'help' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'help' ? 'text-accent' : 'text-white/40'}" />
         <span>Справка</span>
       </button>
 
@@ -942,9 +967,9 @@
         onclick={() => (activeSubTab = 'about')}
       >
         {#if activeSubTab === 'about'}
-          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-[#66c0f4] rounded-r-full"></span>
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
         {/if}
-        <Info size={16} weight={activeSubTab === 'about' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'about' ? 'text-[#66c0f4]' : 'text-white/40'}" />
+        <Info size={16} weight={activeSubTab === 'about' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'about' ? 'text-accent' : 'text-white/40'}" />
         <span>О программе</span>
       </button>
     </nav>
@@ -954,7 +979,7 @@
       <button
         data-nav-item
         type="button"
-        class="w-full h-9 px-3 rounded-[6px] text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150 {isSaved ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white text-[#07080a] hover:bg-white/90'}"
+        class="w-full h-9 px-3 rounded-[6px] text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150 {isSaved ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white text-canvas hover:bg-white/90'}"
         onclick={handleSave}
       >
         {#if isSaved}
@@ -991,15 +1016,15 @@
         <div class="space-y-7">
           {#if isLoadingDrives}
             <div class="py-6 flex items-center gap-3 text-xs text-white/50">
-              <RefreshCw class="w-4 h-4 animate-spin text-[#66c0f4]" />
+              <RefreshCw class="w-4 h-4 animate-spin text-accent" />
               <span>Поиск дисков...</span>
             </div>
           {:else if storageDrives.length === 0}
             <div class="space-y-3">
               <div class="flex items-center gap-2.5">
-                <HardDrive class="w-4 h-4 text-[#66c0f4]" />
+                <HardDrive class="w-4 h-4 text-accent" />
                 <span class="text-[13.5px] font-medium text-white">Основное хранилище</span>
-                <span class="px-2 py-0.5 rounded-[4px] bg-[#66c0f4]/15 text-[#66c0f4] text-[10.5px] font-medium">
+                <span class="px-2 py-0.5 rounded-[4px] bg-accent/15 text-accent text-[10.5px] font-medium">
                   Основной
                 </span>
               </div>
@@ -1039,10 +1064,10 @@
               <div class="space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5">
-                    <HardDrive class="w-4 h-4 text-[#66c0f4]" />
+                    <HardDrive class="w-4 h-4 text-accent" />
                     <span class="text-[13.5px] font-medium text-white">{drive.label}</span>
                     {#if drive.isDefault}
-                      <span class="px-2 py-0.5 rounded-[4px] bg-[#66c0f4]/15 text-[#66c0f4] text-[10.5px] font-medium">
+                      <span class="px-2 py-0.5 rounded-[4px] bg-accent/15 text-accent text-[10.5px] font-medium">
                         Основной
                       </span>
                     {/if}
@@ -1059,7 +1084,7 @@
 
                 <div class="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden flex">
                   {#if duckePct > 0}
-                    <div class="h-full bg-[#66c0f4]" style="width: {duckePct}%;"></div>
+                    <div class="h-full bg-accent" style="width: {duckePct}%;"></div>
                   {/if}
                   {#if otherPct > 0}
                     <div class="h-full bg-white/25" style="width: {otherPct}%;"></div>
@@ -1069,7 +1094,7 @@
                 <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
                   {#if drive.duckeBytes > 0}
                     <div class="flex items-center gap-1.5">
-                      <span class="w-2 h-2 rounded-full bg-[#66c0f4]"></span>
+                      <span class="w-2 h-2 rounded-full bg-accent"></span>
                       <span class="text-white/80">Ducke</span>
                       <span class="text-white/45 font-mono tabular-nums">({drive.duckeGB})</span>
                     </div>
@@ -1093,7 +1118,7 @@
                     <button
                       data-nav-item
                       type="button"
-                      class="h-7 px-3 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
+                      class="h-7 px-3 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
                       onclick={() => handleSetDriveAsDefault(drive)}
                     >
                       Сделать основным
@@ -1143,7 +1168,7 @@
             <button
               data-nav-item
               type="button"
-              class="h-8 px-3.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
+              class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
               onclick={handleAddServer}
             >
               <Plus class="w-3.5 h-3.5" />
@@ -1161,7 +1186,7 @@
               <button
                 data-nav-item
                 type="button"
-                class="h-8 px-3.5 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
+                class="h-8 px-3.5 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
                 onclick={() => handleSelectServer(srv.id)}
               >
                 <span>{srv.name || srv.host || 'Сервер'}</span>
@@ -1187,7 +1212,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-7 px-3 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-xs font-medium cursor-pointer transition-colors duration-150"
+                    class="h-7 px-3 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium cursor-pointer transition-colors duration-150"
                     onclick={() => handleMakeServerActive(selectedServer)}
                   >
                     Сделать активным
@@ -1229,7 +1254,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'sftp' ? 'bg-white text-[#07080a] font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
+                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'sftp' ? 'bg-white text-canvas font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
                     onclick={() => {
                       if (selectedServer) {
                         selectedServer.protocol = 'sftp';
@@ -1243,7 +1268,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'ftp' ? 'bg-white text-[#07080a] font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
+                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'ftp' ? 'bg-white text-canvas font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
                     onclick={() => {
                       if (selectedServer) {
                         selectedServer.protocol = 'ftp';
@@ -1290,14 +1315,14 @@
                   data-nav-item
                   type="button"
                   aria-label="Анонимный вход"
-                  class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {isAnonymous ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                  class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {isAnonymous ? 'bg-accent' : 'bg-white/[0.10]'}"
                   onclick={() => {
                     toggleAnonymous();
                     handleSave();
                   }}
                 >
                   <span
-                    class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {isAnonymous ? 'left-[22px]' : 'left-[3px]'}"
+                    class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {isAnonymous ? 'left-[22px]' : 'left-[3px]'}"
                   ></span>
                 </button>
               </div>
@@ -1387,7 +1412,7 @@
                 onclick={handleTestConn}
               >
                 {#if isTestingConnection}
-                  <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#66c0f4]" />
+                  <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent" />
                   <span>Проверка...</span>
                 {:else}
                   <span>Проверить соединение</span>
@@ -1455,7 +1480,7 @@
                   max="8"
                   bind:value={localSettings.maxConcurrentFiles}
                   onchange={handleSave}
-                  class="w-36 accent-[#66c0f4] cursor-pointer"
+                  class="w-36 accent-accent cursor-pointer"
                 />
                 <span class="font-mono font-semibold text-white w-5 text-right text-sm tabular-nums">{localSettings.maxConcurrentFiles}</span>
               </div>
@@ -1488,7 +1513,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {localSettings.maxSpeedKBps === preset.value ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+                    class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {localSettings.maxSpeedKBps === preset.value ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
                     onclick={() => {
                       localSettings.maxSpeedKBps = preset.value;
                       handleSave();
@@ -1523,6 +1548,89 @@
         <h2 class="text-lg font-semibold text-white tracking-tight">Интерфейс</h2>
 
         <div class="space-y-8">
+          <!-- Appearance: Theme & Accent Color -->
+          <div class="space-y-5">
+            <!-- Theme Segmented Control -->
+            <div class="flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/85 font-medium block">Тема оформления</span>
+                <span class="text-[11.5px] text-white/40">Переключение светлой, тёмной или системной темы</span>
+              </div>
+              <div class="flex items-center gap-1 p-1 rounded-[8px] bg-white/[0.04]">
+                {#each [
+                  { id: 'dark', label: 'Тёмная', icon: Moon },
+                  { id: 'light', label: 'Светлая', icon: Sun },
+                  { id: 'system', label: 'Система', icon: Desktop }
+                ] as opt (opt.id)}
+                  {@const OptIcon = opt.icon}
+                  {@const isActive = (localSettings.theme || 'dark') === opt.id}
+                  <button
+                    data-nav-item
+                    type="button"
+                    class="h-7 px-3 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer flex items-center gap-1.5 {isActive ? 'bg-accent text-accent-fg font-medium' : 'text-white/60 hover:text-white hover:bg-white/[0.06]'}"
+                    onclick={() => handleSetTheme(opt.id as ThemeMode)}
+                  >
+                    <OptIcon size={13} weight={isActive ? 'fill' : 'regular'} />
+                    <span>{opt.label}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <!-- Accent Color Picker -->
+            <div class="space-y-3 text-xs">
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <span class="text-[13px] text-white/85 font-medium block">Цветовой акцент</span>
+                  <span class="text-[11.5px] text-white/40">Цвет выделения, индикаторов и активных элементов</span>
+                </div>
+                <span class="font-mono text-[11.5px] text-muted">{getAccentLabel(localSettings.accentColor || 'steam')}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                {#each ACCENT_PRESETS as preset (preset.id)}
+                  {@const swatch = getPresetSwatchColor(preset, themeStore.resolvedTheme)}
+                  {@const isSelected = (localSettings.accentColor || 'steam') === preset.id}
+                  {@const checkColor = themeStore.resolvedTheme === 'light' ? preset.lightFg : preset.darkFg}
+                  <button
+                    data-nav-item
+                    type="button"
+                    title={preset.label}
+                    aria-label={preset.label}
+                    aria-pressed={isSelected}
+                    class="w-7 h-7 rounded-[6px] flex items-center justify-center cursor-pointer transition-transform duration-150 active:scale-95 {isSelected ? 'ring-2 ring-offset-2 ring-offset-canvas ring-white/80' : 'hover:scale-105'}"
+                    style="background-color: {swatch};"
+                    onclick={() => handleSetAccent(preset.id)}
+                  >
+                    {#if isSelected}
+                      <Check size={13} weight="bold" style="color: {checkColor};" />
+                    {/if}
+                  </button>
+                {/each}
+
+                <!-- Custom Color Picker Swatch -->
+                <label
+                  data-nav-item
+                  title="Свой цвет"
+                  aria-label="Выбрать свой цвет акцента"
+                  class="relative w-7 h-7 rounded-[6px] flex items-center justify-center cursor-pointer bg-white/[0.06] hover:bg-white/[0.12] transition-colors {themeStore.isCustomHex(localSettings.accentColor) ? 'ring-2 ring-offset-2 ring-offset-canvas ring-white/80' : ''}"
+                  style={themeStore.isCustomHex(localSettings.accentColor) ? `background-color: ${themeStore.accentHex};` : ''}
+                >
+                  <input
+                    type="color"
+                    class="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                    value={themeStore.isCustomHex(localSettings.accentColor) ? localSettings.accentColor : themeStore.accentHex}
+                    onchange={(e) => handleSetAccent((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  {#if themeStore.isCustomHex(localSettings.accentColor)}
+                    <Check size={13} weight="bold" class="text-accent-fg pointer-events-none" />
+                  {:else}
+                    <Plus size={13} weight="bold" class="text-white/70 pointer-events-none" />
+                  {/if}
+                </label>
+              </div>
+            </div>
+          </div>
+
           <div class="space-y-5">
             <!-- Steam Deck / Big Picture Mode -->
             <div class="flex items-center justify-between gap-4 text-xs">
@@ -1534,13 +1642,13 @@
                 data-nav-item
                 type="button"
                 aria-label="Режим Steam Deck"
-                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.steamDeckMode ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.steamDeckMode ? 'bg-accent' : 'bg-white/[0.10]'}"
                 onclick={() => {
                   localSettings.steamDeckMode = !localSettings.steamDeckMode;
                   handleSave();
                 }}
               >
-                <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {localSettings.steamDeckMode ? 'left-[22px]' : 'left-[3px]'}"></span>
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.steamDeckMode ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
             </div>
 
@@ -1554,13 +1662,13 @@
                 data-nav-item
                 type="button"
                 aria-label="Распаковка архивов"
-                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.autoExtractArchives ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.autoExtractArchives ? 'bg-accent' : 'bg-white/[0.10]'}"
                 onclick={() => {
                   localSettings.autoExtractArchives = !localSettings.autoExtractArchives;
                   handleSave();
                 }}
               >
-                <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {localSettings.autoExtractArchives ? 'left-[22px]' : 'left-[3px]'}"></span>
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.autoExtractArchives ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
             </div>
 
@@ -1574,7 +1682,7 @@
                 data-nav-item
                 type="button"
                 aria-label="Журнал событий"
-                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.enableLogs ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.enableLogs ? 'bg-accent' : 'bg-white/[0.10]'}"
                 onclick={() => {
                   localSettings.enableLogs = !localSettings.enableLogs;
                   handleSave();
@@ -1583,7 +1691,7 @@
                   }
                 }}
               >
-                <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {localSettings.enableLogs ? 'left-[22px]' : 'left-[3px]'}"></span>
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.enableLogs ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
             </div>
           </div>
@@ -1599,7 +1707,7 @@
                 <a
                   href="https://steamcommunity.com/dev/apikey"
                   target="_blank"
-                  class="text-xs text-[#66c0f4] hover:text-white transition-colors duration-150 flex items-center gap-1 shrink-0"
+                  class="text-xs text-accent hover:text-white transition-colors duration-150 flex items-center gap-1 shrink-0"
                 >
                   <span>Получить ключ</span>
                   <ExternalLink class="w-3 h-3" />
@@ -1632,7 +1740,7 @@
                   class="h-8 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors duration-150"
                   onclick={handleClearCache}
                 >
-                  <RefreshCw class="w-3.5 h-3.5 {isClearingCache ? 'animate-spin text-[#66c0f4]' : 'text-white/60'}" />
+                  <RefreshCw class="w-3.5 h-3.5 {isClearingCache ? 'animate-spin text-accent' : 'text-white/60'}" />
                   <span>Очистить кэш</span>
                 </button>
               </div>
@@ -1661,7 +1769,7 @@
             <button
               data-nav-item
               type="button"
-              class="h-8 px-3.5 rounded-[6px] bg-[#66c0f4]/15 hover:bg-[#66c0f4]/25 text-[#66c0f4] text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150"
+              class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium cursor-pointer flex items-center gap-1.5 transition-colors duration-150"
               onclick={handleExportLogs}
             >
               <Download class="w-3.5 h-3.5" />
@@ -1671,9 +1779,9 @@
         </div>
 
         {#if exportMessage}
-          <div class="px-3.5 py-2.5 rounded-[8px] bg-[#66c0f4]/10 text-xs font-mono text-[#66c0f4] flex items-center justify-between gap-3">
+          <div class="px-3.5 py-2.5 rounded-[8px] bg-accent/10 text-xs font-mono text-accent flex items-center justify-between gap-3">
             <span class="truncate">{exportMessage}</span>
-            <button type="button" onclick={() => (exportMessage = null)} class="text-[#66c0f4]/70 hover:text-white cursor-pointer p-0.5">
+            <button type="button" onclick={() => (exportMessage = null)} class="text-accent/70 hover:text-white cursor-pointer p-0.5">
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
@@ -1686,7 +1794,7 @@
               <button
                 data-nav-item
                 type="button"
-                class="h-7 px-3 rounded-[6px] text-[11px] font-mono uppercase transition-colors duration-150 cursor-pointer {selectedLogLevel === lvl ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/50 hover:text-white'}"
+                class="h-7 px-3 rounded-[6px] text-[11px] font-mono uppercase transition-colors duration-150 cursor-pointer {selectedLogLevel === lvl ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/50 hover:text-white'}"
                 onclick={() => (selectedLogLevel = lvl)}
               >
                 {lvl}
@@ -1718,10 +1826,10 @@
             <button
               data-nav-item
               type="button"
-              class="h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 {autoScrollLogs ? 'bg-[#66c0f4]/15 text-[#66c0f4]' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/45 hover:text-white'}"
+              class="h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 {autoScrollLogs ? 'bg-accent/15 text-accent' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/45 hover:text-white'}"
               onclick={() => (autoScrollLogs = !autoScrollLogs)}
             >
-              <span class="w-1.5 h-1.5 rounded-full {autoScrollLogs ? 'bg-[#66c0f4]' : 'bg-white/25'}"></span>
+              <span class="w-1.5 h-1.5 rounded-full {autoScrollLogs ? 'bg-accent' : 'bg-white/25'}"></span>
               <span>Автоскролл</span>
             </button>
           </div>
@@ -1739,7 +1847,7 @@
               {#if logSearchQuery || selectedLogLevel !== 'ALL'}
                 <button
                   type="button"
-                  class="mt-2 text-[11.5px] font-sans text-[#66c0f4] hover:text-white transition-colors duration-150 cursor-pointer"
+                  class="mt-2 text-[11.5px] font-sans text-accent hover:text-white transition-colors duration-150 cursor-pointer"
                   onclick={() => {
                     logSearchQuery = '';
                     selectedLogLevel = 'ALL';
@@ -1753,7 +1861,7 @@
             {#each displayedLogs as entry (entry.id)}
               <div class="flex items-start gap-2 py-0.5 px-1.5 rounded-[4px] hover:bg-white/[0.03] transition-colors leading-relaxed break-all">
                 <span class="text-white/30 text-[11px] flex-shrink-0 select-none tabular-nums">{entry.timestamp}</span>
-                <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-semibold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300' : entry.level === 'DEBUG' ? 'bg-white/[0.06] text-white/55' : 'bg-[#66c0f4]/15 text-[#66c0f4]'}">
+                <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-semibold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300' : entry.level === 'DEBUG' ? 'bg-white/[0.06] text-white/55' : 'bg-accent/15 text-accent'}">
                   {entry.level}
                 </span>
                 <span class="text-white/45 text-[11px] font-medium flex-shrink-0 select-none">[{entry.source}]</span>
@@ -1796,7 +1904,7 @@
               class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-2 disabled:opacity-50"
               onclick={handleCheckUpdates}
             >
-              <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin text-[#66c0f4]' : 'text-white/60'}" />
+              <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin text-accent' : 'text-white/60'}" />
               <span>{isCheckingUpdate ? 'Проверка...' : 'Проверить обновления'}</span>
             </button>
           </div>
@@ -1810,13 +1918,13 @@
               data-nav-item
               type="button"
               aria-label="Проверять обновления при запуске"
-              class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.autoCheckUpdates ? 'bg-[#66c0f4]' : 'bg-white/[0.10]'}"
+              class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.autoCheckUpdates ? 'bg-accent' : 'bg-white/[0.10]'}"
               onclick={() => {
                 localSettings.autoCheckUpdates = !localSettings.autoCheckUpdates;
                 handleSave();
               }}
             >
-              <span class="w-3.5 h-3.5 rounded-full bg-white transition-all duration-150 absolute top-[3px] {localSettings.autoCheckUpdates ? 'left-[22px]' : 'left-[3px]'}"></span>
+              <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.autoCheckUpdates ? 'left-[22px]' : 'left-[3px]'}"></span>
             </button>
           </div>
 
@@ -1861,7 +1969,7 @@
             <div class="py-1 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5">
-                  <span class="px-2 py-0.5 rounded-[4px] bg-[#66c0f4]/15 text-[#66c0f4] text-xs font-mono font-semibold">
+                  <span class="px-2 py-0.5 rounded-[4px] bg-accent/15 text-accent text-xs font-mono font-semibold">
                     v{String(updateCheckResult.latestVersion).replace(/^v/i, '')}
                   </span>
                   {#if updateCheckResult.assetSize}
@@ -1873,14 +1981,14 @@
 
                 {#if isApplyingUpdate}
                   <div class="flex items-center gap-2 text-xs text-white/85">
-                    <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#66c0f4]" />
+                    <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent" />
                     <span>Установка и перезапуск...</span>
                   </div>
                 {:else if !isDownloadingUpdate && !isUpdateReadyToInstall}
                   <button
                     data-nav-item
                     type="button"
-                    class="h-8 px-4 rounded-[6px] bg-[#66c0f4] hover:bg-[#7ccbf8] text-[#07080a] text-xs font-semibold cursor-pointer transition-colors duration-150 flex items-center gap-2"
+                    class="h-8 px-4 rounded-[6px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors duration-150 flex items-center gap-2"
                     onclick={handleStartDownloadUpdate}
                   >
                     <Download class="w-3.5 h-3.5" />
@@ -1890,7 +1998,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="h-8 px-4 rounded-[6px] bg-emerald-500 hover:bg-emerald-400 text-[#07080a] text-xs font-semibold cursor-pointer transition-colors duration-150 flex items-center gap-2"
+                    class="h-8 px-4 rounded-[6px] bg-emerald-500 hover:bg-emerald-400 text-canvas text-xs font-semibold cursor-pointer transition-colors duration-150 flex items-center gap-2"
                     onclick={handleApplyUpdate}
                   >
                     <Check class="w-3.5 h-3.5" weight="bold" />
@@ -1906,7 +2014,7 @@
                     <span>{updateProgress.percent.toFixed(0)}% ({((updateProgress.speedBytesPerSec || 0) / (1024 * 1024)).toFixed(1)} МБ/с)</span>
                   </div>
                   <div class="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
-                    <div class="h-full bg-[#66c0f4] rounded-full transition-all duration-200" style="width: {updateProgress.percent}%"></div>
+                    <div class="h-full bg-accent rounded-full transition-all duration-200" style="width: {updateProgress.percent}%"></div>
                   </div>
                 </div>
               {/if}

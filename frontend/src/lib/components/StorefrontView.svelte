@@ -905,11 +905,11 @@
   });
 </script>
 
-<div class="flex-1 flex flex-col h-full bg-[#07080a] text-white select-none overflow-hidden font-sans">
+<div class="flex-1 flex flex-col h-full bg-canvas text-white select-none overflow-hidden font-sans">
   {#if selectedGame}
     <!-- DRILLDOWN: FULL GAME DETAIL VIEW -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
-      <header class="px-6 py-3 bg-[#07080a] flex items-center justify-between gap-4 flex-shrink-0 z-20">
+      <header class="px-6 py-3 bg-canvas flex items-center justify-between gap-4 flex-shrink-0 z-20">
         <button
           type="button"
           onclick={closeGameDetail}
@@ -966,7 +966,7 @@
     >
       <!-- Lightweight Top Ambient Backdrop (GPU isolated, no mask-image) -->
       <div
-        class="absolute top-0 left-0 right-0 h-[480px] sm:h-[520px] pointer-events-none overflow-hidden select-none z-0"
+        class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[480px] sm:h-[520px] pointer-events-none overflow-hidden select-none z-0"
         style="contain: strict; transform: translateZ(0);"
       >
         {#if bgLayerA}
@@ -983,8 +983,8 @@
             class="absolute inset-0 w-full h-full object-cover scale-110 filter blur-[40px] brightness-[0.55] saturate-[1.15] transition-opacity duration-700 ease-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
           />
         {/if}
-        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-[#07080a]/65 to-[#07080a]"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/70 via-transparent to-[#07080a]/70"></div>
+        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-canvas/65 to-canvas"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-canvas/70 via-transparent to-canvas/70"></div>
       </div>
 
       <div class="max-w-[1440px] mx-auto px-5 sm:px-8 py-6 space-y-12 relative z-10">
@@ -995,14 +995,14 @@
             <GameController size={36} weight="regular" class="mx-auto text-white/30" />
             <div class="space-y-1">
               <p class="font-medium text-sm text-white">Нет подключённых источников</p>
-              <p class="text-xs text-[#8e95a2] leading-relaxed">
+              <p class="text-xs text-muted leading-relaxed">
                 Подключите JSON-каталог или FTP/SFTP-сервер для отображения игр.
               </p>
             </div>
             <button
               data-nav-item
               type="button"
-              class="px-4 py-2 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 font-medium text-xs transition-colors cursor-pointer"
+              class="px-4 py-2 rounded-[6px] bg-white text-canvas hover:bg-white/90 font-medium text-xs transition-colors cursor-pointer"
               onclick={onOpenWizard}
             >
               Настроить источники
@@ -1035,7 +1035,7 @@
                   <SlidersHorizontal size={13} weight="regular" />
                   <span>Вкусы</span>
                   {#if storefrontStore.preferredGenres.length > 0}
-                    <span class="text-[#66c0f4] font-mono tabular-nums">({storefrontStore.preferredGenres.length})</span>
+                    <span class="text-accent font-mono tabular-nums">({storefrontStore.preferredGenres.length})</span>
                   {/if}
                 </button>
 
@@ -1059,7 +1059,7 @@
                     <button
                       type="button"
                       onclick={() => storefrontStore.togglePreferredGenre(cat.id)}
-                      class="px-3 py-1 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {active ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+                      class="px-3 py-1 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {active ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
                     >
                       {cat.label}
                     </button>
@@ -1115,7 +1115,7 @@
                     onmousedown={handleCardHoverEnd}
                     class="group flex-shrink-0 w-[210px] sm:w-[228px] cursor-pointer select-none text-left"
                   >
-                    <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
+                    <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-panel">
                       {#if thumb}
                         <img
                           src={thumb}
@@ -1135,7 +1135,7 @@
                       <h4 class="text-[13px] font-medium text-white/90 group-hover:text-white truncate">
                         {getDisplayTitle(item.game)}
                       </h4>
-                      <span class="text-[11px] text-[#66c0f4] block truncate">{statusLabel}</span>
+                      <span class="text-[11px] text-accent block truncate">{statusLabel}</span>
                     </div>
                   </div>
                 {/each}
@@ -1418,7 +1418,7 @@
                 <button
                   type="button"
                   onclick={() => (activeTabList = tab.id)}
-                  class="px-3.5 py-1.5 rounded-[6px] text-[12px] transition-colors cursor-pointer whitespace-nowrap {activeTabList === tab.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.03] text-white/55 hover:text-white hover:bg-white/[0.07]'}"
+                  class="px-3.5 py-1.5 rounded-[6px] text-[12px] transition-colors cursor-pointer whitespace-nowrap {activeTabList === tab.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.03] text-white/55 hover:text-white hover:bg-white/[0.07]'}"
                 >
                   {tab.label}
                 </button>
@@ -1465,7 +1465,7 @@
 
                   <div class="flex items-center gap-3 flex-shrink-0 tabular-nums">
                     {#if g.reviewPercent}
-                      <span class="text-[11.5px] font-mono text-[#66c0f4]">{g.reviewPercent}%</span>
+                      <span class="text-[11.5px] font-mono text-accent">{g.reviewPercent}%</span>
                     {/if}
                     {#if g.sizeDisplay}
                       <span class="text-[11.5px] font-mono text-white/40 hidden sm:inline">{g.sizeDisplay}</span>
@@ -1478,7 +1478,7 @@
                         e.stopPropagation();
                         handleToggleFavorite(g);
                       }}
-                      class="w-7 h-7 rounded-[6px] flex items-center justify-center transition-opacity cursor-pointer {fav ? 'text-[#66c0f4] opacity-100' : 'text-white/45 hover:text-white opacity-0 group-hover:opacity-100'}"
+                      class="w-7 h-7 rounded-[6px] flex items-center justify-center transition-opacity cursor-pointer {fav ? 'text-accent opacity-100' : 'text-white/45 hover:text-white opacity-0 group-hover:opacity-100'}"
                     >
                       <BookmarkSimple size={14} weight={fav ? 'fill' : 'regular'} />
                     </button>
@@ -1501,7 +1501,7 @@
 
           {#if isLoadingMore}
             <div class="flex items-center justify-center gap-2 py-6 text-xs text-white/45">
-              <ArrowsClockwise size={15} class="animate-spin text-[#66c0f4]" />
+              <ArrowsClockwise size={15} class="animate-spin text-accent" />
               <span>Загрузка следующих подборок...</span>
             </div>
           {/if}

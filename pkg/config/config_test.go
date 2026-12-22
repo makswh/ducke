@@ -237,3 +237,60 @@ func TestConfigManager_AutoCheckUpdatesDefaultAndPersist(t *testing.T) {
 		t.Fatalf("expected legacy config without autoCheckUpdates to default to true")
 	}
 }
+
+func TestSaveSettings_ThemeAndAccentColor(t *testing.T) {
+	tempDir := t.TempDir()
+	cm, err := NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("NewConfigManager failed: %v", err)
+	}
+
+	// 1. Fresh defaults
+	initial := cm.GetSettings()
+	if initial.Theme != "dark" {
+		t.Fatalf("expected default theme 'dark', got %q", initial.Theme)
+	}
+	if initial.AccentColor != "steam" {
+		t.Fatalf("expected default accentColor 'steam', got %q", initial.AccentColor)
+	}
+
+	// 2. Persist light theme + preset accent (case/whitespace normalized)
+	s := initial
+	s.Theme = " LIGHT "
+	s.AccentColor = " Emerald "
+	if err := cm.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	got := cm.GetSettings()
+	if got.Theme != "light" || got.AccentColor != "emerald" {
+		t.Fatalf("unexpected normalized values: theme=%q accent=%q", got.Theme, got.AccentColor)
+	}
+
+	// 3. Persist system theme + custom hex accent
+	s = got
+	s.Theme = "system"
+	s.AccentColor = "#3B82F6"
+	if err := cm.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	reloaded, err := NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+	got = reloaded.GetSettings()
+	if got.Theme != "system" || got.AccentColor != "#3b82f6" {
+		t.Fatalf("unexpected reloaded values: theme=%q accent=%q", got.Theme, got.AccentColor)
+	}
+
+	// 4. Invalid values fall back safely
+	s = got
+	s.Theme = "sepia"
+	s.AccentColor = "not-a-color"
+	if err := reloaded.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings invalid failed: %v", err)
+	}
+	got = reloaded.GetSettings()
+	if got.Theme != "dark" || got.AccentColor != "steam" {
+		t.Fatalf("expected fallbacks dark/steam, got theme=%q accent=%q", got.Theme, got.AccentColor)
+	}
+}

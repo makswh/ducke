@@ -383,6 +383,7 @@
 </script>
 
 <div
+  data-surface="dark"
   bind:this={playerContainer}
   class="relative bg-black flex items-center justify-center overflow-hidden group select-none {isFullscreen ? 'w-screen h-screen max-w-none max-h-none rounded-none' : 'w-full h-full'} {className}"
 >

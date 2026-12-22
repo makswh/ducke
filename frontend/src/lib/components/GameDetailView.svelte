@@ -67,6 +67,7 @@
   import { isPlaceholderTitle, cleanTorrentTitle, getDisplayTitle } from '../utils/titleUtils';
   import { parseDateToMs, getGameUpdatedTime } from '../utils/dateUtils';
   import { downloadsStore } from '../stores/downloads.svelte';
+  import { themeStore } from '../stores/theme.svelte';
   import { formatSteamReviewBBCode, formatReviewDate } from '../utils/steamReviewFormatter';
 
 
@@ -315,8 +316,6 @@
 
 
 
-  const STEAM_DEFAULT_ACCENT = '#66c0f4';
-
   let customDownloadPath = $state<string>('');
   let pageDetails = $state<GamePageDetails | null>(null);
   let isLoadingDetails = $state<boolean>(false);
@@ -438,7 +437,7 @@
   });
 
   let imageLoadFailed = $state<Record<string, boolean>>({});
-  let dynamicAccentColor = $state<string>(STEAM_DEFAULT_ACCENT);
+  let dynamicAccentColor = $state<string>(themeStore.accentHex);
   let coverColorCache = new Map<string, string>();
   let enrichingGameIds = new Set<number>();
   let isEnrichingCurrentGame = $state<boolean>(false);
@@ -637,7 +636,7 @@
         name: displayName,
         shortName: resolvedName || 'Торрент',
         hosters: v.hosters || [],
-        badgeClass: 'bg-white/[0.04] border-white/10 text-[#cbd5e1]'
+        badgeClass: 'bg-white/[0.04] border-white/10 text-subtle'
       };
     }
     if (hasDDL) {
@@ -647,7 +646,7 @@
         name: resolvedName ? `${resolvedName} (${hostersList})` : `Файлообменники (${hostersList})`,
         shortName: 'DDL',
         hosters: v.hosters || [],
-        badgeClass: 'bg-white/[0.04] border-white/10 text-[#cbd5e1]'
+        badgeClass: 'bg-white/[0.04] border-white/10 text-subtle'
       };
     }
     return {
@@ -655,7 +654,7 @@
       name: 'FTP-сервер',
       shortName: 'FTP',
       hosters: [],
-      badgeClass: 'bg-white/[0.04] border-white/10 text-[#cbd5e1]'
+      badgeClass: 'bg-white/[0.04] border-white/10 text-subtle'
     };
   });
 
@@ -968,7 +967,7 @@
   function resolveAccentColor(g: GameEntity, seq: number) {
     const coverUrl = getPrimaryCoverUrl(g);
     if (!coverUrl) {
-      dynamicAccentColor = STEAM_DEFAULT_ACCENT;
+      dynamicAccentColor = themeStore.accentHex;
       return;
     }
 
@@ -1244,7 +1243,7 @@
       ctx.drawImage(img, 0, 0, 48, 48);
       const data = ctx.getImageData(0, 0, 48, 48).data;
 
-      let bestColor = STEAM_DEFAULT_ACCENT;
+      let bestColor = themeStore.accentHex;
       let maxScore = -1;
       let rSum = 0, gSum = 0, bSum = 0, count = 0;
 
@@ -1274,7 +1273,7 @@
         count++;
       }
 
-      let chosen = STEAM_DEFAULT_ACCENT;
+      let chosen = themeStore.accentHex;
       if (maxScore > 0.5) {
         chosen = bestColor;
       } else if (count > 0) {
@@ -1294,7 +1293,7 @@
           }
         }
       } catch {
-        dynamicAccentColor = STEAM_DEFAULT_ACCENT;
+        dynamicAccentColor = themeStore.accentHex;
       }
     }
   }
@@ -1711,7 +1710,7 @@
 
 <div
   bind:this={scrollContainer}
-  class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-[#07080a] panel-detail font-sans"
+  class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-canvas panel-detail font-sans"
   style="--game-accent: {dynamicAccentColor}; --game-accent-text: {dynamicAccentTextColor};"
 >
   {#if game}
@@ -1766,7 +1765,7 @@
       <!-- Atmospheric Steam Backdrop with Dark Scrim for High-Contrast Readability -->
       {#if bgUrl}
       <div
-        class="absolute top-0 left-0 right-0 h-[650px] overflow-hidden pointer-events-none z-0 select-none"
+        class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[650px] overflow-hidden pointer-events-none z-0 select-none"
         style="mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 30%, rgba(0,0,0,0.2) 70%, rgba(0,0,0,0) 95%); -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.85) 30%, rgba(0,0,0,0.2) 70%, rgba(0,0,0,0) 95%);"
       >
         <img
@@ -1778,8 +1777,8 @@
             imageLoadFailed[bgUrl] = true;
           }}
         />
-        <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/30 via-[#07080a]/65 to-[#07080a]"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-[#07080a]/75 via-transparent to-[#07080a]/75"></div>
+        <div class="absolute inset-0 bg-gradient-to-b from-canvas/30 via-canvas/65 to-canvas"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-canvas/75 via-transparent to-canvas/75"></div>
       </div>
     {/if}
 
@@ -1819,7 +1818,7 @@
               onclick={handleOpenSteamStore}
               title="Открыть в Steam"
             >
-              <SteamLogo size={14} weight="bold" class="text-[#66c0f4]" />
+              <SteamLogo size={14} weight="bold" class="text-accent" />
               <span>В Steam</span>
               <ExternalLink class="w-3 h-3 text-white/45" />
             </button>
@@ -1840,6 +1839,7 @@
           <div class="col-span-12 xl:col-span-8 flex flex-col justify-between min-w-0 space-y-3">
             <!-- Viewport -->
             <div
+              data-surface="dark"
               bind:this={screenshotViewport}
               class="relative w-full aspect-video overflow-hidden group/viewer flex items-center justify-center select-none {isScreenshotFullscreen ? 'w-screen h-screen max-w-none max-h-none rounded-none bg-black' : 'max-h-[480px] rounded-[10px] bg-black/50'}"
             >
@@ -2004,7 +2004,7 @@
                   {@const isMixed = (g.reviewPercent || 0) >= 40 && (g.reviewPercent || 0) < 70}
                   <div class="flex items-baseline justify-between gap-2 py-0.5">
                     <span class="text-[11.5px] text-white/45 flex-shrink-0">Обзоры</span>
-                    <span class="text-right font-medium min-w-0 {isPositive ? 'text-[#66c0f4]' : isMixed ? 'text-amber-400' : 'text-rose-400'}">
+                    <span class="text-right font-medium min-w-0 {isPositive ? 'text-accent' : isMixed ? 'text-amber-400' : 'text-rose-400'}">
                       {g.reviewScoreDesc || (isPositive ? 'Положительные' : isMixed ? 'Смешанные' : 'Отрицательные')}
                       {#if g.totalReviews}
                         <span class="text-[11px] font-mono text-white/40 ml-1 tabular-nums">({formatReviewsCount(g.totalReviews)})</span>
@@ -2030,7 +2030,7 @@
                 {#if g.developers && g.developers.length > 0}
                   <div class="flex items-baseline justify-between gap-2 py-0.5">
                     <span class="text-[11.5px] text-white/45 flex-shrink-0">Разработчик</span>
-                    <span class="text-right text-[#66c0f4] font-medium truncate max-w-[190px]" title={g.developers.join(', ')}>
+                    <span class="text-right text-accent font-medium truncate max-w-[190px]" title={g.developers.join(', ')}>
                       {g.developers.join(', ')}
                     </span>
                   </div>
@@ -2040,7 +2040,7 @@
                 {#if g.publishers && g.publishers.length > 0}
                   <div class="flex items-baseline justify-between gap-2 py-0.5">
                     <span class="text-[11.5px] text-white/45 flex-shrink-0">Издатель</span>
-                    <span class="text-right text-[#66c0f4] font-medium truncate max-w-[190px]" title={g.publishers.join(', ')}>
+                    <span class="text-right text-accent font-medium truncate max-w-[190px]" title={g.publishers.join(', ')}>
                       {g.publishers.join(', ')}
                     </span>
                   </div>
@@ -2091,13 +2091,13 @@
                     title="Избранное"
                   >
                     {#if effectiveFavoriteStatus === 'playing'}
-                      <Gamepad2 class="w-3.5 h-3.5 text-[#66c0f4]" />
+                      <Gamepad2 class="w-3.5 h-3.5 text-accent" />
                       <span class="font-medium text-white/90">Прохожу</span>
                     {:else if effectiveFavoriteStatus === 'completed'}
-                      <CheckCircle2 class="w-3.5 h-3.5 text-[#66c0f4]" />
+                      <CheckCircle2 class="w-3.5 h-3.5 text-accent" />
                       <span class="font-medium text-white/90">Прошел</span>
                     {:else if effectiveFavoriteStatus === 'planned'}
-                      <BookmarkCheck class="w-3.5 h-3.5 text-[#66c0f4]" />
+                      <BookmarkCheck class="w-3.5 h-3.5 text-accent" />
                       <span class="font-medium text-white/90">В планах</span>
                     {:else}
                       <Bookmark class="w-3.5 h-3.5 text-white/55" />
@@ -2109,17 +2109,17 @@
                   {#if isFavoriteDropdownOpen}
                     <div
                       bind:this={favoriteDropdownContainerEl}
-                      class="absolute left-0 top-full mt-2 z-50 min-w-[190px] rounded-[8px] bg-[#141821] p-1.5 space-y-0.5 text-xs animate-fade-in"
+                      class="absolute left-0 top-full mt-2 z-50 min-w-[190px] rounded-[8px] bg-elevated p-1.5 space-y-0.5 text-xs animate-fade-in"
                     >
                       <button
                         type="button"
                         class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-colors duration-150 cursor-pointer {effectiveFavoriteStatus === 'planned' ? 'bg-white/[0.08] text-white font-medium' : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('planned')}
                       >
-                        <Clock class="w-3.5 h-3.5 text-[#66c0f4]" />
+                        <Clock class="w-3.5 h-3.5 text-accent" />
                         <span>В планах</span>
                         {#if effectiveFavoriteStatus === 'planned'}
-                          <Check class="w-3.5 h-3.5 ml-auto text-[#66c0f4]" />
+                          <Check class="w-3.5 h-3.5 ml-auto text-accent" />
                         {/if}
                       </button>
                       <button
@@ -2127,10 +2127,10 @@
                         class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-colors duration-150 cursor-pointer {effectiveFavoriteStatus === 'playing' ? 'bg-white/[0.08] text-white font-medium' : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('playing')}
                       >
-                        <Gamepad2 class="w-3.5 h-3.5 text-[#66c0f4]" />
+                        <Gamepad2 class="w-3.5 h-3.5 text-accent" />
                         <span>Прохожу</span>
                         {#if effectiveFavoriteStatus === 'playing'}
-                          <Check class="w-3.5 h-3.5 ml-auto text-[#66c0f4]" />
+                          <Check class="w-3.5 h-3.5 ml-auto text-accent" />
                         {/if}
                       </button>
                       <button
@@ -2138,10 +2138,10 @@
                         class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-[6px] transition-colors duration-150 cursor-pointer {effectiveFavoriteStatus === 'completed' ? 'bg-white/[0.08] text-white font-medium' : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
                         onclick={() => handleToggleFavoriteStatus('completed')}
                       >
-                        <CheckCircle2 class="w-3.5 h-3.5 text-[#66c0f4]" />
+                        <CheckCircle2 class="w-3.5 h-3.5 text-accent" />
                         <span>Прошел</span>
                         {#if effectiveFavoriteStatus === 'completed'}
-                          <Check class="w-3.5 h-3.5 ml-auto text-[#66c0f4]" />
+                          <Check class="w-3.5 h-3.5 ml-auto text-accent" />
                         {/if}
                       </button>
 
@@ -2196,15 +2196,15 @@
                     data-nav-item
                     type="button"
                     title={isGameInSteam ? "Синхронизировать в Steam" : "Добавить в Steam"}
-                    class="h-10 px-3.5 flex items-center justify-center gap-2 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs font-medium {isGameInSteam ? 'bg-white/[0.08] text-[#66c0f4] hover:bg-white/[0.12]' : 'bg-white/[0.05] hover:bg-white/[0.10] text-white/70 hover:text-white'}"
+                    class="h-10 px-3.5 flex items-center justify-center gap-2 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs font-medium {isGameInSteam ? 'bg-white/[0.08] text-accent hover:bg-white/[0.12]' : 'bg-white/[0.05] hover:bg-white/[0.10] text-white/70 hover:text-white'}"
                     onclick={handleAddToSteam}
                     disabled={isAddingToSteam}
                   >
                     {#if isAddingToSteam}
-                      <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#66c0f4] flex-shrink-0" />
+                      <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent flex-shrink-0" />
                       <span>В Steam...</span>
                     {:else if isGameInSteam}
-                      <Check class="w-3.5 h-3.5 text-[#66c0f4] flex-shrink-0" />
+                      <Check class="w-3.5 h-3.5 text-accent flex-shrink-0" />
                       <span>В Steam</span>
                     {:else}
                       <SteamLogo size={15} weight="bold" class="flex-shrink-0" />
@@ -2222,7 +2222,7 @@
                     <div class="flex flex-wrap items-center gap-2">
                       <button
                         data-nav-item
-                        class="h-10 px-6 text-[13px] font-medium rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150"
+                        class="h-10 px-6 text-[13px] font-medium rounded-[6px] bg-white text-canvas hover:bg-white/90 flex items-center justify-center gap-2 cursor-pointer transition-colors duration-150"
                         onclick={handlePlayButtonClick}
                       >
                         <Play class="w-4 h-4 fill-current" />
@@ -2245,7 +2245,7 @@
                     </div>
 
                     <div class="flex items-center gap-2 text-xs font-mono">
-                      <span class="text-[#66c0f4] font-medium">Установлено</span>
+                      <span class="text-accent font-medium">Установлено</span>
                       {#if formatSizeDisplay(g)}
                         <span class="text-white/25">·</span>
                         <span class="text-white/50 tabular-nums">{formatSizeDisplay(g)}</span>
@@ -2295,13 +2295,13 @@
                           <Clock class="w-4 h-4 text-white/55" />
                           <span>В очереди</span>
                         {:else if dlStatus === 'scanning'}
-                          <RefreshCw class="w-4 h-4 text-[#66c0f4] animate-spin" />
+                          <RefreshCw class="w-4 h-4 text-accent animate-spin" />
                           <span>Метаданные...</span>
                         {:else}
-                          <Download class="w-4 h-4 text-[#66c0f4]" />
+                          <Download class="w-4 h-4 text-accent" />
                           <span>Загрузка</span>
                         {/if}
-                        <span class="font-mono text-base {isPaused ? 'text-amber-400' : 'text-[#66c0f4]'} ml-1 tabular-nums">{Math.round(prog?.progressPercent || 0)}%</span>
+                        <span class="font-mono text-base {isPaused ? 'text-amber-400' : 'text-accent'} ml-1 tabular-nums">{Math.round(prog?.progressPercent || 0)}%</span>
                       </div>
 
                       {#if prog?.speedDisplay}
@@ -2324,7 +2324,7 @@
                           class="h-10 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white flex items-center gap-2 text-xs font-medium transition-colors duration-150 cursor-pointer"
                           onclick={handleResumeActiveDownload}
                         >
-                          <Play class="w-3.5 h-3.5 fill-current text-[#66c0f4]" />
+                          <Play class="w-3.5 h-3.5 fill-current text-accent" />
                           <span>Продолжить</span>
                         </button>
                       {:else}
@@ -2374,7 +2374,7 @@
                     onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleGoToDownloadsPage(); }}
                   >
                     <div
-                      class="h-full rounded-full transition-all duration-300 {isPaused ? 'bg-amber-400' : 'bg-[#66c0f4]'}"
+                      class="h-full rounded-full transition-all duration-300 {isPaused ? 'bg-amber-400' : 'bg-accent'}"
                       style="width: {Math.max(2, prog?.progressPercent || 0)}%;"
                     ></div>
                   </div>
@@ -2412,7 +2412,7 @@
                         <!-- ИГРАТЬ via custom exe -->
                         <button
                           data-nav-item
-                          class="h-10 px-6 text-[13px] font-medium rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 flex items-center gap-2 cursor-pointer transition-colors duration-150"
+                          class="h-10 px-6 text-[13px] font-medium rounded-[6px] bg-white text-canvas hover:bg-white/90 flex items-center gap-2 cursor-pointer transition-colors duration-150"
                           onclick={handleLaunchWithCustom}
                         >
                           <Play class="w-4 h-4 fill-current" />
@@ -2424,7 +2424,7 @@
                         {@render favoriteButton()}
                       {:else}
                         <!-- Unified Split Download Button (flat white, no border) -->
-                        <div class="relative inline-flex items-stretch rounded-[6px] overflow-hidden bg-white text-[#07080a] {isVariantDropdownOpen ? 'z-30' : ''}">
+                        <div class="relative inline-flex items-stretch rounded-[6px] overflow-hidden bg-white text-canvas {isVariantDropdownOpen ? 'z-30' : ''}">
                           <button
                             data-nav-item
                             class="h-10 px-5 sm:px-6 text-[13px] font-medium flex items-center gap-2 cursor-pointer transition-colors duration-150 hover:bg-black/[0.06]"
@@ -2491,7 +2491,7 @@
                             <span>...</span>
                           </span>
                         {:else}
-                          <span class="inline-flex items-center gap-1 text-[11px] tabular-nums {currentVariantSeedInfo.seeders > 0 ? 'text-[#66c0f4] font-medium' : 'text-white/35'}">
+                          <span class="inline-flex items-center gap-1 text-[11px] tabular-nums {currentVariantSeedInfo.seeders > 0 ? 'text-accent font-medium' : 'text-white/35'}">
                             <UploadSimple class="w-3.5 h-3.5 stroke-[2]" />
                             <span>{formatSeedsCount(currentVariantSeedInfo.seeders)}</span>
                           </span>
@@ -2606,7 +2606,7 @@
               ] as opt (opt.id)}
                 <button
                   type="button"
-                  class="px-3 py-1.5 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer {variantSortBy === opt.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
+                  class="px-3 py-1.5 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer {variantSortBy === opt.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
                   onclick={() => (variantSortBy = opt.id as any)}
                 >
                   {opt.label}
@@ -2651,7 +2651,7 @@
                 >
                   <div class="flex items-center justify-between gap-4">
                     <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                      <Disc class="w-4 h-4 flex-shrink-0 {isSelected ? 'text-[#66c0f4]' : 'text-white/40 group-hover:text-white/75'} transition-colors duration-150" />
+                      <Disc class="w-4 h-4 flex-shrink-0 {isSelected ? 'text-accent' : 'text-white/40 group-hover:text-white/75'} transition-colors duration-150" />
 
                       <div class="min-w-0 flex-1">
                         <h4 class="text-xs sm:text-[13px] font-medium leading-snug truncate {isSelected ? 'text-white' : 'text-white/85 group-hover:text-white'} transition-colors duration-150">
@@ -2672,7 +2672,7 @@
                             <span>...</span>
                           </span>
                         {:else if seedInfo}
-                          <span class="inline-flex items-center gap-1 font-mono text-xs tabular-nums {seedCount >= 10 ? 'text-[#66c0f4]' : (seedCount > 0 ? 'text-amber-400' : 'text-white/35')}">
+                          <span class="inline-flex items-center gap-1 font-mono text-xs tabular-nums {seedCount >= 10 ? 'text-accent' : (seedCount > 0 ? 'text-amber-400' : 'text-white/35')}">
                             <UploadSimple class="w-3.5 h-3.5 stroke-[2]" />
                             <span>{formatSeedsCount(seedCount)}</span>
                           </span>
@@ -2684,7 +2684,7 @@
                       </span>
 
                       {#if isSelected}
-                        <span class="text-xs font-medium text-[#66c0f4] flex items-center gap-1">
+                        <span class="text-xs font-medium text-accent flex items-center gap-1">
                           <Check class="w-3.5 h-3.5" />
                           <span>Выбрано</span>
                         </span>
@@ -2712,10 +2712,10 @@
         ></button>
 
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 pointer-events-none">
-          <div class="pointer-events-auto w-full max-w-lg bg-[#07080a]/85 backdrop-blur-2xl rounded-[12px] flex flex-col overflow-hidden animate-fade-in">
+          <div class="pointer-events-auto w-full max-w-lg bg-canvas/85 backdrop-blur-2xl rounded-[12px] flex flex-col overflow-hidden animate-fade-in">
             <div class="flex items-center justify-between px-6 pt-5 pb-4">
               <div class="flex items-center gap-2.5 min-w-0">
-                <Settings class="w-4 h-4 text-[#66c0f4] flex-shrink-0" />
+                <Settings class="w-4 h-4 text-accent flex-shrink-0" />
                 <span class="text-sm font-medium text-white truncate">
                   Запуск — {getDisplayTitle(g)}
                 </span>
@@ -2751,7 +2751,7 @@
                       >
                         <span class="truncate">{fileName}</span>
                         {#if isSelected}
-                          <Check class="w-3.5 h-3.5 text-[#66c0f4] flex-shrink-0 ml-2" />
+                          <Check class="w-3.5 h-3.5 text-accent flex-shrink-0 ml-2" />
                         {/if}
                       </button>
                     {/each}
@@ -2809,7 +2809,7 @@
                   class="h-9 px-4 flex items-center justify-center gap-2 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium transition-colors duration-150 cursor-pointer"
                   onclick={() => handleSaveLaunchConfig(true)}
                 >
-                  <Play class="w-3.5 h-3.5 fill-current text-[#66c0f4]" />
+                  <Play class="w-3.5 h-3.5 fill-current text-accent" />
                   <span>Запустить</span>
                 </button>
               {/if}
@@ -2819,8 +2819,8 @@
                 disabled={lcSaving}
                 class="flex-1 h-9 flex items-center justify-center gap-2 rounded-[6px] text-xs font-medium transition-colors duration-150 cursor-pointer
                   {lcSaveSuccess
-                    ? 'bg-white/[0.12] text-[#66c0f4]'
-                    : 'bg-white text-[#07080a] hover:bg-white/90'}"
+                    ? 'bg-white/[0.12] text-accent'
+                    : 'bg-white text-canvas hover:bg-white/90'}"
                 onclick={() => handleSaveLaunchConfig(false)}
               >
                 {#if lcSaveSuccess}
@@ -2860,14 +2860,14 @@
               </div>
 
               {#if isDescriptionOverflowing && !isDescriptionExpanded}
-                <div class="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-[#07080a] via-[#07080a]/75 to-transparent pointer-events-none"></div>
+                <div class="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-canvas via-canvas/75 to-transparent pointer-events-none"></div>
               {/if}
             </div>
 
             {#if isDescriptionOverflowing}
               <button
                 type="button"
-                class="inline-flex items-center gap-1.5 text-xs text-[#66c0f4] hover:text-white transition-colors duration-150 cursor-pointer pt-1"
+                class="inline-flex items-center gap-1.5 text-xs text-accent hover:text-white transition-colors duration-150 cursor-pointer pt-1"
                 onclick={() => (isDescriptionExpanded = !isDescriptionExpanded)}
               >
                 <span>{isDescriptionExpanded ? 'Свернуть описание' : 'Развернуть описание'}</span>
@@ -2915,7 +2915,7 @@
               <span class="text-white/45 flex-shrink-0">Управление</span>
               <span class="text-white/90 font-medium flex items-center gap-1.5 whitespace-nowrap">
                 {#if g.controllerSupport === 'full'}
-                  <Gamepad2 class="w-3.5 h-3.5 text-[#66c0f4]" />
+                  <Gamepad2 class="w-3.5 h-3.5 text-accent" />
                   <span>Геймпад</span>
                 {:else}
                   <Monitor class="w-3.5 h-3.5 text-white/45" />
@@ -2991,14 +2991,14 @@
                 <div class="inline-flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
-                    class="px-3 py-1 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'russian' ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
+                    class="px-3 py-1 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'russian' ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
                     onclick={() => handleLanguageChange('russian')}
                   >
                     Русские
                   </button>
                   <button
                     type="button"
-                    class="px-3 py-1 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'all' ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
+                    class="px-3 py-1 rounded-[6px] transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'all' ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
                     onclick={() => handleLanguageChange('all')}
                   >
                     Все
@@ -3046,7 +3046,7 @@
                 {#if reviewLanguage === 'russian'}
                   <button
                     type="button"
-                    class="text-[#66c0f4] hover:text-white cursor-pointer transition-colors duration-150"
+                    class="text-accent hover:text-white cursor-pointer transition-colors duration-150"
                     onclick={() => handleLanguageChange('all')}
                   >
                     Показать на всех языках
@@ -3064,7 +3064,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2.5">
                       <div class="flex flex-wrap items-center gap-2.5">
                         {#if rev.votedUp}
-                          <div class="inline-flex items-center gap-1.5 text-[#66c0f4] text-xs font-medium">
+                          <div class="inline-flex items-center gap-1.5 text-accent text-xs font-medium">
                             <ThumbsUp class="w-3.5 h-3.5" weight="fill" />
                             <span>Рекомендую</span>
                           </div>
@@ -3095,7 +3095,7 @@
                       </div>
 
                       {#if isLong && !isExpanded}
-                        <div class="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-[#0d0e11] via-[#0d0e11]/80 to-transparent pointer-events-none"></div>
+                        <div class="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-panel via-panel/80 to-transparent pointer-events-none"></div>
                       {/if}
                     </div>
 
@@ -3119,7 +3119,7 @@
                       {#if isLong}
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 text-xs text-[#66c0f4] hover:text-white font-medium transition-colors duration-150 cursor-pointer ml-auto"
+                          class="inline-flex items-center gap-1 text-xs text-accent hover:text-white font-medium transition-colors duration-150 cursor-pointer ml-auto"
                           onclick={() => toggleReviewExpand(rev.id)}
                         >
                           <span>{isExpanded ? 'Свернуть' : 'Читать'}</span>
@@ -3142,7 +3142,7 @@
                     onclick={() => loadSteamReviews(false)}
                   >
                     {#if isLoadingMoreReviews}
-                      <RefreshCw class="w-3.5 h-3.5 animate-spin text-[#66c0f4]" />
+                      <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent" />
                       <span>Загрузка...</span>
                     {:else}
                       <ChevronDown class="w-3.5 h-3.5" />
@@ -3271,7 +3271,7 @@
                       <span class="font-mono text-white/85 truncate max-w-[200px]" title={customDownloadPath}>{customDownloadPath}</span>
                       <button
                         type="button"
-                        class="text-[#66c0f4] hover:text-white text-[11px] flex-shrink-0 cursor-pointer transition-colors duration-150"
+                        class="text-accent hover:text-white text-[11px] flex-shrink-0 cursor-pointer transition-colors duration-150"
                         onclick={handleBrowseFolder}
                       >
                         Изменить
@@ -3281,7 +3281,7 @@
 
                   <div class="flex items-center justify-between gap-3">
                     <span class="text-white/45">Статус</span>
-                    <span class="font-medium {pageDetails?.isInstalled ? 'text-[#66c0f4]' : 'text-white/90'}">
+                    <span class="font-medium {pageDetails?.isInstalled ? 'text-accent' : 'text-white/90'}">
                       {pageDetails?.isInstalled ? 'Установлено' : (isDownloading ? 'Скачивается' : 'Готово')}
                     </span>
                   </div>
@@ -3316,8 +3316,8 @@
 
       <!-- Toast Copy Feedback -->
       {#if copiedTextFeedback}
-        <div class="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-[#141821] text-white/90 text-xs font-medium flex items-center gap-2 animate-fade-in">
-          <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
+        <div class="fixed bottom-10 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-elevated text-white/90 text-xs font-medium flex items-center gap-2 animate-fade-in">
+          <Check class="w-3.5 h-3.5 text-accent" />
           <span>{copiedTextFeedback}</span>
         </div>
       {/if}
@@ -3343,7 +3343,7 @@
         role="presentation"
       >
         <div
-          class="bg-[#07080a]/85 backdrop-blur-2xl rounded-[12px] w-full max-w-[840px] sm:min-h-[600px] max-h-[88vh] overflow-hidden flex flex-col animate-fade-in"
+          class="bg-canvas/85 backdrop-blur-2xl rounded-[12px] w-full max-w-[840px] sm:min-h-[600px] max-h-[88vh] overflow-hidden flex flex-col animate-fade-in"
           role="dialog"
           aria-modal="true"
         >
@@ -3351,7 +3351,7 @@
           <div class="px-7 pt-6 pb-4 flex items-center justify-between">
             <div class="space-y-1 min-w-0">
               <div class="flex items-center gap-2.5">
-                <Link2 class="w-4 h-4 text-[#66c0f4]" />
+                <Link2 class="w-4 h-4 text-accent" />
                 <h3 class="text-[15px] font-medium text-white">Привязка Steam</h3>
               </div>
               <p class="text-xs text-white/45 truncate max-w-xl">{getDisplayTitle(g)}</p>
@@ -3394,7 +3394,7 @@
                   data-nav-item
                   type="submit"
                   disabled={isSearchingSteam}
-                  class="px-5 py-2.5 text-[13px] font-medium bg-white text-[#07080a] hover:bg-white/90 rounded-[8px] cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors duration-150"
+                  class="px-5 py-2.5 text-[13px] font-medium bg-white text-canvas hover:bg-white/90 rounded-[8px] cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors duration-150"
                 >
                   {#if isSearchingSteam}
                     <RefreshCw class="w-3.5 h-3.5 animate-spin" />
@@ -3418,7 +3418,7 @@
 
               {#if isSearchingSteam}
                 <div class="flex-1 min-h-[240px] flex items-center justify-center gap-2 text-xs text-white/45">
-                  <RefreshCw class="w-4 h-4 animate-spin text-[#66c0f4]" />
+                  <RefreshCw class="w-4 h-4 animate-spin text-accent" />
                   <span>Поиск...</span>
                 </div>
               {:else if steamCandidates.length === 0}
@@ -3444,7 +3444,7 @@
                         <div class="min-w-0 space-y-0.5">
                           <div class="flex items-center gap-2.5">
                             <span class="text-[13.5px] font-medium text-white truncate">{candidate.name}</span>
-                            <span class="text-[11px] font-mono text-[#66c0f4] tabular-nums shrink-0">
+                            <span class="text-[11px] font-mono text-accent tabular-nums shrink-0">
                               {matchPercent}%
                             </span>
                           </div>
@@ -3455,11 +3455,11 @@
                       <button
                         data-nav-item
                         disabled={isSavingSteam || isCurrent}
-                        class="px-4 py-2 text-xs font-medium rounded-[7px] cursor-pointer flex items-center gap-1.5 flex-shrink-0 transition-colors duration-150 disabled:opacity-50 {isCurrent ? 'bg-white/[0.08] text-white/55' : 'bg-white text-[#07080a] hover:bg-white/90'}"
+                        class="px-4 py-2 text-xs font-medium rounded-[7px] cursor-pointer flex items-center gap-1.5 flex-shrink-0 transition-colors duration-150 disabled:opacity-50 {isCurrent ? 'bg-white/[0.08] text-white/55' : 'bg-white text-canvas hover:bg-white/90'}"
                         onclick={() => handleLinkAppId(candidate.appId)}
                       >
                         {#if isCurrent}
-                          <Check class="w-3.5 h-3.5 text-[#66c0f4]" />
+                          <Check class="w-3.5 h-3.5 text-accent" />
                           <span>Привязано</span>
                         {:else}
                           <Link2 class="w-3.5 h-3.5" />
@@ -3540,7 +3540,7 @@
         </div>
       {:else}
         <Layers class="w-9 h-9 stroke-[1.5] text-white/25" />
-        <p class="text-xs font-medium text-[#8e95a2]">Выберите игру из списка</p>
+        <p class="text-xs font-medium text-muted">Выберите игру из списка</p>
         <p class="text-[11px] font-mono text-white/30">↑ / ↓ навигация · Ctrl + F поиск</p>
       {/if}
     </div>

@@ -544,7 +544,7 @@
   });
 </script>
 
-<div class="flex-1 flex h-full overflow-hidden bg-[#07080a] font-sans">
+<div class="flex-1 flex h-full overflow-hidden bg-canvas font-sans">
   <!-- 1. LEFT SIDEBAR: Reusable Dark Tactile Game List Sidebar -->
   <GameListSidebar
     bind:this={sidebarRef}
@@ -692,7 +692,7 @@
       {#if isFilterHubOpen}
         <div
           transition:fly={{ x: -16, duration: 160 }}
-          class="absolute inset-0 z-40 bg-[#0d1117] border-r border-white/10 flex flex-col font-sans"
+          class="absolute inset-0 z-40 bg-panel border-r border-white/10 flex flex-col font-sans"
         >
           <!-- Offcanvas Header -->
           <div class="px-4 py-3 flex items-center justify-between border-b border-white/[0.06] flex-shrink-0">
@@ -700,7 +700,7 @@
               <button
                 type="button"
                 onclick={() => (isFilterHubOpen = false)}
-                class="flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-[6px] text-xs text-[#8e95a2] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                class="flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-[6px] text-xs text-muted hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <ArrowLeft class="w-3.5 h-3.5" />
                 <span>Назад</span>
@@ -718,7 +718,7 @@
               <button
                 type="button"
                 onclick={resetAllFilters}
-                class="text-[11px] text-[#8e95a2] hover:text-rose-400 transition-colors cursor-pointer flex-shrink-0"
+                class="text-[11px] text-muted hover:text-rose-400 transition-colors cursor-pointer flex-shrink-0"
               >
                 Сбросить
               </button>
@@ -738,7 +738,7 @@
                   <button
                     type="button"
                     onclick={() => (selectedSource = opt.id)}
-                    class="w-full flex items-center justify-between px-3 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedSource === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03] border border-transparent'}"
+                    class="w-full flex items-center justify-between px-3 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedSource === opt.id ? 'bg-white/10 text-white font-medium border border-white/15' : 'text-muted hover:text-white hover:bg-white/[0.03] border border-transparent'}"
                   >
                     <span>{opt.label}</span>
                     {#if selectedSource === opt.id}
@@ -759,7 +759,7 @@
                   <button
                     type="button"
                     onclick={() => (selectedRating = opt.id)}
-                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedRating === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedRating === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-muted hover:text-white hover:bg-white/[0.06]'}"
                   >
                     <span class="truncate">{opt.label}</span>
                   </button>
@@ -777,7 +777,7 @@
                   <button
                     type="button"
                     onclick={() => (selectedSize = opt.id)}
-                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedSize === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedSize === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-muted hover:text-white hover:bg-white/[0.06]'}"
                   >
                     <span class="truncate">{opt.label}</span>
                   </button>
@@ -795,7 +795,7 @@
                   <button
                     type="button"
                     onclick={() => (selectedYear = opt.id)}
-                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedYear === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+                    class="px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer truncate {selectedYear === opt.id ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-muted hover:text-white hover:bg-white/[0.06]'}"
                   >
                     <span class="truncate">{opt.label}</span>
                   </button>
@@ -819,7 +819,7 @@
                   type="text"
                   bind:value={genreSearchQuery}
                   placeholder="Поиск жанра..."
-                  class="w-full bg-[#07080a] text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
+                  class="w-full bg-canvas text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
                 />
                 {#if genreSearchQuery}
                   <button
@@ -837,7 +837,7 @@
                 <button
                   type="button"
                   onclick={() => (selectedGenre = 'all')}
-                  class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedGenre === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.03]'}"
+                  class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {selectedGenre === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-muted hover:text-white hover:bg-white/[0.03]'}"
                 >
                   <span>Все</span>
                   <span class="text-[10px] font-mono text-[#64748b] tabular-nums">{deduplicatedList.length}</span>
@@ -847,7 +847,7 @@
                   <button
                     type="button"
                     onclick={() => (selectedGenre = item.name)}
-                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isCurrent ? 'bg-white/[0.12] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isCurrent ? 'bg-white/[0.12] text-white font-medium' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
                   >
                     <div class="flex items-center gap-2 truncate">
                       {#if isCurrent}
@@ -877,7 +877,7 @@
                   type="text"
                   bind:value={tagSearchQuery}
                   placeholder="Поиск метки..."
-                  class="w-full bg-[#07080a] text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
+                  class="w-full bg-canvas text-white text-xs placeholder-[#5a6170] rounded-[6px] pl-8 pr-7 py-1.5 border border-white/10 focus:border-white/25 focus:outline-none"
                 />
                 {#if tagSearchQuery}
                   <button
@@ -897,10 +897,10 @@
                   <button
                     type="button"
                     onclick={() => toggleTag(item.name)}
-                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isSelected ? 'bg-white/[0.12] text-white font-medium' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-left transition-colors cursor-pointer {isSelected ? 'bg-white/[0.12] text-white font-medium' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
                   >
                     <div class="flex items-center gap-2 truncate">
-                      <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {isSelected ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                      <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {isSelected ? 'bg-white text-canvas border-white' : 'border-white/20 bg-transparent'}">
                         {#if isSelected}
                           <Check class="w-2.5 h-2.5" />
                         {/if}
@@ -922,13 +922,13 @@
                 <button
                   type="button"
                   onclick={() => (filterController = !filterController)}
-                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterController ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterController ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-muted hover:text-white hover:bg-white/[0.06]'}"
                 >
                   <div class="flex items-center gap-2">
-                    <Gamepad2 class="w-3.5 h-3.5 text-[#8e95a2]" />
+                    <Gamepad2 class="w-3.5 h-3.5 text-muted" />
                     <span>Геймпад</span>
                   </div>
-                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterController ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterController ? 'bg-white text-canvas border-white' : 'border-white/20 bg-transparent'}">
                     {#if filterController}
                       <Check class="w-2.5 h-2.5" />
                     {/if}
@@ -938,13 +938,13 @@
                 <button
                   type="button"
                   onclick={() => (filterCollections = !filterCollections)}
-                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterCollections ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-[6px] text-left transition-colors cursor-pointer {filterCollections ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.025] text-muted hover:text-white hover:bg-white/[0.06]'}"
                 >
                   <div class="flex items-center gap-2">
-                    <FolderOpen class="w-3.5 h-3.5 text-[#8e95a2]" />
+                    <FolderOpen class="w-3.5 h-3.5 text-muted" />
                     <span>Сборники</span>
                   </div>
-                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterCollections ? 'bg-white text-black border-white' : 'border-white/20 bg-transparent'}">
+                  <span class="w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center flex-shrink-0 {filterCollections ? 'bg-white text-canvas border-white' : 'border-white/20 bg-transparent'}">
                     {#if filterCollections}
                       <Check class="w-2.5 h-2.5" />
                     {/if}
@@ -960,7 +960,7 @@
             <button
               type="button"
               onclick={() => (isFilterHubOpen = false)}
-              class="w-full h-10 rounded-[6px] bg-white hover:bg-white/90 text-slate-950 font-semibold text-xs text-center transition-colors cursor-pointer"
+              class="w-full h-10 rounded-[6px] bg-white hover:bg-white/90 text-canvas font-semibold text-xs text-center transition-colors cursor-pointer"
             >
               Показать: {filteredGames.length}
             </button>

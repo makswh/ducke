@@ -134,15 +134,15 @@
     data-nav-zone="modal"
     class="fixed inset-0 z-50 bg-black/90 backdrop-blur-md bp-modal-backdrop-3d flex items-center justify-center p-4 sm:p-8 select-none"
   >
-    <div class="bp-modal-content-3d w-full max-w-5xl h-[88vh] bg-[#0d1117] border border-white/10 rounded-[20px] flex flex-col overflow-hidden shadow-2xl">
+    <div class="bp-modal-content-3d w-full max-w-5xl h-[88vh] bg-panel border border-white/10 rounded-[20px] flex flex-col overflow-hidden shadow-2xl">
       <!-- Top Bar -->
-      <div class="px-6 sm:px-8 pt-5 pb-4 flex items-center justify-between flex-shrink-0 bg-[#0d1117] border-b border-white/[0.06]">
+      <div class="px-6 sm:px-8 pt-5 pb-4 flex items-center justify-between flex-shrink-0 bg-panel border-b border-white/[0.06]">
         <div class="min-w-0 flex-1 pr-4">
           <h2 class="text-base sm:text-xl font-bold text-white tracking-tight leading-snug truncate">
             {getDisplayTitle(activeGame) || 'Об игре'}
           </h2>
           {#if activeGame?.developers?.length || activeGame?.releaseDate}
-            <div class="flex items-center gap-2 text-xs text-[#8e95a2] mt-0.5 truncate">
+            <div class="flex items-center gap-2 text-xs text-muted mt-0.5 truncate">
               {#if activeGame?.developers?.length}
                 <span>{activeGame.developers.join(', ')}</span>
               {/if}
@@ -168,11 +168,11 @@
       </div>
 
       <!-- Tabs Rail -->
-      <div class="px-6 sm:px-8 border-b border-white/10 flex items-center justify-between flex-shrink-0 bg-[#090b10] gap-4">
+      <div class="px-6 sm:px-8 border-b border-white/10 flex items-center justify-between flex-shrink-0 bg-panel gap-4">
         <div class="flex items-center gap-1 sm:gap-2 flex-1 min-w-0 overflow-x-auto scrollbar-none">
           <button
             type="button"
-            class="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm bg-white/5 hover:bg-white/10 font-mono text-[10px] font-bold text-[#8e95a2] hover:text-white mr-1 cursor-pointer transition-colors"
+            class="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm bg-white/5 hover:bg-white/10 font-mono text-[10px] font-bold text-muted hover:text-white mr-1 cursor-pointer transition-colors"
             onclick={() => cycleTab(-1)}
           >
             LB
@@ -186,7 +186,7 @@
             <button
               data-nav-item
               type="button"
-              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === tabItem.id ? 'text-white font-bold border-b border-white' : 'text-[#8e95a2] hover:text-white border-b border-transparent'}"
+              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === tabItem.id ? 'text-white font-bold border-b border-white' : 'text-muted hover:text-white border-b border-transparent'}"
               onclick={() => {
                 descTab = tabItem.id as DescModalTab;
                 sound.playTab();
@@ -200,7 +200,7 @@
             <button
               data-nav-item
               type="button"
-              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === 'variants' ? 'text-white font-bold border-b border-white' : 'text-[#8e95a2] hover:text-white border-b border-transparent'}"
+              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === 'variants' ? 'text-white font-bold border-b border-white' : 'text-muted hover:text-white border-b border-transparent'}"
               onclick={() => {
                 descTab = 'variants';
                 sound.playTab();
@@ -214,7 +214,7 @@
             <button
               data-nav-item
               type="button"
-              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === 'reviews' ? 'text-white font-bold border-b border-white' : 'text-[#8e95a2] hover:text-white border-b border-transparent'}"
+              class="relative whitespace-nowrap flex-shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold transition-colors cursor-pointer focus:outline-none -mb-px {descTab === 'reviews' ? 'text-white font-bold border-b border-white' : 'text-muted hover:text-white border-b border-transparent'}"
               onclick={() => {
                 descTab = 'reviews';
                 sound.playTab();
@@ -226,7 +226,7 @@
 
           <button
             type="button"
-            class="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm bg-white/5 hover:bg-white/10 font-mono text-[10px] font-bold text-[#8e95a2] hover:text-white ml-1 cursor-pointer transition-colors"
+            class="hidden sm:inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm bg-white/5 hover:bg-white/10 font-mono text-[10px] font-bold text-muted hover:text-white ml-1 cursor-pointer transition-colors"
             onclick={() => cycleTab(1)}
           >
             RB
@@ -235,10 +235,10 @@
 
         <div class="hidden xl:flex items-center gap-1.5 text-[11px] text-[#64748b] flex-shrink-0">
           <span>Вкладки:</span>
-          <span class="font-mono text-[10px] text-[#8e95a2]">LB / RB</span>
+          <span class="font-mono text-[10px] text-muted">LB / RB</span>
           <span class="mx-1 text-white/10">•</span>
           <span>Прокрутка:</span>
-          <span class="font-mono text-[10px] text-[#8e95a2]">D-pad ↑ / ↓</span>
+          <span class="font-mono text-[10px] text-muted">D-pad ↑ / ↓</span>
         </div>
       </div>
 
@@ -247,11 +247,11 @@
         {#if descTab === 'about'}
           <div class="max-w-4xl mx-auto space-y-6">
             {#if activeGame?.detailedDescription}
-              <div class="steam-html-content text-sm sm:text-base text-[#d1d5db] leading-relaxed">
+              <div class="steam-html-content text-sm sm:text-base text-subtle leading-relaxed">
                 {@html activeGame.detailedDescription}
               </div>
             {:else if activeGame?.shortDescription}
-              <div class="text-sm sm:text-base text-[#d1d5db] leading-relaxed">
+              <div class="text-sm sm:text-base text-subtle leading-relaxed">
                 {@html activeGame.shortDescription}
               </div>
             {:else}
@@ -260,7 +260,7 @@
 
             {#if activeGame?.genres && activeGame.genres.length > 0}
               <div class="pt-6 border-t border-white/10 space-y-2">
-                <span class="text-xs font-bold uppercase tracking-wider text-[#8e95a2] block">Жанры и теги</span>
+                <span class="text-xs font-bold uppercase tracking-wider text-muted block">Жанры и теги</span>
                 <div class="flex items-center gap-2 flex-wrap text-xs">
                   {#each activeGame.genres as genreName}
                     <span class="px-3 py-1 rounded-sm bg-white/[0.06] text-white font-medium">{genreName}</span>
@@ -274,7 +274,7 @@
             {#if activeGame?.reviewPercent || activeGame?.reviewScoreDesc}
               {@const isPositive = (activeGame.reviewPercent || 0) >= 70}
               {@const isMixed = (activeGame.reviewPercent || 0) >= 40 && (activeGame.reviewPercent || 0) < 70}
-              <div class="p-5 rounded-md bg-[#0e1219] border border-white/10 flex items-center gap-4">
+              <div class="p-5 rounded-md bg-panel border border-white/10 flex items-center gap-4">
                 <div class="w-14 h-14 rounded flex items-center justify-center font-black text-lg {isPositive ? 'bg-sky-500/15 text-sky-400' : isMixed ? 'bg-amber-500/15 text-amber-400' : 'bg-red-500/15 text-red-400'}">
                   {activeGame.reviewPercent || 0}%
                 </div>
@@ -283,82 +283,82 @@
                     {activeGame.reviewScoreDesc || (isPositive ? 'Положительные' : isMixed ? 'Смешанные' : 'Отрицательные')}
                   </div>
                   {#if activeGame.totalReviews}
-                    <div class="text-xs text-[#8e95a2]">
+                    <div class="text-xs text-muted">
                       {activeGame.totalReviews.toLocaleString('ru-RU')} обзоров игроков в Steam
                     </div>
                   {/if}
                 </div>
               </div>
             {:else if activeGame?.metacriticScore}
-              <div class="p-5 rounded-md bg-[#0e1219] border border-white/10 flex items-center gap-4">
+              <div class="p-5 rounded-md bg-panel border border-white/10 flex items-center gap-4">
                 <div class="w-14 h-14 rounded bg-emerald-500/15 text-emerald-400 flex items-center justify-center font-black text-lg">
                   {activeGame.metacriticScore}
                 </div>
                 <div class="space-y-1">
                   <div class="text-base font-bold text-emerald-400">Metacritic Score</div>
-                  <div class="text-xs text-[#8e95a2]">Оценка критиков</div>
+                  <div class="text-xs text-muted">Оценка критиков</div>
                 </div>
               </div>
             {/if}
 
-            <div class="bg-[#0e1219] border border-white/10 rounded-md p-6 divide-y divide-white/[0.06] text-sm">
+            <div class="bg-panel border border-white/10 rounded-md p-6 divide-y divide-white/[0.06] text-sm">
               <div class="pb-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Разработчик</span>
+                <span class="text-muted">Разработчик</span>
                 <span class="font-bold text-white text-right">{activeGame?.developers?.join(', ') || '—'}</span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Издатель</span>
+                <span class="text-muted">Издатель</span>
                 <span class="font-bold text-white text-right">{activeGame?.publishers?.join(', ') || '—'}</span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Дата выхода</span>
+                <span class="text-muted">Дата выхода</span>
                 <span class="font-bold text-white">{activeGame?.releaseDate || '—'}</span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Поддержка геймпада</span>
-                <span class="font-bold {activeGame?.controllerSupport === 'full' ? 'text-sky-400' : 'text-[#cbd5e1]'}">
+                <span class="text-muted">Поддержка геймпада</span>
+                <span class="font-bold {activeGame?.controllerSupport === 'full' ? 'text-sky-400' : 'text-subtle'}">
                   {activeGame?.controllerSupport === 'full' ? 'Полная поддержка геймпада' : 'Клавиатура / Мышь'}
                 </span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Размер</span>
+                <span class="text-muted">Размер</span>
                 <span class="font-mono font-bold text-white">{activeVariant?.sizeDisplay || activeGame?.sizeDisplay || '—'}</span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Источник</span>
+                <span class="text-muted">Источник</span>
                 <span class="font-bold text-white">{downloadSourceName}</span>
               </div>
               <div class="py-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Steam AppID</span>
-                <span class="font-mono text-[#cbd5e1]">{activeGame?.steamAppId && activeGame.steamAppId > 0 ? activeGame.steamAppId : 'Не привязан'}</span>
+                <span class="text-muted">Steam AppID</span>
+                <span class="font-mono text-subtle">{activeGame?.steamAppId && activeGame.steamAppId > 0 ? activeGame.steamAppId : 'Не привязан'}</span>
               </div>
               <div class="pt-3.5 flex items-center justify-between gap-4">
-                <span class="text-[#8e95a2]">Папка загрузки</span>
-                <span class="font-mono text-[#cbd5e1] truncate max-w-lg">{pageDetails?.localPath || targetDownloadPath}</span>
+                <span class="text-muted">Папка загрузки</span>
+                <span class="font-mono text-subtle truncate max-w-lg">{pageDetails?.localPath || targetDownloadPath}</span>
               </div>
             </div>
           </div>
         {:else if descTab === 'specs'}
           <div class="max-w-4xl mx-auto space-y-6">
-            <span class="text-xs font-bold uppercase tracking-wider text-[#8e95a2] block">Системные требования</span>
+            <span class="text-xs font-bold uppercase tracking-wider text-muted block">Системные требования</span>
             {#if activeGame?.pcRequirements}
-              <div class="steam-html-content text-sm sm:text-base text-[#d1d5db] leading-relaxed bg-[#0e1219] border border-white/10 rounded-md p-6">
+              <div class="steam-html-content text-sm sm:text-base text-subtle leading-relaxed bg-panel border border-white/10 rounded-md p-6">
                 {@html activeGame.pcRequirements}
               </div>
             {:else}
-              <div class="p-6 rounded-md bg-[#0e1219] border border-white/10 text-sm text-[#64748b]">
+              <div class="p-6 rounded-md bg-panel border border-white/10 text-sm text-[#64748b]">
                 Информация о системных требованиях отсутствует
               </div>
             {/if}
           </div>
         {:else if descTab === 'variants'}
           <div class="divide-y divide-white/[0.06] max-w-4xl">
-            <div class="text-xs text-[#8e95a2] pb-3 font-medium">
+            <div class="text-xs text-muted pb-3 font-medium">
               Доступно релизов: {activeVariantsList.length}. Нажмите «Скачать» для выбора сборки.
             </div>
             {#each activeVariantsList as variant (variant.id)}
               {@const isSel = activeVariant?.id === variant.id}
-              <div class="w-full flex items-center justify-between px-3 py-3.5 rounded-[8px] {isSel ? 'bg-white/[0.08] text-white' : 'hover:bg-white/[0.04] text-[#8e95a2]'}">
+              <div class="w-full flex items-center justify-between px-3 py-3.5 rounded-[8px] {isSel ? 'bg-white/[0.08] text-white' : 'hover:bg-white/[0.04] text-muted'}">
                 <div class="min-w-0 flex-1 pr-4">
                   <div class="text-sm font-semibold text-white truncate">{variant.rawName}</div>
                   <div class="text-xs text-[#64748b] font-mono flex items-center gap-2.5 mt-1">
@@ -379,11 +379,11 @@
                 </div>
 
                 <div class="flex items-center gap-4 font-mono text-xs flex-shrink-0">
-                  <span class="{isSel ? 'text-sky-400 font-bold' : 'text-[#8e95a2]'}">{variant.sizeDisplay}</span>
+                  <span class="{isSel ? 'text-sky-400 font-bold' : 'text-muted'}">{variant.sizeDisplay}</span>
                   <button
                     data-nav-item
                     type="button"
-                    class="px-3.5 py-1.5 rounded bg-white text-black font-bold text-xs hover:bg-slate-200 transition-colors cursor-pointer"
+                    class="px-3.5 py-1.5 rounded bg-white text-canvas font-bold text-xs hover:bg-white/90 transition-colors cursor-pointer"
                     onclick={() => {
                       onDownloadVariant(variant.id);
                       onClose();
@@ -402,7 +402,7 @@
                 <ChatText class="w-5 h-5 text-sky-400 flex-shrink-0" />
                 <span class="text-sm font-bold uppercase tracking-wider text-white">Отзывы сообщества Steam</span>
                 {#if steamReviewsTotal > 0}
-                  <span class="text-xs text-[#8e95a2]">({steamReviewsTotal.toLocaleString('ru-RU')})</span>
+                  <span class="text-xs text-muted">({steamReviewsTotal.toLocaleString('ru-RU')})</span>
                 {/if}
               </div>
 
@@ -434,7 +434,7 @@
                 >
                   <SteamLogo size={14} weight="bold" />
                   <span>В Steam</span>
-                  <ExternalLink class="w-3 h-3 text-[#8e95a2]" />
+                  <ExternalLink class="w-3 h-3 text-muted" />
                 </button>
               </div>
             </div>
@@ -450,7 +450,7 @@
                 {/each}
               </div>
             {:else if steamReviews.length === 0}
-              <div class="py-10 text-center text-sm text-[#8e95a2] space-y-2">
+              <div class="py-10 text-center text-sm text-muted space-y-2">
                 <p>Отзывов не найдено{reviewLanguage === 'russian' ? ' на русском языке' : ''}.</p>
                 {#if reviewLanguage === 'russian'}
                   <button
@@ -466,7 +466,7 @@
             {:else}
               <div class="space-y-4">
                 {#each steamReviews as rev (rev.id)}
-                  <div class="p-5 rounded-[14px] bg-[#0e1219] border border-white/[0.06] space-y-3">
+                  <div class="p-5 rounded-[14px] bg-panel border border-white/[0.06] space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2.5">
                       <div class="flex items-center gap-2.5">
                         <span class="inline-flex items-center gap-1.5 text-xs font-semibold {rev.votedUp ? 'text-sky-400' : 'text-rose-400'}">
@@ -480,18 +480,18 @@
                         </span>
                         <span class="text-xs text-white/90 font-medium">{rev.playtimeHours} всего</span>
                         {#if rev.playtimeAtReview}
-                          <span class="text-xs text-[#8e95a2]">({rev.playtimeAtReview} на момент отзыва)</span>
+                          <span class="text-xs text-muted">({rev.playtimeAtReview} на момент отзыва)</span>
                         {/if}
                       </div>
-                      <span class="text-xs text-[#8e95a2]">{formatReviewDate(rev.timestampCreated)}</span>
+                      <span class="text-xs text-muted">{formatReviewDate(rev.timestampCreated)}</span>
                     </div>
 
-                    <div class="text-[13px] text-[#cbd5e1] leading-relaxed break-words">
+                    <div class="text-[13px] text-subtle leading-relaxed break-words">
                       {@html formatSteamReviewBBCode(rev.review)}
                     </div>
 
                     {#if rev.votesUp > 0 || rev.votesFunny > 0}
-                      <div class="pt-2.5 flex items-center gap-4 text-xs text-[#8e95a2] border-t border-white/[0.04]">
+                      <div class="pt-2.5 flex items-center gap-4 text-xs text-muted border-t border-white/[0.04]">
                         {#if rev.votesUp > 0}
                           <span class="inline-flex items-center gap-1.5">
                             <ThumbsUp class="w-3.5 h-3.5" />

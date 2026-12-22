@@ -786,7 +786,7 @@
   });
 </script>
 
-<div class="w-full h-full flex flex-col relative overflow-hidden bg-[#07080a] select-none text-white">
+<div class="w-full h-full flex flex-col relative overflow-hidden bg-canvas select-none text-white">
   <!-- Shared Ambient & Theater Media Engine -->
   <BigPictureMediaPlayer
     bind:this={mediaPlayerRef}
@@ -802,6 +802,7 @@
 
   <!-- Upper Hero Stage -->
   <div
+    data-surface="dark"
     data-nav-zone="detail"
     class="relative z-10 flex-1 min-h-0 flex flex-col justify-end px-8 sm:px-12 lg:px-16 pt-6 pb-6 overflow-hidden transition-all duration-500 ease-out {isTheaterMode ? 'opacity-0 pointer-events-none -translate-y-4' : 'opacity-100 translate-y-0'}"
   >
@@ -832,7 +833,7 @@
         </div>
 
         <!-- Clean Flat Meta Line -->
-        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-[#8e95a2]">
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-muted">
           {#if effectiveFocusedGame.genres && Array.isArray(effectiveFocusedGame.genres) && effectiveFocusedGame.genres.length > 0}
             <span class="text-white/90">{effectiveFocusedGame.genres.slice(0, 3).join(', ')}</span>
           {/if}
@@ -851,7 +852,7 @@
 
           {#if effectiveFocusedGame.sizeDisplay}
             <span class="text-white/20 select-none">•</span>
-            <span class="font-mono text-[#cbd5e1]">{effectiveFocusedGame.sizeDisplay}</span>
+            <span class="font-mono text-subtle">{effectiveFocusedGame.sizeDisplay}</span>
           {/if}
 
           {#if isFocusedFavorite}
@@ -887,7 +888,7 @@
           <button
             data-nav-item
             type="button"
-            class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-[#cbd5e1] hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
+            class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-subtle hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
             onclick={toggleActionMenu}
             title="Дополнительные действия [X]"
           >
@@ -906,7 +907,7 @@
   <!-- Quick Category Ribbon + Bottom Horizontal Carousel Strip -->
   <div
     data-nav-zone="grid"
-    class="relative z-20 w-full flex-shrink-0 bg-[#07080a] border-t border-white/[0.08] transition-opacity duration-300 ease-out {isTheaterMode ? 'opacity-0 pointer-events-none translate-y-6' : 'opacity-100 translate-y-0'}"
+    class="relative z-20 w-full flex-shrink-0 bg-canvas border-t border-white/[0.08] transition-opacity duration-300 ease-out {isTheaterMode ? 'opacity-0 pointer-events-none translate-y-6' : 'opacity-100 translate-y-0'}"
   >
     <!-- Flat Quick Shelf Filter Pills -->
     <div class="px-8 sm:px-12 lg:px-16 pt-3 flex items-center justify-between gap-4">
@@ -914,7 +915,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'all' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'all' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => switchFilter('all')}
         >
           Все игры
@@ -922,7 +923,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'installed' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'installed' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => switchFilter('installed')}
         >
           Установлено ({installedCount})
@@ -930,7 +931,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'favorites' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'favorites' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
           onclick={() => switchFilter('favorites')}
         >
           Избранное ({favoriteCount})
@@ -939,7 +940,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'catalog' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'catalog' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
             onclick={() => switchFilter('catalog')}
           >
             Каталог FTP
@@ -949,7 +950,7 @@
           <button
             data-nav-item
             type="button"
-            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'torrents' ? 'bg-white/[0.12] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.04]'}"
+            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'torrents' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
             onclick={() => switchFilter('torrents')}
           >
             Торренты
@@ -974,7 +975,7 @@
       class="flex items-center gap-4 overflow-x-auto px-8 sm:px-12 lg:px-16 pt-3 pb-5 scrollbar-none"
     >
       {#if filteredGames.length === 0}
-        <div class="w-full py-8 text-center text-sm text-[#8e95a2]">Нет доступных игр в этом разделе</div>
+        <div class="w-full py-8 text-center text-sm text-muted">Нет доступных игр в этом разделе</div>
       {:else}
         {#if spacerLeftWidth > 0}
           <div style="width: {spacerLeftWidth}px; flex-shrink: 0;" aria-hidden="true"></div>
@@ -991,7 +992,7 @@
             bind:this={cardRefs[idx]}
             data-nav-item
             type="button"
-            class="my-2 w-28 sm:w-32 md:w-36 aspect-[3/4] rounded-[16px] overflow-hidden relative flex-shrink-0 cursor-pointer transition-all duration-150 text-left focus:outline-none bg-[#0d1117] {isCardFocused
+            class="my-2 w-28 sm:w-32 md:w-36 aspect-[3/4] rounded-[16px] overflow-hidden relative flex-shrink-0 cursor-pointer transition-all duration-150 text-left focus:outline-none bg-panel {isCardFocused
               ? 'ring-2 ring-white shadow-2xl scale-105 opacity-100 z-20'
               : 'opacity-80 hover:opacity-100 hover:scale-[1.02]'}"
             onclick={() => {
@@ -1019,7 +1020,7 @@
                 }}
               />
             {:else}
-              <div class="w-full h-full flex flex-col items-center justify-between p-3 bg-gradient-to-b from-[#181d28] via-[#10141d] to-[#07080a] text-center">
+              <div class="w-full h-full flex flex-col items-center justify-between p-3 bg-gradient-to-b from-card via-card to-canvas text-center">
                 <div class="w-full flex justify-end">
                   <Gamepad2 class="w-3.5 h-3.5 text-white/20" />
                 </div>

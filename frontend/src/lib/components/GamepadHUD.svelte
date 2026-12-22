@@ -14,9 +14,9 @@
 </script>
 
 {#if isVisible}
-  <div class="fixed bottom-9 right-5 z-40 pointer-events-none hidden md:flex items-center gap-4 px-3.5 py-1.5 rounded-[8px] bg-[#141821]/95 text-[11px] font-mono text-white/55 transition-opacity duration-150">
+  <div class="fixed bottom-9 right-5 z-40 pointer-events-none hidden md:flex items-center gap-4 px-3.5 py-1.5 rounded-[8px] bg-elevated/95 text-[11px] font-mono text-white/55 transition-opacity duration-150">
     <div class="flex items-center gap-1.5">
-      <span class="w-4 h-4 rounded-full bg-white text-[#07080a] flex items-center justify-center text-[10px] font-bold">A</span>
+      <span class="w-4 h-4 rounded-full bg-white text-canvas flex items-center justify-center text-[10px] font-bold">A</span>
       <span class="text-white/85">
         {#if activeZone === 'detail'}
           Действие

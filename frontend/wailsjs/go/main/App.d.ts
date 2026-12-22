@@ -3,6 +3,7 @@
 import {steam} from '../models';
 import {config} from '../models';
 import {updater} from '../models';
+import {community} from '../models';
 import {database} from '../models';
 import {main} from '../models';
 import {geoip} from '../models';
@@ -11,6 +12,7 @@ import {logger} from '../models';
 import {metadata} from '../models';
 import {scrapers} from '../models';
 import {collections} from '../models';
+import {signalproto} from '../models';
 
 export function AddGameToSteam(arg1:number):Promise<steam.SteamExportResult>;
 
@@ -18,7 +20,11 @@ export function AddTorrentSource(arg1:string):Promise<config.TorrentSourceConfig
 
 export function ApplyUpdateAndRestart():Promise<void>;
 
+export function BanRoomPeer(arg1:string,arg2:string):Promise<void>;
+
 export function CancelAllDownloads():Promise<void>;
+
+export function CancelCommunityIndexTask(arg1:string):Promise<void>;
 
 export function CancelDownload(arg1:string):Promise<void>;
 
@@ -26,25 +32,39 @@ export function CheckForUpdates():Promise<updater.UpdateInfo>;
 
 export function CheckGameInSteam(arg1:number):Promise<boolean>;
 
+export function ClearCommunityIndexTasks(arg1:string):Promise<void>;
+
 export function ClearCompletedDownloads():Promise<void>;
 
 export function ClearLogs():Promise<void>;
 
 export function ClearMetadataCache():Promise<number>;
 
+export function ClearRoomUploadActivity(arg1:string):Promise<void>;
+
 export function ClearScraperLogs():Promise<void>;
+
+export function CreateCommunityRoom(arg1:community.CreateRoomRequest):Promise<community.RoomSummaryDTO>;
+
+export function CreateSharedFolder(arg1:community.CreateShareRequest):Promise<community.ShareDTO>;
 
 export function DeleteDownloadRecord(arg1:string,arg2:boolean):Promise<void>;
 
 export function DeleteServer(arg1:string):Promise<void>;
 
+export function DeleteSharedFolder(arg1:string,arg2:string):Promise<void>;
+
 export function EnrichGameNow(arg1:number):Promise<database.GameEntity>;
+
+export function ExportCommunityKey(arg1:string):Promise<string>;
 
 export function ExportLogs(arg1:string):Promise<string>;
 
 export function ExportMetadataDatabase(arg1:string):Promise<database.MetadataExportResult>;
 
 export function ExtractDominantColor(arg1:string):Promise<string>;
+
+export function FetchShareManifestDetails(arg1:string,arg2:string):Promise<community.SharedFolderManifest>;
 
 export function FindGameExecutables(arg1:number):Promise<Array<string>>;
 
@@ -55,6 +75,18 @@ export function GetAppInfo():Promise<main.AppInfo>;
 export function GetAvailableCountries():Promise<Array<geoip.CountryInfo>>;
 
 export function GetCatalog(arg1:boolean):Promise<Array<database.GameEntity>>;
+
+export function GetCommunityIndexTasks(arg1:string):Promise<Array<community.IndexTaskDTO>>;
+
+export function GetCommunityMediaDataURL(arg1:string):Promise<string>;
+
+export function GetCommunityRooms():Promise<Array<community.RoomSummaryDTO>>;
+
+export function GetCommunityStatus():Promise<community.CommunityStatus>;
+
+export function GetDMConversations():Promise<Array<database.CommunityDMConversation>>;
+
+export function GetDMMessages(arg1:string,arg2:number,arg3:number):Promise<Array<database.CommunityDMRecord>>;
 
 export function GetDiskSpaceInfo(arg1:string):Promise<main.DiskSpaceInfo>;
 
@@ -81,6 +113,16 @@ export function GetLogsText():Promise<string>;
 export function GetMetadataProgress():Promise<metadata.MetadataProgress>;
 
 export function GetMetadataStatus():Promise<metadata.MetadataDetailedStatus>;
+
+export function GetRoomInviteLink(arg1:string):Promise<string>;
+
+export function GetRoomMembers(arg1:string):Promise<Array<community.RoomMemberDTO>>;
+
+export function GetRoomMessages(arg1:string,arg2:number,arg3:number):Promise<Array<database.CommunityMessageRecord>>;
+
+export function GetRoomShares(arg1:string):Promise<Array<community.ShareDTO>>;
+
+export function GetRoomUploadActivity(arg1:string):Promise<Array<community.UploadSessionDTO>>;
 
 export function GetScraperActiveRun():Promise<scrapers.RunProgressEvent>;
 
@@ -110,6 +152,8 @@ export function GetTorrentSources():Promise<Array<config.TorrentSourceConfig>>;
 
 export function GetUpdateStatus():Promise<updater.UpdateStatus>;
 
+export function ImportCommunityKey(arg1:string):Promise<string>;
+
 export function ImportFileZillaFile():Promise<Array<config.ServerConfig>>;
 
 export function ImportFileZillaXML(arg1:string):Promise<Array<config.ServerConfig>>;
@@ -126,6 +170,10 @@ export function InstallScraperFromZip():Promise<scrapers.AddonView>;
 
 export function IsLinuxSystem():Promise<boolean>;
 
+export function JoinCommunityRoomByInvite(arg1:string):Promise<community.RoomSummaryDTO>;
+
+export function JoinPublicCommunityRoom(arg1:signalproto.PublicRoomCard,arg2:string):Promise<community.RoomSummaryDTO>;
+
 export function LaunchGame(arg1:string):Promise<void>;
 
 export function LaunchGameByGameID(arg1:number):Promise<void>;
@@ -134,7 +182,13 @@ export function LaunchGameWithCustomConfig(arg1:number):Promise<void>;
 
 export function LaunchLinuxInstaller(arg1:string):Promise<void>;
 
+export function LeaveCommunityRoom(arg1:string):Promise<void>;
+
+export function ListPublicCommunityRooms(arg1:string,arg2:string):Promise<Array<signalproto.PublicRoomCard>>;
+
 export function LogMessage(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function MarkRoomRead(arg1:string):Promise<void>;
 
 export function OpenConfigFolder():Promise<void>;
 
@@ -190,9 +244,21 @@ export function SearchSteam(arg1:string):Promise<Array<main.SteamSearchResult>>;
 
 export function SearchSteamCandidates(arg1:string):Promise<Array<metadata.SteamCandidate>>;
 
+export function SearchSteamForShare(arg1:string):Promise<Array<Record<string, any>>>;
+
 export function SelectDirectory():Promise<string>;
 
 export function SelectGameExeFile(arg1:string):Promise<string>;
+
+export function SelectImageFile():Promise<string>;
+
+export function SendDirectImage(arg1:string,arg2:string,arg3:string):Promise<database.CommunityDMRecord>;
+
+export function SendDirectMessage(arg1:string,arg2:string,arg3:string):Promise<database.CommunityDMRecord>;
+
+export function SendRoomImage(arg1:string,arg2:string,arg3:string):Promise<database.CommunityMessageRecord>;
+
+export function SendRoomMessage(arg1:string,arg2:string,arg3:string):Promise<database.CommunityMessageRecord>;
 
 export function SetActiveServer(arg1:string):Promise<void>;
 
@@ -202,17 +268,25 @@ export function SetFavoriteLaunchConfig(arg1:number,arg2:string,arg3:string):Pro
 
 export function SetFavoriteStatus(arg1:number,arg2:string):Promise<void>;
 
+export function SetRoomModerator(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
 export function SetScraperAddonEnabled(arg1:string,arg2:boolean):Promise<void>;
+
+export function ShowCommunityNotification(arg1:string,arg2:string):Promise<void>;
 
 export function ShowFromTray():Promise<void>;
 
 export function StartAutoUpdate():Promise<void>;
+
+export function StartCommunityShareDownload(arg1:string,arg2:string,arg3:string):Promise<string>;
 
 export function StartDDLDownload(arg1:number,arg2:string,arg3:string):Promise<string>;
 
 export function StartDownload(arg1:number,arg2:string):Promise<string>;
 
 export function StartMetadataSync():Promise<metadata.MetadataProgress>;
+
+export function StartSharedFolderIndex(arg1:community.CreateShareRequest):Promise<community.IndexTaskDTO>;
 
 export function StartTorrentDownload(arg1:number,arg2:string):Promise<string>;
 
@@ -228,17 +302,29 @@ export function SyncTorrentSources():Promise<void>;
 
 export function SyncTorrentSourcesDetailed(arg1:boolean):Promise<main.SourceSyncReport>;
 
+export function TestCommunityNotification():Promise<void>;
+
 export function TestConnection(arg1:config.ServerConfig):Promise<main.ConnectionTestResult>;
+
+export function TestSignalingServer(arg1:string):Promise<community.SignalTestResult>;
+
+export function ToggleShareSeeding(arg1:string,arg2:boolean):Promise<void>;
 
 export function ToggleTorrentSource(arg1:string,arg2:boolean):Promise<void>;
 
 export function TriggerSteamOSKeyboard():Promise<void>;
+
+export function UpdateCommunityProfile(arg1:string,arg2:string):Promise<void>;
+
+export function UpdateCommunityRoom(arg1:string,arg2:string,arg3:string,arg4:Array<string>,arg5:boolean):Promise<void>;
 
 export function UpdateDownloadPath(arg1:string):Promise<void>;
 
 export function UpdateGeoIPDatabase():Promise<geoip.StatusInfo>;
 
 export function UpdateScraperAddonConfig(arg1:scrapers.ConfigUpdate):Promise<void>;
+
+export function UpdateSharedFolder(arg1:community.UpdateShareRequest):Promise<community.ShareDTO>;
 
 export function UpdateSpeedLimit(arg1:number):Promise<void>;
 

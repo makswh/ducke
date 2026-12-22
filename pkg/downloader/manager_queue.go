@@ -31,6 +31,9 @@ func (dm *DownloadManager) processQueue() {
 		} else if queuedTask.IsDDL {
 			log.Printf("[Downloader] Queue manager: starting next DDL hoster transfer \"%s\"", queuedTask.GameTitle)
 			go dm.executeDDLDownload(queuedTask)
+		} else if queuedTask.IsP2P {
+			log.Printf("[Downloader] Queue manager: starting next P2P download \"%s\"", queuedTask.GameTitle)
+			go dm.executeP2PDownload(queuedTask)
 		} else {
 			settings := dm.cfgManager.GetSettings()
 			if settings.ActiveServer != nil {

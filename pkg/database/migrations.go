@@ -144,6 +144,102 @@ func (d *Database) migrate() error {
 		);
 	`)
 
+	// Community P2P tables
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS community_rooms (
+			room_id TEXT PRIMARY KEY,
+			rendezvous_id TEXT NOT NULL,
+			signal_url TEXT NOT NULL,
+			room_key_enc BLOB NOT NULL,
+			key_epoch INTEGER NOT NULL DEFAULT 1,
+			manifest_json TEXT NOT NULL,
+			manifest_version INTEGER NOT NULL DEFAULT 1,
+			is_public INTEGER DEFAULT 0,
+			unread_count INTEGER DEFAULT 0,
+			last_read_ts INTEGER DEFAULT 0,
+			joined_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+
+		CREATE TABLE IF NOT EXISTS community_peers (
+			peer_id TEXT PRIMARY KEY,
+			sign_pub_key BLOB NOT NULL,
+			box_pub_key BLOB NOT NULL,
+			nickname TEXT NOT NULL DEFAULT '',
+			avatar_hash TEXT DEFAULT '',
+			last_seen_at INTEGER NOT NULL DEFAULT 0,
+			is_blocked INTEGER DEFAULT 0
+		);
+
+		CREATE TABLE IF NOT EXISTS community_messages (
+			msg_id TEXT PRIMARY KEY,
+			room_id TEXT NOT NULL,
+			sender_peer_id TEXT NOT NULL,
+			key_epoch INTEGER NOT NULL,
+			lamport_clock INTEGER NOT NULL,
+			timestamp INTEGER NOT NULL,
+			kind TEXT NOT NULL DEFAULT 'text',
+			body TEXT NOT NULL DEFAULT '',
+			reply_to_msg_id TEXT DEFAULT '',
+			attachment_json TEXT DEFAULT '',
+			raw_envelope BLOB,
+			created_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_comm_msg_room_ts ON community_messages(room_id, timestamp DESC, lamport_clock DESC);
+
+		CREATE TABLE IF NOT EXISTS community_dms (
+			msg_id TEXT PRIMARY KEY,
+			peer_id TEXT NOT NULL,
+			direction TEXT NOT NULL,
+			timestamp INTEGER NOT NULL,
+			kind TEXT NOT NULL DEFAULT 'text',
+			body TEXT NOT NULL DEFAULT '',
+			reply_to_msg_id TEXT DEFAULT '',
+			attachment_json TEXT DEFAULT '',
+			delivery_status TEXT NOT NULL DEFAULT 'pending',
+			raw_envelope BLOB
+		);
+		CREATE INDEX IF NOT EXISTS idx_comm_dm_peer_ts ON community_dms(peer_id, timestamp DESC);
+		CREATE INDEX IF NOT EXISTS idx_comm_dm_pending ON community_dms(delivery_status) WHERE delivery_status = 'pending';
+
+		CREATE TABLE IF NOT EXISTS community_shares (
+			share_id TEXT PRIMARY KEY,
+			room_id TEXT NOT NULL,
+			owner_peer_id TEXT NOT NULL,
+			manifest_hash TEXT NOT NULL,
+			title TEXT NOT NULL,
+			description TEXT DEFAULT '',
+			version TEXT DEFAULT '',
+			tags_json TEXT DEFAULT '[]',
+			steam_appid INTEGER DEFAULT 0,
+			custom_cover_hash TEXT DEFAULT '',
+			total_bytes INTEGER DEFAULT 0,
+			file_count INTEGER DEFAULT 0,
+			manifest_json TEXT NOT NULL,
+			local_path TEXT DEFAULT '',
+			is_seeding INTEGER DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_comm_shares_room ON community_shares(room_id, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_comm_shares_hash ON community_shares(manifest_hash);
+
+		CREATE TABLE IF NOT EXISTS community_share_tombstones (
+			share_id TEXT PRIMARY KEY,
+			room_id TEXT NOT NULL,
+			deleted_by TEXT NOT NULL,
+			deleted_at INTEGER NOT NULL,
+			tombstone_json TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_comm_share_tombstones_room ON community_share_tombstones(room_id, deleted_at DESC);
+	`)
+
+	// P2P download columns
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN is_p2p INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_room_id TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_share_id TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_manifest_hash TEXT DEFAULT ''")
+
 	// Backfill missing canonical keys and trigger non-blocking title recomputation when algorithm upgrades
 	go d.BackfillCanonicalKeys()
 	go d.recomputeTitleKeysIfNeeded("2")

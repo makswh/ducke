@@ -35,6 +35,12 @@ export interface DownloadItem {
   ddlHost?: string;
   currentPart?: number;
   totalParts?: number;
+  isP2p?: boolean;
+  p2pSeeds?: number;
+  p2pPeers?: number;
+  communityRoomId?: string;
+  communityShareId?: string;
+  communityManifestHash?: string;
 }
 
 export interface DownloadRecord {
@@ -53,6 +59,10 @@ export interface DownloadRecord {
   ddlHost?: string;
   currentPart?: number;
   totalParts?: number;
+  isP2p?: boolean;
+  communityRoomId?: string;
+  communityShareId?: string;
+  communityManifestHash?: string;
   createdAt: number;
   updatedAt: number;
 }

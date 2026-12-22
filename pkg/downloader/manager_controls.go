@@ -154,6 +154,8 @@ func (dm *DownloadManager) ResumeDownload(downloadID string) error {
 		go dm.executeTorrentDownload(task)
 	} else if task.IsDDL {
 		go dm.executeDDLDownload(task)
+	} else if task.IsP2P {
+		go dm.executeP2PDownload(task)
 	} else {
 		settings := dm.cfgManager.GetSettings()
 		if settings.ActiveServer != nil {

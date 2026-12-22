@@ -56,7 +56,7 @@
   class="group flex-shrink-0 w-[290px] sm:w-[324px] cursor-pointer select-none text-left"
 >
   <!-- 16:9 Art (no border, no shadow, no scale) -->
-  <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-[#0e1118]">
+  <div data-surface="dark" class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-panel">
     {#if artUrl && !imgFailed}
       <img
         src={artUrl}
@@ -68,14 +68,14 @@
       />
       <div class="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
     {:else}
-      <div class="w-full h-full flex items-center justify-center bg-[#111520] text-white/20">
+      <div class="w-full h-full flex items-center justify-center bg-card text-white/20">
         <GameController size={30} weight="regular" />
       </div>
     {/if}
 
     {#if isFavorite}
       <div class="absolute top-2.5 right-2.5 pointer-events-none group-hover:opacity-0 transition-opacity duration-150">
-        <span class="w-6 h-6 rounded-[6px] bg-black/60 flex items-center justify-center text-[#66c0f4]">
+        <span class="w-6 h-6 rounded-[6px] bg-black/60 flex items-center justify-center text-accent">
           <BookmarkSimple size={13} weight="fill" />
         </span>
       </div>
@@ -90,7 +90,7 @@
           e.stopPropagation();
           onToggleFavorite(game);
         }}
-        class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-[#66c0f4]' : 'text-white/80 hover:text-white'}"
+        class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
       >
         <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
       </button>

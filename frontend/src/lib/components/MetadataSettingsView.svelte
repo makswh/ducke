@@ -154,7 +154,7 @@
 
   let statusDotClass = $derived.by(() => {
     if (isPaused || (cooldownSeconds > 0 && isSyncing)) return 'bg-amber-400';
-    if (isSyncing) return 'bg-[#66c0f4]';
+    if (isSyncing) return 'bg-accent';
     if (stats.totalGames > 0 && stats.pendingGames === 0) return 'bg-emerald-400';
     return 'bg-white/25';
   });
@@ -348,7 +348,7 @@
   }
 
   function getItemDotClass(st: string): string {
-    if (st === 'steam') return 'bg-[#66c0f4]';
+    if (st === 'steam') return 'bg-accent';
     if (st === 'sgdb') return 'bg-white/55';
     if (st === 'backoff') return 'bg-amber-400';
     return 'bg-white/20';
@@ -362,7 +362,7 @@
   }
 
   function getItemLabelClass(st: string): string {
-    if (st === 'steam') return 'text-[#66c0f4]';
+    if (st === 'steam') return 'text-accent';
     if (st === 'sgdb') return 'text-white/65';
     if (st === 'backoff') return 'text-amber-300';
     return 'text-white/35';
@@ -397,7 +397,7 @@
           type="button"
           disabled={isBusy}
           onclick={handleResume}
-          class="h-8 px-3.5 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
+          class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
         >
           <Play size={13} weight="fill" />
           <span>Продолжить</span>
@@ -418,7 +418,7 @@
           type="button"
           disabled={isBusy}
           onclick={handlePause}
-          class="h-8 px-3.5 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
+          class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
         >
           <Pause size={13} weight="fill" />
           <span>Пауза</span>
@@ -439,7 +439,7 @@
           type="button"
           disabled={isBusy}
           onclick={handleStart}
-          class="h-8 px-3.5 rounded-[6px] bg-white text-[#07080a] hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
+          class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-50"
         >
           <Play size={13} weight="fill" />
           <span>Запустить</span>
@@ -473,7 +473,7 @@
     {#if (isSyncing || isPaused) && totalCount > 0}
       <div class="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
         <div
-          class="h-full rounded-full transition-all duration-300 {isPaused ? 'bg-amber-400' : 'bg-[#66c0f4]'}"
+          class="h-full rounded-full transition-all duration-300 {isPaused ? 'bg-amber-400' : 'bg-accent'}"
           style="width: {progressPercent}%"
         ></div>
       </div>
@@ -501,7 +501,7 @@
 
     <div class="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
       {#if steamPct > 0}
-        <div class="h-full bg-[#66c0f4]" style="width: {steamPct}%"></div>
+        <div class="h-full bg-accent" style="width: {steamPct}%"></div>
       {/if}
       {#if sgdbPct > 0}
         <div class="h-full bg-white/40" style="width: {sgdbPct}%"></div>
@@ -524,7 +524,7 @@
 
       <div class="space-y-0.5">
         <div class="text-[11.5px] text-white/45">Найдено</div>
-        <div class="text-base font-semibold font-mono text-[#66c0f4] tabular-nums">
+        <div class="text-base font-semibold font-mono text-accent tabular-nums">
           {(stats.matchedSteam + stats.matchedSgdb).toLocaleString('ru-RU')}
         </div>
         <div class="text-[11px] text-white/35 font-mono tabular-nums">
@@ -620,7 +620,7 @@
           onclick={handleRetryFailed}
           class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium flex items-center gap-2 transition-colors duration-150 cursor-pointer disabled:opacity-50 shrink-0"
         >
-          <ArrowClockwise size={14} class={isRetrying ? 'animate-spin text-[#66c0f4]' : 'text-white/60'} />
+          <ArrowClockwise size={14} class={isRetrying ? 'animate-spin text-accent' : 'text-white/60'} />
           <span>Повторить</span>
         </button>
       </div>
@@ -683,7 +683,7 @@
             data-nav-item
             type="button"
             onclick={() => (activityFilter = pill.id as ActivityFilter)}
-            class="h-7 px-2.5 rounded-[6px] text-[11px] transition-colors duration-150 cursor-pointer {activityFilter === pill.id ? 'bg-white text-[#07080a] font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+            class="h-7 px-2.5 rounded-[6px] text-[11px] transition-colors duration-150 cursor-pointer {activityFilter === pill.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
           >
             {pill.label}
           </button>
