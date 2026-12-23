@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { UsersThree, DownloadSimple, Users, HardDrive, X } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
+  import { formatSpeedRu } from '../../utils/downloadFormatters';
   import type { ShareDTO } from '../../types/community';
 
   let {
@@ -13,6 +14,11 @@
 
   let selectedShare = $state<ShareDTO | null>(null);
   let isDownloading = $state(false);
+  let selectedShareDownload = $derived(
+    selectedShare
+      ? downloadsStore.getDownloadForShare(selectedShare.shareId, selectedShare.manifestHash)
+      : null
+  );
 
   onMount(async () => {
     await communityStore.init();
@@ -45,9 +51,8 @@
   async function download(share: ShareDTO) {
     isDownloading = true;
     try {
-      await AppAPI.StartCommunityShareDownload(share.roomId, share.shareId, '');
+      await downloadsStore.startP2P(share.roomId, share.shareId, '');
       onNotify(`Загрузка «${share.title}» добавлена в очередь`);
-      selectedShare = null;
     } catch (e: any) {
       onNotify(e?.message || 'Ошибка запуска загрузки');
     } finally {
@@ -94,17 +99,30 @@
     <div data-nav-zone="community-grid" class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
       {#each communityStore.roomShares as share (share.shareId)}
         {@const img = coverFor(share)}
+        {@const dl = downloadsStore.getDownloadForShare(share.shareId, share.manifestHash)}
+        {@const dlPct = dl ? Math.min(100, Math.max(0, dl.progressPercent || 0)) : 0}
         <button
           data-nav-item
           type="button"
           onclick={() => (selectedShare = share)}
           class="text-left rounded-[12px] bg-card border border-white/[0.08] hover:border-accent overflow-hidden cursor-pointer flex flex-col transition-colors"
         >
-          <div class="w-full aspect-[16/9] bg-panel flex items-center justify-center overflow-hidden">
+          <div class="relative w-full aspect-[16/9] bg-panel flex items-center justify-center overflow-hidden">
             {#if img}
               <img src={img} alt={share.title} class="w-full h-full object-cover" />
             {:else}
               <HardDrive size={36} class="text-white/15" />
+            {/if}
+            {#if dl}
+              <span class="absolute top-2 right-2 px-2 py-0.5 rounded-[5px] bg-black/75 text-[11px] font-mono tabular-nums font-medium {dl.status === 'failed' ? 'text-rose-300' : dl.status === 'paused' ? 'text-amber-300/90' : 'text-accent'}">
+                {dl.status === 'failed' ? 'Ошибка' : dl.status === 'paused' ? `Пауза · ${Math.round(dlPct)}%` : `${Math.round(dlPct)}%`}
+              </span>
+              <div class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50">
+                <div
+                  class="h-full transition-all duration-200 {dl.status === 'failed' ? 'bg-rose-500' : dl.status === 'paused' ? 'bg-amber-400/80' : 'bg-accent'}"
+                  style="width: {dlPct}%"
+                ></div>
+              </div>
             {/if}
           </div>
           <div class="p-3.5 space-y-1.5">
@@ -149,16 +167,40 @@
         <p class="text-sm text-subtle whitespace-pre-wrap">{selectedShare.description}</p>
       {/if}
 
-      <button
-        data-nav-item
-        type="button"
-        disabled={isDownloading || !!selectedShare.localPath}
-        onclick={() => download(selectedShare!)}
-        class="w-full h-11 rounded-[10px] bg-accent text-accent-fg text-sm font-bold hover:bg-accent-hover flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-      >
-        <DownloadSimple size={18} weight="bold" />
-        {selectedShare.localPath ? 'Уже скачано' : isDownloading ? 'Запуск...' : 'Скачать'}
-      </button>
+      {#if selectedShareDownload && !selectedShare.localPath}
+        {@const modalPct = Math.min(100, Math.max(0, selectedShareDownload.progressPercent || 0))}
+        <div class="rounded-[10px] bg-white/[0.05] p-3.5 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium {selectedShareDownload.status === 'failed' ? 'text-rose-300' : selectedShareDownload.status === 'paused' ? 'text-amber-300/90' : 'text-accent'}">
+              {selectedShareDownload.status === 'failed' ? 'Ошибка' : selectedShareDownload.status === 'paused' ? 'На паузе' : selectedShareDownload.status === 'queued' ? 'В очереди' : 'Скачивание'}
+            </span>
+            <span class="font-mono tabular-nums text-white/85">{modalPct.toFixed(1)}%</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div
+              class="h-full transition-all duration-200 {selectedShareDownload.status === 'failed' ? 'bg-rose-500' : selectedShareDownload.status === 'paused' ? 'bg-amber-400/80' : 'bg-accent'}"
+              style="width: {modalPct}%"
+            ></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] font-mono tabular-nums text-muted">
+            <span>{formatBytes(selectedShareDownload.downloadedBytes)} / {formatBytes(selectedShareDownload.totalBytes || selectedShare.totalBytes)}</span>
+            {#if selectedShareDownload.status === 'downloading' && selectedShareDownload.speedBytesPerSec > 0}
+              <span class="text-white/80">{formatSpeedRu(selectedShareDownload.speedBytesPerSec)}</span>
+            {/if}
+          </div>
+        </div>
+      {:else}
+        <button
+          data-nav-item
+          type="button"
+          disabled={isDownloading || !!selectedShare.localPath}
+          onclick={() => download(selectedShare!)}
+          class="w-full h-11 rounded-[10px] bg-accent text-accent-fg text-sm font-bold hover:bg-accent-hover flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+        >
+          <DownloadSimple size={18} weight="bold" />
+          {selectedShare.localPath ? 'Уже скачано' : isDownloading ? 'Запуск...' : 'Скачать'}
+        </button>
+      {/if}
     </div>
   </div>
 {/if}

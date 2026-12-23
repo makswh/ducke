@@ -1,8 +1,21 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowLeft, DownloadSimple, FolderOpen, Users, Trash, PencilSimple } from 'phosphor-svelte';
+  import {
+    ArrowLeft,
+    DownloadSimple,
+    FolderOpen,
+    Users,
+    Trash,
+    PencilSimple,
+    Pause,
+    Play,
+    X,
+    ArrowSquareOut
+  } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
+  import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
   import { buildShareFileTree, collectAllDirIds, defaultExpandedDirs } from '../../utils/shareFileTree';
   import ShareFileTree from './ShareFileTree.svelte';
   import type { ShareDTO, ShareFileEntry } from '../../types/community';
@@ -13,6 +26,7 @@
     onClose = () => {},
     onEdit = (_s: ShareDTO) => {},
     onRefresh = () => {},
+    onOpenDownloads = () => {},
     onToast = (_msg: string) => {}
   }: {
     share: ShareDTO;
@@ -20,6 +34,7 @@
     onClose: () => void;
     onEdit: (s: ShareDTO) => void;
     onRefresh: () => void;
+    onOpenDownloads?: () => void;
     onToast: (msg: string) => void;
   } = $props();
 
@@ -36,6 +51,7 @@
   let allDirIds = $derived(collectAllDirIds(fileTree));
   let allExpanded = $derived(allDirIds.length > 0 && expanded.size >= allDirIds.length);
   let needsFullList = $derived(files.length < share.fileCount || (!share.localPath && files.length === 0));
+  let activeDownload = $derived(downloadsStore.getDownloadForShare(share.shareId, share.manifestHash));
 
   $effect(() => {
     const s = share;
@@ -118,9 +134,8 @@
     isDownloading = true;
     errorMsg = '';
     try {
-      await AppAPI.StartCommunityShareDownload(share.roomId, share.shareId, destPath);
+      await downloadsStore.startP2P(share.roomId, share.shareId, destPath);
       onToast(`Загрузка «${share.title}» добавлена в очередь`);
-      onClose();
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     } finally {
@@ -272,7 +287,89 @@
 
       <!-- Right Column: Actions, Destination/Seeding, Metadata -->
       <div class="space-y-5">
-        {#if !share.localPath}
+        {#if activeDownload && !share.localPath}
+          {@const isActiveDl = activeDownload.status === 'downloading' || activeDownload.status === 'scanning'}
+          {@const isPausedDl = activeDownload.status === 'paused'}
+          {@const isFailedDl = activeDownload.status === 'failed'}
+          {@const dlPct = Math.min(100, Math.max(0, activeDownload.progressPercent || 0))}
+          {@const dlStatusLabel = isFailedDl
+            ? 'Ошибка'
+            : isPausedDl
+              ? 'На паузе'
+              : activeDownload.status === 'queued'
+                ? 'В очереди'
+                : 'Скачивание'}
+          {@const dlBarClass = isFailedDl ? 'bg-rose-500' : isPausedDl ? 'bg-amber-400/80' : 'bg-accent'}
+          <div class="rounded-[8px] bg-white/[0.04] p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-medium {isFailedDl ? 'text-rose-300' : isPausedDl ? 'text-amber-300/90' : isActiveDl ? 'text-accent' : 'text-white/75'}">
+                {dlStatusLabel}
+              </span>
+              <span class="font-mono tabular-nums text-white/85">{dlPct.toFixed(1)}%</span>
+            </div>
+
+            <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-full transition-all duration-200 {dlBarClass}" style="width: {dlPct}%"></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-white/50">
+              <span>{formatBytes(activeDownload.downloadedBytes)} / {formatBytes(activeDownload.totalBytes || share.totalBytes)}</span>
+              {#if isActiveDl && activeDownload.speedBytesPerSec > 0}
+                <span class="text-white/75">
+                  {formatSpeedRu(activeDownload.speedBytesPerSec)}{#if activeDownload.etaSeconds > 0} · {formatEta(activeDownload.etaSeconds)}{/if}
+                </span>
+              {/if}
+            </div>
+
+            {#if isFailedDl && activeDownload.errorMessage}
+              <div class="text-[11px] text-rose-300 break-words">{activeDownload.errorMessage}</div>
+            {:else if activeDownload.currentFile}
+              <div class="text-[11px] text-white/45 truncate" title={activeDownload.currentFile}>
+                {activeDownload.currentFile}
+              </div>
+            {/if}
+
+            <div class="flex items-center gap-1.5 pt-0.5">
+              {#if isActiveDl}
+                <button
+                  type="button"
+                  onclick={() => downloadsStore.pause(activeDownload!.downloadId)}
+                  class="flex-1 h-8 px-2.5 rounded-[6px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-white flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                >
+                  <Pause size={13} weight="fill" />
+                  <span>Пауза</span>
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => downloadsStore.resume(activeDownload!.downloadId)}
+                  class="flex-1 h-8 px-2.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                >
+                  <Play size={13} weight="fill" />
+                  <span>Продолжить</span>
+                </button>
+              {/if}
+              <button
+                type="button"
+                onclick={() => downloadsStore.cancel(activeDownload!.downloadId)}
+                title="Отменить загрузку"
+                aria-label="Отменить загрузку"
+                class="h-8 w-8 rounded-[6px] bg-white/[0.05] hover:bg-rose-500/20 text-white/55 hover:text-rose-300 flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0"
+              >
+                <X size={13} />
+              </button>
+              <button
+                type="button"
+                onclick={onOpenDownloads}
+                title="Открыть в Загрузках"
+                class="h-8 px-2.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white flex items-center gap-1 transition-colors duration-150 cursor-pointer flex-shrink-0"
+              >
+                <ArrowSquareOut size={13} />
+                <span>Загрузки</span>
+              </button>
+            </div>
+          </div>
+        {:else if !share.localPath}
           <button
             type="button"
             disabled={isDownloading}

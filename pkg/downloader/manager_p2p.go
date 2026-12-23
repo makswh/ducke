@@ -178,7 +178,9 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 		if task.execGen.Load() != myGen || task.deleted.Load() {
 			return
 		}
-		task.DownloadedBytes.Store(upd.DownloadedBytes)
+		if upd.TotalBytes > 0 || upd.DownloadedBytes > 0 {
+			task.DownloadedBytes.Store(upd.DownloadedBytes)
+		}
 		if upd.WireBytes > 0 {
 			task.p2pWireBytes.Store(upd.WireBytes)
 		}

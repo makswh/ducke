@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { Plus, MagnifyingGlass, FolderSimple, Users } from 'phosphor-svelte';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
   import type { ShareDTO } from '../../types/community';
 
   let {
@@ -134,6 +135,8 @@
         {#each filtered as share (share.shareId)}
           {@const img = coverFor(share)}
           {@const showImg = img && !failedCovers[share.shareId]}
+          {@const dl = downloadsStore.getDownloadForShare(share.shareId, share.manifestHash)}
+          {@const dlPct = dl ? Math.min(100, Math.max(0, dl.progressPercent || 0)) : 0}
           <button
             type="button"
             onclick={() => onSelectShare(share)}
@@ -156,7 +159,40 @@
                   <FolderSimple size={30} weight="regular" />
                 </div>
               {/if}
-              {#if share.isSeeding}
+              {#if dl}
+                {@const isFailed = dl.status === 'failed'}
+                {@const isPaused = dl.status === 'paused'}
+                {@const isQueued = dl.status === 'queued'}
+                <span
+                  class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] bg-black/75 text-[10.5px] font-mono tabular-nums font-medium pointer-events-none {isFailed
+                    ? 'text-rose-300'
+                    : isPaused
+                      ? 'text-amber-300/90'
+                      : isQueued
+                        ? 'text-white/75'
+                        : 'text-accent'}"
+                >
+                  {#if isFailed}
+                    Ошибка
+                  {:else if isPaused}
+                    Пауза · {Math.round(dlPct)}%
+                  {:else if isQueued}
+                    В очереди
+                  {:else}
+                    {Math.round(dlPct)}%
+                  {/if}
+                </span>
+                <div class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50 pointer-events-none">
+                  <div
+                    class="h-full transition-all duration-200 {isFailed
+                      ? 'bg-rose-500'
+                      : isPaused
+                        ? 'bg-amber-400/80'
+                        : 'bg-accent'}"
+                    style="width: {dlPct}%"
+                  ></div>
+                </div>
+              {:else if share.isSeeding}
                 <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] bg-black/65 text-[10.5px] font-medium text-accent pointer-events-none">
                   Раздаётся
                 </span>

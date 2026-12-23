@@ -1,0 +1,28 @@
+{
+  "downloadPath": "C:\\Ducke",
+  "maxConcurrentFiles": 4,
+  "maxSpeedKBps": 0,
+  "theme": "dark",
+  "steamDeckMode": false,
+  "steamApiKey": "",
+  "enableLogs": false,
+  "autoExtractArchives": true,
+  "autoCheckUpdates": true,
+  "savedServers": [],
+  "torrentSources": [],
+  "torrentAllowedCountries": [],
+  "community": {
+    "enabled": true,
+    "nickname": "Ducke-NP1TL",
+    "signalingServers": [
+      "wss://212.113.98.240:8443/ws"
+    ],
+    "activeSignalingUrl": "wss://212.113.98.240:8443/ws",
+    "customStunServers": [],
+    "allowTurnFallback": true,
+    "autoSeedDownloads": true,
+    "maxUploadKBps": 0,
+    "maxActiveSeeding": 5,
+    "catchupHistoryDays": 7
+  }
+}

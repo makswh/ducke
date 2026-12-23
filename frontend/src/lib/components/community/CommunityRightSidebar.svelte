@@ -19,6 +19,7 @@
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import {
     peerColorForTheme,
@@ -192,8 +193,17 @@
 
   let activeUploads = $derived(uploads.filter((u) => u.active));
   let activeIndexing = $derived(indexTasks.filter((t) => t.status === 'indexing'));
+  let activeRoomDownloads = $derived(
+    room ? downloadsStore.getP2PDownloadsForRoom(room.roomId) : []
+  );
   let activeUploadSpeed = $derived(
     activeUploads.reduce((sum, u) => sum + (u.speedBps || 0), 0)
+  );
+  let activeDownloadSpeed = $derived(
+    activeRoomDownloads.reduce(
+      (sum, d) => sum + (d.status === 'downloading' ? d.speedBytesPerSec || 0 : 0),
+      0
+    )
   );
   let activeUploadPeerSet = $derived(new Set(activeUploads.map((u) => u.peerId)));
 
@@ -1017,7 +1027,7 @@
     </div>
 
     <!-- Minimal Bottom Activity / Catalog Strip -->
-    {#if activeUploads.length > 0 || activeIndexing.length > 0}
+    {#if activeUploads.length > 0 || activeRoomDownloads.length > 0 || activeIndexing.length > 0}
       <div class="flex-shrink-0 px-2.5 py-2 border-t border-white/[0.06]">
         <button
           type="button"
@@ -1027,12 +1037,22 @@
           <span class="flex items-center gap-1.5 min-w-0">
             <ArrowsLeftRight size={12} class="text-accent flex-shrink-0" />
             <span class="text-white/80 truncate">
-              {activeUploads.length > 0 ? `Отдача · ${activeUploads.length}` : `Индексация · ${activeIndexing.length}`}
+              {#if activeUploads.length > 0}
+                Отдача · {activeUploads.length}
+              {:else if activeRoomDownloads.length > 0}
+                Загрузка · {activeRoomDownloads.length}
+              {:else}
+                Индексация · {activeIndexing.length}
+              {/if}
             </span>
           </span>
-          {#if activeUploadSpeed > 0}
+          {#if activeUploads.length > 0 && activeUploadSpeed > 0}
             <span class="font-mono text-[10px] text-accent tabular-nums flex-shrink-0">
               {formatSpeed(activeUploadSpeed)}
+            </span>
+          {:else if activeRoomDownloads.length > 0 && activeDownloadSpeed > 0}
+            <span class="font-mono text-[10px] text-accent tabular-nums flex-shrink-0">
+              {formatSpeed(activeDownloadSpeed)}
             </span>
           {/if}
         </button>

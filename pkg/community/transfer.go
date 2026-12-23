@@ -230,19 +230,33 @@ type activeSwarmJob struct {
 }
 
 type uploadTracker struct {
-	roomID        string
-	shareID       string
-	manifestHash  string
-	title         string
-	peerID        string
-	totalBytes    int64
-	totalPieces   int
-	uploadedBytes int64
-	seenPieces    map[uint32]struct{}
-	windowStart   time.Time
-	windowBytes   int64
-	speedBps      int64
-	lastActive    time.Time
+	roomID         string
+	shareID        string
+	manifestHash   string
+	title          string
+	peerID         string
+	totalBytes     int64
+	totalPieces    int
+	completedBytes int64
+	inFlightBytes  map[uint32]int64
+	seenPieces     map[uint32]struct{}
+	windowStart    time.Time
+	windowBytes    int64
+	speedBps       int64
+	lastActive     time.Time
+}
+
+func (u *uploadTracker) effectiveUploadedBytes(includeInFlight bool) int64 {
+	total := u.completedBytes
+	if includeInFlight {
+		for _, n := range u.inFlightBytes {
+			total += n
+		}
+	}
+	if u.totalBytes > 0 && total > u.totalBytes {
+		total = u.totalBytes
+	}
+	return total
 }
 
 type pieceServeReq struct {
@@ -441,6 +455,7 @@ func (te *TransferEngine) UnregisterLocalSeeder(manifestHash string) {
 		if u.manifestHash == manifestHash && !u.lastActive.IsZero() {
 			u.speedBps = 0
 			u.lastActive = time.Time{}
+			clear(u.inFlightBytes)
 			rooms = append(rooms, u.roomID)
 		}
 	}
@@ -538,6 +553,7 @@ func (te *TransferEngine) RemovePeer(peerID string) {
 		if u.peerID == peerID && !u.lastActive.IsZero() {
 			u.speedBps = 0
 			u.lastActive = time.Time{}
+			clear(u.inFlightBytes)
 			rooms = append(rooms, u.roomID)
 		}
 	}
@@ -551,6 +567,10 @@ func (te *TransferEngine) RemovePeer(peerID string) {
 
 func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID string, pieceIdx uint32, chunkBytes int64, pieceComplete bool) {
 	now := time.Now()
+	pLen := pieceLength(entry.manifest, int(pieceIdx))
+	if pLen < 0 {
+		pLen = 0
+	}
 	key := entry.manifest.ManifestHash + ":" + toPeerID
 	te.uploadMu.Lock()
 	u := te.uploads[key]
@@ -558,19 +578,32 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 	if u == nil {
 		isNew = true
 		u = &uploadTracker{
-			roomID:       entry.roomID,
-			shareID:      entry.manifest.ShareID,
-			manifestHash: entry.manifest.ManifestHash,
-			title:        entry.manifest.Title,
-			peerID:       toPeerID,
-			totalBytes:   entry.manifest.TotalBytes,
-			totalPieces:  entry.manifest.PieceCount,
-			seenPieces:   make(map[uint32]struct{}),
-			windowStart:  now,
+			roomID:        entry.roomID,
+			shareID:       entry.manifest.ShareID,
+			manifestHash:  entry.manifest.ManifestHash,
+			title:         entry.manifest.Title,
+			peerID:        toPeerID,
+			totalBytes:    entry.manifest.TotalBytes,
+			totalPieces:   entry.manifest.PieceCount,
+			inFlightBytes: make(map[uint32]int64),
+			seenPieces:    make(map[uint32]struct{}),
+			windowStart:   now,
 		}
 		te.uploads[key] = u
+	} else {
+		wasInactive := u.lastActive.IsZero() || now.Sub(u.lastActive) > 4*time.Second
+		if wasInactive && u.totalPieces > 0 && len(u.seenPieces) >= u.totalPieces {
+			isNew = true
+			u.completedBytes = 0
+			u.seenPieces = make(map[uint32]struct{})
+			u.inFlightBytes = make(map[uint32]int64)
+			u.windowBytes = 0
+			u.windowStart = now
+			u.speedBps = 0
+		} else if u.inFlightBytes == nil {
+			u.inFlightBytes = make(map[uint32]int64)
+		}
 	}
-	u.uploadedBytes += chunkBytes
 	u.windowBytes += chunkBytes
 	elapsed := now.Sub(u.windowStart).Seconds()
 	if elapsed >= 0.5 {
@@ -590,10 +623,27 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 		u.speedBps = int64(float64(u.windowBytes) / denom)
 	}
 	allDone := false
-	if pieceComplete {
-		u.seenPieces[pieceIdx] = struct{}{}
-		if u.totalPieces > 0 && len(u.seenPieces) >= u.totalPieces {
-			allDone = true
+	if _, alreadySeen := u.seenPieces[pieceIdx]; !alreadySeen {
+		if pieceComplete {
+			delete(u.inFlightBytes, pieceIdx)
+			u.seenPieces[pieceIdx] = struct{}{}
+			u.completedBytes += pLen
+			if u.totalBytes > 0 && u.completedBytes > u.totalBytes {
+				u.completedBytes = u.totalBytes
+			}
+		} else {
+			next := u.inFlightBytes[pieceIdx] + chunkBytes
+			if pLen > 0 && next > pLen {
+				next = pLen
+			}
+			u.inFlightBytes[pieceIdx] = next
+		}
+	}
+	if u.totalPieces > 0 && len(u.seenPieces) >= u.totalPieces {
+		allDone = true
+		clear(u.inFlightBytes)
+		if u.totalBytes > 0 {
+			u.completedBytes = u.totalBytes
 		}
 	}
 	u.lastActive = now
@@ -623,6 +673,9 @@ func (te *TransferEngine) GetRoomUploads(roomID string) []UploadSessionDTO {
 		if roomID != "" && u.roomID != roomID {
 			continue
 		}
+		if !active && len(u.inFlightBytes) > 0 {
+			clear(u.inFlightBytes)
+		}
 		speed := u.speedBps
 		if !active {
 			speed = 0
@@ -638,7 +691,7 @@ func (te *TransferEngine) GetRoomUploads(roomID string) []UploadSessionDTO {
 			ManifestHash:  u.manifestHash,
 			Title:         u.title,
 			PeerID:        u.peerID,
-			UploadedBytes: u.uploadedBytes,
+			UploadedBytes: u.effectiveUploadedBytes(active),
 			TotalBytes:    u.totalBytes,
 			SpeedBps:      speed,
 			PiecesServed:  len(u.seenPieces),
@@ -800,16 +853,16 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		now := time.Now()
 		var deliver *pieceDelivery
 		job.asmMu.Lock()
-		if job.activeReqs != nil {
-			if curReq, active := job.activeReqs[pieceIdx]; !active || curReq != reqID {
-				job.asmMu.Unlock()
-				return
-			}
-		}
 		if job.peerLastRecv == nil {
 			job.peerLastRecv = make(map[string]time.Time)
 		}
 		job.peerLastRecv[fromPeerID] = now
+		if job.activeReqs != nil {
+			if _, active := job.activeReqs[pieceIdx]; !active {
+				job.asmMu.Unlock()
+				return
+			}
+		}
 		asm := job.pieceAsm[key]
 		if asm == nil || asm.total != subTotal {
 			asm = &pieceAssembler{
@@ -1676,21 +1729,28 @@ func (te *TransferEngine) DownloadShare(
 			emitProgress(allDone, "")
 		case vp := <-verifiedCh:
 			idx := int(vp.pieceIdx)
-			inf, exists := inFlight[idx]
-			if !exists {
-				continue
-			}
-			if vp.reqID != 0 && inf.reqID != vp.reqID {
+			if vp.errText != "" || !vp.ok {
+				inf, exists := inFlight[idx]
+				if !exists {
+					continue
+				}
+				if vp.reqID != 0 && inf.reqID != vp.reqID {
+					continue
+				}
+				delete(inFlight, idx)
+				clearPieceAsm(idx, inf.reqID)
+				if idx < 0 || idx >= manifest.PieceCount || state.Completed[idx] == 1 || writingSet[idx] {
+					dispatchMore()
+					continue
+				}
+				scheduleRetry(idx, 500*time.Millisecond)
 				continue
 			}
 			delete(inFlight, idx)
-			clearPieceAsm(idx, inf.reqID)
+			delete(retryQueue, idx)
+			clearPieceAsm(idx, 0)
 			if idx < 0 || idx >= manifest.PieceCount || state.Completed[idx] == 1 || writingSet[idx] {
 				dispatchMore()
-				continue
-			}
-			if vp.errText != "" || !vp.ok {
-				scheduleRetry(idx, 500*time.Millisecond)
 				continue
 			}
 			if limiter != nil {
@@ -1750,7 +1810,9 @@ func (te *TransferEngine) DownloadShare(
 				}
 				if !peerConnected || peerIdle > 12*time.Second || now.Sub(entry.sentAt) > hardCap {
 					delete(inFlight, idx)
-					clearPieceAsm(idx, entry.reqID)
+					if !peerConnected {
+						clearPieceAsm(idx, entry.reqID)
+					}
 					if state.Completed[idx] == 0 && !writingSet[idx] {
 						nextQueue = append(nextQueue, idx)
 						requeued = true
@@ -1770,6 +1832,13 @@ func (te *TransferEngine) DownloadShare(
 			if len(seeders) > 0 && len(nextQueue) > 0 && (requeued || len(inFlight) < len(seeders)*pipelinePerSeeder) {
 				dispatchMore()
 			}
+			job.asmMu.Lock()
+			for k, asm := range job.pieceAsm {
+				if now.Sub(asm.lastRecv) > 60*time.Second {
+					delete(job.pieceAsm, k)
+				}
+			}
+			job.asmMu.Unlock()
 			if now.Sub(lastStatsLog) >= 10*time.Second {
 				curWire := job.wireBytes.Load()
 				kbps := float64(curWire-lastStatsWire) / now.Sub(lastStatsLog).Seconds() / 1024.0

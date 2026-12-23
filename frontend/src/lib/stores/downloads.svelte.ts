@@ -2,6 +2,7 @@ import {
   GetDownloads,
   GetDownloadHistory,
   StartDownload,
+  StartCommunityShareDownload,
   PauseDownload,
   ResumeDownload,
   CancelDownload
@@ -104,8 +105,12 @@ class DownloadsStore {
   get safeDownloadHistory(): DownloadRecord[] {
     const list = this.downloadHistory || [];
     const activeIds = new Set(this.safeActiveDownloads.map((d) => d.downloadId));
-    const activeGameIds = new Set(this.safeActiveDownloads.map((d) => d.gameId));
-    return list.filter((r) => !activeIds.has(r.id) && !activeGameIds.has(r.gameId));
+    const activeGameIds = new Set(
+      this.safeActiveDownloads.filter((d) => d.gameId > 0).map((d) => d.gameId)
+    );
+    return list.filter(
+      (r) => !activeIds.has(r.id) && !(r.gameId > 0 && activeGameIds.has(r.gameId))
+    );
   }
 
   get completedHistory(): DownloadRecord[] {
@@ -290,7 +295,33 @@ class DownloadsStore {
     return rec?.status === 'completed';
   }
 
+  getDownloadForShare(shareId?: string, manifestHash?: string): DownloadItem | null {
+    if (!shareId && !manifestHash) return null;
+    const list = this.safeActiveDownloads;
+    if (list.length === 0) return null;
+    return (
+      list.find(
+        (d) =>
+          d.isP2p &&
+          ((shareId && d.communityShareId === shareId) ||
+            (manifestHash && d.communityManifestHash === manifestHash))
+      ) || null
+    );
+  }
+
+  getP2PDownloadsForRoom(roomId?: string): DownloadItem[] {
+    return this.safeActiveDownloads.filter(
+      (d) => d.isP2p && (!roomId || d.communityRoomId === roomId)
+    );
+  }
+
   // Lifecycle actions
+  async startP2P(roomId: string, shareId: string, destPath: string): Promise<string> {
+    const dlId = await StartCommunityShareDownload(roomId, shareId, destPath);
+    await this.refresh();
+    return dlId;
+  }
+
   async start(gameId: number, targetPath: string): Promise<string> {
     const dlId = await StartDownload(gameId, targetPath);
     await this.refresh();

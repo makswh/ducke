@@ -1268,6 +1268,7 @@
         />
       {:else if activeTab === 'community'}
         <CommunityView
+          onOpenDownloads={() => (activeTab = 'downloads')}
           onOpenSettings={() => {
             activeSettingsSubTab = 'community';
             activeTab = 'settings';

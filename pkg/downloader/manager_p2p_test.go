@@ -319,6 +319,74 @@ func TestP2PProgressClearsManifestNoteAndUpdatesCurrentFile(t *testing.T) {
 	_ = dm.PauseDownload(taskID)
 }
 
+func TestP2PPreManifestStatusNotePreservesResumedDownloadedBytes(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dm := NewDownloadManager(db, cfgMgr, func(DownloadProgressEvent) {})
+	defer dm.Shutdown()
+
+	stepCh := make(chan struct{}, 2)
+	ackCh := make(chan struct{}, 2)
+	engine := &scriptedP2PEngine{
+		run: func(ctx context.Context, onProgress func(P2PProgressUpdate)) error {
+			<-stepCh
+			// Initial pre-manifest update carries zero DownloadedBytes and zero TotalBytes.
+			onProgress(P2PProgressUpdate{StatusNote: "Получение манифеста файлов..."})
+			ackCh <- struct{}{}
+			<-stepCh
+			// Subsequent update with TotalBytes > 0 should update DownloadedBytes.
+			onProgress(P2PProgressUpdate{DownloadedBytes: 512 * 1024, TotalBytes: 1024 * 1024, CurrentFile: "data.bin"})
+			ackCh <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	dm.SetP2PEngine(engine)
+
+	task := &DownloadTask{
+		ID:                    "p2p-resume-preserve",
+		GameTitle:             "ResumePreserve",
+		LocalPath:             filepath.Join(dir, "dest"),
+		TotalBytes:            1024 * 1024,
+		Status:                StatusPaused,
+		IsP2P:                 true,
+		CommunityRoomID:       "r1",
+		CommunityShareID:      "sh-resume",
+		CommunityManifestHash: "mh-resume",
+		lastSampleTime:        time.Now(),
+	}
+	task.DownloadedBytes.Store(256 * 1024)
+	dm.tasksMu.Lock()
+	dm.tasks[task.ID] = task
+	dm.tasksMu.Unlock()
+
+	if err := dm.ResumeDownload(task.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	stepCh <- struct{}{}
+	<-ackCh
+	if got := task.DownloadedBytes.Load(); got != 256*1024 {
+		t.Fatalf("expected pre-manifest update to preserve DownloadedBytes=%d, got %d", 256*1024, got)
+	}
+
+	stepCh <- struct{}{}
+	<-ackCh
+	if got := task.DownloadedBytes.Load(); got != 512*1024 {
+		t.Fatalf("expected real progress update to set DownloadedBytes=%d, got %d", 512*1024, got)
+	}
+	_ = dm.PauseDownload(task.ID)
+}
+
 type scriptedP2PEngine struct {
 	run func(ctx context.Context, onProgress func(P2PProgressUpdate)) error
 }

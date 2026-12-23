@@ -1,22 +1,43 @@
 <script lang="ts">
-  import { ArrowsLeftRight, FolderSimple, X, Trash, ArrowSquareOut, Stop } from 'phosphor-svelte';
+  import {
+    ArrowsLeftRight,
+    FolderSimple,
+    X,
+    Trash,
+    ArrowSquareOut,
+    Stop,
+    Pause,
+    Play,
+    DownloadSimple
+  } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
   import { peerColor, peerInitials, formatBytes } from '../../utils/communityFormat';
+  import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
   import type { IndexTaskDTO, UploadSessionDTO } from '../../types/community';
 
   let {
     roomId,
     onOpenShareById = (_shareId: string) => {},
+    onOpenDownloads = () => {},
     onToast = (_msg: string) => {}
   }: {
     roomId: string;
     onOpenShareById: (shareId: string) => void;
+    onOpenDownloads?: () => void;
     onToast?: (msg: string) => void;
   } = $props();
 
   let hasFinishedTasks = $derived(communityStore.indexTasks.some((t) => t.status !== 'indexing'));
   let hasInactiveUploads = $derived(communityStore.roomUploads.some((u) => !u.active));
+  let roomDownloads = $derived(downloadsStore.getP2PDownloadsForRoom(roomId));
+  let totalDownloadSpeed = $derived(
+    roomDownloads.reduce(
+      (sum, d) => sum + (d.status === 'downloading' ? d.speedBytesPerSec || 0 : 0),
+      0
+    )
+  );
   let totalUploadSpeed = $derived(
     communityStore.roomUploads.reduce((sum, u) => sum + (u.active ? u.speedBps || 0 : 0), 0)
   );
@@ -199,6 +220,122 @@
     {/if}
   </section>
 
+  <!-- Outgoing Peer Downloads (Incoming Transfers) -->
+  <section class="space-y-3">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <h3 class="text-[11px] font-medium uppercase tracking-wider text-white/40">Скачиваете вы</h3>
+        {#if totalDownloadSpeed > 0}
+          <span class="text-[11px] font-mono tabular-nums text-accent">
+            {formatSpeedRu(totalDownloadSpeed)}
+          </span>
+        {/if}
+      </div>
+      {#if roomDownloads.length > 0}
+        <button
+          type="button"
+          onclick={onOpenDownloads}
+          class="inline-flex items-center gap-1 text-[11.5px] text-white/40 hover:text-white/80 transition-colors duration-150 cursor-pointer"
+        >
+          <ArrowSquareOut size={12} />
+          <span>Загрузки</span>
+        </button>
+      {/if}
+    </div>
+
+    {#if roomDownloads.length === 0}
+      <div class="py-6 text-[12.5px] text-white/35 flex items-center gap-2.5">
+        <DownloadSimple size={18} class="text-white/20 flex-shrink-0" />
+        <span>Активных загрузок из этой комнаты нет</span>
+      </div>
+    {:else}
+      <div class="space-y-2">
+        {#each roomDownloads as dl (dl.downloadId)}
+          {@const isActive = dl.status === 'downloading' || dl.status === 'scanning'}
+          {@const isPaused = dl.status === 'paused'}
+          {@const isFailed = dl.status === 'failed'}
+          {@const dlPct = Math.min(100, Math.max(0, dl.progressPercent || 0))}
+          {@const barClass = isFailed ? 'bg-rose-500' : isPaused ? 'bg-amber-400/80' : 'bg-accent'}
+          <div class="rounded-[8px] bg-white/[0.04] px-4 py-3 space-y-2">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0 flex items-baseline gap-2.5">
+                {#if dl.communityShareId}
+                  <button
+                    type="button"
+                    onclick={() => onOpenShareById(dl.communityShareId!)}
+                    class="text-[13.5px] font-medium text-white hover:text-accent transition-colors truncate cursor-pointer"
+                  >
+                    {dl.gameTitle}
+                  </button>
+                {:else}
+                  <span class="text-[13.5px] font-medium text-white truncate">{dl.gameTitle}</span>
+                {/if}
+                <span class="text-[11.5px] flex-shrink-0 {isFailed ? 'text-rose-300' : isPaused ? 'text-amber-300/90' : isActive ? 'text-accent' : 'text-white/50'}">
+                  {isFailed ? 'Ошибка' : isPaused ? 'Пауза' : dl.status === 'queued' ? 'В очереди' : 'Скачивание'}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-1.5 flex-shrink-0">
+                {#if isActive && dl.speedBytesPerSec > 0}
+                  <span class="text-[11.5px] font-mono tabular-nums text-accent mr-1">
+                    {formatSpeedRu(dl.speedBytesPerSec)}{#if dl.etaSeconds > 0} · {formatEta(dl.etaSeconds)}{/if}
+                  </span>
+                {/if}
+                {#if isActive}
+                  <button
+                    type="button"
+                    onclick={() => downloadsStore.pause(dl.downloadId)}
+                    title="Пауза"
+                    aria-label="Пауза"
+                    class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                  >
+                    <Pause size={12} weight="fill" />
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => downloadsStore.resume(dl.downloadId)}
+                    title="Продолжить"
+                    aria-label="Продолжить"
+                    class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                  >
+                    <Play size={12} weight="fill" />
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  onclick={() => downloadsStore.cancel(dl.downloadId)}
+                  title="Отменить"
+                  aria-label="Отменить"
+                  class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-200 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+
+            <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-full transition-all duration-200 {barClass}" style="width: {dlPct}%"></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 text-[11.5px] font-mono tabular-nums text-white/40">
+              <span class="truncate font-sans {isFailed ? 'text-rose-300' : 'text-white/45'}">
+                {#if isFailed}
+                  {dl.errorMessage || 'Сбой загрузки'}
+                {:else}
+                  {dl.currentFile || 'Подготовка…'}
+                {/if}
+              </span>
+              <span class="flex-shrink-0">
+                {dlPct.toFixed(1)}% · {formatBytes(dl.downloadedBytes)} / {formatBytes(dl.totalBytes)} · Сидеры: {dl.p2pSeeds || 0}
+              </span>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
+
   <!-- Incoming Peer Downloads (Outgoing Uploads) -->
   <section class="space-y-3">
     <div class="flex items-center justify-between gap-3">
@@ -291,7 +428,7 @@
             </div>
 
             <div class="flex items-center justify-between gap-3 text-[11.5px] font-mono tabular-nums text-white/40">
-              <span>{formatBytes(u.uploadedBytes)} / {formatBytes(u.totalBytes)}</span>
+              <span>{formatBytes(u.totalBytes > 0 ? Math.min(u.uploadedBytes, u.totalBytes) : u.uploadedBytes)} / {formatBytes(u.totalBytes)}</span>
               <span>{u.piecesServed}/{u.totalPieces} чанков</span>
             </div>
           </div>

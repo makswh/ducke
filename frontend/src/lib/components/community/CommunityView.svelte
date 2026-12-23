@@ -14,6 +14,7 @@
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
   import CommunitySidebar from './CommunitySidebar.svelte';
@@ -42,11 +43,19 @@
 
   let {
     onOpenSettings = () => {},
+    onOpenDownloads = () => {},
     onToast = (_msg: string) => {}
   }: {
     onOpenSettings?: () => void;
+    onOpenDownloads?: () => void;
     onToast?: (msg: string) => void;
   } = $props();
+
+  let roomDownloadsCount = $derived(
+    communityStore.activeRoomId
+      ? downloadsStore.getP2PDownloadsForRoom(communityStore.activeRoomId).length
+      : 0
+  );
 
   let roomActionView = $state<'create' | 'join' | 'public' | null>(null);
   let isShareFormOpen = $state(false);
@@ -265,6 +274,7 @@
                 if (selectedShare) communityStore.refreshShares(selectedShare.roomId);
                 void communityStore.refreshCrossRoomData();
               }}
+              {onOpenDownloads}
               {onToast}
             />
           {:else}
@@ -345,9 +355,9 @@
             >
               <ArrowsLeftRight size={13} class={!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'activity' ? 'text-accent' : ''} />
               <span>Передачи</span>
-              {#if communityStore.activeActivityCount > 0}
+              {#if communityStore.activeActivityCount + roomDownloadsCount > 0}
                 <span class="min-w-[16px] text-center px-1 rounded-full bg-accent text-accent-fg text-[10px] font-semibold tabular-nums leading-[16px]">
-                  {communityStore.activeActivityCount}
+                  {communityStore.activeActivityCount + roomDownloadsCount}
                 </span>
               {/if}
             </button>
@@ -436,6 +446,7 @@
               isShareFormOpen = true;
             }}
             onRefresh={() => communityStore.refreshShares(room.roomId)}
+            {onOpenDownloads}
             {onToast}
           />
         {:else if communityStore.activeRoomTab === 'chat'}
@@ -485,6 +496,7 @@
           <CommunityActivityView
             roomId={room.roomId}
             onOpenShareById={openShareById}
+            {onOpenDownloads}
             {onToast}
           />
         {:else if communityStore.activeRoomTab === 'manage' && (room.isOwner || room.isModerator)}

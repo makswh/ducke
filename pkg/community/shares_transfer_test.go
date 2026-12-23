@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/transport/v5/vnet"
 	"github.com/zeebo/blake3"
+	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
@@ -1338,5 +1340,180 @@ func TestDownload_PauseResumeAtomicStateFile(t *testing.T) {
 	_ = json.Unmarshal([]byte(aliceShare.ManifestJSON), &m)
 	if err := VerifyFolderMatchesManifest(bobDest, &m); err != nil {
 		t.Fatalf("integrity verification failed after resume: %v", err)
+	}
+}
+
+func TestRecordUploadChunk_DeduplicatesRetriesAndResetsOnRedownload(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	te := &TransferEngine{
+		svc:     &CommunityService{db: db},
+		uploads: make(map[string]*uploadTracker),
+	}
+	manifestHash := "1111111111111111111111111111111111111111111111111111111111111111"
+	const pieceSize int64 = 512 * 1024
+	const totalBytes int64 = pieceSize*2 + 128*1024 // 3 pieces: 512 KiB, 512 KiB, 128 KiB
+	entry := &localSeedEntry{
+		roomID: "room-up",
+		manifest: &SharedFolderManifest{
+			ShareID:      "share-up",
+			ManifestHash: manifestHash,
+			Title:        "Photocraft",
+			PieceSize:    pieceSize,
+			TotalBytes:   totalBytes,
+			PieceCount:   3,
+		},
+	}
+	peerID := "peer-dl"
+
+	// Send first sub-chunk of piece 0 (mid-piece progress).
+	te.recordUploadChunk(entry, peerID, 0, 16384, false)
+	ups := te.GetRoomUploads("room-up")
+	if len(ups) != 1 || !ups[0].Active {
+		t.Fatalf("expected 1 active upload session, got %+v", ups)
+	}
+	if ups[0].UploadedBytes != 16384 || ups[0].PiecesServed != 0 {
+		t.Fatalf("unexpected mid-piece stats: uploaded=%d pieces=%d", ups[0].UploadedBytes, ups[0].PiecesServed)
+	}
+	if ups[0].SpeedBps <= 0 {
+		t.Fatalf("expected positive speedBps, got %d", ups[0].SpeedBps)
+	}
+
+	// Simulate piece 0 finishing with +40B AEAD overhead, then being retried 3 times.
+	te.recordUploadChunk(entry, peerID, 0, 512*1024-16384+40, true)
+	for i := 0; i < 3; i++ {
+		te.recordUploadChunk(entry, peerID, 0, 256*1024, false)
+		te.recordUploadChunk(entry, peerID, 0, 256*1024+40, true)
+	}
+	ups = te.GetRoomUploads("room-up")
+	if ups[0].UploadedBytes != pieceSize || ups[0].PiecesServed != 1 {
+		t.Fatalf("expected deduped piece 0 progress=%d (1 piece), got uploaded=%d pieces=%d",
+			pieceSize, ups[0].UploadedBytes, ups[0].PiecesServed)
+	}
+	if ups[0].SpeedBps <= 0 {
+		t.Fatalf("expected live speedBps to stay positive during retries, got %d", ups[0].SpeedBps)
+	}
+
+	// Start partial piece 1, then simulate inactivity -> in-flight partial bytes must be cleared.
+	te.recordUploadChunk(entry, peerID, 1, 65536, false)
+	key := manifestHash + ":" + peerID
+	te.uploadMu.Lock()
+	te.uploads[key].lastActive = time.Now().Add(-10 * time.Second)
+	te.uploadMu.Unlock()
+
+	ups = te.GetRoomUploads("room-up")
+	if ups[0].Active {
+		t.Fatal("expected inactive upload session")
+	}
+	if ups[0].UploadedBytes != pieceSize {
+		t.Fatalf("expected inactive partial bytes cleared to %d, got %d", pieceSize, ups[0].UploadedBytes)
+	}
+
+	// Finish pieces 1 and 2, plus retry piece 2 with overhead. Total must stay exactly totalBytes.
+	te.recordUploadChunk(entry, peerID, 1, pieceSize+40, true)
+	te.recordUploadChunk(entry, peerID, 2, 128*1024+40, true)
+	te.recordUploadChunk(entry, peerID, 2, 128*1024+40, true)
+	ups = te.GetRoomUploads("room-up")
+	if ups[0].UploadedBytes != totalBytes || ups[0].PiecesServed != 3 {
+		t.Fatalf("expected completed upload=%d (3/3), got uploaded=%d pieces=%d",
+			totalBytes, ups[0].UploadedBytes, ups[0].PiecesServed)
+	}
+
+	// Simulate peer re-downloading the finished share after >4s inactivity -> tracker resets cleanly.
+	te.uploadMu.Lock()
+	te.uploads[key].lastActive = time.Now().Add(-10 * time.Second)
+	te.uploadMu.Unlock()
+	te.recordUploadChunk(entry, peerID, 0, 16384, false)
+	ups = te.GetRoomUploads("room-up")
+	if !ups[0].Active || ups[0].PiecesServed != 0 || ups[0].UploadedBytes != 16384 {
+		t.Fatalf("expected reset session on re-download, got %+v", ups[0])
+	}
+}
+
+func TestDownloadShare_AcceptsEarlierReqIDAndUpdatesPeerLastRecv(t *testing.T) {
+	manifestHash := "2222222222222222222222222222222222222222222222222222222222222222"
+	roomKey := make([]byte, 32)
+	_, _ = rand.Read(roomKey)
+
+	te := &TransferEngine{
+		activeJobs: make(map[string]*activeSwarmJob),
+	}
+	job := &activeSwarmJob{
+		manifestHash: manifestHash,
+		roomKey:      roomKey,
+		pieceCh:      make(chan pieceDelivery, 4),
+		activeReqs:   map[uint32]uint32{0: 2}, // simulated retry bumped active reqID to 2
+		pieceAsm:     make(map[pieceAsmKey]*pieceAssembler),
+		peerLastRecv: make(map[string]time.Time),
+	}
+	te.activeJobs[manifestHash] = job
+
+	plain := bytes.Repeat([]byte("A"), 20000)
+	sealed, err := crypto.EncryptFileChunk(roomKey, manifestHash, 0, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := len(sealed) / 2
+	sendSub := func(reqID uint32, subIdx, subTotal int, data []byte) {
+		buf := make([]byte, 12+len(data))
+		binary.BigEndian.PutUint32(buf[0:4], 0)
+		binary.BigEndian.PutUint32(buf[4:8], reqID)
+		binary.BigEndian.PutUint16(buf[8:10], uint16(subIdx))
+		binary.BigEndian.PutUint16(buf[10:12], uint16(subTotal))
+		copy(buf[12:], data)
+		te.handleSwarmFrame("seeder-1", encodeSwarmFrame(swarmMsgPieceData, manifestHash, buf))
+	}
+
+	// Send first half for older reqID=1, then a partial chunk for reqID=2, then finish reqID=1.
+	sendSub(1, 0, 2, sealed[:half])
+	job.asmMu.Lock()
+	ts1 := job.peerLastRecv["seeder-1"]
+	job.asmMu.Unlock()
+	if ts1.IsZero() {
+		t.Fatal("expected peerLastRecv to update even when reqID differs from activeReqs")
+	}
+
+	sendSub(2, 0, 2, []byte("different-inflight-part"))
+	sendSub(1, 1, 2, sealed[half:])
+
+	select {
+	case del := <-job.pieceCh:
+		if del.reqID != 1 || del.pieceIdx != 0 {
+			t.Fatalf("expected assembled delivery for piece 0 reqID 1, got piece=%d reqID=%d", del.pieceIdx, del.reqID)
+		}
+		var joined []byte
+		for _, p := range del.parts {
+			joined = append(joined, p...)
+		}
+		gotPlain, derr := crypto.DecryptFileChunk(roomKey, manifestHash, 0, joined)
+		if derr != nil || !bytes.Equal(gotPlain, plain) {
+			t.Fatalf("expected valid decrypted piece from isolated reqID=1 assembly, err=%v", derr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for earlier reqID piece delivery")
+	}
+
+	// Completed piece (removed from activeReqs) still updates peerLastRecv without queueing more data.
+	job.asmMu.Lock()
+	delete(job.activeReqs, 0)
+	prevTs := time.Now().Add(-5 * time.Second)
+	job.peerLastRecv["seeder-1"] = prevTs
+	job.asmMu.Unlock()
+	sendSub(2, 1, 2, sealed[half:])
+	job.asmMu.Lock()
+	afterTs := job.peerLastRecv["seeder-1"]
+	job.asmMu.Unlock()
+	if !afterTs.After(prevTs) {
+		t.Fatal("expected peerLastRecv to update even after piece removed from activeReqs")
+	}
+	select {
+	case del := <-job.pieceCh:
+		t.Fatalf("did not expect piece delivery after removal from activeReqs, got %+v", del)
+	default:
 	}
 }
