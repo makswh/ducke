@@ -54,7 +54,14 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build Wails Application
+      - name: Build Wails Application (Windows)
+        if: runner.os == 'Windows'
+        env:
+          CGO_ENABLED: '0'
+        run: wails build -platform ${{ matrix.platform }} -clean
+
+      - name: Build Wails Application (Linux)
+        if: runner.os == 'Linux'
         run: wails build -platform ${{ matrix.platform }} -clean
 
       - name: Package Windows Artifact
