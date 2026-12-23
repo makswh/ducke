@@ -53,7 +53,8 @@ jobs:
             desktop-file-utils \
             libfuse2t64 \
             librsvg2-common \
-            shared-mime-info
+            shared-mime-info \
+            imagemagick
 
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
@@ -83,6 +84,15 @@ jobs:
         run: |
           tar -czvf ${{ matrix.artifact_name }} -C build/bin Ducke
 
+      - name: Upload Linux tar.gz Release Asset
+        if: runner.os == 'Linux'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact_name }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build Linux AppImage
         if: runner.os == 'Linux'
         env:
@@ -94,7 +104,11 @@ jobs:
           set -e
           mkdir -p AppDir/usr/bin AppDir/usr/lib AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
           install -m 755 build/bin/Ducke AppDir/usr/bin/Ducke
-          install -m 644 build/appicon.png AppDir/usr/share/icons/hicolor/256x256/apps/ducke.png
+
+          # Create a square 256x256 icon (build/appicon.png is 924x966 which linuxdeploy rejects)
+          convert build/appicon.png -resize 256x256 -background none -gravity center -extent 256x256 ducke.png
+          install -m 644 ducke.png AppDir/usr/share/icons/hicolor/256x256/apps/ducke.png
+
           cat > AppDir/usr/share/applications/ducke.desktop << 'EOF'
           [Desktop Entry]
           Name=Ducke
@@ -125,8 +139,7 @@ jobs:
             --appdir AppDir \
             --executable AppDir/usr/bin/Ducke \
             --desktop-file AppDir/usr/share/applications/ducke.desktop \
-            --icon-file build/appicon.png \
-            --icon-filename ducke \
+            --icon-file ducke.png \
             --plugin gtk
 
           # Ensure AppRun points WebKit to bundled helpers if present
@@ -163,13 +176,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload Release Assets (Linux)
+      - name: Upload Linux AppImage Release Asset
         if: runner.os == 'Linux'
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ${{ matrix.artifact_name }}
-            Ducke-linux-amd64.AppImage
+          files: Ducke-linux-amd64.AppImage
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
