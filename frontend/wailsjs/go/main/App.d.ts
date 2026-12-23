@@ -50,6 +50,8 @@ export function CreateSharedFolder(arg1:community.CreateShareRequest):Promise<co
 
 export function DeleteDownloadRecord(arg1:string,arg2:boolean):Promise<void>;
 
+export function DeleteRoomMessage(arg1:string,arg2:string):Promise<void>;
+
 export function DeleteServer(arg1:string):Promise<void>;
 
 export function DeleteSharedFolder(arg1:string,arg2:string):Promise<void>;
@@ -113,6 +115,8 @@ export function GetLogsText():Promise<string>;
 export function GetMetadataProgress():Promise<metadata.MetadataProgress>;
 
 export function GetMetadataStatus():Promise<metadata.MetadataDetailedStatus>;
+
+export function GetRoomBannedPeers(arg1:string):Promise<Array<community.BannedPeerDTO>>;
 
 export function GetRoomInviteLink(arg1:string):Promise<string>;
 
@@ -234,6 +238,8 @@ export function ResumeMetadataSync():Promise<metadata.MetadataProgress>;
 
 export function RetryFailedMetadata():Promise<number>;
 
+export function RotateCommunityRoomKey(arg1:string):Promise<void>;
+
 export function RunScraperAddonAll(arg1:string,arg2:string):Promise<void>;
 
 export function RunScraperSource(arg1:string,arg2:string,arg3:string):Promise<void>;
@@ -313,6 +319,8 @@ export function ToggleShareSeeding(arg1:string,arg2:boolean):Promise<void>;
 export function ToggleTorrentSource(arg1:string,arg2:boolean):Promise<void>;
 
 export function TriggerSteamOSKeyboard():Promise<void>;
+
+export function UnbanRoomPeer(arg1:string,arg2:string):Promise<void>;
 
 export function UpdateCommunityProfile(arg1:string,arg2:string):Promise<void>;
 

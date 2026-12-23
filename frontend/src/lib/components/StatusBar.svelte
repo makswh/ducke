@@ -30,7 +30,7 @@
     downloadPath = 'C:\\Ducke',
     maxSpeedKBps = 0,
     isGamepadConnected = false,
-    appVersion = '1.3.1',
+    appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '',
     availableUpdateVersion = '',
     onNavigateDownloads = () => {},
     onOpenSources = () => {},

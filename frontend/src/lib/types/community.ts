@@ -42,6 +42,12 @@ export interface RoomMember {
   isSelf: boolean;
 }
 
+export interface BannedPeerDTO {
+  peerId: string;
+  nickname: string;
+  avatarHash: string;
+}
+
 export interface CommunityMessage {
   msgId: string;
   roomId: string;

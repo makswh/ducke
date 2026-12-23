@@ -989,3 +989,138 @@ func TestCommunityE2E_ProfileNicknameUpdatePropagatesLive(t *testing.T) {
 		t.Fatalf("expected bob to emit community:peers:updated on profile_update (before=%d after=%d)", bobBefore, bobAfter)
 	}
 }
+
+func TestCommunityE2E_ModerationUnbanKeyRotateAndMessageDelete(t *testing.T) {
+	wsURL := startLoopbackSignal(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	alice := makeTestService(t, "Alice", wsURL)
+	bob := makeTestService(t, "Bob", wsURL)
+	carol := makeTestService(t, "Carol", wsURL)
+	alice.Start(ctx)
+	bob.Start(ctx)
+	carol.Start(ctx)
+	defer alice.Stop()
+	defer bob.Stop()
+	defer carol.Stop()
+
+	waitUntil(t, 10*time.Second, "all signal connected", func() bool {
+		sa, _, _, _ := alice.signal.State()
+		sb, _, _, _ := bob.signal.State()
+		sc, _, _, _ := carol.signal.State()
+		return sa == StateConnected && sb == StateConnected && sc == StateConnected
+	})
+
+	room, err := alice.CreateRoom(CreateRoomRequest{
+		Title: "Moderation Room", Description: "Test", Tags: []string{"mod"}, IsPublic: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := alice.GetRoomInviteLink(room.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.JoinRoomByInvite(inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := carol.JoinRoomByInvite(inv); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 15*time.Second, "3-peer mesh connected", func() bool {
+		return alice.mesh.IsPeerConnected(bob.id.PeerID) &&
+			alice.mesh.IsPeerConnected(carol.id.PeerID) &&
+			bob.mesh.IsPeerConnected(carol.id.PeerID)
+	})
+
+	// Alice promotes Bob to moderator.
+	if err := alice.SetRoomModerator(room.RoomID, bob.id.PeerID, true); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 10*time.Second, "bob sees moderator role", func() bool {
+		rooms, _ := bob.GetRooms()
+		for _, r := range rooms {
+			if r.RoomID == room.RoomID && r.IsModerator {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Send one message from Alice (owner) and one from Carol (member).
+	aliceMsg, err := alice.SendRoomMessage(room.RoomID, "text", "Owner message", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carolMsg, err := carol.SendRoomMessage(room.RoomID, "text", "Member message", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 10*time.Second, "all peers received both messages", func() bool {
+		ma, _ := alice.db.GetCommunityMessage(room.RoomID, carolMsg.MsgID)
+		mb1, _ := bob.db.GetCommunityMessage(room.RoomID, aliceMsg.MsgID)
+		mb2, _ := bob.db.GetCommunityMessage(room.RoomID, carolMsg.MsgID)
+		return ma != nil && mb1 != nil && mb2 != nil
+	})
+
+	// Moderator Bob must NOT be able to delete owner Alice's message.
+	if err := bob.DeleteRoomMessage(room.RoomID, aliceMsg.MsgID); err == nil {
+		t.Fatal("expected moderator to be rejected when deleting owner message")
+	}
+
+	// Moderator Bob deletes Carol's message -> propagates P2P to Alice and Carol.
+	if err := bob.DeleteRoomMessage(room.RoomID, carolMsg.MsgID); err != nil {
+		t.Fatalf("bob failed to delete member message: %v", err)
+	}
+	waitUntil(t, 10*time.Second, "carol message deleted on alice and carol", func() bool {
+		ma, _ := alice.db.GetCommunityMessage(room.RoomID, carolMsg.MsgID)
+		mc, _ := carol.db.GetCommunityMessage(room.RoomID, carolMsg.MsgID)
+		return ma == nil && mc == nil
+	})
+
+	// Owner Alice deletes her own message -> propagates P2P to Bob.
+	if err := alice.DeleteRoomMessage(room.RoomID, aliceMsg.MsgID); err != nil {
+		t.Fatalf("alice failed to delete own message: %v", err)
+	}
+	waitUntil(t, 10*time.Second, "alice message deleted on bob", func() bool {
+		mb, _ := bob.db.GetCommunityMessage(room.RoomID, aliceMsg.MsgID)
+		return mb == nil
+	})
+
+	// Moderator Bob must NOT be able to rotate the room key.
+	if err := bob.RotateRoomKey(room.RoomID); err == nil {
+		t.Fatal("expected moderator to be rejected when rotating room key")
+	}
+
+	// Moderator Bob bans Carol, verifies banned list, then unbans Carol.
+	if err := bob.BanRoomPeer(room.RoomID, carol.id.PeerID); err != nil {
+		t.Fatalf("bob BanRoomPeer failed: %v", err)
+	}
+	banned, err := bob.GetBannedPeers(room.RoomID)
+	if err != nil || len(banned) != 1 || banned[0].PeerID != carol.id.PeerID {
+		t.Fatalf("expected carol in banned list, got %+v (err=%v)", banned, err)
+	}
+	if err := bob.UnbanRoomPeer(room.RoomID, carol.id.PeerID); err != nil {
+		t.Fatalf("bob UnbanRoomPeer failed: %v", err)
+	}
+	bannedAfter, err := bob.GetBannedPeers(room.RoomID)
+	if err != nil || len(bannedAfter) != 0 {
+		t.Fatalf("expected empty banned list after unban, got %+v (err=%v)", bannedAfter, err)
+	}
+	waitUntil(t, 10*time.Second, "alice receives unban manifest sync", func() bool {
+		b, _ := alice.GetBannedPeers(room.RoomID)
+		return len(b) == 0
+	})
+
+	// Owner Alice rotates room key -> Bob receives new KeyEpoch.
+	recBefore, _ := alice.db.GetCommunityRoom(room.RoomID)
+	if err := alice.RotateRoomKey(room.RoomID); err != nil {
+		t.Fatalf("alice RotateRoomKey failed: %v", err)
+	}
+	expectedEpoch := recBefore.KeyEpoch + 1
+	waitUntil(t, 10*time.Second, "bob receives rotated key epoch", func() bool {
+		r, _ := bob.db.GetCommunityRoom(room.RoomID)
+		return r != nil && r.KeyEpoch == expectedEpoch
+	})
+}

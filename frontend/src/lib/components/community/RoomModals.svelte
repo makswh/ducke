@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { ArrowLeft, Users, Lock, Globe, MagnifyingGlass } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import { communityStore } from '../../stores/community.svelte';
   import type { PublicRoomCard } from '../../types/community';
 
   let {
@@ -78,6 +79,7 @@
       description = '';
       tagsInput = '';
       isPublic = false;
+      await communityStore.refreshRooms();
       onClose();
       if (room?.roomId) onRoomJoined(room.roomId);
     } catch (e: any) {
@@ -235,41 +237,45 @@
           />
         </label>
 
-        <button
-          type="button"
-          onclick={() => (isPublic = !isPublic)}
-          aria-pressed={isPublic}
-          class="w-full flex items-center justify-between gap-4 px-4 py-3 rounded-[8px] bg-white/[0.04] hover:bg-white/[0.06] text-left transition-colors duration-150 cursor-pointer"
-        >
-          <div class="flex items-center gap-3 min-w-0">
-            {#if isPublic}
-              <Globe size={16} class="text-accent flex-shrink-0" />
-            {:else}
-              <Lock size={16} class="text-white/45 flex-shrink-0" />
-            {/if}
-            <div class="min-w-0">
-              <div class="text-[12.5px] font-medium text-white">
-                {isPublic ? 'Публичная комната' : 'Приватная комната'}
+        <div class="space-y-1.5">
+          <span class="block text-[11px] font-medium uppercase tracking-wider text-white/45">Видимость</span>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onclick={() => (isPublic = false)}
+              aria-pressed={!isPublic}
+              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {!isPublic
+                ? 'bg-white/[0.08] border-accent/60 text-white'
+                : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
+            >
+              <Lock size={15} class="flex-shrink-0 mt-0.5 {!isPublic ? 'text-accent' : 'text-white/40'}" />
+              <div class="min-w-0">
+                <div class="text-[12.5px] font-medium leading-tight">Приватная</div>
+                <div class="text-[11px] text-white/40 mt-0.5 leading-snug">Только по инвайт-ссылке</div>
               </div>
-              <div class="text-[11.5px] text-white/40">
-                {isPublic
-                  ? 'Видна в каталоге сигнального сервера (без хранения ключей)'
-                  : 'Доступ только по инвайт-ссылке; сервер видит только хэш комнаты'}
+            </button>
+
+            <button
+              type="button"
+              onclick={() => (isPublic = true)}
+              aria-pressed={isPublic}
+              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {isPublic
+                ? 'bg-white/[0.08] border-accent/60 text-white'
+                : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
+            >
+              <Globe size={15} class="flex-shrink-0 mt-0.5 {isPublic ? 'text-accent' : 'text-white/40'}" />
+              <div class="min-w-0">
+                <div class="text-[12.5px] font-medium leading-tight">Публичная</div>
+                <div class="text-[11px] text-white/40 mt-0.5 leading-snug">Видна в каталоге сервера</div>
               </div>
+            </button>
+          </div>
+          {#if isPublic && communityStore.status.state === 'connected' && !communityStore.status.publicDir}
+            <div class="text-[11px] text-amber-300/85 pt-0.5">
+              Текущий сигнальный сервер отключил каталог публичных комнат.
             </div>
-          </div>
-          <div
-            class="w-10 h-5 rounded-full transition-colors duration-150 relative flex-shrink-0 {isPublic
-              ? 'bg-accent'
-              : 'bg-white/[0.10]'}"
-          >
-            <span
-              class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {isPublic
-                ? 'left-[22px]'
-                : 'left-[3px]'}"
-            ></span>
-          </div>
-        </button>
+          {/if}
+        </div>
 
         <div class="flex items-center gap-2 pt-1">
           <button

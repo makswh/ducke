@@ -32,12 +32,14 @@ class CommunityStore {
   activeMode = $state<'room' | 'dm'>('room');
   activeRoomId = $state<string>('');
   activeDmPeerId = $state<string>('');
-  activeRoomTab = $state<'chat' | 'shares' | 'members' | 'activity'>('chat');
+  activeRoomTab = $state<'chat' | 'shares' | 'members' | 'activity' | 'manage'>('chat');
 
   roomMessages = $state<CommunityMessage[]>([]);
   dmMessages = $state<CommunityDM[]>([]);
   roomMembers = $state<RoomMember[]>([]);
   roomShares = $state<ShareDTO[]>([]);
+  allShares = $state<ShareDTO[]>([]);
+  allMembers = $state<RoomMember[]>([]);
   indexTasks = $state<IndexTaskDTO[]>([]);
   roomUploads = $state<UploadSessionDTO[]>([]);
   indexProgress = $state<IndexProgressEvent | null>(null);
@@ -48,6 +50,8 @@ class CommunityStore {
 
   private initialized = false;
   private unsubs: (() => void)[] = [];
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempts = 0;
 
   applyNotificationSettings(c?: { muteNotifySound?: boolean; muteDesktopNotify?: boolean }) {
     if (!c) return;
@@ -82,17 +86,39 @@ class CommunityStore {
   }
 
   async init() {
-    if (this.initialized) return;
+    if (this.initialized) {
+      if (!this.status.peerId) {
+        void this.refreshAll();
+      }
+      return;
+    }
     this.initialized = true;
-    await this.refreshAll();
 
     const sub = (name: string, fn: (data: any) => void) => {
       const u = EventsOn(name, fn);
       if (typeof u === 'function') this.unsubs.push(u);
     };
 
+    sub('community:ready', () => {
+      this.retryAttempts = 0;
+      if (this.retryTimer) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
+      void this.refreshAll();
+    });
     sub('community:state', (st: CommunityStatus) => {
+      const wasEmpty = !this.status.peerId;
       if (st) this.status = st;
+      if (wasEmpty && st?.peerId) {
+        this.retryAttempts = 0;
+        if (this.retryTimer) {
+          clearTimeout(this.retryTimer);
+          this.retryTimer = null;
+        }
+        void this.refreshRooms();
+        void this.refreshDMConversations();
+      }
     });
     sub('community:room:updated', () => {
       this.refreshRooms();
@@ -106,6 +132,9 @@ class CommunityStore {
       if (this.activeRoomId) {
         this.refreshMembers(this.activeRoomId);
         this.refreshShares(this.activeRoomId);
+      }
+      if (this.activeMode === 'dm') {
+        void this.refreshCrossRoomData();
       }
     });
     sub('community:message', (msg: CommunityMessage) => {
@@ -137,6 +166,9 @@ class CommunityStore {
       if (roomId === this.activeRoomId || !roomId) {
         if (this.activeRoomId) this.refreshShares(this.activeRoomId);
       }
+      if (this.activeMode === 'dm') {
+        void this.refreshCrossRoomData();
+      }
     });
     sub('community:index:progress', (evt: IndexProgressEvent) => {
       this.indexProgress = evt.done ? null : evt;
@@ -150,6 +182,21 @@ class CommunityStore {
       if (this.activeRoomId && (roomId === this.activeRoomId || !roomId)) {
         this.refreshRoomUploads(this.activeRoomId);
       }
+    });
+    sub('community:message:deleted', (evt: { roomId: string; msgId: string }) => {
+      if (evt?.roomId && evt?.msgId && evt.roomId === this.activeRoomId) {
+        this.roomMessages = this.roomMessages.filter((m) => m.msgId !== evt.msgId);
+      }
+    });
+    sub('community:banned', (evt: { roomId: string }) => {
+      if (evt?.roomId && evt.roomId === this.activeRoomId) {
+        this.activeRoomId = '';
+        this.activeRoomTab = 'chat';
+        this.roomMessages = [];
+        this.roomMembers = [];
+        this.roomShares = [];
+      }
+      void this.refreshRooms();
     });
     sub('community:notify', (evt: any) => {
       if (!evt) return;
@@ -176,9 +223,16 @@ class CommunityStore {
         (AppAPI as any).ShowCommunityNotification?.(title, body)?.catch?.(() => {});
       }
     });
+
+    await this.refreshAll();
   }
 
   destroy() {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryAttempts = 0;
     for (const u of this.unsubs) u();
     this.unsubs = [];
     this.initialized = false;
@@ -186,19 +240,45 @@ class CommunityStore {
 
   async refreshAll() {
     try {
-      const [st, rms, dms] = await Promise.all([
+      const [stRes, rmsRes, dmsRes] = await Promise.allSettled([
         (AppAPI as any).GetCommunityStatus?.(),
         (AppAPI as any).GetCommunityRooms?.(),
         (AppAPI as any).GetDMConversations?.()
       ]);
-      if (st) this.status = st;
-      if (Array.isArray(rms)) this.rooms = rms;
-      if (Array.isArray(dms)) this.dmConversations = dms;
+      if (stRes.status === 'fulfilled' && stRes.value) {
+        const st = stRes.value as CommunityStatus;
+        if (st.peerId || !this.status.peerId) {
+          this.status = st;
+        }
+      }
+      if (rmsRes.status === 'fulfilled' && Array.isArray(rmsRes.value)) {
+        this.rooms = rmsRes.value;
+      }
+      if (dmsRes.status === 'fulfilled' && Array.isArray(dmsRes.value)) {
+        this.dmConversations = dmsRes.value;
+      }
       if (!this.activeRoomId && this.rooms.length > 0 && this.activeMode === 'room') {
         await this.selectRoom(this.rooms[0].roomId);
       }
+      if (this.rooms.length > 0) {
+        void this.refreshCrossRoomData();
+      }
     } catch (e) {
       console.warn('[CommunityStore] refreshAll error:', e);
+    }
+
+    if (this.status.peerId) {
+      this.retryAttempts = 0;
+      if (this.retryTimer) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
+    } else if (this.initialized && this.retryAttempts < 15 && !this.retryTimer) {
+      this.retryAttempts += 1;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.refreshAll();
+      }, 400);
     }
   }
 
@@ -244,6 +324,113 @@ class CommunityStore {
     } catch {}
   }
 
+  async refreshCrossRoomData() {
+    const roomsSnapshot = this.rooms;
+    if (roomsSnapshot.length === 0) {
+      this.allShares = [];
+      this.allMembers = [];
+      return;
+    }
+    try {
+      const sharePromises = roomsSnapshot.map((r) => (AppAPI as any).GetRoomShares?.(r.roomId));
+      const memberPromises = roomsSnapshot.map((r) => (AppAPI as any).GetRoomMembers?.(r.roomId));
+      const [shareResults, memberResults] = await Promise.all([
+        Promise.allSettled(sharePromises),
+        Promise.allSettled(memberPromises)
+      ]);
+
+      const shareMap = new Map<string, ShareDTO>();
+      for (const res of shareResults) {
+        if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
+        for (const s of res.value as ShareDTO[]) {
+          const key = s.manifestHash || s.shareId;
+          const existing = shareMap.get(key);
+          if (!existing) {
+            shareMap.set(key, {
+              ...s,
+              seederPeerIds: [...(s.seederPeerIds || [])],
+              tags: [...(s.tags || [])]
+            });
+            continue;
+          }
+
+          const seederSet = new Set([...(existing.seederPeerIds || []), ...(s.seederPeerIds || [])]);
+          const tagMap = new Map<string, string>();
+          for (const raw of [...(existing.tags || []), ...(s.tags || [])]) {
+            const trimmed = (raw || '').trim();
+            if (!trimmed) continue;
+            const tKey = trimmed.toLowerCase();
+            if (!tagMap.has(tKey)) tagMap.set(tKey, trimmed);
+          }
+
+          const preferNew =
+            (!existing.localPath && Boolean(s.localPath)) ||
+            ((s.files?.length || 0) > (existing.files?.length || 0) &&
+              Boolean(existing.localPath) === Boolean(s.localPath));
+          const base = preferNew ? s : existing;
+          const other = preferNew ? existing : s;
+
+          const createdA = existing.createdAt > 0 ? existing.createdAt : Infinity;
+          const createdB = s.createdAt > 0 ? s.createdAt : Infinity;
+          const minCreated = Math.min(createdA, createdB);
+
+          shareMap.set(key, {
+            ...base,
+            description: base.description || other.description,
+            version: base.version || other.version,
+            customCoverHash: base.customCoverHash || other.customCoverHash,
+            steamCapsuleUrl: base.steamCapsuleUrl || other.steamCapsuleUrl,
+            steamHeaderUrl: base.steamHeaderUrl || other.steamHeaderUrl,
+            seederPeerIds: Array.from(seederSet),
+            tags: Array.from(tagMap.values()),
+            onlineSeeders: Math.max(existing.onlineSeeders || 0, s.onlineSeeders || 0),
+            createdAt: Number.isFinite(minCreated) ? minCreated : 0,
+            updatedAt: Math.max(existing.updatedAt || 0, s.updatedAt || 0)
+          });
+        }
+      }
+
+      const CONN_RANK: Record<string, number> = {
+        'direct-lan': 5,
+        'direct-stun': 4,
+        'relay-turn': 3,
+        self: 2,
+        connecting: 1,
+        offline: 0
+      };
+      const memberMap = new Map<string, RoomMember>();
+      for (const res of memberResults) {
+        if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
+        for (const m of res.value as RoomMember[]) {
+          const existing = memberMap.get(m.peerId);
+          if (!existing) {
+            memberMap.set(m.peerId, { ...m });
+            continue;
+          }
+          const existingOnline = existing.online !== false;
+          const nextOnline = m.online !== false;
+          const preferNew =
+            (!existingOnline && nextOnline) ||
+            (existingOnline === nextOnline &&
+              (CONN_RANK[m.connType] ?? 0) > (CONN_RANK[existing.connType] ?? 0));
+          const base = preferNew ? m : existing;
+          const other = preferNew ? existing : m;
+          memberMap.set(m.peerId, {
+            ...base,
+            nickname: base.nickname || other.nickname,
+            avatarHash: base.avatarHash || other.avatarHash,
+            online: existingOnline || nextOnline
+          });
+        }
+      }
+
+      this.allShares = Array.from(shareMap.values());
+      this.allMembers = Array.from(memberMap.values());
+    } catch (e) {
+      console.warn('[CommunityStore] refreshCrossRoomData error:', e);
+    }
+  }
+
   async selectRoom(roomId: string) {
     this.activeMode = 'room';
     this.activeRoomId = roomId;
@@ -271,11 +458,54 @@ class CommunityStore {
     this.activeMode = 'dm';
     this.activeDmPeerId = peerId;
     try {
-      const dms = await (AppAPI as any).GetDMMessages?.(peerId, 0, 80);
+      const [dms] = await Promise.all([
+        (AppAPI as any).GetDMMessages?.(peerId, 0, 80),
+        this.refreshDMConversations(),
+        this.refreshCrossRoomData()
+      ]);
       this.dmMessages = Array.isArray(dms) ? dms : [];
-      await this.refreshDMConversations();
     } catch (e) {
       console.warn('[CommunityStore] selectDM error:', e);
+    }
+  }
+
+  async loadOlderRoomMessages(roomId: string): Promise<boolean> {
+    if (!roomId || this.roomMessages.length === 0) return false;
+    const oldest = this.roomMessages[0];
+    if (!oldest?.timestamp) return false;
+    try {
+      const older = await (AppAPI as any).GetRoomMessages?.(roomId, oldest.timestamp, 80);
+      if (!Array.isArray(older) || older.length === 0) return false;
+      if (this.activeRoomId !== roomId) return false;
+      const existing = new Set(this.roomMessages.map((m) => m.msgId));
+      const unique = older.filter((m: CommunityMessage) => !existing.has(m.msgId));
+      if (unique.length === 0) return false;
+      this.roomMessages = [...unique, ...this.roomMessages].sort(
+        (a, b) => a.timestamp - b.timestamp || a.lamportClock - b.lamportClock
+      );
+      return older.length >= 80;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadOlderDMMessages(peerId: string): Promise<boolean> {
+    if (!peerId || this.dmMessages.length === 0) return false;
+    const oldest = this.dmMessages[0];
+    if (!oldest?.timestamp) return false;
+    try {
+      const older = await (AppAPI as any).GetDMMessages?.(peerId, oldest.timestamp, 80);
+      if (!Array.isArray(older) || older.length === 0) return false;
+      if (this.activeDmPeerId !== peerId) return false;
+      const existing = new Set(this.dmMessages.map((m) => m.msgId));
+      const unique = older.filter((m: CommunityDM) => !existing.has(m.msgId));
+      if (unique.length === 0) return false;
+      this.dmMessages = [...unique, ...this.dmMessages].sort(
+        (a, b) => a.timestamp - b.timestamp
+      );
+      return older.length >= 80;
+    } catch {
+      return false;
     }
   }
 
@@ -296,6 +526,8 @@ class CommunityStore {
     if (peerId === this.status.peerId) return this.status.nickname || 'Вы';
     const member = this.roomMembers.find((m) => m.peerId === peerId);
     if (member?.nickname) return member.nickname;
+    const anyMember = this.allMembers.find((m) => m.peerId === peerId);
+    if (anyMember?.nickname) return anyMember.nickname;
     const conv = this.dmConversations.find((c) => c.peerId === peerId);
     if (conv?.nickname) return conv.nickname;
     return peerId.slice(0, 8);
@@ -305,6 +537,8 @@ class CommunityStore {
     if (peerId === this.status.peerId) return this.status.avatarHash || '';
     const member = this.roomMembers.find((m) => m.peerId === peerId);
     if (member?.avatarHash) return member.avatarHash;
+    const anyMember = this.allMembers.find((m) => m.peerId === peerId);
+    if (anyMember?.avatarHash) return anyMember.avatarHash;
     const conv = this.dmConversations.find((c) => c.peerId === peerId);
     return conv?.avatarHash || '';
   }

@@ -30,7 +30,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.1"
+const AppVersion = "1.3.3"
 
 // App struct
 type App struct {
@@ -202,6 +202,8 @@ func (a *App) startup(ctx context.Context) {
 		a.community = commSvc
 		a.downloader.SetP2PEngine(commSvc.TransferEngine())
 		commSvc.Start(ctx)
+		a.emitEvent("community:state", commSvc.GetStatus())
+		a.emitEvent("community:ready", nil)
 		log.Printf("[Community] P2P service ready (peerId=%s)", commSvc.Identity().PeerID)
 	}
 

@@ -71,6 +71,20 @@ func (dm *DownloadManager) calculateSpeedAndEmit() {
 					task.lastWireBytes = wireBytes
 					task.mu.Unlock()
 				}
+			} else if task.IsP2P {
+				wireBytes := task.p2pWireBytes.Load()
+				if wireBytes > 0 {
+					task.mu.Lock()
+					if task.lastWireBytes == 0 {
+						overrideDelta = wireBytes
+					} else if wireBytes >= task.lastWireBytes {
+						overrideDelta = wireBytes - task.lastWireBytes
+					} else {
+						overrideDelta = wireBytes
+					}
+					task.lastWireBytes = wireBytes
+					task.mu.Unlock()
+				}
 			}
 			if overrideDelta >= 0 {
 				UpdateTaskMetrics(task, now, overrideDelta)

@@ -1229,7 +1229,7 @@ func (s *CommunityService) handleShareListRequest(fromPeerID string, msg CtrlMes
 
 const (
 	manifestInlineLimit  = 32 * 1024
-	manifestChunkRawSize = 24 * 1024
+	manifestChunkRawSize = 12 * 1024
 	manifestMaxChunks    = 4096
 	manifestMaxAsmBytes  = 32 * 1024 * 1024
 	manifestMaxGunzipped = 64 * 1024 * 1024
@@ -1268,7 +1268,24 @@ func (s *CommunityService) handleFullManifestRequest(fromPeerID string, msg Ctrl
 	}
 
 	roomID, shareID, manifestHash := rec.RoomID, rec.ShareID, rec.ManifestHash
+	sendKey := fromPeerID + ":" + shareID
+	s.manifestSendMu.Lock()
+	if s.manifestSending == nil {
+		s.manifestSending = make(map[string]time.Time)
+	}
+	if startedAt, active := s.manifestSending[sendKey]; active && time.Since(startedAt) < 20*time.Second {
+		s.manifestSendMu.Unlock()
+		return
+	}
+	s.manifestSending[sendKey] = time.Now()
+	s.manifestSendMu.Unlock()
+
 	go func() {
+		defer func() {
+			s.manifestSendMu.Lock()
+			delete(s.manifestSending, sendKey)
+			s.manifestSendMu.Unlock()
+		}()
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		if _, err := gz.Write(raw); err != nil {
@@ -1286,12 +1303,17 @@ func (s *CommunityService) handleFullManifestRequest(fromPeerID string, msg Ctrl
 			log.Printf("[Community/Shares] manifest %s chunk count out of bounds: %d", shareID, total)
 			return
 		}
+		isRelayed := s.mesh.IsRelayed(fromPeerID)
 		for i := 0; i < total; i++ {
-			for wait := 0; wait < 400 && s.mesh.CtrlBufferedAmount(fromPeerID) > 512*1024; wait++ {
+			for wait := 0; wait < 1000 && s.mesh.CtrlBufferedAmount(fromPeerID) > 64*1024; wait++ {
 				if s.ctx != nil && s.ctx.Err() != nil {
 					return
 				}
-				time.Sleep(25 * time.Millisecond)
+				time.Sleep(15 * time.Millisecond)
+			}
+			if isRelayed && i > 0 {
+				// Respect TURN 32 KB/s limiter so ICE keepalives never starve.
+				time.Sleep(600 * time.Millisecond)
 			}
 			start := i * manifestChunkRawSize
 			end := start + manifestChunkRawSize
@@ -1356,6 +1378,9 @@ func (s *CommunityService) handleFullManifestChunk(fromPeerID string, msg CtrlMe
 		asm.chunks[msg.ChunkIndex] = cp
 		asm.received++
 		asm.totalBytes += len(cp)
+		if s.transfer != nil {
+			s.transfer.NotifyManifestProgress(msg.ShareID)
+		}
 	}
 	if asm.received < msg.TotalChunks {
 		s.manifestAsmMu.Unlock()
@@ -1427,7 +1452,7 @@ func (s *CommunityService) FetchFullManifest(ctx context.Context, roomID, shareI
 		return nil, errors.New("комната не найдена")
 	}
 
-	waitCh := s.transfer.RegisterManifestWaiter(shareID)
+	waitCh, progressCh := s.transfer.RegisterManifestWaiter(shareID)
 	defer s.transfer.RemoveManifestWaiter(shareID)
 
 	sendReq := func() int {
@@ -1445,10 +1470,21 @@ func (s *CommunityService) FetchFullManifest(ctx context.Context, roomID, shareI
 	if sendReq() == 0 {
 		return nil, errors.New("в комнате нет онлайн-участников")
 	}
-	timeout := time.NewTimer(30 * time.Second)
-	defer timeout.Stop()
-	retryTicker := time.NewTicker(10 * time.Second)
-	defer retryTicker.Stop()
+	resetTimer := func(t *time.Timer, d time.Duration) {
+		if !t.Stop() {
+			select {
+			case <-t.C:
+			default:
+			}
+		}
+		t.Reset(d)
+	}
+	idleTimer := time.NewTimer(20 * time.Second)
+	defer idleTimer.Stop()
+	retryTimer := time.NewTimer(10 * time.Second)
+	defer retryTimer.Stop()
+	maxTimer := time.NewTimer(120 * time.Second)
+	defer maxTimer.Stop()
 	for {
 		select {
 		case got := <-waitCh:
@@ -1456,9 +1492,15 @@ func (s *CommunityService) FetchFullManifest(ctx context.Context, roomID, shareI
 				return nil, errors.New("не удалось получить манифест")
 			}
 			return got, nil
-		case <-retryTicker.C:
+		case <-progressCh:
+			resetTimer(idleTimer, 20*time.Second)
+			resetTimer(retryTimer, 12*time.Second)
+		case <-retryTimer.C:
 			sendReq()
-		case <-timeout.C:
+			resetTimer(retryTimer, 10*time.Second)
+		case <-idleTimer.C:
+			return nil, errors.New("таймаут получения манифеста от сидеров")
+		case <-maxTimer.C:
 			return nil, errors.New("таймаут получения манифеста от сидеров")
 		case <-ctx.Done():
 			return nil, ctx.Err()

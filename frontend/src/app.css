@@ -474,3 +474,89 @@
   will-change: transform, opacity;
   backface-visibility: hidden;
 }
+
+/* ─── Sidebar Accent Seam Highlight & Micro-Dot Wash ────────── */
+.sidebar-accent-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 54px;
+  pointer-events: none;
+  z-index: 10;
+  background:
+    linear-gradient(
+      to bottom,
+      transparent 8%,
+      color-mix(in oklab, var(--color-accent) 12%, transparent) 52%,
+      transparent 92%
+    ) 0 0 / 1px 100% no-repeat,
+    radial-gradient(
+      ellipse 100% 42% at 0% 52%,
+      color-mix(in oklab, var(--color-accent) 7.5%, transparent) 0%,
+      color-mix(in oklab, var(--color-accent) 2.5%, transparent) 42%,
+      transparent 100%
+    );
+}
+
+.sidebar-accent-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--color-accent) 15%, transparent) 0.7px,
+    transparent 0.85px
+  );
+  background-size: 5px 5px;
+  mask-image: radial-gradient(ellipse 88% 36% at 0% 52%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.3) 40%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 36% at 0% 52%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.3) 40%, transparent 100%);
+}
+
+:root[data-theme="light"] .sidebar-accent-edge {
+  background:
+    linear-gradient(
+      to bottom,
+      transparent 8%,
+      color-mix(in oklab, var(--color-accent) 11%, transparent) 52%,
+      transparent 92%
+    ) 0 0 / 1px 100% no-repeat,
+    radial-gradient(
+      ellipse 100% 42% at 0% 52%,
+      color-mix(in oklab, var(--color-accent) 5.5%, transparent) 0%,
+      color-mix(in oklab, var(--color-accent) 2%, transparent) 42%,
+      transparent 100%
+    );
+}
+
+:root[data-theme="light"] .sidebar-accent-edge::after {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--color-accent) 12%, transparent) 0.7px,
+    transparent 0.85px
+  );
+}
+
+/* ─── Community Chat Vector Pattern Background ────────── */
+.chat-pattern-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-color: color-mix(in oklab, #94a3b8 80%, var(--color-accent));
+  opacity: 0.05;
+  mask-image: url('./assets/images/chatbg.svg');
+  -webkit-mask-image: url('./assets/images/chatbg.svg');
+  mask-repeat: repeat;
+  -webkit-mask-repeat: repeat;
+  mask-size: 520px 520px;
+  -webkit-mask-size: 520px 520px;
+  mask-position: center top;
+  -webkit-mask-position: center top;
+}
+
+:root[data-theme="light"] .chat-pattern-bg {
+  background-color: color-mix(in oklab, #475569 80%, var(--color-accent));
+  opacity: 0.075;
+}

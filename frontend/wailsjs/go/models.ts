@@ -168,6 +168,22 @@ export namespace collections {
 
 export namespace community {
 	
+	export class BannedPeerDTO {
+	    peerId: string;
+	    nickname: string;
+	    avatarHash: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BannedPeerDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.peerId = source["peerId"];
+	        this.nickname = source["nickname"];
+	        this.avatarHash = source["avatarHash"];
+	    }
+	}
 	export class CommunityStatus {
 	    enabled: boolean;
 	    state: string;

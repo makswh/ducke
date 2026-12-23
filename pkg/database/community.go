@@ -344,6 +344,35 @@ func (d *Database) GetCommunityMessages(roomID string, beforeTs int64, limit int
 	return out, nil
 }
 
+// GetCommunityMessage returns a single message record by room and message ID.
+func (d *Database) GetCommunityMessage(roomID, msgID string) (*CommunityMessageRecord, error) {
+	row := d.db.QueryRow(`
+		SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+		       kind, body, reply_to_msg_id, attachment_json, created_at
+		FROM community_messages
+		WHERE room_id = ? AND msg_id = ?
+	`, roomID, msgID)
+	var m CommunityMessageRecord
+	if err := row.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
+		&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
+// DeleteCommunityMessage removes a message from a room's local history.
+func (d *Database) DeleteCommunityMessage(roomID, msgID string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`DELETE FROM community_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
+		return err
+	}, 3)
+}
+
 // GetRecentRoomEnvelopes returns signed encrypted envelopes since sinceTs for P2P catch-up sync.
 func (d *Database) GetRecentRoomEnvelopes(roomID string, sinceTs int64, limit int) ([][]byte, error) {
 	if limit <= 0 || limit > 500 {

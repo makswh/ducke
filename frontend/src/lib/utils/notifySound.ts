@@ -1,4 +1,4 @@
-import { ICQ_CODE_MAP } from './icqEmojis';
+import { STICKER_CODE_MAP } from './retroStickers';
 
 let audioCtx: AudioContext | null = null;
 let lastSoundAt = 0;
@@ -68,13 +68,13 @@ export function playMessageSound(kind: 'room' | 'dm' = 'room') {
   } catch {}
 }
 
-const ICQ_TOKEN_RE = /(:[a-z0-9_+-]+:|\*[A-Z][A-Z ]{0,12}\*)/gi;
+const STICKER_TOKEN_RE = /(:[a-z0-9_+-]+:|\*[A-Z][A-Z ]{0,12}\*)/gi;
 
 export function formatNotificationBody(body: string): string {
   if (!body) return '';
-  return body.replace(ICQ_TOKEN_RE, (raw) => {
+  return body.replace(STICKER_TOKEN_RE, (raw) => {
     const key = raw.startsWith('*') ? raw.toUpperCase() : raw.toLowerCase();
-    const emoji = ICQ_CODE_MAP[key];
-    return emoji ? `[${emoji.label}]` : raw;
+    const sticker = STICKER_CODE_MAP[key];
+    return sticker ? `[${sticker.label}]` : raw;
   });
 }

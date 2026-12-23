@@ -14,6 +14,7 @@ import (
 // P2PProgressUpdate carries live transfer metrics from pkg/community into DownloadManager.
 type P2PProgressUpdate struct {
 	DownloadedBytes int64
+	WireBytes       int64
 	TotalBytes      int64
 	CurrentFile     string
 	FileIndex       int
@@ -153,6 +154,8 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	task.cancelFunc = cancel
 	task.Status = StatusDownloading
 	task.ErrorMessage = ""
+	task.p2pWireBytes.Store(0)
+	task.lastWireBytes = 0
 	if task.limiter == nil {
 		task.limiter = NewRateLimiter(dm.cfgManager.GetSettings().MaxSpeedKBps)
 	}
@@ -176,14 +179,19 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 			return
 		}
 		task.DownloadedBytes.Store(upd.DownloadedBytes)
+		if upd.WireBytes > 0 {
+			task.p2pWireBytes.Store(upd.WireBytes)
+		}
 		task.mu.Lock()
 		if upd.TotalBytes > 0 {
 			task.TotalBytes = upd.TotalBytes
 		}
-		if upd.CurrentFile != "" {
-			task.currentFile = upd.CurrentFile
-		} else if upd.StatusNote != "" {
+		if upd.StatusNote != "" {
 			task.currentFile = upd.StatusNote
+		} else if upd.CurrentFile != "" {
+			task.currentFile = upd.CurrentFile
+		} else if upd.DownloadedBytes > 0 || upd.WireBytes > 0 {
+			task.currentFile = "Загрузка данных..."
 		}
 		if upd.TotalFiles > 0 {
 			task.totalFiles = upd.TotalFiles

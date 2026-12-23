@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -589,6 +591,127 @@ func (s *CommunityService) handleKeyRotation(senderPeerID string, p DMPayload) {
 	}
 	if s.emit != nil {
 		s.emit("community:room:updated", roomRec.RoomID)
+	}
+}
+
+func messageTombstoneSignBytes(t *MessageTombstone) []byte {
+	return []byte(strings.Join([]string{
+		"ducke-msg-tombstone-v1",
+		t.RoomID,
+		t.MsgID,
+		t.DeletedByPeerID,
+		strconv.FormatInt(t.DeletedAt, 10),
+	}, "\n"))
+}
+
+func canDeleteMessage(manifest *crypto.RoomManifest, actorPeerID, msgSenderPeerID string) bool {
+	if actorPeerID == msgSenderPeerID {
+		return true
+	}
+	ownerID, err := manifest.OwnerPeerID()
+	if err == nil && actorPeerID == ownerID {
+		return true
+	}
+	if manifest.IsModerator(actorPeerID) && msgSenderPeerID != ownerID && !manifest.IsModerator(msgSenderPeerID) {
+		return true
+	}
+	return false
+}
+
+func verifyMessageTombstone(t *MessageTombstone, manifest *crypto.RoomManifest, msgSenderPeerID string) error {
+	if t == nil || t.MsgID == "" || t.RoomID == "" || t.DeletedByPeerID == "" {
+		return errors.New("invalid message tombstone")
+	}
+	pubBytes, err := base64.StdEncoding.DecodeString(t.DeletedByPubKey)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return errors.New("invalid deletedByPubKey")
+	}
+	if signalproto.DerivePeerID(ed25519.PublicKey(pubBytes)) != t.DeletedByPeerID {
+		return errors.New("deletedByPubKey does not match deletedByPeerId")
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(t.Signature)
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		return errors.New("invalid tombstone signature encoding")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), messageTombstoneSignBytes(t), sigBytes) {
+		return errors.New("tombstone signature verification failed")
+	}
+	if !canDeleteMessage(manifest, t.DeletedByPeerID, msgSenderPeerID) {
+		return errors.New("unauthorized message deletion")
+	}
+	return nil
+}
+
+// DeleteRoomMessage deletes a message locally (author, owner, or moderator for regular members)
+// and broadcasts a signed tombstone to room peers.
+func (s *CommunityService) DeleteRoomMessage(roomID, msgID string) error {
+	roomRec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || roomRec == nil {
+		return errors.New("комната не найдена")
+	}
+	msgRec, err := s.db.GetCommunityMessage(roomID, msgID)
+	if err != nil {
+		return err
+	}
+	if msgRec == nil {
+		return nil
+	}
+	var manifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+	if !canDeleteMessage(&manifest, s.id.PeerID, msgRec.SenderPeerID) {
+		return errors.New("недостаточно прав для удаления этого сообщения")
+	}
+	if err := s.db.DeleteCommunityMessage(roomID, msgID); err != nil {
+		return err
+	}
+	tomb := &MessageTombstone{
+		MsgID:           msgID,
+		RoomID:          roomID,
+		DeletedByPeerID: s.id.PeerID,
+		DeletedByPubKey: base64.StdEncoding.EncodeToString(s.id.SignPub),
+		DeletedAt:       time.Now().Unix(),
+	}
+	tomb.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, messageTombstoneSignBytes(tomb)))
+	s.mesh.BroadcastCtrl(roomRec.RendezvousID, CtrlMessage{
+		Type:         "msg_delete",
+		RoomID:       roomID,
+		MsgTombstone: tomb,
+	}, "")
+	if s.emit != nil {
+		s.emit("community:message:deleted", map[string]string{
+			"roomId": roomID,
+			"msgId":  msgID,
+		})
+	}
+	return nil
+}
+
+func (s *CommunityService) handleMessageDelete(peerID string, msg CtrlMessage) {
+	t := msg.MsgTombstone
+	if t == nil || t.RoomID == "" || t.MsgID == "" {
+		return
+	}
+	roomRec, _ := s.db.GetCommunityRoom(t.RoomID)
+	if roomRec == nil {
+		return
+	}
+	msgRec, _ := s.db.GetCommunityMessage(t.RoomID, t.MsgID)
+	if msgRec == nil {
+		return
+	}
+	var manifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+	if err := verifyMessageTombstone(t, &manifest, msgRec.SenderPeerID); err != nil {
+		return
+	}
+	if err := s.db.DeleteCommunityMessage(t.RoomID, t.MsgID); err != nil {
+		return
+	}
+	if s.emit != nil {
+		s.emit("community:message:deleted", map[string]string{
+			"roomId": t.RoomID,
+			"msgId":  t.MsgID,
+		})
 	}
 }
 

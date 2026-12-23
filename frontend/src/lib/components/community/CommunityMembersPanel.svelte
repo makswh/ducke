@@ -1,21 +1,28 @@
 <script lang="ts">
-  import { ChatCircleText, Copy, Shield, Prohibit, User } from 'phosphor-svelte';
+  import { ChatCircleText, Copy, Shield, Prohibit } from 'phosphor-svelte';
   import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import { themeStore } from '../../stores/theme.svelte';
+  import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
   import type { RoomMember, RoomSummary } from '../../types/community';
 
   let {
     room,
     members = [],
     onOpenDM = (_peerId: string) => {},
-    onRefresh = () => {}
+    onRefresh = () => {},
+    onToast = (_msg: string) => {}
   }: {
     room: RoomSummary;
     members: RoomMember[];
     onOpenDM: (peerId: string) => void;
     onRefresh: () => void;
+    onToast?: (msg: string) => void;
   } = $props();
 
   let actionError = $state('');
+  let confirmBanPeerId = $state<string | null>(null);
+  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  let isLight = $derived(themeStore.resolvedTheme === 'light');
 
   function connLabel(ct: string): string {
     switch (ct) {
@@ -41,7 +48,9 @@
   async function toggleMod(member: RoomMember) {
     actionError = '';
     try {
-      await AppAPI.SetRoomModerator(room.roomId, member.peerId, member.role !== 'moderator');
+      const nextMod = member.role !== 'moderator';
+      await AppAPI.SetRoomModerator(room.roomId, member.peerId, nextMod);
+      onToast(nextMod ? `${member.nickname} назначен модератором` : `С ${member.nickname} сняты права модератора`);
       onRefresh();
     } catch (e: any) {
       actionError = e?.message || String(e);
@@ -49,9 +58,19 @@
   }
 
   async function banPeer(member: RoomMember) {
+    if (confirmBanPeerId !== member.peerId) {
+      confirmBanPeerId = member.peerId;
+      if (confirmTimer) clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(() => {
+        if (confirmBanPeerId === member.peerId) confirmBanPeerId = null;
+      }, 3500);
+      return;
+    }
+    confirmBanPeerId = null;
     actionError = '';
     try {
       await AppAPI.BanRoomPeer(room.roomId, member.peerId);
+      onToast(`${member.nickname} забанен, ключ комнаты обновлён`);
       onRefresh();
     } catch (e: any) {
       actionError = e?.message || String(e);
@@ -60,6 +79,7 @@
 
   function copyID(id: string) {
     navigator.clipboard?.writeText(id).catch(() => {});
+    onToast('PeerID скопирован');
   }
 </script>
 
@@ -77,10 +97,15 @@
 
   <div class="-mx-3 space-y-0.5">
     {#each members as member (member.peerId)}
+      {@const color = peerColorForTheme(member.peerId, isLight)}
+      {@const confirmingBan = confirmBanPeerId === member.peerId}
       <div class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[7px] hover:bg-white/[0.04] transition-colors duration-150">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-8 h-8 rounded-[6px] bg-white/[0.05] flex items-center justify-center text-white/45 flex-shrink-0">
-            <User size={15} />
+          <div
+            class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-semibold flex-shrink-0"
+            style="background-color: {color}20; color: {color}"
+          >
+            {peerInitials(member.nickname)}
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -134,11 +159,16 @@
               <button
                 type="button"
                 onclick={() => banPeer(member)}
-                title="Забанить с ротацией ключа комнаты"
+                title={confirmingBan ? 'Подтвердить бан с ротацией ключа' : 'Забанить с ротацией ключа комнаты'}
                 aria-label="Забанить участника"
-                class="p-1.5 rounded-[6px] text-white/40 hover:text-rose-300 hover:bg-rose-500/15 transition-colors duration-150 cursor-pointer"
+                class="h-7 px-2 rounded-[6px] flex items-center gap-1 text-[11px] transition-colors duration-150 cursor-pointer {confirmingBan
+                  ? 'bg-rose-500/20 text-rose-300 font-medium'
+                  : 'text-white/40 hover:text-rose-300 hover:bg-rose-500/15'}"
               >
                 <Prohibit size={14} />
+                {#if confirmingBan}
+                  <span>Забанить?</span>
+                {/if}
               </button>
             {/if}
           {/if}

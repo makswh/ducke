@@ -1,6 +1,7 @@
 package community
 
 import (
+	"container/list"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -8,10 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeebo/blake3"
@@ -29,13 +34,157 @@ const (
 	swarmMsgPieceData byte = 4
 	swarmMsgPieceErr  byte = 5
 
-	swarmHeaderLen = 1 + 64
-	swarmSubChunk  = 32768 // 32 KiB slices so frames stay well below Pion SCTP's 64 KiB max message size
-	stateFileName  = ".ducke.p2p.state"
+	swarmHeaderLen       = 1 + 64
+	swarmSubChunk        = 16384 // 16 KiB slices for low loss amplification on WAN
+	swarmSubChunkLarge   = 32768 // 32 KiB slices for pieces > 2 MiB (129 chunks for 4 MiB)
+	swarmSubChunkXLarge  = 49152 // 48 KiB slices for pieces > 4 MiB (176 chunks for 8 MiB)
+	fileHandleCacheCap   = 32
+	roomAuthCacheTTL     = 2 * time.Second
+	stateFileName        = ".ducke.p2p.state"
 )
+
+type cachedRoomAuth struct {
+	roomKey   []byte
+	banned    map[string]bool
+	expiresAt time.Time
+}
+
+type fileCacheEntry struct {
+	path string
+	file *os.File
+}
+
+type fileHandleCache struct {
+	mu    sync.Mutex
+	cap   int
+	write bool
+	order *list.List
+	items map[string]*list.Element
+}
+
+func newFileHandleCache(cap int, write bool) *fileHandleCache {
+	if cap <= 0 {
+		cap = fileHandleCacheCap
+	}
+	return &fileHandleCache{
+		cap:   cap,
+		write: write,
+		order: list.New(),
+		items: make(map[string]*list.Element, cap),
+	}
+}
+
+func (c *fileHandleCache) get(fullPath string) (*os.File, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[fullPath]; ok {
+		c.order.MoveToFront(el)
+		return el.Value.(*fileCacheEntry).file, nil
+	}
+	var f *os.File
+	var err error
+	if c.write {
+		f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil && errors.Is(err, os.ErrNotExist) {
+			if mkErr := os.MkdirAll(filepath.Dir(fullPath), 0755); mkErr != nil {
+				return nil, mkErr
+			}
+			f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
+		}
+	} else {
+		f, err = os.Open(fullPath)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c.order.Len() >= c.cap {
+		if oldest := c.order.Back(); oldest != nil {
+			ent := oldest.Value.(*fileCacheEntry)
+			_ = ent.file.Close()
+			delete(c.items, ent.path)
+			c.order.Remove(oldest)
+		}
+	}
+	el := c.order.PushFront(&fileCacheEntry{path: fullPath, file: f})
+	c.items[fullPath] = el
+	return f, nil
+}
+
+func (c *fileHandleCache) closeAll() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for el := c.order.Front(); el != nil; el = el.Next() {
+		_ = el.Value.(*fileCacheEntry).file.Close()
+	}
+	c.order.Init()
+	clear(c.items)
+}
+
+func (c *fileHandleCache) closeDir(dir string) {
+	if c == nil || dir == "" {
+		return
+	}
+	cleanDir := filepath.Clean(dir)
+	prefix := cleanDir + string(os.PathSeparator)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for el := c.order.Front(); el != nil; {
+		next := el.Next()
+		ent := el.Value.(*fileCacheEntry)
+		cp := filepath.Clean(ent.path)
+		if cp == cleanDir || len(cp) > len(prefix) && cp[:len(prefix)] == prefix {
+			_ = ent.file.Close()
+			delete(c.items, ent.path)
+			c.order.Remove(el)
+		}
+		el = next
+	}
+}
+
+func computeFileOffsets(files []ShareFileEntry) []int64 {
+	offsets := make([]int64, len(files))
+	var cursor int64
+	for i, fe := range files {
+		offsets[i] = cursor
+		cursor += fe.Size
+	}
+	return offsets
+}
+
+func firstFileIdxForOffset(offsets []int64, files []ShareFileEntry, start int64) int {
+	if len(files) == 0 {
+		return 0
+	}
+	idx := sort.Search(len(files), func(i int) bool {
+		return offsets[i]+files[i].Size > start
+	})
+	if idx >= len(files) {
+		return len(files) - 1
+	}
+	return idx
+}
+
+func fileForPiece(m *SharedFolderManifest, offsets []int64, pieceIdx int) (string, int) {
+	if m == nil || len(m.Files) == 0 {
+		return "", 0
+	}
+	if len(offsets) != len(m.Files) {
+		offsets = computeFileOffsets(m.Files)
+	}
+	pieceStart := int64(pieceIdx) * m.PieceSize
+	if pieceStart < 0 {
+		pieceStart = 0
+	}
+	idx := firstFileIdxForOffset(offsets, m.Files, pieceStart)
+	return m.Files[idx].RelPath, idx + 1
+}
 
 type localSeedEntry struct {
 	manifest *SharedFolderManifest
+	offsets  []int64
 	localDir string
 	roomID   string
 }
@@ -48,9 +197,12 @@ type p2pDownloadState struct {
 }
 
 type pieceDelivery struct {
-	pieceIdx uint32
-	data     []byte
-	errText  string
+	pieceIdx   uint32
+	reqID      uint32
+	fromPeerID string
+	parts      [][]byte
+	totalSize  int
+	errText    string
 }
 
 type pieceAsmKey struct {
@@ -63,6 +215,7 @@ type pieceAssembler struct {
 	received int
 	total    int
 	size     int
+	lastRecv time.Time
 }
 
 type activeSwarmJob struct {
@@ -70,7 +223,10 @@ type activeSwarmJob struct {
 	roomKey      []byte
 	pieceCh      chan pieceDelivery
 	asmMu        sync.Mutex
+	activeReqs   map[uint32]uint32
 	pieceAsm     map[pieceAsmKey]*pieceAssembler
+	peerLastRecv map[string]time.Time
+	wireBytes    atomic.Int64
 }
 
 type uploadTracker struct {
@@ -89,6 +245,46 @@ type uploadTracker struct {
 	lastActive    time.Time
 }
 
+type pieceServeReq struct {
+	manifestHash string
+	pieceIdx     uint32
+	reqID        uint32
+}
+
+type preparedPiece struct {
+	entry        *localSeedEntry
+	manifestHash string
+	pieceIdx     uint32
+	reqID        uint32
+	sealed       []byte
+	errMsg       string
+}
+
+type peerUploadPipe struct {
+	peerID    string
+	reqCh     chan pieceServeReq
+	prepCh    chan preparedPiece
+	fileCache *fileHandleCache
+	dedupMu   sync.Mutex
+	queued    map[string]uint32
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stopCh    chan struct{}
+	once      sync.Once
+}
+
+func (p *peerUploadPipe) stop() {
+	p.once.Do(func() {
+		p.cancel()
+		close(p.stopCh)
+	})
+}
+
+type manifestWaiter struct {
+	resultCh   chan *SharedFolderManifest
+	progressCh chan struct{}
+}
+
 // TransferEngine implements downloader.P2PTransferEngine and serves seeded chunks.
 type TransferEngine struct {
 	svc *CommunityService
@@ -99,11 +295,17 @@ type TransferEngine struct {
 	activeJobs    map[string]*activeSwarmJob
 
 	waitersMu       sync.Mutex
-	manifestWaiters map[string]chan *SharedFolderManifest
+	manifestWaiters map[string]*manifestWaiter
+
+	sendMu      sync.Mutex
+	peerSenders map[string]*peerUploadPipe
 
 	uploadMu       sync.Mutex
 	uploads        map[string]*uploadTracker
 	lastUploadEmit time.Time
+
+	roomAuthMu    sync.Mutex
+	roomAuthCache map[string]cachedRoomAuth
 
 	uploadLimiter *downloader.RateLimiter
 }
@@ -116,12 +318,46 @@ func NewTransferEngine(svc *CommunityService) *TransferEngine {
 		localSeeders:    make(map[string]*localSeedEntry),
 		remoteSeeders:   make(map[string]map[string]time.Time),
 		activeJobs:      make(map[string]*activeSwarmJob),
-		manifestWaiters: make(map[string]chan *SharedFolderManifest),
+		manifestWaiters: make(map[string]*manifestWaiter),
+		peerSenders:     make(map[string]*peerUploadPipe),
 		uploads:         make(map[string]*uploadTracker),
+		roomAuthCache:   make(map[string]cachedRoomAuth),
 		uploadLimiter:   downloader.NewRateLimiter(maxUp),
 	}
 	te.loadExistingSeeders()
 	return te
+}
+
+func (te *TransferEngine) getRoomAuth(roomID string) (roomKey []byte, banned map[string]bool, ok bool) {
+	now := time.Now()
+	te.roomAuthMu.Lock()
+	if te.roomAuthCache == nil {
+		te.roomAuthCache = make(map[string]cachedRoomAuth)
+	}
+	if cached, hit := te.roomAuthCache[roomID]; hit && now.Before(cached.expiresAt) {
+		te.roomAuthMu.Unlock()
+		return cached.roomKey, cached.banned, true
+	}
+	te.roomAuthMu.Unlock()
+
+	roomRec, _ := te.svc.db.GetCommunityRoom(roomID)
+	if roomRec == nil {
+		return nil, nil, false
+	}
+	var rm crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &rm)
+	banMap := make(map[string]bool, len(rm.BannedPeers))
+	for _, pid := range rm.BannedPeers {
+		banMap[pid] = true
+	}
+	te.roomAuthMu.Lock()
+	te.roomAuthCache[roomID] = cachedRoomAuth{
+		roomKey:   roomRec.RoomKey,
+		banned:    banMap,
+		expiresAt: now.Add(roomAuthCacheTTL),
+	}
+	te.roomAuthMu.Unlock()
+	return roomRec.RoomKey, banMap, true
 }
 
 func (te *TransferEngine) UpdateUploadLimit(kbps int) {
@@ -174,9 +410,11 @@ func (te *TransferEngine) loadExistingSeeders() {
 
 // RegisterLocalSeeder enables seeding chunks for manifest from localDir.
 func (te *TransferEngine) RegisterLocalSeeder(m *SharedFolderManifest, localDir string) {
+	offsets := computeFileOffsets(m.Files)
 	te.mu.Lock()
 	te.localSeeders[m.ManifestHash] = &localSeedEntry{
 		manifest: m,
+		offsets:  offsets,
 		localDir: localDir,
 		roomID:   m.RoomID,
 	}
@@ -186,8 +424,16 @@ func (te *TransferEngine) RegisterLocalSeeder(m *SharedFolderManifest, localDir 
 // UnregisterLocalSeeder stops serving chunks for manifestHash.
 func (te *TransferEngine) UnregisterLocalSeeder(manifestHash string) {
 	te.mu.Lock()
+	entry := te.localSeeders[manifestHash]
 	delete(te.localSeeders, manifestHash)
 	te.mu.Unlock()
+	if entry != nil && entry.localDir != "" {
+		te.sendMu.Lock()
+		for _, p := range te.peerSenders {
+			p.fileCache.closeDir(entry.localDir)
+		}
+		te.sendMu.Unlock()
+	}
 
 	var rooms []string
 	te.uploadMu.Lock()
@@ -272,6 +518,14 @@ func (te *TransferEngine) ClearRemoteSeeders(manifestHash string) {
 
 // RemovePeer drops a disconnected peer from remote seeder maps.
 func (te *TransferEngine) RemovePeer(peerID string) {
+	te.sendMu.Lock()
+	pipe := te.peerSenders[peerID]
+	delete(te.peerSenders, peerID)
+	te.sendMu.Unlock()
+	if pipe != nil {
+		pipe.stop()
+	}
+
 	te.mu.Lock()
 	for _, rm := range te.remoteSeeders {
 		delete(rm, peerID)
@@ -319,15 +573,21 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 	u.uploadedBytes += chunkBytes
 	u.windowBytes += chunkBytes
 	elapsed := now.Sub(u.windowStart).Seconds()
-	if elapsed >= 0.4 {
-		u.speedBps = int64(float64(u.windowBytes) / elapsed)
+	if elapsed >= 0.5 {
+		instant := float64(u.windowBytes) / elapsed
+		if u.speedBps == 0 {
+			u.speedBps = int64(instant)
+		} else {
+			u.speedBps = int64(0.6*instant + 0.4*float64(u.speedBps))
+		}
 		u.windowStart = now
 		u.windowBytes = 0
-	} else {
-		if elapsed < 0.1 {
-			elapsed = 0.1
+	} else if u.speedBps == 0 {
+		denom := elapsed
+		if denom < 0.1 {
+			denom = 0.1
 		}
-		u.speedBps = int64(float64(u.windowBytes) / elapsed)
+		u.speedBps = int64(float64(u.windowBytes) / denom)
 	}
 	allDone := false
 	if pieceComplete {
@@ -428,12 +688,27 @@ func (te *TransferEngine) ClearInactiveUploads(roomID string) {
 	}
 }
 
-func (te *TransferEngine) RegisterManifestWaiter(shareID string) chan *SharedFolderManifest {
-	ch := make(chan *SharedFolderManifest, 1)
+func (te *TransferEngine) RegisterManifestWaiter(shareID string) (chan *SharedFolderManifest, chan struct{}) {
+	w := &manifestWaiter{
+		resultCh:   make(chan *SharedFolderManifest, 1),
+		progressCh: make(chan struct{}, 1),
+	}
 	te.waitersMu.Lock()
-	te.manifestWaiters[shareID] = ch
+	te.manifestWaiters[shareID] = w
 	te.waitersMu.Unlock()
-	return ch
+	return w.resultCh, w.progressCh
+}
+
+func (te *TransferEngine) NotifyManifestProgress(shareID string) {
+	te.waitersMu.Lock()
+	w := te.manifestWaiters[shareID]
+	te.waitersMu.Unlock()
+	if w != nil {
+		select {
+		case w.progressCh <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (te *TransferEngine) RemoveManifestWaiter(shareID string) {
@@ -444,11 +719,11 @@ func (te *TransferEngine) RemoveManifestWaiter(shareID string) {
 
 func (te *TransferEngine) DeliverManifestResponse(shareID string, m *SharedFolderManifest) {
 	te.waitersMu.Lock()
-	ch := te.manifestWaiters[shareID]
+	w := te.manifestWaiters[shareID]
 	te.waitersMu.Unlock()
-	if ch != nil {
+	if w != nil {
 		select {
-		case ch <- m:
+		case w.resultCh <- m:
 		default:
 		}
 	}
@@ -500,7 +775,7 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		if len(payload) >= 8 {
 			reqID = binary.BigEndian.Uint32(payload[4:8])
 		}
-		go te.servePiece(fromPeerID, manifestHash, pieceIdx, reqID)
+		te.enqueuePieceServe(fromPeerID, manifestHash, pieceIdx, reqID)
 	case swarmMsgPieceData:
 		if len(payload) < 12 {
 			return
@@ -509,7 +784,7 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		reqID := binary.BigEndian.Uint32(payload[4:8])
 		subIdx := int(binary.BigEndian.Uint16(payload[8:10]))
 		subTotal := int(binary.BigEndian.Uint16(payload[10:12]))
-		if subTotal <= 0 || subTotal > 256 || subIdx < 0 || subIdx >= subTotal {
+		if subTotal <= 0 || subTotal > 2048 || subIdx < 0 || subIdx >= subTotal {
 			return
 		}
 		te.mu.RLock()
@@ -522,13 +797,25 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		copy(slice, payload[12:])
 
 		key := pieceAsmKey{pieceIdx: pieceIdx, reqID: reqID}
-		var assembled []byte
+		now := time.Now()
+		var deliver *pieceDelivery
 		job.asmMu.Lock()
+		if job.activeReqs != nil {
+			if curReq, active := job.activeReqs[pieceIdx]; !active || curReq != reqID {
+				job.asmMu.Unlock()
+				return
+			}
+		}
+		if job.peerLastRecv == nil {
+			job.peerLastRecv = make(map[string]time.Time)
+		}
+		job.peerLastRecv[fromPeerID] = now
 		asm := job.pieceAsm[key]
 		if asm == nil || asm.total != subTotal {
 			asm = &pieceAssembler{
-				parts: make([][]byte, subTotal),
-				total: subTotal,
+				parts:    make([][]byte, subTotal),
+				total:    subTotal,
+				lastRecv: now,
 			}
 			job.pieceAsm[key] = asm
 		}
@@ -536,20 +823,33 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 			asm.parts[subIdx] = slice
 			asm.received++
 			asm.size += len(slice)
+			asm.lastRecv = now
+			job.wireBytes.Add(int64(len(slice)))
 			if asm.received == asm.total {
-				assembled = make([]byte, 0, asm.size)
-				for _, p := range asm.parts {
-					assembled = append(assembled, p...)
+				deliver = &pieceDelivery{
+					pieceIdx:   pieceIdx,
+					reqID:      reqID,
+					fromPeerID: fromPeerID,
+					parts:      asm.parts,
+					totalSize:  asm.size,
 				}
 				delete(job.pieceAsm, key)
 			}
 		}
 		job.asmMu.Unlock()
 
-		if assembled != nil {
+		if deliver != nil {
 			select {
-			case job.pieceCh <- pieceDelivery{pieceIdx: pieceIdx, data: assembled}:
+			case job.pieceCh <- *deliver:
 			default:
+				// Avoid silently dropping completed pieces under burst load.
+				d := *deliver
+				go func() {
+					select {
+					case job.pieceCh <- d:
+					case <-time.After(5 * time.Second):
+					}
+				}()
 			}
 		}
 	case swarmMsgPieceErr:
@@ -561,99 +861,262 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		job := te.activeJobs[manifestHash]
 		te.mu.RUnlock()
 		if job != nil {
+			d := pieceDelivery{pieceIdx: pieceIdx, fromPeerID: fromPeerID, errText: string(payload[4:])}
 			select {
-			case job.pieceCh <- pieceDelivery{pieceIdx: pieceIdx, errText: string(payload[4:])}:
+			case job.pieceCh <- d:
 			default:
+				go func() {
+					select {
+					case job.pieceCh <- d:
+					case <-time.After(2 * time.Second):
+					}
+				}()
 			}
 		}
 	}
 }
 
-func (te *TransferEngine) servePiece(toPeerID, manifestHash string, pieceIdx, reqID uint32) {
-	sendErr := func(msg string) {
-		buf := make([]byte, 4+len(msg))
-		binary.BigEndian.PutUint32(buf[:4], pieceIdx)
-		copy(buf[4:], msg)
-		_ = te.svc.mesh.SendSwarm(toPeerID, encodeSwarmFrame(swarmMsgPieceErr, manifestHash, buf))
+func pieceDedupKey(manifestHash string, pieceIdx uint32) string {
+	return manifestHash + ":" + strconv.FormatUint(uint64(pieceIdx), 10)
+}
+
+func (te *TransferEngine) removeUploadPipe(pipe *peerUploadPipe) {
+	te.sendMu.Lock()
+	if te.peerSenders[pipe.peerID] == pipe {
+		delete(te.peerSenders, pipe.peerID)
+	}
+	te.sendMu.Unlock()
+	pipe.stop()
+}
+
+func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, pieceIdx, reqID uint32) {
+	te.sendMu.Lock()
+	if te.peerSenders == nil {
+		te.peerSenders = make(map[string]*peerUploadPipe)
+	}
+	pipe := te.peerSenders[toPeerID]
+	if pipe == nil {
+		pCtx, pCancel := context.WithCancel(context.Background())
+		pipe = &peerUploadPipe{
+			peerID:    toPeerID,
+			reqCh:     make(chan pieceServeReq, 64),
+			prepCh:    make(chan preparedPiece, 4),
+			fileCache: newFileHandleCache(fileHandleCacheCap, false),
+			queued:    make(map[string]uint32),
+			ctx:       pCtx,
+			cancel:    pCancel,
+			stopCh:    make(chan struct{}),
+		}
+		te.peerSenders[toPeerID] = pipe
+		go te.runUploadPrepStage(pipe)
+		go te.runUploadSendStage(pipe)
+	}
+	te.sendMu.Unlock()
+
+	key := pieceDedupKey(manifestHash, pieceIdx)
+	pipe.dedupMu.Lock()
+	if _, exists := pipe.queued[key]; exists {
+		pipe.queued[key] = reqID
+		pipe.dedupMu.Unlock()
+		return
+	}
+	pipe.queued[key] = reqID
+	pipe.dedupMu.Unlock()
+
+	req := pieceServeReq{manifestHash: manifestHash, pieceIdx: pieceIdx, reqID: reqID}
+	select {
+	case pipe.reqCh <- req:
+	default:
+		// Queue saturated; deliver asynchronously without blocking DataChannel OnMessage.
+		go func() {
+			select {
+			case pipe.reqCh <- req:
+			case <-pipe.stopCh:
+				pipe.dedupMu.Lock()
+				delete(pipe.queued, key)
+				pipe.dedupMu.Unlock()
+			}
+		}()
+	}
+}
+
+func (te *TransferEngine) runUploadPrepStage(pipe *peerUploadPipe) {
+	defer te.removeUploadPipe(pipe)
+	defer close(pipe.prepCh)
+	defer pipe.fileCache.closeAll()
+	idle := time.NewTimer(30 * time.Second)
+	defer idle.Stop()
+	// Release OS read handles quickly when idle so Windows users can rename/delete shared folders.
+	handleIdle := time.NewTimer(250 * time.Millisecond)
+	defer handleIdle.Stop()
+	resetTimer := func(t *time.Timer, d time.Duration) {
+		if !t.Stop() {
+			select {
+			case <-t.C:
+			default:
+			}
+		}
+		t.Reset(d)
 	}
 
+	for {
+		select {
+		case <-pipe.stopCh:
+			return
+		case <-idle.C:
+			return
+		case <-handleIdle.C:
+			pipe.fileCache.closeAll()
+		case req := <-pipe.reqCh:
+			resetTimer(idle, 30*time.Second)
+			resetTimer(handleIdle, 250*time.Millisecond)
+			key := pieceDedupKey(req.manifestHash, req.pieceIdx)
+			pipe.dedupMu.Lock()
+			if latestReqID, ok := pipe.queued[key]; ok {
+				req.reqID = latestReqID
+				delete(pipe.queued, key)
+			}
+			pipe.dedupMu.Unlock()
+			prep := te.preparePiece(pipe.peerID, req, pipe.fileCache)
+			select {
+			case pipe.prepCh <- prep:
+			case <-pipe.stopCh:
+				return
+			}
+			if len(pipe.reqCh) == 0 && prep.entry != nil && prep.entry.manifest != nil && int(prep.pieceIdx) >= prep.entry.manifest.PieceCount-1 {
+				pipe.fileCache.closeAll()
+			}
+			resetTimer(handleIdle, 250*time.Millisecond)
+		}
+	}
+}
+
+func (te *TransferEngine) preparePiece(toPeerID string, req pieceServeReq, cache *fileHandleCache) preparedPiece {
+	out := preparedPiece{
+		manifestHash: req.manifestHash,
+		pieceIdx:     req.pieceIdx,
+		reqID:        req.reqID,
+	}
 	// Hard-block all bulk file transfers over TURN relay connections (strictly direct P2P only).
 	if te.svc.mesh.IsRelayed(toPeerID) {
-		sendErr("direct_p2p_required")
-		return
+		out.errMsg = "direct_p2p_required"
+		return out
 	}
 
 	te.mu.RLock()
-	entry := te.localSeeders[manifestHash]
+	entry := te.localSeeders[req.manifestHash]
 	te.mu.RUnlock()
 	if entry == nil {
-		sendErr("not_seeding")
-		return
+		out.errMsg = "not_seeding"
+		return out
 	}
-	roomRec, _ := te.svc.db.GetCommunityRoom(entry.roomID)
-	if roomRec == nil {
-		sendErr("room_missing")
-		return
+	roomKey, banned, ok := te.getRoomAuth(entry.roomID)
+	if !ok {
+		out.errMsg = "room_missing"
+		return out
 	}
-	var rm crypto.RoomManifest
-	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &rm)
-	if rm.IsBanned(toPeerID) {
-		sendErr("banned")
-		return
+	if banned[toPeerID] {
+		out.errMsg = "banned"
+		return out
 	}
 
-	plain, err := readLogicalPiece(entry.localDir, entry.manifest, int(pieceIdx))
+	plain, err := readLogicalPieceWithCache(entry.localDir, entry.manifest, entry.offsets, cache, int(req.pieceIdx))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			go te.svc.VerifySingleShareNow(entry.manifest.ShareID)
 		}
-		sendErr("read_error")
-		return
+		out.errMsg = "read_error"
+		return out
 	}
-	sealed, err := crypto.EncryptFileChunk(roomRec.RoomKey, manifestHash, pieceIdx, plain)
+	sealed, err := crypto.EncryptFileChunk(roomKey, req.manifestHash, req.pieceIdx, plain)
 	if err != nil {
-		sendErr("encrypt_error")
-		return
+		out.errMsg = "encrypt_error"
+		return out
+	}
+	out.entry = entry
+	out.sealed = sealed
+	return out
+}
+
+func (te *TransferEngine) runUploadSendStage(pipe *peerUploadPipe) {
+	defer te.removeUploadPipe(pipe)
+	sendErr := func(manifestHash string, pieceIdx uint32, msg string) {
+		buf := make([]byte, 4+len(msg))
+		binary.BigEndian.PutUint32(buf[:4], pieceIdx)
+		copy(buf[4:], msg)
+		_ = te.svc.mesh.SendSwarm(pipe.peerID, encodeSwarmFrame(swarmMsgPieceErr, manifestHash, buf))
 	}
 
-	subTotal := (len(sealed) + swarmSubChunk - 1) / swarmSubChunk
-	if subTotal == 0 {
-		subTotal = 1
-	}
-	for subIdx := 0; subIdx < subTotal; subIdx++ {
-		start := subIdx * swarmSubChunk
-		end := start + swarmSubChunk
-		if end > len(sealed) {
-			end = len(sealed)
-		}
-		// Wait briefly if DataChannel buffer is saturated (backpressure).
-		for i := 0; i < 120 && te.svc.mesh.SwarmBufferedAmount(toPeerID) > 2*1024*1024; i++ {
-			time.Sleep(25 * time.Millisecond)
-		}
-		chunk := sealed[start:end]
-		te.mu.RLock()
-		upLim := te.uploadLimiter
-		te.mu.RUnlock()
-		if upLim != nil {
-			_ = upLim.Wait(context.Background(), int64(len(chunk)))
-		}
-		buf := make([]byte, 12+len(chunk))
-		binary.BigEndian.PutUint32(buf[0:4], pieceIdx)
-		binary.BigEndian.PutUint32(buf[4:8], reqID)
-		binary.BigEndian.PutUint16(buf[8:10], uint16(subIdx))
-		binary.BigEndian.PutUint16(buf[10:12], uint16(subTotal))
-		copy(buf[12:], chunk)
-		if err := te.svc.mesh.SendSwarm(toPeerID, encodeSwarmFrame(swarmMsgPieceData, manifestHash, buf)); err != nil {
-			sendErr("send_error")
+	for {
+		select {
+		case <-pipe.stopCh:
 			return
+		case prep, ok := <-pipe.prepCh:
+			if !ok {
+				return
+			}
+			if prep.errMsg != "" {
+				sendErr(prep.manifestHash, prep.pieceIdx, prep.errMsg)
+				continue
+			}
+			sealed := prep.sealed
+			subSize := swarmSubChunk
+			if len(sealed) > 4*1024*1024+1024 {
+				subSize = swarmSubChunkXLarge
+			} else if len(sealed) > 2*1024*1024 {
+				subSize = swarmSubChunkLarge
+			}
+			subTotal := (len(sealed) + subSize - 1) / subSize
+			if subTotal == 0 {
+				subTotal = 1
+			}
+			for subIdx := 0; subIdx < subTotal; subIdx++ {
+				if !te.svc.mesh.WaitSwarmBufferLow(pipe.ctx, pipe.peerID, swarmBufferHighWater) {
+					return
+				}
+				start := subIdx * subSize
+				end := start + subSize
+				if end > len(sealed) {
+					end = len(sealed)
+				}
+				chunk := sealed[start:end]
+				te.mu.RLock()
+				upLim := te.uploadLimiter
+				te.mu.RUnlock()
+				if upLim != nil {
+					if err := upLim.Wait(pipe.ctx, int64(len(chunk))); err != nil {
+						return
+					}
+				}
+				buf := make([]byte, 12+len(chunk))
+				binary.BigEndian.PutUint32(buf[0:4], prep.pieceIdx)
+				binary.BigEndian.PutUint32(buf[4:8], prep.reqID)
+				binary.BigEndian.PutUint16(buf[8:10], uint16(subIdx))
+				binary.BigEndian.PutUint16(buf[10:12], uint16(subTotal))
+				copy(buf[12:], chunk)
+				if err := te.svc.mesh.SendSwarm(pipe.peerID, encodeSwarmFrame(swarmMsgPieceData, prep.manifestHash, buf)); err != nil {
+					if !te.svc.mesh.IsPeerConnected(pipe.peerID) || err.Error() == "swarm channel not open" || err.Error() == "peer not connected" {
+						return
+					}
+					sendErr(prep.manifestHash, prep.pieceIdx, "send_error")
+					break
+				}
+				te.recordUploadChunk(prep.entry, pipe.peerID, prep.pieceIdx, int64(len(chunk)), subIdx == subTotal-1)
+			}
 		}
-		te.recordUploadChunk(entry, toPeerID, pieceIdx, int64(len(chunk)), subIdx == subTotal-1)
 	}
 }
 
 func readLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int) ([]byte, error) {
+	return readLogicalPieceWithCache(rootDir, m, computeFileOffsets(m.Files), nil, pieceIdx)
+}
+
+func readLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int) ([]byte, error) {
 	if pieceIdx < 0 || pieceIdx >= m.PieceCount {
 		return nil, errors.New("piece index out of range")
+	}
+	if len(offsets) != len(m.Files) {
+		offsets = computeFileOffsets(m.Files)
 	}
 	pieceStart := int64(pieceIdx) * m.PieceSize
 	pieceEnd := pieceStart + m.PieceSize
@@ -661,17 +1124,19 @@ func readLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int) ([]
 		pieceEnd = m.TotalBytes
 	}
 	want := int(pieceEnd - pieceStart)
-	out := make([]byte, 0, want)
+	out := make([]byte, want)
+	written := 0
 
-	var cursor int64
-	for _, fe := range m.Files {
-		fileEnd := cursor + fe.Size
-		if fileEnd <= pieceStart {
-			cursor = fileEnd
-			continue
-		}
+	startIdx := firstFileIdxForOffset(offsets, m.Files, pieceStart)
+	for i := startIdx; i < len(m.Files); i++ {
+		fe := m.Files[i]
+		cursor := offsets[i]
 		if cursor >= pieceEnd {
 			break
+		}
+		fileEnd := cursor + fe.Size
+		if fileEnd <= pieceStart {
+			continue
 		}
 		readStart := pieceStart - cursor
 		if readStart < 0 {
@@ -681,41 +1146,58 @@ func readLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int) ([]
 		if readEnd > fe.Size {
 			readEnd = fe.Size
 		}
+		chunkLen := int(readEnd - readStart)
+		if chunkLen <= 0 {
+			continue
+		}
 		fullPath := filepath.Join(rootDir, filepath.FromSlash(fe.RelPath))
-		f, err := os.Open(fullPath)
+		var f *os.File
+		var err error
+		if cache != nil {
+			f, err = cache.get(fullPath)
+		} else {
+			f, err = os.Open(fullPath)
+		}
 		if err != nil {
 			return nil, err
 		}
-		if _, err := f.Seek(readStart, io.SeekStart); err != nil {
+		_, err = f.ReadAt(out[written:written+chunkLen], readStart)
+		if cache == nil {
 			_ = f.Close()
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
-		buf := make([]byte, readEnd-readStart)
-		_, err = io.ReadFull(f, buf)
-		_ = f.Close()
-		if err != nil {
-			return nil, err
+		if err == io.EOF {
+			return nil, io.ErrUnexpectedEOF
 		}
-		out = append(out, buf...)
-		cursor = fileEnd
+		written += chunkLen
 	}
-	return out, nil
+	return out[:written], nil
 }
 
 func writeLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int, data []byte) error {
+	return writeLogicalPieceWithCache(rootDir, m, computeFileOffsets(m.Files), nil, pieceIdx, data)
+}
+
+func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, data []byte) error {
+	if len(offsets) != len(m.Files) {
+		offsets = computeFileOffsets(m.Files)
+	}
 	pieceStart := int64(pieceIdx) * m.PieceSize
 	pieceEnd := pieceStart + int64(len(data))
-	var cursor int64
 	var dataOffset int
 
-	for _, fe := range m.Files {
-		fileEnd := cursor + fe.Size
-		if fileEnd <= pieceStart {
-			cursor = fileEnd
-			continue
-		}
+	startIdx := firstFileIdxForOffset(offsets, m.Files, pieceStart)
+	for i := startIdx; i < len(m.Files); i++ {
+		fe := m.Files[i]
+		cursor := offsets[i]
 		if cursor >= pieceEnd {
 			break
+		}
+		fileEnd := cursor + fe.Size
+		if fileEnd <= pieceStart {
+			continue
 		}
 		writeStart := pieceStart - cursor
 		if writeStart < 0 {
@@ -726,22 +1208,35 @@ func writeLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int, da
 			writeEnd = fe.Size
 		}
 		chunkLen := int(writeEnd - writeStart)
+		if chunkLen <= 0 {
+			continue
+		}
 
 		fullPath := filepath.Join(rootDir, filepath.FromSlash(fe.RelPath))
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
-			return err
+		var f *os.File
+		var err error
+		if cache != nil {
+			f, err = cache.get(fullPath)
+		} else {
+			f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
+			if err != nil && errors.Is(err, os.ErrNotExist) {
+				if mkErr := os.MkdirAll(filepath.Dir(fullPath), 0755); mkErr != nil {
+					return mkErr
+				}
+				f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
+			}
 		}
-		f, err := os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}
-		if _, err := f.WriteAt(data[dataOffset:dataOffset+chunkLen], writeStart); err != nil {
+		_, err = f.WriteAt(data[dataOffset:dataOffset+chunkLen], writeStart)
+		if cache == nil {
 			_ = f.Close()
+		}
+		if err != nil {
 			return err
 		}
-		_ = f.Close()
 		dataOffset += chunkLen
-		cursor = fileEnd
 	}
 	return nil
 }
@@ -762,6 +1257,28 @@ func (te *TransferEngine) DownloadShare(
 	}
 	if err := os.MkdirAll(localDir, 0755); err != nil {
 		return fmt.Errorf("не удалось создать папку назначения: %w", err)
+	}
+
+	te.svc.mesh.RefreshConnectionTypes()
+	allSeeders := te.OnlineSeedersFor(manifestHash)
+	directCount, relayedCount := 0, 0
+	for _, pid := range allSeeders {
+		if pid == te.svc.id.PeerID {
+			continue
+		}
+		if te.svc.mesh.IsRelayed(pid) {
+			relayedCount++
+		} else {
+			directCount++
+		}
+	}
+	if relayedCount > 0 && directCount == 0 {
+		if onProgress != nil {
+			onProgress(downloader.P2PProgressUpdate{
+				StatusNote: "Прямое P2P недоступно (TURN-релей); передача файлов через сервер запрещена",
+			})
+		}
+		return errors.New("прямое P2P-соединение с сидером недоступно (подключение через TURN-релей; передача файлов через сервер запрещена — включите UPnP на роутере)")
 	}
 
 	if onProgress != nil {
@@ -813,11 +1330,15 @@ func (te *TransferEngine) DownloadShare(
 		}
 	}
 	saveState := func() {
+		tmpPath := statePath + ".tmp"
 		if b, err := json.Marshal(&state); err == nil {
-			_ = os.WriteFile(statePath, b, 0644)
+			if os.WriteFile(tmpPath, b, 0644) == nil {
+				_ = os.Rename(tmpPath, statePath)
+			}
 		}
 	}
 
+	offsets := computeFileOffsets(manifest.Files)
 	var downloadedBytes int64
 	remaining := make([]int, 0, manifest.PieceCount)
 	for i := 0; i < manifest.PieceCount; i++ {
@@ -831,8 +1352,10 @@ func (te *TransferEngine) DownloadShare(
 	job := &activeSwarmJob{
 		manifestHash: manifestHash,
 		roomKey:      roomRec.RoomKey,
-		pieceCh:      make(chan pieceDelivery, 64),
+		pieceCh:      make(chan pieceDelivery, 256),
+		activeReqs:   make(map[uint32]uint32),
 		pieceAsm:     make(map[pieceAsmKey]*pieceAssembler),
+		peerLastRecv: make(map[string]time.Time),
 	}
 	completed := false
 	te.mu.Lock()
@@ -845,6 +1368,109 @@ func (te *TransferEngine) DownloadShare(
 		if !completed {
 			saveState()
 		}
+	}()
+
+	// Async verify workers: assemble sub-chunks, decrypt, and BLAKE3-verify off the network loop.
+	type verifiedPiece struct {
+		pieceIdx   uint32
+		reqID      uint32
+		fromPeerID string
+		plain      []byte
+		errText    string
+		ok         bool
+	}
+	numVerify := runtime.NumCPU()
+	if numVerify < 2 {
+		numVerify = 2
+	} else if numVerify > 4 {
+		numVerify = 4
+	}
+	workerDone := make(chan struct{})
+	verifiedCh := make(chan verifiedPiece, 64)
+	var verifyWg sync.WaitGroup
+	for w := 0; w < numVerify; w++ {
+		verifyWg.Add(1)
+		go func() {
+			defer verifyWg.Done()
+			for {
+				select {
+				case <-workerDone:
+					return
+				case del := <-job.pieceCh:
+					res := verifiedPiece{
+						pieceIdx:   del.pieceIdx,
+						reqID:      del.reqID,
+						fromPeerID: del.fromPeerID,
+						errText:    del.errText,
+					}
+					idx := int(del.pieceIdx)
+					if del.errText == "" && idx >= 0 && idx < manifest.PieceCount {
+						var sealed []byte
+						if len(del.parts) == 1 {
+							sealed = del.parts[0]
+						} else {
+							sealed = make([]byte, 0, del.totalSize)
+							for _, p := range del.parts {
+								sealed = append(sealed, p...)
+							}
+						}
+						plain, derr := crypto.DecryptFileChunk(roomRec.RoomKey, manifestHash, del.pieceIdx, sealed)
+						if derr == nil {
+							sum := blake3.Sum256(plain)
+							if hex.EncodeToString(sum[:]) == manifest.PieceHashes[idx] {
+								res.plain = plain
+								res.ok = true
+							}
+						}
+					}
+					select {
+					case verifiedCh <- res:
+					case <-workerDone:
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	// Dedicated single-writer disk goroutine with pooled LRU file handles.
+	type writeReq struct {
+		pieceIdx int
+		plain    []byte
+	}
+	type writeRes struct {
+		pieceIdx int
+		size     int64
+		err      error
+	}
+	writeDone := make(chan struct{})
+	writeCh := make(chan writeReq, 8)
+	writtenCh := make(chan writeRes, 16)
+	var writeWg sync.WaitGroup
+	writeWg.Add(1)
+	go func() {
+		defer writeWg.Done()
+		writeCache := newFileHandleCache(fileHandleCacheCap, true)
+		defer writeCache.closeAll()
+		for {
+			select {
+			case <-writeDone:
+				return
+			case wr := <-writeCh:
+				werr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, wr.pieceIdx, wr.plain)
+				select {
+				case writtenCh <- writeRes{pieceIdx: wr.pieceIdx, size: int64(len(wr.plain)), err: werr}:
+				case <-writeDone:
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(workerDone)
+		close(writeDone)
+		verifyWg.Wait()
+		writeWg.Wait()
 	}()
 
 	// Query all connected room peers for HAVE.
@@ -877,20 +1503,67 @@ func (te *TransferEngine) DownloadShare(
 
 	type inFlightEntry struct {
 		peerID string
+		reqID  uint32
 		sentAt time.Time
 	}
 	inFlight := make(map[int]inFlightEntry)
 	retryQueue := make(map[int]time.Time)
-	const maxPipelinePerSeeder = 4
+	writingSet := make(map[int]bool)
+	var pendingWriteBuf []writeReq
+	pendingWrites := 0
+
+	maxPipelineCap := 8
+	if manifest.PieceSize > 0 {
+		maxPipelineCap = int((16 * 1024 * 1024) / manifest.PieceSize)
+		if maxPipelineCap < 4 {
+			maxPipelineCap = 4
+		} else if maxPipelineCap > 12 {
+			maxPipelineCap = 12
+		}
+	}
+	minPipeline := 2
+	pipelinePerSeeder := minPipeline
+	completedSinceGrow := 0
+	completedPieces := manifest.PieceCount - len(remaining)
+	retryCount := 0
+	timeoutCount := 0
+
 	nextQueue := append([]int(nil), remaining...)
 	lastStateSave := time.Now()
 	lastQuery := time.Now()
+	lastMaint := time.Now()
+	lastStatsLog := time.Now()
+	lastStatsWire := int64(0)
+	var lastProgressEmit time.Time
+	lastNote := ""
+	currentFile := ""
+	currentFileIdx := 0
+	if len(remaining) > 0 {
+		currentFile, currentFileIdx = fileForPiece(manifest, offsets, remaining[0])
+	}
 	seederRR := 0
+
+	clearPieceAsm := func(pieceIdx int, matchReqID uint32) {
+		idxU32 := uint32(pieceIdx)
+		job.asmMu.Lock()
+		if matchReqID == 0 {
+			delete(job.activeReqs, idxU32)
+		} else if job.activeReqs[idxU32] == matchReqID {
+			delete(job.activeReqs, idxU32)
+		}
+		for k := range job.pieceAsm {
+			if k.pieceIdx == idxU32 && (matchReqID == 0 || k.reqID == matchReqID) {
+				delete(job.pieceAsm, k)
+			}
+		}
+		job.asmMu.Unlock()
+	}
 
 	var reqSeq uint32
 	scheduleRetry := func(idx int, delay time.Duration) {
 		if _, already := retryQueue[idx]; !already {
 			retryQueue[idx] = time.Now().Add(delay)
+			retryCount++
 		}
 	}
 
@@ -898,136 +1571,226 @@ func (te *TransferEngine) DownloadShare(
 		if len(seeders) == 0 || len(nextQueue) == 0 {
 			return
 		}
-		maxTotal := len(seeders) * maxPipelinePerSeeder
+		maxTotal := len(seeders) * pipelinePerSeeder
 		for len(inFlight) < maxTotal && len(nextQueue) > 0 {
 			idx := nextQueue[0]
 			nextQueue = nextQueue[1:]
+			if state.Completed[idx] == 1 || writingSet[idx] {
+				continue
+			}
 			peerID := seeders[seederRR%len(seeders)]
 			seederRR++
 			reqSeq++
+			thisReq := reqSeq
+			job.asmMu.Lock()
+			job.activeReqs[uint32(idx)] = thisReq
+			job.asmMu.Unlock()
 			var reqBuf [8]byte
 			binary.BigEndian.PutUint32(reqBuf[0:4], uint32(idx))
-			binary.BigEndian.PutUint32(reqBuf[4:8], reqSeq)
+			binary.BigEndian.PutUint32(reqBuf[4:8], thisReq)
 			if err := te.svc.mesh.SendSwarm(peerID, encodeSwarmFrame(swarmMsgReqPiece, manifestHash, reqBuf[:])); err == nil {
-				inFlight[idx] = inFlightEntry{peerID: peerID, sentAt: time.Now()}
+				inFlight[idx] = inFlightEntry{peerID: peerID, reqID: thisReq, sentAt: time.Now()}
 			} else {
+				clearPieceAsm(idx, thisReq)
 				nextQueue = append(nextQueue, idx)
 				break
 			}
 		}
 	}
 
+	emitProgress := func(force bool, note string) {
+		if onProgress == nil {
+			return
+		}
+		if !force && note == lastNote && time.Since(lastProgressEmit) < 200*time.Millisecond {
+			return
+		}
+		lastNote = note
+		lastProgressEmit = time.Now()
+		fName := currentFile
+		fIdx := currentFileIdx
+		if note != "" {
+			fName = ""
+			fIdx = 0
+		}
+		onProgress(downloader.P2PProgressUpdate{
+			DownloadedBytes: downloadedBytes,
+			WireBytes:       job.wireBytes.Load(),
+			TotalBytes:      manifest.TotalBytes,
+			CurrentFile:     fName,
+			FileIndex:       fIdx,
+			TotalFiles:      manifest.FileCount,
+			Seeds:           len(seeders),
+			Peers:           len(te.svc.mesh.ConnectedRoomPeers(roomRec.RendezvousID)),
+			StatusNote:      note,
+		})
+	}
+
 	dispatchMore()
-	ticker := time.NewTicker(1 * time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
-	for len(nextQueue) > 0 || len(inFlight) > 0 || len(retryQueue) > 0 {
+	for len(nextQueue) > 0 || len(inFlight) > 0 || len(retryQueue) > 0 || len(pendingWriteBuf) > 0 || pendingWrites > 0 {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if onProgress != nil {
-			note := ""
-			if len(seeders) == 0 {
-				all := te.OnlineSeedersFor(manifestHash)
-				if len(all) > 0 {
-					note = "Прямое P2P недоступно (Symmetric NAT); передача файлов через сервер-релей запрещена"
-				} else {
-					note = "Ожидание онлайн-сидеров..."
-				}
+		note := ""
+		if len(seeders) == 0 {
+			all := te.OnlineSeedersFor(manifestHash)
+			if len(all) > 0 {
+				note = "Прямое P2P недоступно (Symmetric NAT); передача файлов через сервер-релей запрещена"
+			} else {
+				note = "Ожидание онлайн-сидеров..."
 			}
-			onProgress(downloader.P2PProgressUpdate{
-				DownloadedBytes: downloadedBytes,
-				TotalBytes:      manifest.TotalBytes,
-				Seeds:           len(seeders),
-				Peers:           len(te.svc.mesh.ConnectedRoomPeers(roomRec.RendezvousID)),
-				TotalFiles:      manifest.FileCount,
-				StatusNote:      note,
-			})
+		}
+		emitProgress(false, note)
+
+		var outWriteCh chan<- writeReq
+		var nextWrite writeReq
+		if len(pendingWriteBuf) > 0 {
+			outWriteCh = writeCh
+			nextWrite = pendingWriteBuf[0]
 		}
 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case del := <-job.pieceCh:
-			idx := int(del.pieceIdx)
-			delete(inFlight, idx)
-			if idx < 0 || idx >= manifest.PieceCount || state.Completed[idx] == 1 {
-				dispatchMore()
-				continue
+		case outWriteCh <- nextWrite:
+			pendingWriteBuf = pendingWriteBuf[1:]
+			pendingWrites++
+		case wr := <-writtenCh:
+			pendingWrites--
+			delete(writingSet, wr.pieceIdx)
+			if wr.err != nil {
+				return wr.err
 			}
-			if del.errText != "" {
-				scheduleRetry(idx, 500*time.Millisecond)
-				continue
-			}
-			plain, err := crypto.DecryptFileChunk(roomRec.RoomKey, manifestHash, del.pieceIdx, del.data)
-			if err != nil {
-				scheduleRetry(idx, 500*time.Millisecond)
-				continue
-			}
-			sum := blake3.Sum256(plain)
-			if hex.EncodeToString(sum[:]) != manifest.PieceHashes[idx] {
-				// Corrupted chunk — schedule backed-off retry so stale/mixed frames cannot spin-loop.
-				scheduleRetry(idx, 500*time.Millisecond)
-				continue
-			}
-			if limiter != nil {
-				if err := limiter.Wait(ctx, int64(len(plain))); err != nil {
-					return err
-				}
-			}
-			if err := writeLogicalPiece(localDir, manifest, idx, plain); err != nil {
-				return err
-			}
-			state.Completed[idx] = 1
-			downloadedBytes += int64(len(plain))
+			state.Completed[wr.pieceIdx] = 1
+			completedPieces++
+			downloadedBytes += wr.size
+			currentFile, currentFileIdx = fileForPiece(manifest, offsets, wr.pieceIdx)
 			if time.Since(lastStateSave) > 2*time.Second {
 				saveState()
 				lastStateSave = time.Now()
 			}
-			if onProgress != nil {
-				onProgress(downloader.P2PProgressUpdate{
-					DownloadedBytes: downloadedBytes,
-					TotalBytes:      manifest.TotalBytes,
-					Seeds:           len(seeders),
-					Peers:           len(te.svc.mesh.ConnectedRoomPeers(roomRec.RendezvousID)),
-					TotalFiles:      manifest.FileCount,
-				})
+			allDone := len(nextQueue)+len(inFlight)+len(retryQueue)+len(pendingWriteBuf)+pendingWrites == 0
+			emitProgress(allDone, "")
+		case vp := <-verifiedCh:
+			idx := int(vp.pieceIdx)
+			inf, exists := inFlight[idx]
+			if !exists {
+				continue
 			}
+			if vp.reqID != 0 && inf.reqID != vp.reqID {
+				continue
+			}
+			delete(inFlight, idx)
+			clearPieceAsm(idx, inf.reqID)
+			if idx < 0 || idx >= manifest.PieceCount || state.Completed[idx] == 1 || writingSet[idx] {
+				dispatchMore()
+				continue
+			}
+			if vp.errText != "" || !vp.ok {
+				scheduleRetry(idx, 500*time.Millisecond)
+				continue
+			}
+			if limiter != nil {
+				if err := limiter.Wait(ctx, int64(len(vp.plain))); err != nil {
+					return err
+				}
+			}
+			completedSinceGrow++
+			if completedSinceGrow >= 2 && pipelinePerSeeder < maxPipelineCap {
+				pipelinePerSeeder++
+				completedSinceGrow = 0
+			}
+			writingSet[idx] = true
+			pendingWriteBuf = append(pendingWriteBuf, writeReq{pieceIdx: idx, plain: vp.plain})
+			// Keep wire saturated by dispatching the next piece immediately.
 			dispatchMore()
 		case <-ticker.C:
 			now := time.Now()
+			if now.Sub(lastMaint) < time.Second {
+				continue
+			}
+			lastMaint = now
+
 			requeued := false
 			for idx, readyAt := range retryQueue {
 				if !now.Before(readyAt) {
 					delete(retryQueue, idx)
-					if state.Completed[idx] == 0 {
+					if state.Completed[idx] == 0 && !writingSet[idx] {
 						nextQueue = append(nextQueue, idx)
 						requeued = true
 					}
 				}
 			}
-			pieceTimeout := 15 * time.Second
-			if scaled := time.Duration(manifest.PieceSize/(256*1024)) * time.Second; scaled > pieceTimeout {
-				pieceTimeout = scaled
+
+			job.asmMu.Lock()
+			peerLastRecv := make(map[string]time.Time, len(job.peerLastRecv))
+			for pid, ts := range job.peerLastRecv {
+				peerLastRecv[pid] = ts
 			}
+			job.asmMu.Unlock()
+
+			hardCap := 120 * time.Second
+			if manifest.PieceSize > 0 {
+				// Scale hard cap so even slow links + FIFO-queued pipeline pieces never livelock.
+				if scaled := time.Duration(manifest.PieceSize/(32*1024)) * time.Second * time.Duration(pipelinePerSeeder); scaled > hardCap {
+					hardCap = scaled
+				}
+			}
+
+			timedOutAny := false
 			for idx, entry := range inFlight {
-				if now.Sub(entry.sentAt) > pieceTimeout {
+				peerConnected := te.svc.mesh.IsPeerConnected(entry.peerID)
+				lastRecv := peerLastRecv[entry.peerID]
+				peerIdle := now.Sub(entry.sentAt)
+				if !lastRecv.IsZero() && lastRecv.After(entry.sentAt) {
+					peerIdle = now.Sub(lastRecv)
+				}
+				if !peerConnected || peerIdle > 12*time.Second || now.Sub(entry.sentAt) > hardCap {
 					delete(inFlight, idx)
-					if state.Completed[idx] == 0 {
+					clearPieceAsm(idx, entry.reqID)
+					if state.Completed[idx] == 0 && !writingSet[idx] {
 						nextQueue = append(nextQueue, idx)
 						requeued = true
+						timeoutCount++
+						timedOutAny = true
 					}
 				}
+			}
+			if timedOutAny {
+				pipelinePerSeeder = minPipeline
+				completedSinceGrow = 0
 			}
 			if requeued || time.Since(lastQuery) > 5*time.Second {
 				seeders = querySeeders()
 				lastQuery = now
 			}
-			if len(seeders) > 0 && len(nextQueue) > 0 && (requeued || len(inFlight) == 0) {
+			if len(seeders) > 0 && len(nextQueue) > 0 && (requeued || len(inFlight) < len(seeders)*pipelinePerSeeder) {
 				dispatchMore()
+			}
+			if now.Sub(lastStatsLog) >= 10*time.Second {
+				curWire := job.wireBytes.Load()
+				kbps := float64(curWire-lastStatsWire) / now.Sub(lastStatsLog).Seconds() / 1024.0
+				connType := "none"
+				if len(seeders) > 0 {
+					connType = te.svc.mesh.PeerConnType(seeders[0])
+				}
+				log.Printf("[Community/Transfer] share=%s conn=%s speed=%.1f KB/s done=%d/%d inFlight=%d pipe=%d retries=%d timeouts=%d",
+					shareID, connType, kbps, completedPieces, manifest.PieceCount, len(inFlight), pipelinePerSeeder, retryCount, timeoutCount)
+				lastStatsLog = now
+				lastStatsWire = curWire
 			}
 		}
 	}
+
+	connType := "none"
+	if len(seeders) > 0 {
+		connType = te.svc.mesh.PeerConnType(seeders[0])
+	}
+	log.Printf("[Community/Transfer] share=%s complete conn=%s done=%d/%d wire=%d retries=%d timeouts=%d",
+		shareID, connType, completedPieces, manifest.PieceCount, job.wireBytes.Load(), retryCount, timeoutCount)
 
 	// Complete! Mark completed so defer does not recreate state file, then remove it.
 	completed = true

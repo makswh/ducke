@@ -218,6 +218,42 @@ func (a *App) BanRoomPeer(roomID, peerID string) error {
 	return c.BanRoomPeer(roomID, peerID)
 }
 
+// UnbanRoomPeer removes a peer from the room's banned list (owner or moderator).
+func (a *App) UnbanRoomPeer(roomID, peerID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.UnbanRoomPeer(roomID, peerID)
+}
+
+// RotateCommunityRoomKey generates a new encryption key epoch and distributes it pairwise (owner only).
+func (a *App) RotateCommunityRoomKey(roomID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.RotateRoomKey(roomID)
+}
+
+// GetRoomBannedPeers returns the room's banned peer list enriched with cached profiles.
+func (a *App) GetRoomBannedPeers(roomID string) ([]community.BannedPeerDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []community.BannedPeerDTO{}, err
+	}
+	return c.GetBannedPeers(roomID)
+}
+
+// DeleteRoomMessage deletes a message locally and broadcasts a signed deletion tombstone.
+func (a *App) DeleteRoomMessage(roomID, msgID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.DeleteRoomMessage(roomID, msgID)
+}
+
 // GetRoomMessages returns chronological paginated room messages.
 func (a *App) GetRoomMessages(roomID string, beforeTs int64, limit int) ([]database.CommunityMessageRecord, error) {
 	return a.db.GetCommunityMessages(roomID, beforeTs, limit)
@@ -406,7 +442,7 @@ func (a *App) FetchShareManifestDetails(roomID, shareID string) (*community.Shar
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	return c.FetchFullManifest(ctx, roomID, shareID)
 }

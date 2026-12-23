@@ -1,9 +1,27 @@
-import {defineConfig} from 'vite'
-import {svelte} from '@sveltejs/vite-plugin-svelte'
+import { defineConfig } from 'vite'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
 import tailwindcss from '@tailwindcss/vite'
+import fs from 'node:fs'
+import path from 'node:path'
+
+function resolveAppVersion(): string {
+  try {
+    const appGo = fs.readFileSync(path.resolve(__dirname, '../app.go'), 'utf-8')
+    const match = appGo.match(/const\s+AppVersion\s*=\s*"([^"]+)"/)
+    if (match?.[1]) return match[1].replace(/^v/i, '')
+  } catch {}
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, './package.json'), 'utf-8'))
+    if (pkg?.version) return String(pkg.version).replace(/^v/i, '')
+  } catch {}
+  return ''
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(resolveAppVersion())
+  },
   plugins: [
     tailwindcss(),
     svelte()
@@ -15,6 +33,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('node_modules')) {
             if (id.includes('hls.js')) return 'vendor-hls';
+            if (id.includes('lottie-web') || id.includes('fflate')) return 'vendor-lottie';
             if (id.includes('phosphor-svelte') || id.includes('lucide-svelte')) return 'vendor-icons';
             if (id.includes('svelte')) return 'vendor-svelte';
           }

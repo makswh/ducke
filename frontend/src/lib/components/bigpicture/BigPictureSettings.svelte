@@ -105,7 +105,7 @@
   });
 
   let selectedServerId = $state<string>('');
-  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.3.1' });
+  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '' });
   let storageDrives = $state<StorageDrive[]>([]);
   let isLoadingDrives = $state<boolean>(true);
   let isTestingConnection = $state<boolean>(false);
@@ -619,7 +619,8 @@
 
 <div class="flex-1 flex h-full overflow-hidden bg-canvas text-white select-none">
   <!-- Categories Sidebar -->
-  <aside data-nav-zone="list" class="w-72 lg:w-80 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-panel">
+  <aside data-nav-zone="list" class="relative z-20 w-72 lg:w-80 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-panel">
+    <div class="sidebar-accent-edge" aria-hidden="true"></div>
     <div class="px-8 pt-8 pb-6 border-b border-white/[0.04]">
       <h2 class="text-xs font-semibold uppercase tracking-wider text-muted">Настройки</h2>
     </div>

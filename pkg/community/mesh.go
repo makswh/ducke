@@ -1,14 +1,18 @@
 package community
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/ice/v4"
+	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/signalproto"
@@ -31,6 +35,7 @@ type meshCallbacks struct {
 	onChat            func(peerID string, raw []byte)
 	onMedia           func(peerID string, raw []byte)
 	onSwarm           func(peerID string, raw []byte)
+	customNet         transport.Net // optional override for deterministic vnet tests
 }
 
 type peerLink struct {
@@ -49,14 +54,21 @@ type peerLink struct {
 	rooms      map[string]struct{} // rendezvousIds
 	pendingICE []webrtc.ICECandidateInit
 	iceSet     atomic.Bool
+	handshaked atomic.Bool
 	mu         sync.Mutex
 	onSwarmLow func()
+	swarmLowCh chan struct{}
 }
 
 // MeshManager owns all WebRTC PeerConnections, DataChannels, and adaptive gossip state.
 type MeshManager struct {
 	localID string
 	cb      meshCallbacks
+
+	api       *webrtc.API
+	udpConn   *net.UDPConn
+	udpMux    ice.UDPMux
+	localPort int
 
 	mu        sync.RWMutex
 	peers     map[string]*peerLink
@@ -69,16 +81,79 @@ type MeshManager struct {
 	closed atomic.Bool
 }
 
+const (
+	swarmBufferLowWater  uint64 = 4 * 1024 * 1024 // 4 MiB: OnBufferedAmountLow trigger
+	swarmBufferHighWater uint64 = 8 * 1024 * 1024 // 8 MiB: sender pause watermark
+)
+
+// PeerLinkStats exposes selected ICE candidate pair details and RTT for diagnostics.
+type PeerLinkStats struct {
+	ConnType      string
+	Relayed       bool
+	LocalType     string
+	LocalAddr     string
+	LocalPort     int32
+	RemoteType    string
+	RemoteAddr    string
+	RemotePort    int32
+	RTTMs         float64
+	BytesReceived uint64
+	BytesSent     uint64
+}
+
 // NewMeshManager constructs a MeshManager.
 func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
+	se := webrtc.SettingEngine{}
+	se.SetICETimeouts(15*time.Second, 35*time.Second, 3*time.Second)
+	se.SetICEUseCandidateCheckPriority(true)
+	se.SetSrflxAcceptanceMinWait(200 * time.Millisecond)
+	se.SetPrflxAcceptanceMinWait(200 * time.Millisecond)
+	se.SetRelayAcceptanceMinWait(1 * time.Second)
+	se.SetDTLSReplayProtectionWindow(8192)
+	se.SetSCTPMaxReceiveBufferSize(32 * 1024 * 1024)
+	se.SetSCTPMaxMessageSize(256 * 1024)
+	se.SetSCTPRTOMin(150 * time.Millisecond)
+	se.SetSCTPRTOMax(2 * time.Second)
+	se.SetSCTPMinCwnd(1024 * 1024)
+	se.SetSCTPFastRtxWnd(1024 * 1024)
+	se.SetSCTPCwndCAStep(256 * 1024)
+	se.EnableSCTPZeroChecksum(true)
+
+	var udpConn *net.UDPConn
+	var udpMux ice.UDPMux
+	var localPort int
+	if cb.customNet != nil {
+		se.SetNet(cb.customNet)
+	} else if conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
+		_ = conn.SetReadBuffer(16 * 1024 * 1024)
+		_ = conn.SetWriteBuffer(16 * 1024 * 1024)
+		udpConn = conn
+		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+			localPort = addr.Port
+		}
+		udpMux = webrtc.NewICEUDPMux(nil, conn)
+		se.SetICEUDPMux(udpMux)
+	} else {
+		log.Printf("[Community/Mesh] failed to bind shared UDP mux socket: %v", err)
+	}
+
 	return &MeshManager{
 		localID:   localPeerID,
 		cb:        cb,
+		api:       webrtc.NewAPI(webrtc.WithSettingEngine(se)),
+		udpConn:   udpConn,
+		udpMux:    udpMux,
+		localPort: localPort,
 		peers:     make(map[string]*peerLink),
 		roomPeers: make(map[string]map[string]struct{}),
 		roomTotal: make(map[string]int),
 		seenMsgs:  make(map[string]time.Time),
 	}
+}
+
+// LocalUDPPort returns the shared UDP mux port used for all WebRTC ICE traffic (0 if unavailable).
+func (m *MeshManager) LocalUDPPort() int {
+	return m.localPort
 }
 
 // Close terminates all active WebRTC peer connections.
@@ -93,6 +168,12 @@ func (m *MeshManager) Close() {
 	m.mu.Unlock()
 	for _, pl := range links {
 		_ = pl.pc.Close()
+	}
+	if m.udpMux != nil {
+		_ = m.udpMux.Close()
+	}
+	if m.udpConn != nil {
+		_ = m.udpConn.Close()
 	}
 }
 
@@ -362,7 +443,7 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 			iceServers = custom
 		}
 	}
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers})
+	pc, err := m.api.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers})
 	if err != nil {
 		m.mu.Unlock()
 		log.Printf("[Community/Mesh] failed to create PeerConnection for %s: %v", remotePeerID, err)
@@ -370,11 +451,12 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 	}
 
 	pl := &peerLink{
-		peerID:    remotePeerID,
-		purpose:   purpose,
-		createdAt: time.Now(),
-		pc:        pc,
-		rooms:     make(map[string]struct{}),
+		peerID:     remotePeerID,
+		purpose:    purpose,
+		createdAt:  time.Now(),
+		pc:         pc,
+		rooms:      make(map[string]struct{}),
+		swarmLowCh: make(chan struct{}, 1),
 	}
 	if rendezvousID != "" {
 		pl.rooms[rendezvousID] = struct{}{}
@@ -407,16 +489,39 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 		})
 	})
 
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		if state == webrtc.ICEConnectionStateConnected || state == webrtc.ICEConnectionStateCompleted {
+			m.updateConnectionType(pl)
+		}
+	})
+
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
 			m.updateConnectionType(pl)
+			if pl.handshaked.Load() {
+				pl.mu.Lock()
+				ctrl := pl.ctrlDC
+				pl.mu.Unlock()
+				if ctrl != nil && ctrl.ReadyState() == webrtc.DataChannelStateOpen {
+					pl.ready.Store(true)
+				}
+			}
+			go func() {
+				time.Sleep(1500 * time.Millisecond)
+				m.mu.RLock()
+				current := m.peers[remotePeerID] == pl
+				m.mu.RUnlock()
+				if current && pl.pc.ConnectionState() == webrtc.PeerConnectionStateConnected {
+					m.updateConnectionType(pl)
+				}
+			}()
 		case webrtc.PeerConnectionStateDisconnected:
 			if pl.ready.Swap(false) && m.cb.onPeerClosed != nil {
 				m.cb.onPeerClosed(remotePeerID)
 			}
 			go func() {
-				time.Sleep(5 * time.Second)
+				time.Sleep(10 * time.Second)
 				m.mu.Lock()
 				stillSame := m.peers[remotePeerID] == pl
 				stillDisc := pl.pc.ConnectionState() == webrtc.PeerConnectionStateDisconnected
@@ -451,7 +556,12 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 
 	if initiateOffer {
 		for _, name := range []string{ChannelCtrl, ChannelChat, ChannelMedia, ChannelSwarm} {
-			dc, err := pc.CreateDataChannel(name, nil)
+			var dcInit *webrtc.DataChannelInit
+			if name == ChannelSwarm {
+				ordered := false
+				dcInit = &webrtc.DataChannelInit{Ordered: &ordered}
+			}
+			dc, err := pc.CreateDataChannel(name, dcInit)
 			if err != nil {
 				log.Printf("[Community/Mesh] failed to create channel %s: %v", name, err)
 				continue
@@ -498,8 +608,14 @@ func (m *MeshManager) attachDataChannel(pl *peerLink, dc *webrtc.DataChannel) {
 		pl.mediaDC = dc
 	case ChannelSwarm:
 		pl.swarmDC = dc
-		dc.SetBufferedAmountLowThreshold(512 * 1024)
+		dc.SetBufferedAmountLowThreshold(swarmBufferLowWater)
 		dc.OnBufferedAmountLow(func() {
+			if pl.swarmLowCh != nil {
+				select {
+				case pl.swarmLowCh <- struct{}{}:
+				default:
+				}
+			}
 			pl.mu.Lock()
 			cb := pl.onSwarmLow
 			pl.mu.Unlock()
@@ -528,6 +644,15 @@ func (m *MeshManager) attachDataChannel(pl *peerLink, dc *webrtc.DataChannel) {
 				m.cb.onPeerClosed(pl.peerID)
 			}
 		})
+	} else if label == ChannelSwarm {
+		dc.OnClose(func() {
+			if pl.swarmLowCh != nil {
+				select {
+				case pl.swarmLowCh <- struct{}{}:
+				default:
+				}
+			}
+		})
 	}
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
@@ -549,6 +674,7 @@ func (m *MeshManager) attachDataChannel(pl *peerLink, dc *webrtc.DataChannel) {
 					pl.rooms[rid] = struct{}{}
 				}
 				pl.mu.Unlock()
+				pl.handshaked.Store(true)
 				pl.ready.Store(true)
 				m.updateConnectionType(pl)
 				if m.cb.onPeerReady != nil {
@@ -714,16 +840,92 @@ func (m *MeshManager) updateConnectionType(pl *peerLink) {
 	}
 	lc := localCandidates[selectedPair.LocalCandidateID]
 	rc := remoteCandidates[selectedPair.RemoteCandidateID]
+	var nextType string
+	var isRelayed bool
 	if lc.CandidateType == webrtc.ICECandidateTypeRelay || rc.CandidateType == webrtc.ICECandidateTypeRelay {
-		pl.relayed.Store(true)
-		pl.connType.Store("relay-turn")
+		isRelayed = true
+		nextType = "relay-turn"
 	} else if lc.CandidateType == webrtc.ICECandidateTypeSrflx || rc.CandidateType == webrtc.ICECandidateTypeSrflx ||
 		lc.CandidateType == webrtc.ICECandidateTypePrflx || rc.CandidateType == webrtc.ICECandidateTypePrflx {
-		pl.relayed.Store(false)
-		pl.connType.Store("direct-stun")
+		isRelayed = false
+		nextType = "direct-stun"
 	} else {
-		pl.relayed.Store(false)
-		pl.connType.Store("direct-lan")
+		isRelayed = false
+		nextType = "direct-lan"
+	}
+	prevType, _ := pl.connType.Load().(string)
+	pl.relayed.Store(isRelayed)
+	pl.connType.Store(nextType)
+	if prevType != nextType {
+		log.Printf("[Community/Mesh] peer %s connection type: %s local=%s(%s:%d) remote=%s(%s:%d) rtt=%.1fms",
+			pl.peerID, nextType,
+			lc.CandidateType, lc.IP, lc.Port,
+			rc.CandidateType, rc.IP, rc.Port,
+			selectedPair.CurrentRoundTripTime*1000.0)
+	}
+}
+
+// PeerStats returns ICE candidate pair and RTT diagnostics for peerID.
+func (m *MeshManager) PeerStats(peerID string) PeerLinkStats {
+	m.mu.RLock()
+	pl := m.peers[peerID]
+	m.mu.RUnlock()
+	if pl == nil {
+		return PeerLinkStats{ConnType: "offline"}
+	}
+	out := PeerLinkStats{
+		ConnType: m.PeerConnType(peerID),
+		Relayed:  pl.relayed.Load(),
+	}
+	stats := pl.pc.GetStats()
+	localCandidates := make(map[string]webrtc.ICECandidateStats)
+	remoteCandidates := make(map[string]webrtc.ICECandidateStats)
+	var selectedPair *webrtc.ICECandidatePairStats
+	for _, s := range stats {
+		switch v := s.(type) {
+		case webrtc.ICECandidateStats:
+			if v.Type == webrtc.StatsTypeLocalCandidate {
+				localCandidates[v.ID] = v
+			} else if v.Type == webrtc.StatsTypeRemoteCandidate {
+				remoteCandidates[v.ID] = v
+			}
+		case webrtc.ICECandidatePairStats:
+			if v.Nominated && v.State == webrtc.StatsICECandidatePairStateSucceeded {
+				cp := v
+				selectedPair = &cp
+			}
+		}
+	}
+	if selectedPair != nil {
+		lc := localCandidates[selectedPair.LocalCandidateID]
+		rc := remoteCandidates[selectedPair.RemoteCandidateID]
+		out.LocalType = lc.CandidateType.String()
+		out.LocalAddr = lc.IP
+		out.LocalPort = lc.Port
+		out.RemoteType = rc.CandidateType.String()
+		out.RemoteAddr = rc.IP
+		out.RemotePort = rc.Port
+		out.RTTMs = selectedPair.CurrentRoundTripTime * 1000.0
+		out.BytesReceived = selectedPair.BytesReceived
+		out.BytesSent = selectedPair.BytesSent
+	}
+	return out
+}
+
+// RefreshConnectionTypes re-queries WebRTC ICE stats for ready peers whose connection type is not yet resolved.
+func (m *MeshManager) RefreshConnectionTypes() {
+	m.mu.RLock()
+	links := make([]*peerLink, 0, len(m.peers))
+	for _, pl := range m.peers {
+		if pl.ready.Load() {
+			if ct, _ := pl.connType.Load().(string); ct == "" || ct == "connecting" {
+				links = append(links, pl)
+			}
+		}
+	}
+	m.mu.RUnlock()
+	for _, pl := range links {
+		m.updateConnectionType(pl)
 	}
 }
 
@@ -953,4 +1155,59 @@ func (m *MeshManager) SwarmBufferedAmount(peerID string) uint64 {
 		return 0
 	}
 	return dc.BufferedAmount()
+}
+
+// WaitSwarmBufferLow blocks when peer's swarm DataChannel buffer exceeds maxBuffered,
+// waiting until it drains to min(maxBuffered, dc.BufferedAmountLowThreshold()) so
+// OnBufferedAmountLow wakes immediately without hitting a polling dead-zone.
+func (m *MeshManager) WaitSwarmBufferLow(ctx context.Context, peerID string, maxBuffered uint64) bool {
+	m.mu.RLock()
+	pl := m.peers[peerID]
+	m.mu.RUnlock()
+	if pl == nil {
+		return false
+	}
+	pl.mu.Lock()
+	dc := pl.swarmDC
+	lowCh := pl.swarmLowCh
+	pl.mu.Unlock()
+	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return false
+	}
+	lastAmount := dc.BufferedAmount()
+	if lastAmount <= maxBuffered {
+		return true
+	}
+
+	targetLow := dc.BufferedAmountLowThreshold()
+	if targetLow == 0 || targetLow > maxBuffered {
+		targetLow = maxBuffered
+	}
+
+	lastProgress := time.Now()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-lowCh:
+		case <-ticker.C:
+		}
+		if dc.ReadyState() != webrtc.DataChannelStateOpen {
+			return false
+		}
+		cur := dc.BufferedAmount()
+		if cur <= targetLow {
+			return true
+		}
+		if cur < lastAmount {
+			lastAmount = cur
+			lastProgress = time.Now()
+		} else if time.Since(lastProgress) >= 25*time.Second {
+			log.Printf("[Community/Mesh] swarm buffer stalled for peer %s (buffered=%d)", peerID, cur)
+			return false
+		}
+	}
 }

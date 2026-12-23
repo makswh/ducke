@@ -53,6 +53,11 @@ type CommunityService struct {
 	manifestAsmMu sync.Mutex
 	manifestAsm   map[string]*manifestChunkAssembly
 
+	manifestSendMu  sync.Mutex
+	manifestSending map[string]time.Time
+
+	natMapper *natMapper
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	mu     sync.RWMutex
@@ -93,6 +98,7 @@ func NewCommunityService(
 		shareHealthInterval: 10 * time.Second,
 		volumeCheckFn:       isVolumeAvailable,
 		manifestAsm:         make(map[string]*manifestChunkAssembly),
+		manifestSending:     make(map[string]time.Time),
 	}
 
 	// Set a readable default nickname if unset.
@@ -148,6 +154,9 @@ func (s *CommunityService) Start(parentCtx context.Context) {
 		return
 	}
 	s.connectSignal(settings.ActiveSignalingURL)
+	if s.mesh != nil && s.mesh.LocalUDPPort() > 0 {
+		s.natMapper = startUPnPMapper(s.ctx, s.mesh.LocalUDPPort())
+	}
 	_ = s.db.PruneOldShareTombstones(time.Now().Add(-60 * 24 * time.Hour).Unix())
 	go s.publicRoomHeartbeatLoop()
 	go s.meshReconcileLoop()
@@ -179,6 +188,10 @@ func (s *CommunityService) meshReconcileLoop() {
 func (s *CommunityService) Stop() {
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.natMapper != nil {
+		s.natMapper.Close()
+		s.natMapper = nil
 	}
 	s.mu.Lock()
 	sc := s.signal
@@ -510,8 +523,18 @@ func (s *CommunityService) buildICEServers() []webrtc.ICEServer {
 	}
 	if len(cs.CustomSTUNServers) > 0 {
 		out = append(out, webrtc.ICEServer{URLs: cs.CustomSTUNServers})
-	} else if len(out) == 0 {
-		out = append(out, webrtc.ICEServer{URLs: []string{"stun:stun.l.google.com:19302"}})
+	} else {
+		seenURL := make(map[string]struct{})
+		for _, srv := range out {
+			for _, u := range srv.URLs {
+				seenURL[u] = struct{}{}
+			}
+		}
+		for _, fallback := range []string{"stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"} {
+			if _, ok := seenURL[fallback]; !ok {
+				out = append(out, webrtc.ICEServer{URLs: []string{fallback}})
+			}
+		}
 	}
 	return out
 }
@@ -582,6 +605,8 @@ func (s *CommunityService) handleCtrl(peerID string, msg CtrlMessage) {
 		s.handleFullManifestResponse(peerID, msg)
 	case "share_manifest_chunk":
 		s.handleFullManifestChunk(peerID, msg)
+	case "msg_delete":
+		s.handleMessageDelete(peerID, msg)
 	}
 }
 
@@ -1021,6 +1046,130 @@ func (s *CommunityService) SetRoomModerator(roomID, targetPeerID string, isMod b
 	return nil
 }
 
+func (s *CommunityService) sendPairwiseKeyRotation(roomID string, rec *database.CommunityRoomRecord, m *crypto.RoomManifest, newKey []byte) {
+	rotPayload, _ := json.Marshal(DMPayload{
+		Type:     "key_rotation",
+		RoomID:   roomID,
+		NewEpoch: m.KeyEpoch,
+		NewKey:   base64.StdEncoding.EncodeToString(newKey),
+		Manifest: m,
+	})
+	for _, pid := range s.mesh.ConnectedRoomPeers(rec.RendezvousID) {
+		if m.IsBanned(pid) {
+			continue
+		}
+		peer, _ := s.db.GetCommunityPeer(pid)
+		if peer == nil || len(peer.BoxPubKey) != 32 {
+			continue
+		}
+		var boxPub [32]byte
+		copy(boxPub[:], peer.BoxPubKey)
+		if env, err := crypto.EncryptPairwise(s.id, pid, boxPub, uuid.NewString(), time.Now().Unix(), rotPayload); err == nil {
+			wire, _ := json.Marshal(WireEnvelopeKind{Type: "pairwise_env", PairEnv: env})
+			_ = s.mesh.SendChat(pid, wire)
+		}
+	}
+}
+
+// GetBannedPeers returns the room's banned peers enriched with cached nicknames and avatars.
+func (s *CommunityService) GetBannedPeers(roomID string) ([]BannedPeerDTO, error) {
+	rec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || rec == nil {
+		return []BannedPeerDTO{}, errors.New("комната не найдена")
+	}
+	var m crypto.RoomManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &m)
+	out := make([]BannedPeerDTO, 0, len(m.BannedPeers))
+	for _, pid := range m.BannedPeers {
+		entry := BannedPeerDTO{PeerID: pid}
+		if peer, _ := s.db.GetCommunityPeer(pid); peer != nil {
+			entry.Nickname = peer.Nickname
+			entry.AvatarHash = peer.AvatarHash
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// UnbanRoomPeer removes targetPeerID from the room's banned list (owner or moderator).
+func (s *CommunityService) UnbanRoomPeer(roomID, targetPeerID string) error {
+	rec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || rec == nil {
+		return errors.New("комната не найдена")
+	}
+	var m crypto.RoomManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &m)
+	if !m.IsModerator(s.id.PeerID) {
+		return errors.New("недостаточно прав для разбана участника")
+	}
+	nextBanned := make([]string, 0, len(m.BannedPeers))
+	found := false
+	for _, pid := range m.BannedPeers {
+		if pid == targetPeerID {
+			found = true
+			continue
+		}
+		nextBanned = append(nextBanned, pid)
+	}
+	if !found {
+		return nil
+	}
+	m.BannedPeers = nextBanned
+	m.Version++
+	m.UpdatedAt = time.Now().Unix()
+	m.Sign(s.id)
+
+	b, _ := json.Marshal(&m)
+	rec.ManifestJSON = string(b)
+	rec.ManifestVersion = m.Version
+	rec.UpdatedAt = m.UpdatedAt
+	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
+		return err
+	}
+	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
+	if s.emit != nil {
+		s.emit("community:room:updated", roomID)
+	}
+	return nil
+}
+
+// RotateRoomKey generates a new room encryption key epoch and distributes it pairwise (owner only).
+func (s *CommunityService) RotateRoomKey(roomID string) error {
+	rec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || rec == nil {
+		return errors.New("комната не найдена")
+	}
+	var m crypto.RoomManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &m)
+	ownerID, _ := m.OwnerPeerID()
+	if s.id.PeerID != ownerID {
+		return errors.New("обновлять ключ комнаты может только владелец")
+	}
+	newKey, err := crypto.GenerateRoomKey()
+	if err != nil {
+		return err
+	}
+	m.Version++
+	m.KeyEpoch++
+	m.UpdatedAt = time.Now().Unix()
+	m.Sign(s.id)
+
+	b, _ := json.Marshal(&m)
+	rec.RoomKey = newKey
+	rec.KeyEpoch = m.KeyEpoch
+	rec.ManifestJSON = string(b)
+	rec.ManifestVersion = m.Version
+	rec.UpdatedAt = m.UpdatedAt
+	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
+		return err
+	}
+	s.sendPairwiseKeyRotation(roomID, rec, &m, newKey)
+	if s.emit != nil {
+		s.emit("community:room:updated", roomID)
+	}
+	return nil
+}
+
 // BanRoomPeer bans targetPeerID, rotates RoomKey to keyEpoch+1, distributes the new key pairwise, and disconnects the peer.
 func (s *CommunityService) BanRoomPeer(roomID, targetPeerID string) error {
 	rec, err := s.db.GetCommunityRoom(roomID)
@@ -1060,28 +1209,7 @@ func (s *CommunityService) BanRoomPeer(roomID, targetPeerID string) error {
 	}
 
 	// Send pairwise encrypted key rotation to all remaining online non-banned peers.
-	rotPayload, _ := json.Marshal(DMPayload{
-		Type:     "key_rotation",
-		RoomID:   roomID,
-		NewEpoch: m.KeyEpoch,
-		NewKey:   base64.StdEncoding.EncodeToString(newKey),
-		Manifest: &m,
-	})
-	for _, pid := range s.mesh.ConnectedRoomPeers(rec.RendezvousID) {
-		if m.IsBanned(pid) {
-			continue
-		}
-		peer, _ := s.db.GetCommunityPeer(pid)
-		if peer == nil || len(peer.BoxPubKey) != 32 {
-			continue
-		}
-		var boxPub [32]byte
-		copy(boxPub[:], peer.BoxPubKey)
-		if env, err := crypto.EncryptPairwise(s.id, pid, boxPub, uuid.NewString(), time.Now().Unix(), rotPayload); err == nil {
-			wire, _ := json.Marshal(WireEnvelopeKind{Type: "pairwise_env", PairEnv: env})
-			_ = s.mesh.SendChat(pid, wire)
-		}
-	}
+	s.sendPairwiseKeyRotation(roomID, rec, &m, newKey)
 
 	s.mesh.DisconnectPeer(targetPeerID)
 	if s.emit != nil {
@@ -1102,10 +1230,20 @@ func (s *CommunityService) UpdateRoomInfo(roomID, title, description string, tag
 	if s.id.PeerID != ownerID {
 		return errors.New("редактировать комнату может только владелец")
 	}
-	if title != "" {
-		m.Title = title
+	prevIsPublic := m.IsPublic
+	trimmedTitle := strings.TrimSpace(title)
+	trimmedDesc := strings.TrimSpace(description)
+	if trimmedTitle == "" {
+		return errors.New("укажите название комнаты")
 	}
-	m.Description = description
+	if len([]rune(trimmedTitle)) > 80 {
+		return errors.New("название комнаты не должно превышать 80 символов")
+	}
+	if len([]rune(trimmedDesc)) > 400 {
+		return errors.New("описание комнаты не должно превышать 400 символов")
+	}
+	m.Title = trimmedTitle
+	m.Description = trimmedDesc
 	m.Tags = cleanTags(tags)
 	m.IsPublic = isPublic
 	m.Version++
@@ -1116,7 +1254,19 @@ func (s *CommunityService) UpdateRoomInfo(roomID, title, description string, tag
 	rec.ManifestVersion = m.Version
 	rec.IsPublic = isPublic
 	rec.UpdatedAt = m.UpdatedAt
-	_ = s.db.UpsertCommunityRoom(*rec)
+
+	rotatedToPublic := false
+	if !prevIsPublic && isPublic && m.KeyEpoch == 1 {
+		rec.RoomKey = crypto.DerivePublicRoomKey(roomID, m.OwnerPubKey, "")
+		rotatedToPublic = true
+	}
+
+	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
+		return err
+	}
+	if rotatedToPublic {
+		s.sendPairwiseKeyRotation(roomID, rec, &m, rec.RoomKey)
+	}
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if isPublic {
 		s.publishOwnedPublicRooms()

@@ -16,14 +16,18 @@
     hasFtpServers = false,
     hasTorrentSources = false,
     hasFavorites = false,
-    isCatalogLoading = false
+    isCatalogLoading = false,
+    showAccentEdge = true
   } = $props();
 </script>
 
 <aside
   data-nav-zone="sidebar"
-  class="w-[52px] flex flex-col items-center justify-between py-2.5 flex-shrink-0 z-30 select-none bg-canvas"
+  class="relative w-[52px] flex flex-col items-center justify-between py-2.5 flex-shrink-0 z-30 select-none bg-canvas"
 >
+  {#if showAccentEdge}
+    <div class="sidebar-accent-edge" aria-hidden="true"></div>
+  {/if}
   <!-- Top Primary Navigation -->
   <nav class="flex flex-col items-center gap-1.5 w-full">
     <!-- Storefront -->

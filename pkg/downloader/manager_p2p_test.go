@@ -163,3 +163,171 @@ func TestDownloadManager_P2PStartPauseResumeCompleteAndDelete(t *testing.T) {
 		t.Fatalf("expected DB record deleted, got %+v", r)
 	}
 }
+
+func TestP2PWireBytesSmoothSpeedMetrics(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var lastSpeed atomic.Int64
+	dm := NewDownloadManager(db, cfgMgr, func(ev DownloadProgressEvent) {
+		if ev.IsP2P {
+			lastSpeed.Store(ev.SpeedBytesPerSec)
+		}
+	})
+	defer dm.Shutdown()
+
+	// Case 1: WireBytes advances while DownloadedBytes stays 0 (mid-piece).
+	task := &DownloadTask{
+		ID:             "p2p-wire-1",
+		GameTitle:      "WireSpeedTest",
+		TotalBytes:     4 * 1024 * 1024,
+		Status:         StatusDownloading,
+		IsP2P:          true,
+		lastSampleTime: time.Now().Add(-1 * time.Second),
+	}
+	task.DownloadedBytes.Store(0)
+	task.p2pWireBytes.Store(160 * 1024)
+	dm.tasksMu.Lock()
+	dm.tasks[task.ID] = task
+	dm.tasksMu.Unlock()
+
+	dm.calculateSpeedAndEmit()
+	spd1 := task.speedBytesPerSec.Load()
+	if spd1 < 120*1024 || spd1 > 200*1024 {
+		t.Fatalf("expected smooth speed ~160 KB/s from WireBytes, got %d B/s", spd1)
+	}
+
+	// Next tick: another 160 KiB arrives while DownloadedBytes is still 0.
+	task.mu.Lock()
+	task.lastSampleTime = time.Now().Add(-1 * time.Second)
+	task.mu.Unlock()
+	task.p2pWireBytes.Store(320 * 1024)
+	dm.calculateSpeedAndEmit()
+	spd2 := task.speedBytesPerSec.Load()
+	if spd2 < 120*1024 || spd2 > 200*1024 {
+		t.Fatalf("expected steady speed ~160 KB/s on second mid-piece tick, got %d B/s", spd2)
+	}
+
+	// Case 2: Fallback to DownloadedBytes when WireBytes is 0 (legacy/mock engine).
+	taskFallback := &DownloadTask{
+		ID:             "p2p-fallback-1",
+		GameTitle:      "FallbackTest",
+		TotalBytes:     2 * 1024 * 1024,
+		Status:         StatusDownloading,
+		IsP2P:          true,
+		lastSampleTime: time.Now().Add(-1 * time.Second),
+	}
+	taskFallback.DownloadedBytes.Store(100 * 1024)
+	dm.tasksMu.Lock()
+	dm.tasks[taskFallback.ID] = taskFallback
+	dm.tasksMu.Unlock()
+
+	dm.calculateSpeedAndEmit()
+	spdFb := taskFallback.speedBytesPerSec.Load()
+	if spdFb < 80*1024 || spdFb > 120*1024 {
+		t.Fatalf("expected fallback speed ~100 KB/s from DownloadedBytes, got %d B/s", spdFb)
+	}
+}
+
+func TestP2PProgressClearsManifestNoteAndUpdatesCurrentFile(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cfgMgr, err := config.NewConfigManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dm := NewDownloadManager(db, cfgMgr, func(DownloadProgressEvent) {})
+	defer dm.Shutdown()
+
+	updates := []struct {
+		upd  P2PProgressUpdate
+		want string
+	}{
+		{
+			upd:  P2PProgressUpdate{StatusNote: "Получение манифеста файлов..."},
+			want: "Получение манифеста файлов...",
+		},
+		{
+			upd:  P2PProgressUpdate{DownloadedBytes: 0, WireBytes: 32768, TotalBytes: 1048576, Seeds: 1},
+			want: "Загрузка данных...",
+		},
+		{
+			upd:  P2PProgressUpdate{DownloadedBytes: 524288, WireBytes: 524288, TotalBytes: 1048576, CurrentFile: "Data/game.bin", FileIndex: 2, TotalFiles: 5, Seeds: 1},
+			want: "Data/game.bin",
+		},
+		{
+			upd:  P2PProgressUpdate{DownloadedBytes: 524288, WireBytes: 524288, TotalBytes: 1048576, CurrentFile: "Data/game.bin", StatusNote: "Ожидание онлайн-сидеров...", Seeds: 0},
+			want: "Ожидание онлайн-сидеров...",
+		},
+	}
+
+	stepCh := make(chan int, 1)
+	ackCh := make(chan struct{}, 1)
+	engine := &scriptedP2PEngine{
+		run: func(ctx context.Context, onProgress func(P2PProgressUpdate)) error {
+			for i := range updates {
+				<-stepCh
+				onProgress(updates[i].upd)
+				ackCh <- struct{}{}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	dm.SetP2PEngine(engine)
+
+	taskID, err := dm.StartP2PDownload(P2PDownloadRequest{
+		RoomID:       "r1",
+		ShareID:      "sh-note",
+		ManifestHash: "mh-note",
+		Title:        "NoteTestGame",
+		TotalBytes:   1048576,
+		FileCount:    5,
+		DestDir:      filepath.Join(dir, "dest"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, tc := range updates {
+		stepCh <- i
+		<-ackCh
+		var got string
+		for _, ev := range dm.GetTasks() {
+			if ev.DownloadID == taskID {
+				got = ev.CurrentFile
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("step %d: expected CurrentFile=%q, got %q", i, tc.want, got)
+		}
+	}
+	_ = dm.PauseDownload(taskID)
+}
+
+type scriptedP2PEngine struct {
+	run func(ctx context.Context, onProgress func(P2PProgressUpdate)) error
+}
+
+func (s *scriptedP2PEngine) DownloadShare(
+	ctx context.Context,
+	roomID, shareID, manifestHash, localDir string,
+	limiter *RateLimiter,
+	onProgress func(P2PProgressUpdate),
+) error {
+	return s.run(ctx, onProgress)
+}

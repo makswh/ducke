@@ -320,6 +320,11 @@ func (sc *SignalClient) dispatch(env signalproto.Envelope) {
 		if json.Unmarshal(env.Payload, &p) == nil && sc.cb.onSignal != nil {
 			sc.cb.onSignal(p)
 		}
+	case signalproto.TypeError:
+		var ep signalproto.ErrorPayload
+		if json.Unmarshal(env.Payload, &ep) == nil {
+			log.Printf("[Community/Signal] server error: %s: %s", ep.Code, ep.Message)
+		}
 	case signalproto.TypeICEServers:
 		var p signalproto.ICEServersPayload
 		if json.Unmarshal(env.Payload, &p) == nil {

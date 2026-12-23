@@ -446,8 +446,9 @@
 <!-- SIDEBAR: Master Game List (Dark Tactile Control Panel Style) -->
 <aside
   data-nav-zone="list"
-  class="panel-master relative w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-panel border-r border-white/[0.06] font-sans"
+  class="panel-master relative z-20 w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-panel border-r border-white/[0.06] font-sans"
 >
+  <div class="sidebar-accent-edge" aria-hidden="true"></div>
   <!-- Compact Flat Controls Header -->
   <div class="px-3 pt-3 pb-2.5 flex flex-col gap-2 flex-shrink-0 border-b border-white/[0.06]">
     <!-- Row 1: Title + Count & Sort Selector -->

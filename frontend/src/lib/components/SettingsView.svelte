@@ -163,7 +163,7 @@
   });
 
   let selectedServerId = $state<string>('');
-  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: '1.3.1' });
+  let appInfo = $state<{ name: string; version: string }>({ name: 'Ducke', version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '' });
   let storageDrives = $state<StorageDrive[]>([]);
   let isLoadingDrives = $state<boolean>(true);
   let isTestingConnection = $state<boolean>(false);
@@ -812,7 +812,8 @@
 <div class="flex-1 flex h-full overflow-hidden bg-canvas text-white font-sans select-none">
   
   <!-- Left Navigation Column -->
-  <aside data-nav-zone="list" class="relative w-[228px] lg:w-[244px] flex flex-col flex-shrink-0 h-full select-none bg-canvas">
+  <aside data-nav-zone="list" class="relative z-20 w-[228px] lg:w-[244px] flex flex-col flex-shrink-0 h-full select-none bg-canvas">
+    <div class="sidebar-accent-edge" aria-hidden="true"></div>
     <!-- Top Header -->
     <div class="px-4 pt-5 pb-3 flex-shrink-0">
       <div class="flex items-center gap-2">

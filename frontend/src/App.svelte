@@ -158,7 +158,7 @@
   let isShortcutsHelpOpen = $state<boolean>(false);
   let isWelcomeWizardOpen = $state<boolean>(false);
   let hasDismissedWizard = $state<boolean>(false);
-  let appVersion = $state<string>('1.2.6');
+  let appVersion = $state<string>(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '');
   let availableUpdateVersion = $state<string>('');
   let isUpdateModalOpen = $state<boolean>(false);
   let updateModalInfo = $state<any>(null);
@@ -1184,6 +1184,7 @@
         activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
         communityUnreadCount={communityStore.totalUnread}
         isCatalogLoading={isCatalogLoading || isTorrentsLoading}
+        showAccentEdge={isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard) || (activeTab !== 'catalog' && activeTab !== 'torrents' && activeTab !== 'favorites' && activeTab !== 'community' && activeTab !== 'settings')}
       />
 
       <!-- Main Content Stage -->

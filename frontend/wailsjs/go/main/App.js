@@ -74,6 +74,10 @@ export function DeleteDownloadRecord(arg1, arg2) {
   return window['go']['main']['App']['DeleteDownloadRecord'](arg1, arg2);
 }
 
+export function DeleteRoomMessage(arg1, arg2) {
+  return window['go']['main']['App']['DeleteRoomMessage'](arg1, arg2);
+}
+
 export function DeleteServer(arg1) {
   return window['go']['main']['App']['DeleteServer'](arg1);
 }
@@ -200,6 +204,10 @@ export function GetMetadataProgress() {
 
 export function GetMetadataStatus() {
   return window['go']['main']['App']['GetMetadataStatus']();
+}
+
+export function GetRoomBannedPeers(arg1) {
+  return window['go']['main']['App']['GetRoomBannedPeers'](arg1);
 }
 
 export function GetRoomInviteLink(arg1) {
@@ -442,6 +450,10 @@ export function RetryFailedMetadata() {
   return window['go']['main']['App']['RetryFailedMetadata']();
 }
 
+export function RotateCommunityRoomKey(arg1) {
+  return window['go']['main']['App']['RotateCommunityRoomKey'](arg1);
+}
+
 export function RunScraperAddonAll(arg1, arg2) {
   return window['go']['main']['App']['RunScraperAddonAll'](arg1, arg2);
 }
@@ -600,6 +612,10 @@ export function ToggleTorrentSource(arg1, arg2) {
 
 export function TriggerSteamOSKeyboard() {
   return window['go']['main']['App']['TriggerSteamOSKeyboard']();
+}
+
+export function UnbanRoomPeer(arg1, arg2) {
+  return window['go']['main']['App']['UnbanRoomPeer'](arg1, arg2);
 }
 
 export function UpdateCommunityProfile(arg1, arg2) {

@@ -80,6 +80,23 @@ type RoomMemberDTO struct {
 	IsSelf     bool   `json:"isSelf"`
 }
 
+// BannedPeerDTO represents a peer listed in a room's banned list.
+type BannedPeerDTO struct {
+	PeerID     string `json:"peerId"`
+	Nickname   string `json:"nickname"`
+	AvatarHash string `json:"avatarHash"`
+}
+
+// MessageTombstone is a signed Ed25519 deletion record for a room chat message.
+type MessageTombstone struct {
+	MsgID           string `json:"msgId"`
+	RoomID          string `json:"roomId"`
+	DeletedByPeerID string `json:"deletedByPeerId"`
+	DeletedByPubKey string `json:"deletedByPubKey"`
+	DeletedAt       int64  `json:"deletedAt"`
+	Signature       string `json:"signature"`
+}
+
 // CreateRoomRequest defines parameters for creating a new room.
 type CreateRoomRequest struct {
 	Title            string   `json:"title"`
@@ -132,9 +149,10 @@ type CtrlMessage struct {
 	ShareID      string          `json:"shareId,omitempty"`
 	ManifestHash string          `json:"manifestHash,omitempty"`
 	ShareJSON    []byte          `json:"shareJson,omitempty"`
-	IsSeeding    bool            `json:"isSeeding,omitempty"`
-	Tombstone    *ShareTombstone `json:"tombstone,omitempty"`
-	ChunkIndex   int             `json:"chunkIndex,omitempty"`
+	IsSeeding    bool              `json:"isSeeding,omitempty"`
+	Tombstone    *ShareTombstone   `json:"tombstone,omitempty"`
+	MsgTombstone *MessageTombstone `json:"msgTombstone,omitempty"`
+	ChunkIndex   int               `json:"chunkIndex,omitempty"`
 	TotalChunks  int             `json:"totalChunks,omitempty"`
 	Compressed   bool            `json:"compressed,omitempty"`
 	// media requests

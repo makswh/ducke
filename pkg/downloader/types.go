@@ -88,6 +88,7 @@ type DownloadTask struct {
 	CommunityManifestHash string
 	P2PSeeds              int
 	P2PPeers              int
+	p2pWireBytes          atomic.Int64
 
 	// Runtime metrics
 	speedBytesPerSec atomic.Int64
@@ -116,6 +117,7 @@ func (t *DownloadTask) resetTransferTelemetryLocked() {
 	t.TorrentPeers = 0
 	t.P2PSeeds = 0
 	t.P2PPeers = 0
+	t.p2pWireBytes.Store(0)
 }
 
 // SetSpeedLimit dynamically updates speed limit for this task

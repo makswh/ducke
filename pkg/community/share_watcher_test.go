@@ -527,3 +527,97 @@ func TestShareManifestChunkedTransferLargeIncompressibleManifest(t *testing.T) {
 		t.Fatalf("manifest mismatch: got %d pieces hash=%s, want %d hash=%s", len(got.PieceHashes), got.ManifestHash, pieceCount, manifest.ManifestHash)
 	}
 }
+
+func TestMesh_SharedUDPMuxAndManifestActivityTimeout(t *testing.T) {
+	ctx, cancel, alice, bob, room := setupTwoPeerRoomForWatcher(t)
+	defer cancel()
+	defer alice.Stop()
+	defer bob.Stop()
+
+	if alice.mesh.LocalUDPPort() <= 0 {
+		t.Fatalf("expected alice shared UDP mux port > 0, got %d", alice.mesh.LocalUDPPort())
+	}
+	if bob.mesh.LocalUDPPort() <= 0 {
+		t.Fatalf("expected bob shared UDP mux port > 0, got %d", bob.mesh.LocalUDPPort())
+	}
+
+	// Build a signed synthetic manifest (> 200 KiB incompressible) to exercise chunked send dedup + progress reset.
+	const pieceCount = 2600
+	const pieceSize int64 = 1024 * 1024
+	pieceHashes := make([]string, pieceCount)
+	var rnd [32]byte
+	for i := 0; i < pieceCount; i++ {
+		_, _ = rand.Read(rnd[:])
+		pieceHashes[i] = hex.EncodeToString(rnd[:])
+	}
+	files := []ShareFileEntry{
+		{RelPath: "data/archive.pak", Size: pieceSize * pieceCount, BLAKE3: pieceHashes[0]},
+	}
+	now := time.Now().Unix()
+	manifest := &SharedFolderManifest{
+		ShareID:      uuid.NewString(),
+		RoomID:       room.RoomID,
+		OwnerPeerID:  alice.id.PeerID,
+		OwnerPubKey:  base64.StdEncoding.EncodeToString(alice.id.SignPub),
+		ManifestHash: computeManifestHash(files, pieceSize, pieceHashes),
+		Title:        "Mux Dedup Share",
+		TotalBytes:   pieceSize * pieceCount,
+		FileCount:    len(files),
+		PieceSize:    pieceSize,
+		PieceCount:   pieceCount,
+		PieceHashes:  pieceHashes,
+		Files:        files,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	manifest.OwnerSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(alice.id.SignPriv, shareManifestSignBytes(manifest)))
+	fullJSON, _ := json.Marshal(manifest)
+	compactJSON, _ := json.Marshal(manifest.CompactCopy())
+
+	if err := alice.db.UpsertCommunityShare(database.CommunityShareRecord{
+		ShareID:      manifest.ShareID,
+		RoomID:       room.RoomID,
+		OwnerPeerID:  alice.id.PeerID,
+		ManifestHash: manifest.ManifestHash,
+		Title:        manifest.Title,
+		TotalBytes:   manifest.TotalBytes,
+		FileCount:    manifest.FileCount,
+		ManifestJSON: string(fullJSON),
+		LocalPath:    t.TempDir(),
+		IsSeeding:    true,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alice.mesh.BroadcastCtrl(room.RendezvousID, CtrlMessage{
+		Type:         "share_announce",
+		RoomID:       room.RoomID,
+		ShareID:      manifest.ShareID,
+		ManifestHash: manifest.ManifestHash,
+		ShareJSON:    compactJSON,
+		IsSeeding:    true,
+	}, "")
+	waitUntil(t, 10*time.Second, "bob receives compact share", func() bool {
+		s, _ := bob.db.GetCommunityShare(manifest.ShareID)
+		return s != nil
+	})
+
+	// Fire 5 duplicate manifest requests simultaneously; Alice must deduplicate and Bob must receive cleanly.
+	req := CtrlMessage{
+		Type:         "share_manifest_req",
+		RoomID:       room.RoomID,
+		ShareID:      manifest.ShareID,
+		ManifestHash: manifest.ManifestHash,
+	}
+	for i := 0; i < 4; i++ {
+		_ = bob.mesh.SendCtrl(alice.id.PeerID, req)
+	}
+	got, err := bob.FetchFullManifest(ctx, room.RoomID, manifest.ShareID)
+	if err != nil {
+		t.Fatalf("FetchFullManifest failed with duplicate requests: %v", err)
+	}
+	if got.ManifestHash != manifest.ManifestHash || len(got.PieceHashes) != pieceCount {
+		t.Fatalf("manifest mismatch: got %d pieces hash=%s", len(got.PieceHashes), got.ManifestHash)
+	}
+}

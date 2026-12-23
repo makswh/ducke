@@ -9,12 +9,14 @@
 
   let {
     share,
+    canModerate = false,
     onClose = () => {},
     onEdit = (_s: ShareDTO) => {},
     onRefresh = () => {},
     onToast = (_msg: string) => {}
   }: {
     share: ShareDTO;
+    canModerate?: boolean;
     onClose: () => void;
     onEdit: (s: ShareDTO) => void;
     onRefresh: () => void;
@@ -173,12 +175,12 @@
         <button
           type="button"
           onclick={deleteShare}
-          title="Удалить из списка"
-          aria-label="Удалить из списка"
+          title={share.isOwner || canModerate ? 'Удалить из комнаты (для всех)' : 'Скрыть локально'}
+          aria-label={share.isOwner || canModerate ? 'Удалить из комнаты' : 'Скрыть локально'}
           class="h-8 px-3 rounded-[6px] bg-white/[0.04] text-xs text-white/45 hover:text-rose-300 hover:bg-rose-500/15 flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
         >
           <Trash size={14} />
-          <span>Удалить</span>
+          <span>{share.isOwner || canModerate ? 'Удалить' : 'Скрыть'}</span>
         </button>
       </div>
     </div>
@@ -352,7 +354,7 @@
           <div class="text-[11px] font-medium uppercase tracking-wider text-white/45">Информация</div>
           <div class="flex items-center justify-between gap-3">
             <span class="text-white/40">Автор</span>
-            <span class="text-white/85 truncate">{share.ownerNickname || share.ownerPeerId.slice(0, 10)}</span>
+            <span class="text-white/85 truncate">{share.ownerNickname || (share.ownerPeerId || '').slice(0, 10)}</span>
           </div>
           <div class="flex items-center justify-between gap-3">
             <span class="text-white/40">Сидеры</span>
@@ -368,7 +370,7 @@
           </div>
           <div class="flex items-center justify-between gap-3">
             <span class="text-white/40">BLAKE3</span>
-            <span class="font-mono text-white/65">{share.manifestHash.slice(0, 12)}…</span>
+            <span class="font-mono text-white/65">{(share.manifestHash || '').slice(0, 12)}…</span>
           </div>
         </div>
       </div>
