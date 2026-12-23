@@ -2,8 +2,12 @@
 # Ducke - Git Ignore Configuration
 # ====================================================================
 
-# Build & packaging output directories
-build/
+# Build & packaging output directories (keep icons required by //go:embed)
+build/*
+!build/appicon.png
+!build/windows/
+build/windows/*
+!build/windows/icon.ico
 bin/
 dist/
 out/
