@@ -17,8 +17,8 @@
     Check
   } from 'phosphor-svelte';
   import { sound } from '../navigation/audio';
-  import * as AppAPI from '../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../wailsjs/runtime/runtime';
+  import * as AppAPI from '../../../bindings/gamevault/app';
+  import { EventsOn } from '../wails/runtime';
 
   interface SelectOption {
     value: string;

@@ -15,6 +15,9 @@ import (
 )
 
 func (s *SteamService) applySGDBFallbackUnmatched(ctx context.Context, gameID int64, searchTerm string, onGameUpdated func(gameID int64, appID int)) (bool, int) {
+	if s.isCommunityOnly() {
+		return false, 0
+	}
 	if s.sgdb == nil || strings.TrimSpace(searchTerm) == "" {
 		return false, 0
 	}
@@ -76,7 +79,7 @@ func (s *SteamService) EnrichGame(gameID int64) (*database.GameEntity, error) {
 			return game, fetchErr
 		}
 		if meta != nil && (meta.CapsuleImage == "" || IsHorizontalAsset(meta.CapsuleImage) || meta.BackgroundImage == "" || strings.Contains(meta.BackgroundImage, "page_bg_generated")) {
-			if s.sgdb != nil {
+			if s.sgdb != nil && !s.isCommunityOnly() {
 				sgdbTitle := searchTerm
 				if meta.Title != "" {
 					sgdbTitle = meta.Title
@@ -138,6 +141,10 @@ func (s *SteamService) enrichSingleGame(ctx context.Context, game database.GameE
 			if ctx.Err() != nil {
 				return
 			}
+			if errors.Is(err, ErrCommunityOnlyMiss) {
+				s.recordBackoff(game.ID)
+				return
+			}
 			if isTransientError(err) {
 				s.recordBackoff(game.ID)
 				s.recordRecentItem(MetadataRecentItem{
@@ -161,6 +168,10 @@ func (s *SteamService) enrichSingleGame(ctx context.Context, game database.GameE
 		details, err := s.FetchAppDetailsCtx(ctx, targetAppID, false)
 		if err != nil {
 			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, ErrCommunityOnlyMiss) {
+				s.recordBackoff(game.ID)
 				return
 			}
 			if errors.Is(err, ErrNotFound) {
@@ -427,7 +438,7 @@ func (s *SteamService) populateMissingIcons(ctx context.Context, onGameUpdated f
 	case <-timer.C:
 	}
 
-	if s.db == nil {
+	if s.db == nil || s.isCommunityOnly() {
 		return
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,11 +12,10 @@ import (
 	"time"
 
 	"gamevault/pkg/config"
+	"gamevault/pkg/downloader/ddl"
 	"gamevault/pkg/geoip"
 	"gamevault/pkg/logger"
 	"gamevault/pkg/remote"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) GetSettings() config.AppSettings {
@@ -24,19 +24,62 @@ func (a *App) GetSettings() config.AppSettings {
 
 func (a *App) SaveSettings(settings config.AppSettings) error {
 	oldSettings := a.cfgManager.GetSettings()
+
+	// Preserve existing NotificationSettings if caller omitted them (e.g. older partial payload)
+	if !settings.Notifications.Configured && oldSettings.Notifications.Configured {
+		settings.Notifications = oldSettings.Notifications
+	}
+	// Keep NotificationSettings and legacy Community mute flags mutually synchronized
+	if settings.Notifications.Enabled != oldSettings.Notifications.Enabled {
+		settings.Community.MuteDesktopNotify = !settings.Notifications.Enabled
+	} else if settings.Community.MuteDesktopNotify != oldSettings.Community.MuteDesktopNotify {
+		settings.Notifications.Enabled = !settings.Community.MuteDesktopNotify
+	}
+	if settings.Notifications.Sound != oldSettings.Notifications.Sound {
+		settings.Community.MuteNotifySound = !settings.Notifications.Sound
+	} else if settings.Community.MuteNotifySound != oldSettings.Community.MuteNotifySound {
+		settings.Notifications.Sound = !settings.Community.MuteNotifySound
+	}
+
+	// Keep global MaxUploadSpeedKBps and Community.MaxUploadKBps mutually synchronized
+	if settings.MaxUploadSpeedKBps != oldSettings.MaxUploadSpeedKBps {
+		settings.Community.MaxUploadKBps = settings.MaxUploadSpeedKBps
+	} else if settings.Community.MaxUploadKBps != oldSettings.Community.MaxUploadKBps {
+		settings.MaxUploadSpeedKBps = settings.Community.MaxUploadKBps
+	}
+
+	// Preserve existing country policy flags if caller omitted CountryPolicyConfigured
+	if !settings.CountryPolicyConfigured && oldSettings.CountryPolicyConfigured {
+		settings.CountryAllowLAN = oldSettings.CountryAllowLAN
+		settings.CountryStrictMode = oldSettings.CountryStrictMode
+		settings.CountryPolicyConfigured = true
+	}
+	if !settings.MetadataP2P.Configured && oldSettings.MetadataP2P.Configured {
+		settings.MetadataP2P = oldSettings.MetadataP2P
+	}
+
 	if err := a.cfgManager.SaveSettings(settings); err != nil {
 		return err
 	}
 	newSettings := a.cfgManager.GetSettings()
 
-	// If speed limit changed, dynamically update active download tasks
+	// Apply shared global download & upload speed limits live
 	if oldSettings.MaxSpeedKBps != newSettings.MaxSpeedKBps && a.downloader != nil {
 		a.downloader.UpdateSpeedLimit(newSettings.MaxSpeedKBps)
 	}
+	if oldSettings.MaxUploadSpeedKBps != newSettings.MaxUploadSpeedKBps && a.downloader != nil {
+		a.downloader.UpdateUploadSpeedLimit(newSettings.MaxUploadSpeedKBps)
+	}
+	if oldSettings.MetadataP2P.ImageCacheMaxMB != newSettings.MetadataP2P.ImageCacheMaxMB && a.steamImageCache != nil {
+		a.steamImageCache.SetMaxSizeMB(newSettings.MetadataP2P.ImageCacheMaxMB)
+	}
 
-	// If torrent country filter changed, apply live to active and future peer connections
-	if !slices.Equal(oldSettings.TorrentAllowedCountries, newSettings.TorrentAllowedCountries) && a.downloader != nil {
-		a.downloader.UpdateTorrentCountries(newSettings.TorrentAllowedCountries)
+	// Apply app-wide GeoIP country policy live across all subsystems (except Steam)
+	policyChanged := !slices.Equal(oldSettings.TorrentAllowedCountries, newSettings.TorrentAllowedCountries) ||
+		oldSettings.CountryAllowLAN != newSettings.CountryAllowLAN ||
+		oldSettings.CountryStrictMode != newSettings.CountryStrictMode
+	if policyChanged {
+		a.applyCountryPolicy(newSettings)
 	}
 
 	// Update logger state if logging setting changed
@@ -101,29 +144,55 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 }
 
 func (a *App) applyWindowTheme(theme string) {
-	if a.ctx == nil {
-		return
-	}
-	switch strings.ToLower(strings.TrimSpace(theme)) {
+	mode := strings.ToLower(strings.TrimSpace(theme))
+	switch mode {
 	case "light":
-		wailsRuntime.WindowSetLightTheme(a.ctx)
-		wailsRuntime.WindowSetBackgroundColour(a.ctx, 243, 245, 248, 255)
+		a.SetWindowTheme("light")
+		a.SetWindowBackgroundColour(242, 244, 247, 255)
 	case "system":
-		wailsRuntime.WindowSetSystemDefaultTheme(a.ctx)
+		a.SetWindowTheme("system")
 	default:
-		wailsRuntime.WindowSetDarkTheme(a.ctx)
-		wailsRuntime.WindowSetBackgroundColour(a.ctx, 7, 8, 10, 255)
+		a.SetWindowTheme("dark")
+		a.SetWindowBackgroundColour(7, 8, 10, 255)
 	}
 }
 
-// UpdateSpeedLimit adjusts speed limit dynamically in config and active downloader
+// UpdateSpeedLimit adjusts global download speed limit dynamically across all download types
 func (a *App) UpdateSpeedLimit(kbps int) error {
 	settings := a.cfgManager.GetSettings()
 	settings.MaxSpeedKBps = kbps
 	return a.SaveSettings(settings)
 }
 
-// UpdateTorrentCountries updates the allowed torrent countries whitelist and enforces it immediately.
+// UpdateUploadSpeedLimit adjusts global upload speed limit dynamically (Torrents + Community P2P)
+func (a *App) UpdateUploadSpeedLimit(kbps int) error {
+	settings := a.cfgManager.GetSettings()
+	settings.MaxUploadSpeedKBps = kbps
+	settings.Community.MaxUploadKBps = kbps
+	return a.SaveSettings(settings)
+}
+
+func (a *App) applyCountryPolicy(s config.AppSettings) {
+	if a.countryFilter != nil {
+		a.countryFilter.SetPolicy(s.TorrentAllowedCountries, s.CountryAllowLAN, s.CountryStrictMode)
+	}
+	if a.downloader != nil {
+		a.downloader.ApplyCountryPolicy()
+	}
+	if a.community != nil {
+		a.community.ApplyCountryPolicy()
+	}
+	ddl.CloseIdleConnections()
+	a.closeSourceHTTPIdle()
+	if a.collectionsService != nil {
+		a.collectionsService.CloseIdleConnections()
+	}
+	if a.updater != nil {
+		a.updater.CloseIdleConnections()
+	}
+}
+
+// UpdateTorrentCountries updates the allowed countries whitelist (preserving LAN/strict flags) and enforces it live.
 func (a *App) UpdateTorrentCountries(codes []string) error {
 	settings := a.cfgManager.GetSettings()
 	if codes == nil {
@@ -133,26 +202,45 @@ func (a *App) UpdateTorrentCountries(codes []string) error {
 	return a.SaveSettings(settings)
 }
 
+// UpdateCountryPolicy updates allowed countries, LAN allowance, and strict mode atomically and enforces them live.
+func (a *App) UpdateCountryPolicy(codes []string, allowLAN, strictMode bool) error {
+	settings := a.cfgManager.GetSettings()
+	if codes == nil {
+		codes = []string{}
+	}
+	settings.TorrentAllowedCountries = codes
+	settings.CountryAllowLAN = allowLAN
+	settings.CountryStrictMode = strictMode
+	settings.CountryPolicyConfigured = true
+	return a.SaveSettings(settings)
+}
+
 // GetAvailableCountries returns all countries supported by the active GeoIP database.
 func (a *App) GetAvailableCountries() []geoip.CountryInfo {
-	if a.downloader == nil {
-		return geoip.AvailableCountries(nil)
+	if a.countryFilter != nil {
+		return a.countryFilter.AvailableCountries()
 	}
-	return a.downloader.GetAvailableCountries()
+	if a.downloader != nil {
+		return a.downloader.GetAvailableCountries()
+	}
+	return geoip.AvailableCountries(nil)
 }
 
-// GetGeoIPStatus returns the current GeoIP database metadata and country filter counters.
+// GetGeoIPStatus returns the current GeoIP database metadata and app-wide country filter counters.
 func (a *App) GetGeoIPStatus() geoip.StatusInfo {
-	if a.downloader == nil {
-		return geoip.StatusInfo{AllowedCountries: []string{}}
+	if a.countryFilter != nil {
+		return a.countryFilter.Status()
 	}
-	return a.downloader.GetGeoIPStatus()
+	if a.downloader != nil {
+		return a.downloader.GetGeoIPStatus()
+	}
+	return geoip.StatusInfo{AllowedCountries: []string{}, BlockedBySubsystem: map[string]uint64{}}
 }
 
-// UpdateGeoIPDatabase downloads the latest GeoIP country database and applies it live.
+// UpdateGeoIPDatabase downloads the latest GeoIP country database and applies it live across all subsystems.
 func (a *App) UpdateGeoIPDatabase() (geoip.StatusInfo, error) {
-	if a.downloader == nil {
-		return geoip.StatusInfo{AllowedCountries: []string{}}, fmt.Errorf("download manager not initialized")
+	if a.cfgManager == nil {
+		return a.GetGeoIPStatus(), fmt.Errorf("config manager unavailable")
 	}
 	baseCtx := a.ctx
 	if baseCtx == nil {
@@ -160,7 +248,32 @@ func (a *App) UpdateGeoIPDatabase() (geoip.StatusInfo, error) {
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, 90*time.Second)
 	defer cancel()
-	return a.downloader.UpdateGeoIPDatabase(ctx)
+
+	client := &http.Client{Timeout: 60 * time.Second}
+	if a.countryFilter != nil {
+		client.Transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         a.countryFilter.ServiceDialContext(),
+			TLSHandshakeTimeout: 15 * time.Second,
+			IdleConnTimeout:     60 * time.Second,
+		}
+	}
+	newDB, err := geoip.UpdateDatabaseOnDiskWithClient(ctx, a.cfgManager.AppDir(), client)
+	if err != nil {
+		return a.GetGeoIPStatus(), err
+	}
+	if a.countryFilter != nil {
+		a.countryFilter.SetDatabase(newDB, true)
+	}
+	if a.downloader != nil {
+		a.downloader.ApplyCountryPolicy()
+	}
+	if a.community != nil {
+		a.community.ApplyCountryPolicy()
+	}
+	v4, v6, cc, _, _ := newDB.Stats()
+	log.Printf("[GeoIP] Database updated successfully (IPv4 ranges: %d, IPv6 ranges: %d, Countries: %d)", v4, v6, cc)
+	return a.GetGeoIPStatus(), nil
 }
 
 // UpdateDownloadPath updates default game download directory and emits settings:updated
@@ -237,19 +350,12 @@ func (a *App) ImportFileZillaXML(xmlContent string) ([]config.ServerConfig, erro
 
 // ImportFileZillaFile opens native file dialog to select FileZilla XML and imports it
 func (a *App) ImportFileZillaFile() ([]config.ServerConfig, error) {
-	filePath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Выберите XML файл FileZilla",
-		Filters: []wailsRuntime.FileFilter{
-			{
-				DisplayName: "XML Files (*.xml)",
-				Pattern:     "*.xml",
-			},
-			{
-				DisplayName: "All Files (*.*)",
-				Pattern:     "*.*",
-			},
-		},
-	})
+	filePath, err := a.openFileDialog(
+		"Выберите XML файл FileZilla",
+		"",
+		fileFilter{DisplayName: "XML Files (*.xml)", Pattern: "*.xml"},
+		fileFilter{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+	)
 	if err != nil || filePath == "" {
 		return nil, err
 	}
@@ -298,10 +404,7 @@ func (a *App) TestConnection(cfg config.ServerConfig) ConnectionTestResult {
 
 // SelectDirectory opens native file explorer dialog to select a folder
 func (a *App) SelectDirectory() (string, error) {
-	selected, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Select Game Download Folder",
-	})
-	return selected, err
+	return a.openDirectoryDialog("Select Game Download Folder")
 }
 
 // OpenURL opens the specified URL in the system default browser
@@ -309,6 +412,8 @@ func (a *App) OpenURL(rawURL string) error {
 	if rawURL == "" {
 		return fmt.Errorf("empty URL")
 	}
-	wailsRuntime.BrowserOpenURL(a.ctx, rawURL)
-	return nil
+	if a.wailsApp == nil {
+		return fmt.Errorf("application not initialized")
+	}
+	return a.wailsApp.Browser.OpenURL(rawURL)
 }

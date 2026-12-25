@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gamevault/pkg/geoip"
 )
 
 // Callbacks connects the scraper Manager with Ducke's Wails event emitter and catalog importer.
@@ -37,7 +39,8 @@ type Manager struct {
 	scrapersDir string
 	dataRootDir string
 	statePath   string
-	cb          Callbacks
+	cb            Callbacks
+	countryFilter *geoip.CountryFilter
 
 	mu     sync.Mutex
 	state  PersistedState
@@ -52,6 +55,13 @@ type Manager struct {
 
 	schedCancel context.CancelFunc
 	schedWG     sync.WaitGroup
+}
+
+// SetCountryFilter attaches the shared GeoIP filter used when downloading scraper addons.
+func (m *Manager) SetCountryFilter(f *geoip.CountryFilter) {
+	m.mu.Lock()
+	m.countryFilter = f
+	m.mu.Unlock()
 }
 
 // NewManager creates a Manager rooted at appDataDir and loads persisted state and discovered addons.

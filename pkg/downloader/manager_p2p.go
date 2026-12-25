@@ -35,6 +35,23 @@ type P2PTransferEngine interface {
 		limiter *RateLimiter,
 		onProgress func(P2PProgressUpdate),
 	) error
+	DownloadChatFile(
+		ctx context.Context,
+		fileID string,
+		destFilePath string,
+		limiter *RateLimiter,
+		onProgress func(P2PProgressUpdate),
+	) error
+}
+
+// P2PChatFileDownloadRequest describes a single direct chat/DM file download.
+type P2PChatFileDownloadRequest struct {
+	FileID       string
+	RoomID       string
+	ManifestHash string
+	FileName     string
+	TotalBytes   int64
+	DestFilePath string
 }
 
 // P2PDownloadRequest describes a new community shared-folder download.
@@ -96,7 +113,57 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		CommunityManifestHash: req.ManifestHash,
 		totalFiles:            req.FileCount,
 		lastSampleTime:        time.Now(),
-		limiter:               NewRateLimiter(settings.MaxSpeedKBps),
+		limiter:               dm.downloadLimiter,
+	}
+	dm.tasks[taskID] = task
+	dm.tasksMu.Unlock()
+
+	if dm.db != nil {
+		_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusQueued))
+	}
+	dm.emitTaskEvent(task)
+	dm.notifyListChanged()
+	dm.processQueue()
+	return taskID, nil
+}
+
+// StartP2PChatFileDownload enqueues a single direct chat/DM file P2P download.
+func (dm *DownloadManager) StartP2PChatFileDownload(req P2PChatFileDownloadRequest) (string, error) {
+	if req.FileID == "" || req.ManifestHash == "" || req.DestFilePath == "" {
+		return "", fmt.Errorf("некорректные параметры загрузки файла")
+	}
+
+	dm.tasksMu.Lock()
+	for id, existing := range dm.tasks {
+		if existing.IsP2P && !existing.IsDirectory && existing.CommunityShareID == req.FileID &&
+			existing.Status != StatusCancelled && existing.Status != StatusCompleted {
+			dm.tasksMu.Unlock()
+			_ = dm.ResumeDownload(id)
+			return id, nil
+		}
+	}
+
+	taskID := "p2pfile-" + uuid.NewString()
+	remote := "p2pfile://dm/" + req.FileID
+	if req.RoomID != "" {
+		remote = "p2pfile://" + req.RoomID + "/" + req.FileID
+	}
+	task := &DownloadTask{
+		ID:                    taskID,
+		GameID:                0,
+		GameTitle:             req.FileName,
+		RemotePath:            remote,
+		LocalPath:             req.DestFilePath,
+		IsDirectory:           false,
+		TotalBytes:            req.TotalBytes,
+		Status:                StatusQueued,
+		IsP2P:                 true,
+		CommunityRoomID:       req.RoomID,
+		CommunityShareID:      req.FileID,
+		CommunityManifestHash: req.ManifestHash,
+		totalFiles:            1,
+		lastSampleTime:        time.Now(),
+		limiter:               dm.downloadLimiter,
 	}
 	dm.tasks[taskID] = task
 	dm.tasksMu.Unlock()
@@ -157,12 +224,17 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	task.p2pWireBytes.Store(0)
 	task.lastWireBytes = 0
 	if task.limiter == nil {
-		task.limiter = NewRateLimiter(dm.cfgManager.GetSettings().MaxSpeedKBps)
+		if dm.downloadLimiter != nil {
+			task.limiter = dm.downloadLimiter
+		} else {
+			task.limiter = NewSharedRateLimiter(dm.cfgManager.GetSettings().MaxSpeedKBps)
+		}
 	}
 	roomID := task.CommunityRoomID
 	shareID := task.CommunityShareID
 	manifestHash := task.CommunityManifestHash
 	localPath := task.LocalPath
+	isDir := task.IsDirectory
 	limiter := task.limiter
 	task.mu.Unlock()
 
@@ -172,9 +244,7 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
 
-	log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
-
-	err := engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, func(upd P2PProgressUpdate) {
+	progressCb := func(upd P2PProgressUpdate) {
 		if task.execGen.Load() != myGen || task.deleted.Load() {
 			return
 		}
@@ -202,7 +272,16 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 		task.P2PSeeds = upd.Seeds
 		task.P2PPeers = upd.Peers
 		task.mu.Unlock()
-	})
+	}
+
+	var err error
+	if isDir {
+		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
+		err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+	} else {
+		log.Printf("[Downloader/P2P] Starting P2P chat file download \"%s\" (file=%s)", task.GameTitle, shareID)
+		err = engine.DownloadChatFile(ctx, shareID, localPath, limiter, progressCb)
+	}
 
 	if task.execGen.Load() != myGen || task.deleted.Load() {
 		return

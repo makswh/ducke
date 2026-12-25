@@ -44,6 +44,7 @@
 
   let displayTitle = $derived(title || getDisplayTitle(game));
   let coverSrc = $derived(getVerticalCoverUrl(game, EMPTY_BROKEN_MAP));
+  let hasCover = $derived(Boolean(coverSrc && !allCoversFailed));
   let captionMeta = $derived.by(() => {
     if (subtitle) return subtitle;
     const year = formatReleaseYear(game.releaseDate);
@@ -61,7 +62,7 @@
 </script>
 
 <div
-  data-surface="dark"
+  data-surface={hasCover ? 'dark' : undefined}
   bind:this={cardEl}
   data-nav-item
   role="button"
@@ -79,9 +80,9 @@
   onmouseenter={() => cardEl && onHoverStart?.(game, cardEl)}
   onmouseleave={() => onHoverEnd?.()}
   onmousedown={() => onHoverEnd?.()}
-  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none bg-panel text-left transition-opacity duration-150 [contain:layout_style_paint]"
+  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none {hasCover ? 'bg-panel' : 'bg-card border border-white/[0.08]'} text-left transition-opacity duration-150 [contain:layout_style_paint]"
 >
-  {#if coverSrc && !allCoversFailed}
+  {#if hasCover}
     <img
       src={coverSrc}
       alt={displayTitle}
@@ -90,24 +91,23 @@
       onerror={handleImgError}
       class="absolute inset-0 w-full h-full object-cover"
     />
+    <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent pointer-events-none"></div>
   {:else}
     <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-card px-3 text-center">
       <span class="text-xl font-medium text-white/30 tracking-wider">{getInitials(displayTitle)}</span>
     </div>
   {/if}
 
-  <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent pointer-events-none"></div>
-
   <!-- Quiet status mark when idle (no clutter) -->
   {#if isFavorite || isInstalled}
     <div class="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none group-hover:opacity-0 transition-opacity duration-150 z-10">
       {#if isInstalled}
-        <span class="w-5 h-5 rounded-[5px] bg-black/60 flex items-center justify-center text-white/75" title="Установлено">
+        <span class="w-5 h-5 rounded-[5px] {hasCover ? 'bg-black/60 text-white/75' : 'bg-white/[0.08] text-white/75'} flex items-center justify-center" title="Установлено">
           <Check size={12} weight="bold" />
         </span>
       {/if}
       {#if isFavorite}
-        <span class="w-5 h-5 rounded-[5px] bg-black/60 flex items-center justify-center text-accent" title="В избранном">
+        <span class="w-5 h-5 rounded-[5px] {hasCover ? 'bg-black/60' : 'bg-white/[0.08]'} flex items-center justify-center text-accent" title="В избранном">
           <BookmarkSimple size={12} weight="fill" />
         </span>
       {/if}
@@ -124,7 +124,7 @@
         e.stopPropagation();
         onToggleFavorite(game);
       }}
-      class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
+      class="w-7 h-7 rounded-[6px] {hasCover ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
     >
       <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
     </button>
@@ -139,7 +139,7 @@
           onHoverEnd?.();
           onDismiss(game);
         }}
-        class="w-7 h-7 rounded-[6px] bg-black/70 hover:bg-black/90 text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-[6px] {hasCover ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
       >
         <EyeSlash size={14} weight="regular" />
       </button>

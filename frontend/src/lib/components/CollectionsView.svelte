@@ -31,8 +31,8 @@
   import {
     GetStopGameCompilations,
     GetStopGameCompilationDetail
-  } from '../../../wailsjs/go/main/App';
-  import { BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
+  } from '../../../bindings/gamevault/app';
+  import { BrowserOpenURL } from '../wails/runtime';
   import { cleanCompilationTitle } from '../utils/titleUtils';
 
   let {

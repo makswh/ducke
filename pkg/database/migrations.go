@@ -232,6 +232,28 @@ func (d *Database) migrate() error {
 			tombstone_json TEXT NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_comm_share_tombstones_room ON community_share_tombstones(room_id, deleted_at DESC);
+
+		CREATE TABLE IF NOT EXISTS community_chat_files (
+			file_id TEXT PRIMARY KEY,
+			scope TEXT NOT NULL,
+			room_id TEXT DEFAULT '',
+			peer_id TEXT DEFAULT '',
+			sender_peer_id TEXT NOT NULL,
+			msg_id TEXT DEFAULT '',
+			manifest_hash TEXT NOT NULL,
+			file_name TEXT NOT NULL,
+			total_bytes INTEGER NOT NULL,
+			piece_size INTEGER NOT NULL,
+			piece_count INTEGER NOT NULL,
+			file_key BLOB NOT NULL,
+			manifest_json TEXT DEFAULT '',
+			local_path TEXT DEFAULT '',
+			is_seeding INTEGER DEFAULT 0,
+			created_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_chat_files_manifest ON community_chat_files(manifest_hash);
+		CREATE INDEX IF NOT EXISTS idx_chat_files_msg ON community_chat_files(msg_id);
+		CREATE INDEX IF NOT EXISTS idx_chat_files_scope ON community_chat_files(scope, room_id, peer_id);
 	`)
 
 	// P2P download columns
@@ -239,6 +261,60 @@ func (d *Database) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_room_id TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_share_id TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_manifest_hash TEXT DEFAULT ''")
+
+	// Metadata provenance & P2P cache exchange tables
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source TEXT NOT NULL DEFAULT 'steam'")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source_peer_id TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source_room_id TEXT NOT NULL DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN trust_rank INTEGER NOT NULL DEFAULT 100")
+	_, _ = d.db.Exec("CREATE INDEX IF NOT EXISTS idx_steam_metadata_source_peer ON steam_metadata(source_peer_id)")
+
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS metadata_title_mappings (
+			canonical_key TEXT PRIMARY KEY,
+			search_title TEXT NOT NULL DEFAULT '',
+			clean_title TEXT NOT NULL DEFAULT '',
+			appid INTEGER NOT NULL,
+			source TEXT NOT NULL DEFAULT 'steam',
+			source_peer_id TEXT NOT NULL DEFAULT '',
+			source_room_id TEXT NOT NULL DEFAULT '',
+			trust_rank INTEGER NOT NULL DEFAULT 100,
+			updated_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_meta_mappings_search ON metadata_title_mappings(search_title);
+		CREATE INDEX IF NOT EXISTS idx_meta_mappings_source_peer ON metadata_title_mappings(source_peer_id);
+
+		CREATE TABLE IF NOT EXISTS steam_reviews_cache (
+			cache_key TEXT PRIMARY KEY,
+			appid INTEGER NOT NULL,
+			language TEXT NOT NULL,
+			cursor TEXT NOT NULL,
+			response_json TEXT NOT NULL,
+			source TEXT NOT NULL DEFAULT 'steam',
+			source_peer_id TEXT NOT NULL DEFAULT '',
+			trust_rank INTEGER NOT NULL DEFAULT 100,
+			cached_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_steam_reviews_appid ON steam_reviews_cache(appid);
+		CREATE INDEX IF NOT EXISTS idx_steam_reviews_source_peer ON steam_reviews_cache(source_peer_id);
+
+		CREATE TABLE IF NOT EXISTS steam_image_cache (
+			url_key TEXT PRIMARY KEY,
+			content_hash TEXT NOT NULL,
+			mime_type TEXT NOT NULL,
+			size_bytes INTEGER NOT NULL,
+			appid INTEGER NOT NULL DEFAULT 0,
+			asset_kind TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL DEFAULT 'steam',
+			source_peer_id TEXT NOT NULL DEFAULT '',
+			trust_rank INTEGER NOT NULL DEFAULT 100,
+			created_at INTEGER NOT NULL,
+			last_accessed_at INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_steam_img_lru ON steam_image_cache(last_accessed_at ASC);
+		CREATE INDEX IF NOT EXISTS idx_steam_img_hash ON steam_image_cache(content_hash);
+		CREATE INDEX IF NOT EXISTS idx_steam_img_source_peer ON steam_image_cache(source_peer_id);
+	`)
 
 	// Backfill missing canonical keys and trigger non-blocking title recomputation when algorithm upgrades
 	go d.BackfillCanonicalKeys()

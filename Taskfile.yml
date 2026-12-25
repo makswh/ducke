@@ -1,0 +1,65 @@
+version: '3'
+
+vars:
+  APP_NAME: "Ducke"
+  BIN_DIR: "build/bin"
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+
+tasks:
+  generate:bindings:
+    summary: Generate TypeScript bindings for Wails v3
+    cmds:
+      - wails3 generate bindings -ts -d frontend/bindings
+
+  generate:syso:
+    summary: Generate Windows .syso resource file (icon + manifest + version info)
+    cmds:
+      - cmd: wails3 generate syso -arch {{ARCH}} -icon build/windows/icon.ico -info build/windows/info.json -manifest build/windows/wails.exe.manifest -out rsrc_windows_{{ARCH}}.syso
+        platforms: [windows]
+
+  dev:build:
+    summary: Build development binary with bindings
+    cmds:
+      - task: generate:bindings
+      - task: generate:syso
+      - cmd: go build -gcflags=all="-l" -o "{{.BIN_DIR}}/{{.APP_NAME}}-dev.exe" .
+        platforms: [windows]
+      - cmd: go build -gcflags=all="-l" -o "{{.BIN_DIR}}/{{.APP_NAME}}-dev" .
+        platforms: [linux, darwin]
+
+  common:dev:frontend:
+    summary: Start Vite dev server for Wails v3 dev mode
+    dir: frontend
+    cmds:
+      - npm run dev -- --port {{.VITE_PORT}} --strictPort --host 127.0.0.1
+
+  run:
+    summary: Run the development binary
+    cmds:
+      - cmd: ./{{.BIN_DIR}}/{{.APP_NAME}}-dev.exe
+        platforms: [windows]
+      - cmd: ./{{.BIN_DIR}}/{{.APP_NAME}}-dev
+        platforms: [linux, darwin]
+
+  dev:
+    summary: Run Ducke in Wails v3 development mode
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  build:frontend:
+    summary: Build production frontend bundle
+    dir: frontend
+    cmds:
+      - npm run build
+
+  build:
+    summary: Build production Ducke binary
+    deps:
+      - task: generate:bindings
+      - task: build:frontend
+      - task: generate:syso
+    cmds:
+      - cmd: go build -tags production -ldflags "-s -w -H windowsgui" -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe" .
+        platforms: [windows]
+      - cmd: go build -tags production -ldflags "-s -w" -o "{{.BIN_DIR}}/{{.APP_NAME}}" .
+        platforms: [linux, darwin]

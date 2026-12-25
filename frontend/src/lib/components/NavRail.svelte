@@ -23,7 +23,7 @@
 
 <aside
   data-nav-zone="sidebar"
-  class="relative w-[52px] flex flex-col items-center justify-between py-2.5 flex-shrink-0 z-30 select-none bg-canvas"
+  class="relative w-[52px] flex flex-col items-center justify-between py-2.5 flex-shrink-0 z-30 select-none bg-canvas theme-chrome-left"
 >
   {#if showAccentEdge}
     <div class="sidebar-accent-edge" aria-hidden="true"></div>

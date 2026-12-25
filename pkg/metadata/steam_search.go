@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"gamevault/pkg/database"
 	"gamevault/pkg/remote"
 )
 
@@ -190,6 +191,9 @@ func (s *SteamService) SearchSteamCandidatesCtx(ctx context.Context, searchTitle
 			return cached, nil
 		}
 	}
+	if s.isCommunityOnly() {
+		return nil, ErrCommunityOnlyMiss
+	}
 
 	key := "search:" + canonical
 	res, err, _ := s.sf.Do(key, func() (interface{}, error) {
@@ -336,6 +340,41 @@ func (s *SteamService) SearchGameCtx(ctx context.Context, searchTitle string, pr
 		}
 	}
 
+	// 1. Local SQLite title mapping check
+	if s.db != nil {
+		if appID, ok := s.db.LookupTitleMapping(canonical, searchTitle); ok && appID != 0 {
+			if s.memCache != nil {
+				s.memCache.SetSearchResult(canonical, appID, searchTitle, 12*time.Hour)
+			}
+			return appID, searchTitle, nil
+		}
+	}
+
+	// 2. P2P-first title mapping lookup
+	p2p := s.getP2PProvider()
+	if p2p != nil && p2p.IsP2PEnabled() {
+		p2pCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		appID, prov, found := p2p.LookupTitleMapping(p2pCtx, canonical, searchTitle)
+		cancel()
+		if found && appID != 0 {
+			if s.db != nil {
+				_, _ = s.db.UpsertTitleMappingWithTrust(database.MetadataTitleMapping{
+					CanonicalKey: canonical,
+					SearchTitle:  searchTitle,
+					CleanTitle:   searchTitle,
+					AppID:        appID,
+				}, prov)
+			}
+			if s.memCache != nil {
+				s.memCache.SetSearchResult(canonical, appID, searchTitle, 12*time.Hour)
+			}
+			return appID, searchTitle, nil
+		}
+	}
+	if p2p != nil && p2p.IsCommunityOnly() {
+		return 0, "", ErrCommunityOnlyMiss
+	}
+
 	candidates, err := s.SearchSteamCandidatesCtx(ctx, searchTitle, priority)
 	if err != nil {
 		return 0, "", err
@@ -352,6 +391,14 @@ func (s *SteamService) SearchGameCtx(ctx context.Context, searchTitle string, pr
 	if best.Score >= 0.70 {
 		if s.memCache != nil {
 			s.memCache.SetSearchResult(canonical, best.AppID, best.Name, 12*time.Hour)
+		}
+		if s.db != nil {
+			_, _ = s.db.UpsertTitleMappingWithTrust(database.MetadataTitleMapping{
+				CanonicalKey: canonical,
+				SearchTitle:  searchTitle,
+				CleanTitle:   best.Name,
+				AppID:        best.AppID,
+			}, database.MetadataProvenance{Source: "steam", TrustRank: database.TrustRankSteam})
 		}
 		return best.AppID, best.Name, nil
 	}

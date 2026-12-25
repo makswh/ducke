@@ -3,7 +3,7 @@ import {
   WindowSetLightTheme,
   WindowSetSystemDefaultTheme,
   WindowSetBackgroundColour
-} from '../../../wailsjs/runtime/runtime';
+} from '../wails/runtime';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
@@ -26,8 +26,8 @@ export const ACCENT_PRESETS: AccentPreset[] = [
     dark: '#66c0f4',
     darkHover: '#7ccbf8',
     darkFg: '#07080a',
-    light: '#0284c7',
-    lightHover: '#0369a1',
+    light: '#0369a1',
+    lightHover: '#075985',
     lightFg: '#ffffff'
   },
   {
@@ -66,8 +66,8 @@ export const ACCENT_PRESETS: AccentPreset[] = [
     dark: '#fbbf24',
     darkHover: '#fcd34d',
     darkFg: '#07080a',
-    light: '#d97706',
-    lightHover: '#b45309',
+    light: '#b45309',
+    lightHover: '#92400e',
     lightFg: '#ffffff'
   },
   {
@@ -327,11 +327,11 @@ class ThemeStore {
       try {
         if (this.mode === 'light') {
           WindowSetLightTheme();
-          WindowSetBackgroundColour(243, 245, 248, 255);
+          WindowSetBackgroundColour(242, 244, 247, 255);
         } else if (this.mode === 'system') {
           WindowSetSystemDefaultTheme();
           if (resolved === 'light') {
-            WindowSetBackgroundColour(243, 245, 248, 255);
+            WindowSetBackgroundColour(242, 244, 247, 255);
           } else {
             WindowSetBackgroundColour(7, 8, 10, 255);
           }

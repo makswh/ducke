@@ -3,21 +3,101 @@
  * movie stream picking, rating formatting, and monogram utilities.
  */
 import type { SteamMovie } from '../types/game';
+import { ResolveGameCover } from '../../../bindings/gamevault/app';
 
 const HORIZONTAL_ASSET_RE = /capsule_231x87|capsule_616x353|capsule_467x181|header\.jpg|header_alt/i;
 const inFlightPortraitLookups = new Set<string>();
 
-/**
- * Normalizes media URLs and switches deprecated Fastly Steam mirrors to Akamai.
- */
-export function sanitizeMediaUrl(raw: string | undefined | null): string {
-  if (!raw) return '';
+const ALLOWED_STEAM_IMAGE_HOSTS = new Set([
+  'shared.steamstatic.com',
+  'shared.akamai.steamstatic.com',
+  'cdn.akamai.steamstatic.com',
+  'cdn.cloudflare.steamstatic.com',
+  'steamcdn-a.akamaihd.net',
+  'media.steampowered.com',
+  'avatars.steamstatic.com',
+  'avatars.akamai.steamstatic.com',
+  'cdn2.steamgriddb.com',
+  'cdn.steamgriddb.com'
+]);
+
+const VIDEO_EXT_RE = /\.(m3u8|mpd|mp4|webm)(\?|$)/i;
+
+function normalizeSteamCdnUrl(raw: string): string {
   let url = String(raw).trim().replace(/^http:\/\//i, 'https://');
   url = url.replace(/video\.fastly\.steamstatic\.com/gi, 'video.akamai.steamstatic.com');
   url = url.replace(/shared\.fastly\.steamstatic\.com/gi, 'shared.steamstatic.com');
   url = url.replace(/cdn\.fastly\.steamstatic\.com/gi, 'cdn.akamai.steamstatic.com');
   if (url.startsWith('//')) {
     url = 'https:' + url;
+  }
+  return url;
+}
+
+/**
+ * Checks whether a URL points to an allowlisted Steam or SteamGridDB image host (excluding video streams).
+ */
+export function isSteamOrSgdbImageHost(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  const s = String(raw).trim();
+  if (s.startsWith('/api/steam-image')) return false;
+  const normalized = normalizeSteamCdnUrl(s);
+  if (VIDEO_EXT_RE.test(normalized)) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_STEAM_IMAGE_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Wraps an allowlisted Steam/SteamGridDB image URL in the local /api/steam-image proxy
+ * so WebView serves from local/P2P cache and honors CommunityOnly mode.
+ */
+export function toSteamImageProxyUrl(
+  raw: string | undefined | null,
+  appId?: number,
+  kind?: string
+): string {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (s.startsWith('/api/steam-image')) return s;
+  const normalized = normalizeSteamCdnUrl(s);
+  if (!isSteamOrSgdbImageHost(normalized)) {
+    return '';
+  }
+  const params = new URLSearchParams({ url: normalized });
+  if (appId && appId !== 0) params.set('appId', String(appId));
+  if (kind) params.set('kind', kind);
+  return `/api/steam-image?${params.toString()}`;
+}
+
+function unwrapSteamImageProxyUrl(src: string): string {
+  if (!src || !src.includes('/api/steam-image')) return src;
+  try {
+    const parsed = new URL(src, window.location.origin);
+    return parsed.searchParams.get('url') || src;
+  } catch {
+    return src;
+  }
+}
+
+/**
+ * Normalizes media URLs, switches deprecated Fastly Steam mirrors to Akamai,
+ * and proxies Steam/SteamGridDB image assets through /api/steam-image.
+ * Video streams (.m3u8/.mp4/.webm, video.akamai.steamstatic.com) are left direct.
+ */
+export function sanitizeMediaUrl(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (s.startsWith('/api/steam-image')) return s;
+  const url = normalizeSteamCdnUrl(s);
+  if (isSteamOrSgdbImageHost(url)) {
+    return toSteamImageProxyUrl(url);
   }
   return url;
 }
@@ -57,7 +137,11 @@ export function getVerticalCoverUrl(
     return sanitizeMediaUrl(pageCoverUrl);
   }
   if (g.steamAppId && g.steamAppId > 0 && !brokenMap[`steam_${g.steamAppId}`]) {
-    return `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/library_600x900.jpg`;
+    return toSteamImageProxyUrl(
+      `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/library_600x900.jpg`,
+      g.steamAppId,
+      'cover'
+    );
   }
   if (g.libraryCover && !isHorizontalAsset(g.libraryCover) && !brokenMap[g.libraryCover]) {
     return sanitizeMediaUrl(g.libraryCover);
@@ -90,7 +174,11 @@ export function getHeroBackdropUrl(
   if (g.backgroundImage && !broken[g.backgroundImage]) return sanitizeMediaUrl(g.backgroundImage);
   if (g.headerImage && !broken[g.headerImage]) return sanitizeMediaUrl(g.headerImage);
   if (g.steamAppId && g.steamAppId > 0) {
-    return `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/page_bg_generated_v6b.jpg`;
+    return toSteamImageProxyUrl(
+      `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/page_bg_generated_v6b.jpg`,
+      g.steamAppId,
+      'background'
+    );
   }
   if (Array.isArray(g.screenshots) && g.screenshots.length > 0 && g.screenshots[0]) {
     return sanitizeMediaUrl(g.screenshots[0]);
@@ -103,7 +191,11 @@ export function getHeroBackdropUrl(
  */
 export function getSteamLogoUrl(steamAppId: number | undefined | null): string {
   if (!steamAppId || steamAppId <= 0) return '';
-  return `https://shared.steamstatic.com/store_item_assets/steam/apps/${steamAppId}/logo.png`;
+  return toSteamImageProxyUrl(
+    `https://shared.steamstatic.com/store_item_assets/steam/apps/${steamAppId}/logo.png`,
+    steamAppId,
+    'logo'
+  );
 }
 
 /**
@@ -119,24 +211,37 @@ export async function handlePortraitCoverError(
   if (!target || !game) return;
   const appId = game.steamAppId;
   const currentSrc = target.src || '';
+  const innerUrl = unwrapSteamImageProxyUrl(currentSrc);
   const gameKey = String(game.id || game.rawName || game.folderName || '');
 
   if (appId && appId > 0) {
-    if (currentSrc.includes('shared.steamstatic.com')) {
-      target.src = `https://steamcdn-a.akamaihd.net/steam/apps/${appId}/library_600x900.jpg`;
+    if (innerUrl.includes('shared.steamstatic.com')) {
+      target.src = toSteamImageProxyUrl(
+        `https://steamcdn-a.akamaihd.net/steam/apps/${appId}/library_600x900.jpg`,
+        appId,
+        'cover'
+      );
       return;
     }
-    if (currentSrc.includes('steamcdn-a.akamaihd.net')) {
-      target.src = `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`;
+    if (innerUrl.includes('steamcdn-a.akamaihd.net')) {
+      target.src = toSteamImageProxyUrl(
+        `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`,
+        appId,
+        'cover'
+      );
       return;
     }
-    if (currentSrc.includes('cdn.cloudflare.steamstatic.com')) {
-      target.src = `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`;
+    if (innerUrl.includes('cdn.cloudflare.steamstatic.com')) {
+      target.src = toSteamImageProxyUrl(
+        `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`,
+        appId,
+        'cover'
+      );
       return;
     }
   }
 
-  if (game.capsuleImage && !isHorizontalAsset(game.capsuleImage) && currentSrc !== game.capsuleImage) {
+  if (game.capsuleImage && !isHorizontalAsset(game.capsuleImage) && innerUrl !== normalizeSteamCdnUrl(game.capsuleImage)) {
     target.src = sanitizeMediaUrl(game.capsuleImage);
     return;
   }
@@ -144,10 +249,9 @@ export async function handlePortraitCoverError(
   if (gameKey && !inFlightPortraitLookups.has(gameKey)) {
     inFlightPortraitLookups.add(gameKey);
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
       const cleanTitle = game.cleanTitle || game.steamTitle || game.rawName || '';
-      if (app && typeof app.ResolveGameCover === 'function' && cleanTitle) {
-        const sgdbUrl = await app.ResolveGameCover(game.id || 0, cleanTitle, game.steamAppId || 0);
+      if (cleanTitle) {
+        const sgdbUrl = await ResolveGameCover(game.id || 0, cleanTitle, game.steamAppId || 0);
         if (sgdbUrl && sgdbUrl !== currentSrc) {
           target.src = sanitizeMediaUrl(sgdbUrl);
           return;

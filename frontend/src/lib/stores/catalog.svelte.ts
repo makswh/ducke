@@ -3,7 +3,7 @@ import {
   GetTorrentCatalogCount,
   GetTorrentCatalogChunk,
   LogMessage
-} from '../../../wailsjs/go/main/App';
+} from '../../../bindings/gamevault/app';
 import type { GameEntity } from '../types/game';
 
 function logApp(level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG', message: string) {

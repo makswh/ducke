@@ -7,8 +7,6 @@ import (
 
 	"gamevault/pkg/config"
 	"gamevault/pkg/scrapers"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) initScraperManager() {
@@ -89,9 +87,7 @@ func (a *App) syncScraperOutputToCatalog(addonID, sourceID, sourceName, outputPa
 	if item != nil {
 		count = item.Processed
 	}
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
-	}
+	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
 	log.Printf("[Scrapers] Auto-imported %s/%s (%d items) into catalog source %s", addonID, sourceID, count, targetID)
 	return count, nil
 }
@@ -121,13 +117,12 @@ func (a *App) InstallScraperFromZip() (*scrapers.AddonView, error) {
 	if a.scraperManager == nil {
 		return nil, fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	zipPath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Выберите архив модуля-скрапера (.zip)",
-		Filters: []wailsRuntime.FileFilter{
-			{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
-			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
-		},
-	})
+	zipPath, err := a.openFileDialog(
+		"Выберите архив модуля-скрапера (.zip)",
+		"",
+		fileFilter{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
+		fileFilter{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+	)
 	if err != nil || zipPath == "" {
 		return nil, err
 	}
@@ -139,9 +134,7 @@ func (a *App) InstallScraperFromFolder() (*scrapers.AddonView, error) {
 	if a.scraperManager == nil {
 		return nil, fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	dirPath, err := wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Выберите папку модуля-скрапера (с manifest.json)",
-	})
+	dirPath, err := a.openDirectoryDialog("Выберите папку модуля-скрапера (с manifest.json)")
 	if err != nil || dirPath == "" {
 		return nil, err
 	}

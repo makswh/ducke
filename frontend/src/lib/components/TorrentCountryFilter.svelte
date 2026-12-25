@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Globe, MagnifyingGlass, Check, X, ArrowClockwise } from 'phosphor-svelte';
   import { sound } from '../navigation/audio';
-  import * as AppAPI from '../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../bindings/gamevault/app';
 
   interface CountryInfo {
     code: string;
@@ -20,20 +20,58 @@
     source: string;
     isCustomUpdated: boolean;
     isActive: boolean;
+    allowLan?: boolean;
+    strictMode?: boolean;
     allowedCountries: string[];
     blockedCount: number;
     allowedCount: number;
+    blockedBySubsystem?: Record<string, number>;
   }
 
   let {
     allowedCountries = $bindable<string[]>([]),
+    allowLan = $bindable<boolean>(true),
+    strictMode = $bindable<boolean>(false),
     isBigPicture = false,
     onChanged = () => {}
   }: {
     allowedCountries?: string[];
+    allowLan?: boolean;
+    strictMode?: boolean;
     isBigPicture?: boolean;
     onChanged?: () => void;
   } = $props();
+
+  const SUBSYSTEM_LABELS: Record<string, string> = {
+    torrent: 'Торренты',
+    ddl: 'DDL',
+    ftp: 'FTP/SFTP',
+    p2p: 'P2P',
+    catalog: 'Каталоги',
+    service: 'Служебные'
+  };
+
+  let blockedBreakdown = $derived.by(() => {
+    const map = geoStatus?.blockedBySubsystem;
+    if (!map) return [] as Array<{ label: string; count: number }>;
+    return Object.entries(map)
+      .filter(([, count]) => typeof count === 'number' && count > 0)
+      .map(([key, count]) => ({ label: SUBSYSTEM_LABELS[key] || key, count }));
+  });
+
+  function toggleAllowLan() {
+    if (isBigPicture) sound.playSelect();
+    allowLan = !allowLan;
+    onChanged();
+    setTimeout(loadGeoData, 150);
+  }
+
+  function toggleStrictMode() {
+    if (isBigPicture) sound.playSelect();
+    strictMode = !strictMode;
+    onChanged();
+    setTimeout(loadGeoData, 150);
+  }
 
   let countries = $state<CountryInfo[]>([]);
   let geoStatus = $state<GeoIPStatusInfo | null>(null);
@@ -42,9 +80,6 @@
   let updateFeedback = $state<{ type: 'success' | 'error'; text: string } | null>(null);
 
   function getAppAPI(): any {
-    if (typeof window !== 'undefined' && (window as any)?.go?.main?.App) {
-      return (window as any).go.main.App;
-    }
     return AppAPI;
   }
 
@@ -184,11 +219,11 @@
       <div class="flex items-center gap-2">
         <Globe class="w-4 h-4 text-accent shrink-0" />
         <span class="{isBigPicture ? 'text-sm font-semibold text-white' : 'text-[13.5px] text-white font-medium'}">
-          Страны для торрент-загрузки
+          Фильтр стран для трафика
         </span>
       </div>
       <p class="text-[11.5px] text-white/40 leading-relaxed">
-        Пусто — все страны. Если выбраны страны, трафик идёт строго с IP выбранных стран (остальные и неизвестные IP блокируются).
+        Пусто — все страны. Если выбраны страны, трафик всего приложения (торренты, DDL, FTP/SFTP, P2P-сообщество, каталоги и обновления) идёт строго через выбранные страны. Исключение — сервисы Steam.
       </p>
     </div>
 
@@ -303,6 +338,43 @@
     {/if}
   </div>
 
+  <!-- GeoIP Policy Switches -->
+  <div class="space-y-3 pt-1">
+    <div class="flex items-center justify-between gap-4 text-xs">
+      <div class="min-w-0">
+        <span class="text-[13px] text-white/85 font-medium block">Разрешать локальную сеть (LAN)</span>
+        <span class="text-[11.5px] text-white/40">Не блокировать локальные и внутрисетевые IP (192.168.x.x, 10.x.x.x, localhost)</span>
+      </div>
+      <button
+        data-nav-item
+        type="button"
+        aria-label="Разрешать локальную сеть (LAN)"
+        aria-pressed={allowLan}
+        onclick={toggleAllowLan}
+        class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {allowLan ? 'bg-accent' : 'bg-white/[0.10]'}"
+      >
+        <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {allowLan ? 'left-[22px]' : 'left-[3px]'}"></span>
+      </button>
+    </div>
+
+    <div class="flex items-center justify-between gap-4 text-xs">
+      <div class="min-w-0">
+        <span class="text-[13px] text-white/85 font-medium block">Строгий режим без исключений</span>
+        <span class="text-[11.5px] text-white/40">Блокировать также служебный трафик (сигнальный сервер, STUN, DoH и обновление базы GeoIP). Исключением остаётся только Steam</span>
+      </div>
+      <button
+        data-nav-item
+        type="button"
+        aria-label="Строгий режим без исключений"
+        aria-pressed={strictMode}
+        onclick={toggleStrictMode}
+        class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {strictMode ? 'bg-accent' : 'bg-white/[0.10]'}"
+      >
+        <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {strictMode ? 'left-[22px]' : 'left-[3px]'}"></span>
+      </button>
+    </div>
+  </div>
+
   <!-- GeoIP Database Status & Manual Update Footer -->
   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5 text-[11px]">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-white/35 tabular-nums">
@@ -310,7 +382,12 @@
         <span>GeoIP: {geoStatus.ipv4Ranges.toLocaleString('ru-RU')} IPv4 · {geoStatus.ipv6Ranges.toLocaleString('ru-RU')} IPv6</span>
         <span>Дата: {formatDateUnix(geoStatus.updatedAt)}</span>
         {#if geoStatus.isActive}
-          <span class="text-white/55">Заблокировано IP: {geoStatus.blockedCount.toLocaleString('ru-RU')}</span>
+          <span class="text-white/55">Заблокировано: {geoStatus.blockedCount.toLocaleString('ru-RU')}</span>
+          {#if blockedBreakdown.length > 0}
+            <span class="text-white/45">
+              ({blockedBreakdown.map((b) => `${b.label}: ${b.count.toLocaleString('ru-RU')}`).join(' · ')})
+            </span>
+          {/if}
         {/if}
       {:else}
         <span class="text-amber-300/90">GeoIP база не загружена (при включении фильтра все IP будут заблокированы)</span>
@@ -339,6 +416,10 @@
   {/if}
 
   <p class="text-[11px] text-white/35 leading-relaxed">
-    Фильтр блокирует пиров, DHT, WebSeed и неизвестные/локальные IP до передачи данных. Короткие запросы к трекерам остаются для получения списка пиров.
+    {#if strictMode}
+      Строгий режим активен: блокируются пиры, DHT, DDL, FTP/SFTP, WebRTC-сообщество, каталоги, DoH и служебные запросы вне выбранных стран. Исключение — только Steam.
+    {:else}
+      Фильтр блокирует пиров, DHT, DDL, FTP/SFTP, WebRTC-сообщество, каталоги и обновления вне выбранных стран. Лёгкий служебный трафик (сигнальный сервер, STUN, announce трекеров, обновление GeoIP) и сервисы Steam остаются доступными.
+    {/if}
   </p>
 </div>

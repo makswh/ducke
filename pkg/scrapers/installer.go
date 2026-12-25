@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"gamevault/pkg/geoip"
 )
 
 // InstallFromZip extracts, validates, and installs a scraper addon archive into `<appDataDir>/scrapers/<id>/`.
@@ -202,6 +204,17 @@ func (m *Manager) InstallFromURL(ctx context.Context, rawURL string) (*AddonView
 	req.Header.Set("User-Agent", "Ducke/1.0")
 
 	client := &http.Client{Timeout: 2 * time.Minute}
+	m.mu.Lock()
+	cf := m.countryFilter
+	m.mu.Unlock()
+	if cf != nil {
+		client.Transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         cf.DialContextFor(geoip.SubsystemCatalog),
+			TLSHandshakeTimeout: 15 * time.Second,
+			IdleConnTimeout:     60 * time.Second,
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось скачать архив: %w", err)

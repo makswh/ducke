@@ -1,22 +1,20 @@
-﻿import { EventsOn } from '../../../wailsjs/runtime/runtime';
+import { EventsOn } from '../wails/runtime';
+import { GetTorrentSources } from '../../../bindings/gamevault/app';
 
 let torrentSourcesMap: Record<string, string> = {};
 let isListening = false;
 
 export async function loadTorrentSourcesMap(): Promise<Record<string, string>> {
   try {
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
-    if (app && app.GetTorrentSources) {
-      const sources = await app.GetTorrentSources();
-      if (Array.isArray(sources)) {
-        const m: Record<string, string> = {};
-        for (const s of sources) {
-          if (s && s.id && s.name) {
-            m[s.id] = s.name;
-          }
+    const sources = await GetTorrentSources();
+    if (Array.isArray(sources)) {
+      const m: Record<string, string> = {};
+      for (const s of sources) {
+        if (s && s.id && s.name) {
+          m[s.id] = s.name;
         }
-        torrentSourcesMap = m;
       }
+      torrentSourcesMap = m;
     }
   } catch {}
 

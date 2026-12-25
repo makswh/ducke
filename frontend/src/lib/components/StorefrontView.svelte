@@ -22,8 +22,8 @@
     GetFavorites,
     SetFavoriteStatus,
     RemoveFromFavorites
-  } from '../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../wailsjs/runtime/runtime';
+  } from '../../../bindings/gamevault/app';
+  import { EventsOn } from '../wails/runtime';
   import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
   import { sanitizeMediaUrl, getFavoriteStatusLabel } from '../utils/mediaUtils';
   import { enrichFavoriteEntity, mergeCatalogPools, type CatalogIndex } from '../utils/catalogLookup';
@@ -1113,9 +1113,9 @@
                     onmouseenter={(e) => handleCardHoverStart(item.game, e.currentTarget as HTMLElement, statusLabel)}
                     onmouseleave={handleCardHoverEnd}
                     onmousedown={handleCardHoverEnd}
-                    class="group flex-shrink-0 w-[210px] sm:w-[228px] cursor-pointer select-none text-left"
+                    class="group flex-shrink-0 w-[216px] sm:w-[236px] cursor-pointer select-none text-left"
                   >
-                    <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-panel">
+                    <div data-surface={thumb ? 'dark' : undefined} class="relative aspect-[460/215] w-full rounded-[8px] overflow-hidden {thumb ? 'bg-panel' : 'bg-card border border-white/[0.08]'}">
                       {#if thumb}
                         <img
                           src={thumb}
@@ -1638,20 +1638,6 @@
   .sf-section {
     content-visibility: auto;
     contain-intrinsic-size: auto 340px;
-  }
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 3px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.2);
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;

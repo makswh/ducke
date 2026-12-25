@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"gamevault/pkg/database"
+	"gamevault/pkg/geoip"
 )
 
 const (
@@ -42,11 +43,20 @@ func (a *App) getSourceHTTPClient() *http.Client {
 			ResponseHeaderTimeout: 30 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
 		}
+		if a.countryFilter != nil {
+			transport.DialContext = a.countryFilter.DialContextFor(geoip.SubsystemCatalog)
+		}
 		a.sourceSyncHTTP = &http.Client{
 			Transport: transport,
 		}
 	})
 	return a.sourceSyncHTTP
+}
+
+func (a *App) closeSourceHTTPIdle() {
+	if a.sourceSyncHTTP != nil {
+		a.sourceSyncHTTP.CloseIdleConnections()
+	}
 }
 
 func (a *App) getSyncBaseContext() context.Context {

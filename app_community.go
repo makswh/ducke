@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,8 +16,6 @@ import (
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/signalproto"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) requireCommunity() (*community.CommunityService, error) {
@@ -48,13 +48,11 @@ func (a *App) ExportCommunityKey(passphrase string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	target, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
-		Title:           "Экспорт ключа Ducke",
-		DefaultFilename: "ducke-identity.ducke-key",
-		Filters: []wailsRuntime.FileFilter{
-			{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
-		},
-	})
+	target, err := a.saveFileDialog(
+		"Экспорт ключа Ducke",
+		"ducke-identity.ducke-key",
+		fileFilter{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
+	)
 	if err != nil || target == "" {
 		return "", err
 	}
@@ -74,12 +72,11 @@ func (a *App) ImportCommunityKey(passphrase string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	src, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Импорт ключа Ducke",
-		Filters: []wailsRuntime.FileFilter{
-			{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
-		},
-	})
+	src, err := a.openFileDialog(
+		"Импорт ключа Ducke",
+		"",
+		fileFilter{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
+	)
 	if err != nil || src == "" {
 		return "", err
 	}
@@ -109,12 +106,11 @@ func (a *App) TestSignalingServer(url string) community.SignalTestResult {
 
 // SelectImageFile opens a native file picker for images (avatars, covers, chat attachments).
 func (a *App) SelectImageFile() (string, error) {
-	return wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Выберите изображение",
-		Filters: []wailsRuntime.FileFilter{
-			{DisplayName: "Images (*.png;*.jpg;*.jpeg;*.webp)", Pattern: "*.png;*.jpg;*.jpeg;*.webp"},
-		},
-	})
+	return a.openFileDialog(
+		"Выберите изображение",
+		"",
+		fileFilter{DisplayName: "Images (*.png;*.jpg;*.jpeg;*.webp)", Pattern: "*.png;*.jpg;*.jpeg;*.webp"},
+	)
 }
 
 // GetCommunityRooms returns all joined community rooms.
@@ -153,13 +149,67 @@ func (a *App) JoinPublicCommunityRoom(card signalproto.PublicRoomCard, password 
 	return c.JoinPublicRoom(card, password)
 }
 
-// LeaveCommunityRoom leaves and deletes local state for a room.
+// LeaveCommunityRoom leaves and deletes local state for a room (non-owners only).
 func (a *App) LeaveCommunityRoom(roomID string) error {
 	c, err := a.requireCommunity()
 	if err != nil {
 		return err
 	}
 	return c.LeaveRoom(roomID)
+}
+
+// CheckRoomLeaveStatus reports whether the current user can leave, delete, or must transfer ownership first.
+func (a *App) CheckRoomLeaveStatus(roomID string) (*community.RoomLeaveCheckDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return nil, err
+	}
+	return c.CheckRoomLeaveStatus(roomID)
+}
+
+// OfferRoomOwnership sends a signed two-step ownership transfer offer (owner only).
+func (a *App) OfferRoomOwnership(roomID, targetPeerID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.OfferRoomOwnership(roomID, targetPeerID)
+}
+
+// CancelRoomOwnershipOffer revokes a pending ownership transfer offer (owner only).
+func (a *App) CancelRoomOwnershipOffer(roomID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.CancelRoomOwnershipOffer(roomID)
+}
+
+// AcceptRoomOwnership accepts a pending ownership transfer offer addressed to the current user.
+func (a *App) AcceptRoomOwnership(roomID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.AcceptRoomOwnership(roomID)
+}
+
+// DeclineRoomOwnership declines a pending ownership transfer offer addressed to the current user.
+func (a *App) DeclineRoomOwnership(roomID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.DeclineRoomOwnership(roomID)
+}
+
+// DeleteEmptyCommunityRoom deletes an empty room (owner only, exact title confirmation required).
+func (a *App) DeleteEmptyCommunityRoom(roomID, confirmTitle string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.DeleteEmptyRoom(roomID, confirmTitle)
 }
 
 // GetRoomInviteLink generates the ducke://room/... invite string for a room.
@@ -315,18 +365,134 @@ func (a *App) SendDirectImage(peerID, imagePath, caption string) (database.Commu
 	return c.SendDirectImage(peerID, imagePath, caption)
 }
 
-// GetCommunityMediaDataURL fetches a cached (or peer-supplied) E2EE media blob as a data URL.
+// GetCommunityMediaDataURL fetches a cached (or peer-supplied) E2EE media blob as a validated image data URL.
 func (a *App) GetCommunityMediaDataURL(hash string) (string, error) {
+	return a.GetCommunityMediaDataURLScoped(hash, "", "")
+}
+
+// GetCommunityMediaDataURLScoped fetches an image strictly from peers authorized for the given scope
+// ("dm" -> only targetID, "room" -> only room members) and enforces safe raster MIME validation.
+func (a *App) GetCommunityMediaDataURLScoped(hash, scope, targetID string) (string, error) {
 	c, err := a.requireCommunity()
 	if err != nil {
 		return "", err
 	}
-	data, err := c.FetchMedia(hash, 8*time.Second)
+	data, err := c.FetchMediaScoped(hash, scope, targetID, 8*time.Second)
 	if err != nil {
 		return "", err
 	}
-	mime := http.DetectContentType(data)
+	mime, err := community.ValidateSafeImageBytes(data)
+	if err != nil {
+		return "", err
+	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// SelectChatFile opens a native file picker for sending any file directly in a chat or DM.
+func (a *App) SelectChatFile() (string, error) {
+	return a.openFileDialog(
+		"Выберите файл для отправки",
+		"",
+		fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+	)
+}
+
+// InspectChatFile runs filename sanitization, extension risk classification, and magic-byte anti-spoofing checks.
+func (a *App) InspectChatFile(filePath string) (community.FileInspection, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return community.FileInspection{}, err
+	}
+	return c.InspectChatFile(filePath)
+}
+
+// SendRoomFile validates, indexes, seeds directly from disk, and broadcasts a file message to a room.
+func (a *App) SendRoomFile(roomID, filePath, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	return c.SendRoomFile(baseCtx, roomID, filePath, caption, replyToMsgID)
+}
+
+// SendDirectFile validates, indexes, seeds strictly for peerID, and sends a file message in a DM.
+func (a *App) SendDirectFile(peerID, filePath, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	return c.SendDirectFile(baseCtx, peerID, filePath, caption, replyToMsgID)
+}
+
+// GetChatFileStatuses returns local existence, independent risk classification, and online seeder counts.
+func (a *App) GetChatFileStatuses(fileIDs []string) (map[string]community.ChatFileStatusDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return map[string]community.ChatFileStatusDTO{}, err
+	}
+	return c.GetChatFileStatuses(fileIDs), nil
+}
+
+// StartChatFileDownload validates file safety, prompts "Save As..." with a sanitized filename,
+// and enqueues a P2P Swarm download integrated with the unified Downloads manager.
+func (a *App) StartChatFileDownload(fileID string) (string, error) {
+	if _, err := a.requireCommunity(); err != nil {
+		return "", err
+	}
+	if a.downloader == nil {
+		return "", errors.New("менеджер загрузок не инициализирован")
+	}
+	rec, err := a.db.GetCommunityChatFile(fileID)
+	if err != nil || rec == nil {
+		return "", errors.New("файл не найден")
+	}
+	safeName, _, risk, reason := community.ClassifyChatFilename(rec.FileName)
+	if risk == community.FileRiskBlocked {
+		return "", errors.New(reason)
+	}
+	target, err := a.saveFileDialog("Сохранить файл", safeName)
+	if err != nil || target == "" {
+		return "", err
+	}
+	return a.downloader.StartP2PChatFileDownload(downloader.P2PChatFileDownloadRequest{
+		FileID:       rec.FileID,
+		RoomID:       rec.RoomID,
+		ManifestHash: rec.ManifestHash,
+		FileName:     safeName,
+		TotalBytes:   rec.TotalBytes,
+		DestFilePath: target,
+	})
+}
+
+// RevealChatFileInFolder highlights a saved chat file in the OS file manager without executing it.
+func (a *App) RevealChatFileInFolder(filePath string) error {
+	clean := filepath.Clean(strings.TrimSpace(filePath))
+	if clean == "" {
+		return errors.New("путь к файлу пуст")
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return errors.New("файл не найден на диске")
+	}
+	if runtime.GOOS == "windows" {
+		if info.IsDir() {
+			return exec.Command("explorer", clean).Start()
+		}
+		return exec.Command("explorer", "/select,"+clean).Start()
+	}
+	dir := clean
+	if !info.IsDir() {
+		dir = filepath.Dir(clean)
+	}
+	return exec.Command("xdg-open", dir).Start()
 }
 
 // GetRoomShares returns all shared game folders in a room.
@@ -497,23 +663,6 @@ func (a *App) SearchSteamForShare(query string) ([]map[string]any, error) {
 		})
 	}
 	return out, nil
-}
-
-// ShowCommunityNotification displays a rate-limited native OS notification (Windows Toast / Linux D-Bus).
-func (a *App) ShowCommunityNotification(title, body string) error {
-	if a.notifier == nil {
-		return nil
-	}
-	a.notifier.SendAsync(title, body)
-	return nil
-}
-
-// TestCommunityNotification immediately triggers a native OS test notification.
-func (a *App) TestCommunityNotification() error {
-	if a.notifier == nil {
-		return errors.New("уведомления не инициализированы")
-	}
-	return a.notifier.SendImmediate("Ducke · Сообщество", "Системные уведомления работают.")
 }
 
 func strconvI(v int) string {

@@ -90,7 +90,11 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 	}
 
 	settings := dm.cfgManager.GetSettings()
-	limiter := NewRateLimiter(settings.MaxSpeedKBps)
+	limiter := dm.downloadLimiter
+	if limiter == nil {
+		limiter = NewSharedRateLimiter(settings.MaxSpeedKBps)
+		dm.downloadLimiter = limiter
+	}
 
 	task.mu.Lock()
 	task.TotalParts = len(plan.Parts)

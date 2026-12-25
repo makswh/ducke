@@ -12,6 +12,30 @@ export interface CommunityStatus {
   lastError?: string;
 }
 
+export interface PendingTransferDTO {
+  fromPeerId: string;
+  fromNickname: string;
+  toPeerId: string;
+  toNickname: string;
+  createdAt: number;
+  expiresAt: number;
+  isForMe: boolean;
+  isByMe: boolean;
+}
+
+export interface RoomLeaveCheckDTO {
+  roomId: string;
+  roomTitle: string;
+  isOwner: boolean;
+  canLeave: boolean;
+  canDelete: boolean;
+  otherMembersCount: number;
+  onlineOtherPeers: number;
+  reason?: string;
+  pendingTransfer?: PendingTransferDTO;
+  candidates: RoomMember[];
+}
+
 export interface RoomSummary {
   roomId: string;
   rendezvousId: string;
@@ -30,6 +54,7 @@ export interface RoomSummary {
   isModerator: boolean;
   isMeshLarge: boolean;
   updatedAt: number;
+  pendingTransfer?: PendingTransferDTO;
 }
 
 export interface RoomMember {
@@ -55,7 +80,7 @@ export interface CommunityMessage {
   keyEpoch: number;
   lamportClock: number;
   timestamp: number;
-  kind: 'text' | 'image' | 'share_card' | 'system';
+  kind: 'text' | 'image' | 'file' | 'share_card' | 'system';
   body: string;
   replyToMsgId?: string;
   attachmentJson?: string;
@@ -67,7 +92,7 @@ export interface CommunityDM {
   peerId: string;
   direction: 'in' | 'out';
   timestamp: number;
-  kind: 'text' | 'image';
+  kind: 'text' | 'image' | 'file';
   body: string;
   replyToMsgId?: string;
   attachmentJson?: string;
@@ -184,4 +209,53 @@ export interface SignalTestResult {
   publicDir: boolean;
   version?: string;
   error?: string;
+}
+
+export type FileRiskLevel = 'safe' | 'warning' | 'blocked';
+
+export interface FileInspection {
+  originalName: string;
+  safeName: string;
+  extension: string;
+  size: number;
+  detectedMime: string;
+  riskLevel: FileRiskLevel;
+  riskReason?: string;
+  warnings?: string[];
+  canSend: boolean;
+}
+
+export interface ChatFileAttachment {
+  fileId: string;
+  manifestHash: string;
+  name: string;
+  size: number;
+  pieceSize: number;
+  pieceCount: number;
+  mime?: string;
+  riskLevel?: FileRiskLevel;
+  fileKey?: string;
+  fileBlake3?: string;
+}
+
+export interface ChatFileStatusDTO {
+  fileId: string;
+  manifestHash: string;
+  fileName: string;
+  localPath?: string;
+  localExists: boolean;
+  isSeeding: boolean;
+  onlineSeeders: number;
+  riskLevel: FileRiskLevel;
+  riskReason?: string;
+}
+
+export interface ChatFileIndexProgressEvent {
+  scope: 'room' | 'dm';
+  targetId: string;
+  fileName: string;
+  processed: number;
+  total: number;
+  percent: number;
+  done: boolean;
 }

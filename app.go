@@ -18,19 +18,22 @@ import (
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
+	"gamevault/pkg/downloader/ddl"
+	"gamevault/pkg/geoip"
 	"gamevault/pkg/logger"
 	"gamevault/pkg/metadata"
-	"gamevault/pkg/notify"
+	"gamevault/pkg/remote"
 	"gamevault/pkg/scrapers"
 	"gamevault/pkg/steam"
 	"gamevault/pkg/updater"
 	"gamevault/pkg/winshell"
 
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.3"
+const AppVersion = "1.3.5"
 
 // App struct
 type App struct {
@@ -38,12 +41,14 @@ type App struct {
 	db                 *database.Database
 	cfgManager         *config.ConfigManager
 	steamService       *metadata.SteamService
+	steamImageCache    *metadata.SteamImageCache
 	steamManager       *steam.Manager
 	downloader         *downloader.DownloadManager
 	community          *community.CommunityService
 	collectionsService *collections.StopGameService
 	updater            *updater.Updater
 	scraperManager     *scrapers.Manager
+	countryFilter      *geoip.CountryFilter
 
 	catalogMu            sync.Mutex
 	catalogCache         []database.GameEntity
@@ -71,9 +76,24 @@ type App struct {
 
 	trayIconICO []byte
 	appIconPNG  []byte
-	notifier    *notify.Notifier
 	winShell    *winshell.Controller
 	forceQuit   atomic.Bool
+
+	notifications      *notifications.NotificationService
+	notifyMu           sync.Mutex
+	lastNotifiedAt     time.Time
+	notifySeq          atomic.Uint64
+	notifySentOrder    []string
+	notifySentSet      map[string]struct{}
+	downloadLastStatus sync.Map
+
+	wailsApp       *application.App
+	mainWin        *application.WebviewWindow
+	sysTray        *application.SystemTray
+	trayMenu       *application.Menu
+	trayStatusItem *application.MenuItem
+	trayMu         sync.Mutex
+	lastTrayText   string
 }
 
 // NewApp creates a new App application struct
@@ -81,10 +101,95 @@ func NewApp() *App {
 	return &App{}
 }
 
-func (a *App) emitEvent(eventName string, optionalData ...interface{}) {
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, eventName, optionalData...)
+func (a *App) emitEvent(eventName string, optionalData ...any) {
+	if a.wailsApp != nil {
+		a.wailsApp.Event.Emit(eventName, optionalData...)
 	}
+}
+
+type fileFilter struct {
+	DisplayName string
+	Pattern     string
+}
+
+func (a *App) openFileDialog(title, defaultDir string, filters ...fileFilter) (string, error) {
+	if a.wailsApp == nil {
+		return "", fmt.Errorf("application not initialized")
+	}
+	dlg := a.wailsApp.Dialog.OpenFile().SetTitle(title).CanChooseFiles(true).CanChooseDirectories(false)
+	if a.mainWin != nil {
+		dlg.AttachToWindow(a.mainWin)
+	}
+	if defaultDir != "" {
+		dlg.SetDirectory(defaultDir)
+	}
+	for _, f := range filters {
+		dlg.AddFilter(f.DisplayName, f.Pattern)
+	}
+	return dlg.PromptForSingleSelection()
+}
+
+func (a *App) openDirectoryDialog(title string) (string, error) {
+	if a.wailsApp == nil {
+		return "", fmt.Errorf("application not initialized")
+	}
+	dlg := a.wailsApp.Dialog.OpenFile().SetTitle(title).CanChooseFiles(false).CanChooseDirectories(true)
+	if a.mainWin != nil {
+		dlg.AttachToWindow(a.mainWin)
+	}
+	return dlg.PromptForSingleSelection()
+}
+
+func (a *App) saveFileDialog(title, defaultFilename string, filters ...fileFilter) (string, error) {
+	if a.wailsApp == nil {
+		return "", fmt.Errorf("application not initialized")
+	}
+	appFilters := make([]application.FileFilter, 0, len(filters))
+	for _, f := range filters {
+		appFilters = append(appFilters, application.FileFilter{
+			DisplayName: f.DisplayName,
+			Pattern:     f.Pattern,
+		})
+	}
+	opts := &application.SaveFileDialogOptions{
+		Title:    title,
+		Filename: defaultFilename,
+		Filters:  appFilters,
+	}
+	if a.mainWin != nil {
+		opts.Window = a.mainWin
+	}
+	return a.wailsApp.Dialog.SaveFileWithOptions(opts).PromptForSingleSelection()
+}
+
+// SetWindowTheme updates the native window DWM theme ("dark", "light", or "system").
+func (a *App) SetWindowTheme(mode string) {
+	if a.winShell != nil {
+		var hwnd uintptr
+		if a.mainWin != nil {
+			hwnd = uintptr(a.mainWin.NativeWindow())
+		}
+		a.winShell.SetWindowTheme(hwnd, mode)
+	}
+}
+
+// SetWindowBackgroundColour updates the native window background color.
+func (a *App) SetWindowBackgroundColour(r, g, b, alpha uint8) {
+	if a.mainWin != nil {
+		a.mainWin.SetBackgroundColour(application.NewRGBA(r, g, b, alpha))
+	}
+}
+
+// ServiceStartup implements application.ServiceStartup for Wails v3.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	a.startup(ctx)
+	return nil
+}
+
+// ServiceShutdown implements application.ServiceShutdown for Wails v3.
+func (a *App) ServiceShutdown() error {
+	a.shutdown(a.ctx)
+	return nil
 }
 
 // startup is called when the app starts. The context is saved
@@ -113,9 +218,7 @@ func (a *App) startup(ctx context.Context) {
 
 	appLogger := logger.InitLogger(3000)
 	appLogger.SetHook(func(entry logger.LogEntry) {
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "log:entry", entry)
-		}
+		a.emitEvent("log:entry", entry)
 	})
 
 	// Setup persistent file logging in %APPDATA%/Ducke/logs/ducke.log immediately
@@ -161,20 +264,25 @@ func (a *App) startup(ctx context.Context) {
 		a.shutdown(a.ctx)
 	}
 
-	// Initialize native OS notifications (Windows Toast / Linux D-Bus + notify-send)
-	iconPath := ""
-	if len(a.appIconPNG) > 0 {
-		p := filepath.Join(appDataDir, "appicon.png")
-		if _, statErr := os.Stat(p); os.IsNotExist(statErr) {
-			_ = os.WriteFile(p, a.appIconPNG, 0644)
-		}
-		if _, statErr := os.Stat(p); statErr == nil {
-			iconPath = p
-		}
+	// Initialize single app-wide GeoIP CountryFilter (applies everywhere except Steam services)
+	initSettings := cfgMgr.GetSettings()
+	geoDB, isCustomGeo, geoErr := geoip.LoadDatabase(appDataDir)
+	if geoErr != nil {
+		log.Printf("[GeoIP] Warning: failed to load GeoIP database: %v", geoErr)
+	} else {
+		v4, v6, cc, _, _ := geoDB.Stats()
+		log.Printf("[GeoIP] Database loaded (IPv4 ranges: %d, IPv6 ranges: %d, Countries: %d, Custom: %v)",
+			v4, v6, cc, isCustomGeo)
 	}
-	a.notifier = notify.New("Ducke", iconPath)
+	a.countryFilter = geoip.NewCountryFilter(geoDB, initSettings.TorrentAllowedCountries, isCustomGeo)
+	a.countryFilter.SetPolicy(initSettings.TorrentAllowedCountries, initSettings.CountryAllowLAN, initSettings.CountryStrictMode)
 
-	// Initialize Windows system tray icon and taskbar progress integration
+	remote.SetCountryFilter(a.countryFilter)
+	ddl.SetCountryFilter(a.countryFilter)
+	a.collectionsService.SetCountryFilter(a.countryFilter)
+	a.updater.SetCountryFilter(a.countryFilter)
+
+	// Initialize Windows taskbar progress integration (system tray is managed natively by Wails v3)
 	a.winShell = winshell.NewController("Ducke", a.trayIconICO, winshell.TrayCallbacks{
 		OnShow: a.ShowFromTray,
 		OnQuit: a.QuitApp,
@@ -183,10 +291,11 @@ func (a *App) startup(ctx context.Context) {
 		log.Printf("[System] Warning: failed to start Windows shell integration (tray/taskbar): %v", err)
 	}
 
-	// Initialize downloader and stream progress via Wails Events + Windows taskbar progress
-	a.downloader = downloader.NewDownloadManager(db, cfgMgr, func(event downloader.DownloadProgressEvent) {
+	// Initialize downloader and stream progress via Wails Events + Windows taskbar progress + completion notifications
+	a.downloader = downloader.NewDownloadManagerWithFilter(db, cfgMgr, a.countryFilter, func(event downloader.DownloadProgressEvent) {
 		a.emitEvent("download:progress", event)
 		a.syncTaskbarProgress()
+		a.handleDownloadProgressForNotify(event)
 	}, func() {
 		a.emitEvent("downloads:updated", nil)
 		a.syncTaskbarProgress()
@@ -194,12 +303,45 @@ func (a *App) startup(ctx context.Context) {
 
 	// Initialize external scraper addons manager & background scheduler
 	a.initScraperManager()
+	if a.scraperManager != nil {
+		a.scraperManager.SetCountryFilter(a.countryFilter)
+	}
 
-	// Initialize Community P2P service and attach its swarm engine to DownloadManager
-	if commSvc, err := community.NewCommunityService(appDataDir, db, cfgMgr, a.steamService, a.emitEvent); err != nil {
+	// Initialize content-addressed local LRU cache for Steam/SGDB images (available even without Community)
+	a.steamImageCache = metadata.NewSteamImageCache(appDataDir, db, initSettings.MetadataP2P.ImageCacheMaxMB)
+	if dl := a.downloader.DownloadLimiter(); dl != nil {
+		a.steamImageCache.SetDownloadLimiter(dl)
+	}
+	a.steamService.SetImageCache(a.steamImageCache)
+
+	// Initialize Community P2P service and attach its swarm engine + shared upload limiter to DownloadManager
+	commEmit := func(eventName string, data ...any) {
+		a.emitEvent(eventName, data...)
+		if eventName == "community:notify" && len(data) > 0 {
+			if evt, ok := data[0].(community.CommunityNotifyEvent); ok {
+				a.handleBackgroundCommunityNotify(evt)
+			}
+		}
+	}
+	if commSvc, err := community.NewCommunityService(appDataDir, db, cfgMgr, a.steamService, commEmit); err != nil {
 		log.Printf("[Community] Warning: failed to initialize community service: %v", err)
 	} else {
 		a.community = commSvc
+		a.community.SetCountryFilter(a.countryFilter)
+		if ul := a.downloader.UploadLimiter(); ul != nil {
+			a.community.SetUploadLimiter(ul)
+		}
+		if dl := a.downloader.DownloadLimiter(); dl != nil {
+			a.community.SetDownloadLimiter(dl)
+		}
+		a.steamImageCache.SetP2PProvider(a.community)
+		a.steamService.SetP2PProvider(a.community)
+		a.community.SetSteamImageCache(a.steamImageCache)
+		a.community.SetMetadataUpdateHook(func(appIDs []int) {
+			a.invalidateTorrentCache()
+			a.invalidateCatalogCache()
+			a.emitEvent("metadata:p2p:updated", appIDs)
+		})
 		a.downloader.SetP2PEngine(commSvc.TransferEngine())
 		commSvc.Start(ctx)
 		a.emitEvent("community:state", commSvc.GetStatus())
@@ -259,9 +401,7 @@ func (a *App) startup(ctx context.Context) {
 		a.triggerBackgroundEnrichment()
 	}()
 
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, "downloads:updated", nil)
-	}
+	a.emitEvent("downloads:updated", nil)
 }
 
 func (a *App) triggerBackgroundEnrichment() {
@@ -272,53 +412,52 @@ func (a *App) triggerBackgroundEnrichment() {
 		func(gameID int64, appID int) {
 			if game, err := a.db.GetGameByID(gameID); err == nil && game != nil {
 				a.updateAllCachedGameItems(game)
-				if a.ctx != nil {
-					wailsRuntime.EventsEmit(a.ctx, "game:enriched", game)
-					if game.IconURL != "" {
-						wailsRuntime.EventsEmit(a.ctx, "game:icon-updated", map[string]interface{}{
-							"gameId":  gameID,
-							"appId":   appID,
-							"iconUrl": game.IconURL,
-						})
-					}
+				a.emitEvent("game:enriched", game)
+				if game.IconURL != "" {
+					a.emitEvent("game:icon-updated", map[string]interface{}{
+						"gameId":  gameID,
+						"appId":   appID,
+						"iconUrl": game.IconURL,
+					})
 				}
 			}
 		},
 		func(progress metadata.MetadataProgress) {
-			if a.ctx != nil {
-				wailsRuntime.EventsEmit(a.ctx, "metadata:progress", progress)
-			}
+			a.emitEvent("metadata:progress", progress)
 		},
 	)
 }
 
 func (a *App) onWindowReady() {
 	if a.winShell != nil {
+		if a.mainWin != nil {
+			a.winShell.SetMainWindowHWND(uintptr(a.mainWin.NativeWindow()))
+		}
 		a.winShell.BindMainWindow()
 		a.syncTaskbarProgress()
 	}
 }
 
-func (a *App) beforeClose(ctx context.Context) bool {
+func (a *App) beforeClose(e *application.WindowEvent) {
 	if a.forceQuit.Load() {
-		return false
+		return
 	}
-	if a.winShell != nil && a.winShell.IsTrayActive() {
-		wailsRuntime.WindowHide(ctx)
-		return true
+	if a.sysTray != nil && a.mainWin != nil {
+		a.mainWin.Hide()
+		e.Cancel()
 	}
-	return false
 }
 
 // ShowFromTray restores and focuses the main application window from the system tray.
 func (a *App) ShowFromTray() {
-	if a.ctx == nil {
+	if a.mainWin == nil {
 		return
 	}
-	wailsRuntime.WindowShow(a.ctx)
-	if wailsRuntime.WindowIsMinimised(a.ctx) {
-		wailsRuntime.WindowUnminimise(a.ctx)
+	a.mainWin.Show()
+	if a.mainWin.IsMinimised() {
+		a.mainWin.UnMinimise()
 	}
+	a.mainWin.Focus()
 	if a.winShell != nil {
 		a.winShell.BringMainWindowToFront()
 		a.syncTaskbarProgress()
@@ -329,8 +468,8 @@ func (a *App) ShowFromTray() {
 // QuitApp bypasses close-to-tray and exits the application cleanly.
 func (a *App) QuitApp() {
 	a.forceQuit.Store(true)
-	if a.ctx != nil {
-		wailsRuntime.Quit(a.ctx)
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
 	}
 }
 
@@ -393,12 +532,32 @@ func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (win
 }
 
 func (a *App) syncTaskbarProgress() {
-	if a.winShell == nil || a.downloader == nil {
+	if a.downloader == nil {
 		return
 	}
 	state, completed, total, tooltip := computeDownloadShellProgress(a.downloader.GetTasks())
-	a.winShell.SetTaskbarProgress(state, completed, total)
-	a.winShell.SetTooltip(tooltip)
+	if a.winShell != nil {
+		a.winShell.SetTaskbarProgress(state, completed, total)
+	}
+	a.trayMu.Lock()
+	changed := tooltip != a.lastTrayText
+	if changed {
+		a.lastTrayText = tooltip
+	}
+	sysTray := a.sysTray
+	statusItem := a.trayStatusItem
+	trayMenu := a.trayMenu
+	a.trayMu.Unlock()
+
+	if changed {
+		if sysTray != nil {
+			sysTray.SetTooltip(tooltip)
+		}
+		if statusItem != nil && trayMenu != nil {
+			statusItem.SetLabel(tooltip)
+			trayMenu.Update()
+		}
+	}
 }
 
 func (a *App) shutdown(ctx context.Context) {

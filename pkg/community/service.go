@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +18,8 @@ import (
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
+	"gamevault/pkg/downloader"
+	"gamevault/pkg/geoip"
 	"gamevault/pkg/metadata"
 	"gamevault/pkg/signalproto"
 )
@@ -40,6 +41,7 @@ type CommunityService struct {
 
 	lamport atomic.Uint64
 	mediaState
+	metaSync metadataSyncState
 
 	indexMu    sync.Mutex
 	indexTasks map[string]*managedIndexTask
@@ -57,6 +59,22 @@ type CommunityService struct {
 	manifestSending map[string]time.Time
 
 	natMapper *natMapper
+
+	declinedOffersMu sync.Mutex
+	declinedOffers   map[string]uint64
+
+	chatFileSendMu    sync.Mutex
+	countryFilter     *geoip.CountryFilter
+	chatFileSendTimes []time.Time
+
+	chatFileManifestAsmMu sync.Mutex
+	chatFileManifestAsm   map[string]*manifestChunkAssembly
+
+	chatFileManifestSendMu  sync.Mutex
+	chatFileManifestSending map[string]time.Time
+
+	chatFileWaitersMu sync.Mutex
+	chatFileWaiters   map[string]chan *ChatFileManifest
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -91,7 +109,10 @@ func NewCommunityService(
 		mediaState: mediaState{
 			mediaInflight: make(map[string]*mediaAssembly),
 			mediaWaiters:  make(map[string][]chan struct{}),
+			mediaScopes:   make(map[string]*mediaScope),
+			mediaReqTimes: make(map[string][]time.Time),
 		},
+		metaSync:            newMetadataSyncState(),
 		indexTasks:          make(map[string]*managedIndexTask),
 		missingStrikes:      make(map[string]int),
 		drivePaused:         make(map[string]bool),
@@ -99,6 +120,7 @@ func NewCommunityService(
 		volumeCheckFn:       isVolumeAvailable,
 		manifestAsm:         make(map[string]*manifestChunkAssembly),
 		manifestSending:     make(map[string]time.Time),
+		declinedOffers:      make(map[string]uint64),
 	}
 
 	// Set a readable default nickname if unset.
@@ -158,6 +180,7 @@ func (s *CommunityService) Start(parentCtx context.Context) {
 		s.natMapper = startUPnPMapper(s.ctx, s.mesh.LocalUDPPort())
 	}
 	_ = s.db.PruneOldShareTombstones(time.Now().Add(-60 * 24 * time.Hour).Unix())
+	s.restoreSeedingChatFiles()
 	go s.publicRoomHeartbeatLoop()
 	go s.meshReconcileLoop()
 	go s.shareHealthLoop()
@@ -202,6 +225,39 @@ func (s *CommunityService) Stop() {
 	}
 	if s.mesh != nil {
 		s.mesh.Close()
+	}
+}
+
+// SetCountryFilter attaches the shared app-wide GeoIP filter to the P2P mesh and signaling client.
+func (s *CommunityService) SetCountryFilter(f *geoip.CountryFilter) {
+	s.mu.Lock()
+	s.countryFilter = f
+	sc := s.signal
+	s.mu.Unlock()
+	if s.mesh != nil {
+		s.mesh.SetCountryFilter(f)
+	}
+	if sc != nil {
+		sc.SetCountryFilter(f)
+	}
+}
+
+// ApplyCountryPolicy enforces the updated GeoIP country policy across active P2P peers.
+func (s *CommunityService) ApplyCountryPolicy() int {
+	if s == nil || s.mesh == nil {
+		return 0
+	}
+	return s.mesh.ApplyCountryPolicy()
+}
+
+// SetUploadLimiter attaches the shared global upload RateLimiter (Torrents + Community P2P).
+func (s *CommunityService) SetUploadLimiter(limiter *downloader.RateLimiter) {
+	if s == nil {
+		return
+	}
+	s.metaSync.uploadLimiter.Store(limiter)
+	if s.transfer != nil {
+		s.transfer.SetUploadLimiter(limiter)
 	}
 }
 
@@ -274,7 +330,7 @@ func (s *CommunityService) connectSignal(url string) {
 					_ = sc.JoinRoom(r.RendezvousID)
 				}
 			}
-			s.publishOwnedPublicRooms()
+			s.publishManagedPublicRooms()
 		},
 		onRoomPeers: func(p signalproto.RoomPeersPayload) {
 			s.mesh.HandleRoomPeers(p)
@@ -296,6 +352,7 @@ func (s *CommunityService) connectSignal(url string) {
 		},
 	})
 
+	sc.SetCountryFilter(s.countryFilter)
 	s.mu.Lock()
 	s.signal = sc
 	s.mu.Unlock()
@@ -310,12 +367,12 @@ func (s *CommunityService) publicRoomHeartbeatLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			s.publishOwnedPublicRooms()
+			s.publishManagedPublicRooms()
 		}
 	}
 }
 
-func (s *CommunityService) publishOwnedPublicRooms() {
+func (s *CommunityService) publishManagedPublicRooms() {
 	s.mu.RLock()
 	sc := s.signal
 	s.mu.RUnlock()
@@ -326,6 +383,7 @@ func (s *CommunityService) publishOwnedPublicRooms() {
 	if err != nil {
 		return
 	}
+	selfPubB64 := base64.StdEncoding.EncodeToString(s.id.SignPub)
 	for _, r := range rooms {
 		if !r.IsPublic {
 			continue
@@ -335,20 +393,44 @@ func (s *CommunityService) publishOwnedPublicRooms() {
 			continue
 		}
 		ownerID, err := m.OwnerPeerID()
-		if err != nil || ownerID != s.id.PeerID {
+		if err != nil {
 			continue
 		}
-		card := signalproto.PublicRoomCard{
-			RoomID:       r.RoomID,
-			RendezvousID: r.RendezvousID,
-			OwnerPubKey:  base64.StdEncoding.EncodeToString(s.id.SignPub),
-			Title:        m.Title,
-			Description:  m.Description,
-			Tags:         m.Tags,
-			UpdatedAt:    time.Now().Unix(),
+		keySeed := ""
+		if m.EffectiveInitialOwnerPubKey() != m.OwnerPubKey {
+			keySeed = m.EffectiveInitialOwnerPubKey()
 		}
-		card.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, signalproto.PublicRoomCardSignPayload(card)))
-		_ = sc.PublishPublicRoom(card)
+		if ownerID == s.id.PeerID {
+			card := signalproto.PublicRoomCard{
+				RoomID:        r.RoomID,
+				RendezvousID:  r.RendezvousID,
+				OwnerPubKey:   selfPubB64,
+				KeySeedPubKey: keySeed,
+				Title:         m.Title,
+				Description:   m.Description,
+				Tags:          m.Tags,
+				UpdatedAt:     time.Now().Unix(),
+			}
+			card.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, signalproto.PublicRoomCardSignPayload(card)))
+			_ = sc.PublishPublicRoom(card)
+			continue
+		}
+		// Moderator heartbeat: keep public room listed when the owner is offline.
+		if m.IsModerator(s.id.PeerID) && !m.IsBanned(s.id.PeerID) && !s.mesh.IsPeerConnected(ownerID) {
+			card := signalproto.PublicRoomCard{
+				RoomID:          r.RoomID,
+				RendezvousID:    r.RendezvousID,
+				OwnerPubKey:     m.OwnerPubKey,
+				KeySeedPubKey:   m.EffectiveInitialOwnerPubKey(),
+				PublisherPubKey: selfPubB64,
+				Title:           m.Title,
+				Description:     m.Description,
+				Tags:            m.Tags,
+				UpdatedAt:       time.Now().Unix(),
+			}
+			card.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, signalproto.PublicRoomCardSignPayload(card)))
+			_ = sc.PublishPublicRoomWithManifest(card, r.ManifestJSON)
+		}
 	}
 }
 
@@ -421,7 +503,11 @@ func (s *CommunityService) UpdateProfile(nickname, avatarPath string) error {
 		s.mu.Unlock()
 	}
 	if avatarPath != "" {
-		b, err := os.ReadFile(avatarPath)
+		raw, err := ReadFileBounded(avatarPath, MaxAvatarBytes)
+		if err != nil {
+			return err
+		}
+		b, _, err := SanitizeImageForSend(raw)
 		if err != nil {
 			return err
 		}
@@ -429,6 +515,7 @@ func (s *CommunityService) UpdateProfile(nickname, avatarPath string) error {
 		if err != nil {
 			return err
 		}
+		s.recordMediaScope(hash, true, "", "")
 		s.avatarHash = hash
 	}
 	s.broadcastProfileUpdate()
@@ -571,6 +658,7 @@ func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle
 		go s.requestCatchupSync(peerID, r.RoomID)
 		_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "share_list_req", RoomID: r.RoomID})
 	}
+	s.scheduleBackgroundMetadataSync(peerID)
 	s.emitPeersUpdate()
 }
 
@@ -607,6 +695,26 @@ func (s *CommunityService) handleCtrl(peerID string, msg CtrlMessage) {
 		s.handleFullManifestChunk(peerID, msg)
 	case "msg_delete":
 		s.handleMessageDelete(peerID, msg)
+	case "chat_file_manifest_req":
+		s.handleChatFileManifestRequest(peerID, msg)
+	case "chat_file_manifest_resp":
+		s.handleChatFileManifestResponse(peerID, msg)
+	case "chat_file_manifest_chunk":
+		s.handleChatFileManifestChunk(peerID, msg)
+	case "meta_have_req":
+		s.handleMetaHaveReq(peerID, msg)
+	case "meta_have_resp":
+		s.handleMetaHaveResp(peerID, msg)
+	case "meta_batch_req":
+		s.handleMetaBatchReq(peerID, msg)
+	case "meta_batch_chunk":
+		s.handleMetaBatchChunk(peerID, msg)
+	case "meta_reviews_req":
+		s.handleMetaReviewsReq(peerID, msg)
+	case "meta_reviews_resp":
+		s.handleMetaReviewsResp(peerID, msg)
+	case "ownership_decline":
+		s.handleOwnershipDecline(peerID, msg)
 	}
 }
 
@@ -636,13 +744,22 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	}
 	var prev crypto.RoomManifest
 	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &prev)
-	signer, _ := s.db.GetCommunityPeer(incoming.SignerPeerID)
-	if signer == nil || len(signer.SignPubKey) != ed25519.PublicKeySize {
+	var signerPub ed25519.PublicKey
+	if pub, ok := incoming.SignerPublicKey(); ok {
+		signerPub = pub
+	} else {
+		signer, _ := s.db.GetCommunityPeer(incoming.SignerPeerID)
+		if signer == nil || len(signer.SignPubKey) != ed25519.PublicKeySize {
+			return
+		}
+		signerPub = ed25519.PublicKey(signer.SignPubKey)
+	}
+	if err := incoming.Verify(&prev, signerPub); err != nil {
 		return
 	}
-	if err := incoming.Verify(&prev, ed25519.PublicKey(signer.SignPubKey)); err != nil {
-		return
-	}
+	newOfferForMe := incoming.PendingTransfer != nil &&
+		incoming.PendingTransfer.ToPeerID == s.id.PeerID &&
+		(prev.PendingTransfer == nil || prev.PendingTransfer.ManifestVersion != incoming.PendingTransfer.ManifestVersion)
 	b, _ := json.Marshal(incoming)
 	roomRec.ManifestJSON = string(b)
 	roomRec.ManifestVersion = incoming.Version
@@ -651,6 +768,22 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	_ = s.db.UpsertCommunityRoom(*roomRec)
 	for _, banned := range incoming.BannedPeers {
 		s.mesh.DisconnectPeer(banned)
+		if !slices.Contains(prev.BannedPeers, banned) {
+			go s.purgePeerMetadata(banned)
+		}
+	}
+	if newOfferForMe && s.emit != nil {
+		s.emit("community:notify", CommunityNotifyEvent{
+			Kind:      "room",
+			MsgID:     fmt.Sprintf("owner-offer:%s:%d", incoming.RoomID, incoming.PendingTransfer.ManifestVersion),
+			RoomID:    incoming.RoomID,
+			RoomTitle: incoming.Title,
+			PeerID:    senderPeerID,
+			Sender:    s.peerDisplayName(senderPeerID),
+			MsgKind:   "system",
+			Body:      "Владелец предлагает передать вам права владельца комнаты",
+			Mentioned: true,
+		})
 	}
 	if s.emit != nil {
 		s.emit("community:room:updated", roomRec.RoomID)
@@ -700,11 +833,12 @@ func (s *CommunityService) CreateRoom(req CreateRoomRequest) (*RoomSummaryDTO, e
 	}
 	now := time.Now().Unix()
 	manifest := &crypto.RoomManifest{
-		RoomID:      roomID,
-		Version:     1,
-		KeyEpoch:    1,
-		OwnerPubKey: ownerPubB64,
-		Title:       req.Title,
+		RoomID:             roomID,
+		Version:            1,
+		KeyEpoch:           1,
+		OwnerPubKey:        ownerPubB64,
+		InitialOwnerPubKey: ownerPubB64,
+		Title:              req.Title,
 		Description: req.Description,
 		Tags:        cleanTags(req.Tags),
 		IsPublic:    req.IsPublic,
@@ -738,7 +872,7 @@ func (s *CommunityService) CreateRoom(req CreateRoomRequest) (*RoomSummaryDTO, e
 	if sc != nil {
 		_ = sc.JoinRoom(rendezvousID)
 		if req.IsPublic {
-			s.publishOwnedPublicRooms()
+			s.publishManagedPublicRooms()
 		}
 	}
 
@@ -812,14 +946,19 @@ func (s *CommunityService) JoinPublicRoom(card signalproto.PublicRoomCard, passw
 	if _, err := signalproto.VerifyPublicRoomCard(card, time.Now()); err != nil {
 		return nil, fmt.Errorf("недействительная карточка комнаты: %w", err)
 	}
-	roomKey := crypto.DerivePublicRoomKey(card.RoomID, card.OwnerPubKey, password)
+	keySeed := card.KeySeedPubKey
+	if keySeed == "" {
+		keySeed = card.OwnerPubKey
+	}
+	roomKey := crypto.DerivePublicRoomKey(card.RoomID, keySeed, password)
 	now := time.Now().Unix()
 	manifest := &crypto.RoomManifest{
-		RoomID:      card.RoomID,
-		Version:     1,
-		KeyEpoch:    1,
-		OwnerPubKey: card.OwnerPubKey,
-		Title:       card.Title,
+		RoomID:             card.RoomID,
+		Version:            1,
+		KeyEpoch:           1,
+		OwnerPubKey:        card.OwnerPubKey,
+		InitialOwnerPubKey: keySeed,
+		Title:              card.Title,
 		Description: card.Description,
 		Tags:        cleanTags(card.Tags),
 		IsPublic:    true,
@@ -875,18 +1014,21 @@ func (s *CommunityService) GetRoomInviteLink(roomID string) (string, error) {
 	})
 }
 
-// LeaveRoom unsubscribes from signaling and removes local room data.
+// LeaveRoom unsubscribes from signaling and removes local room data for non-owners.
+// Room owners must transfer ownership first, or delete an empty room via DeleteEmptyRoom.
 func (s *CommunityService) LeaveRoom(roomID string) error {
 	rec, _ := s.db.GetCommunityRoom(roomID)
 	if rec != nil {
+		var m crypto.RoomManifest
+		_ = json.Unmarshal([]byte(rec.ManifestJSON), &m)
+		if ownerID, err := m.OwnerPeerID(); err == nil && ownerID == s.id.PeerID {
+			return errors.New("владелец не может покинуть комнату — передайте права владельца или удалите пустую комнату в разделе «Управление»")
+		}
 		s.mu.RLock()
 		sc := s.signal
 		s.mu.RUnlock()
 		if sc != nil {
 			_ = sc.LeaveRoom(rec.RendezvousID)
-			if rec.IsPublic {
-				_ = sc.UnpublishPublicRoom(rec.RendezvousID)
-			}
 		}
 	}
 	if err := s.db.DeleteCommunityRoom(roomID); err != nil {
@@ -941,8 +1083,9 @@ func (s *CommunityService) roomRecordToDTO(r database.CommunityRoomRecord) RoomS
 		UnreadCount:  r.UnreadCount,
 		IsOwner:      ownerID == s.id.PeerID,
 		IsModerator:  m.IsModerator(s.id.PeerID),
-		IsMeshLarge:  isLarge,
-		UpdatedAt:    r.UpdatedAt,
+		IsMeshLarge:     isLarge,
+		UpdatedAt:       r.UpdatedAt,
+		PendingTransfer: s.buildPendingTransferDTO(&m, time.Now().Unix()),
 	}
 }
 
@@ -1212,6 +1355,7 @@ func (s *CommunityService) BanRoomPeer(roomID, targetPeerID string) error {
 	s.sendPairwiseKeyRotation(roomID, rec, &m, newKey)
 
 	s.mesh.DisconnectPeer(targetPeerID)
+	go s.purgePeerMetadata(targetPeerID)
 	if s.emit != nil {
 		s.emit("community:room:updated", roomID)
 	}
@@ -1269,7 +1413,7 @@ func (s *CommunityService) UpdateRoomInfo(roomID, title, description string, tag
 	}
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if isPublic {
-		s.publishOwnedPublicRooms()
+		s.publishManagedPublicRooms()
 	} else {
 		s.mu.RLock()
 		sc := s.signal

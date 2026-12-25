@@ -7,8 +7,8 @@
   import type { GameEntity } from '../types/game';
   import GameDetailView from './GameDetailView.svelte';
   import GameListSidebar, { type SortOptionItem, type StatusOptionItem } from './GameListSidebar.svelte';
-  import { GetFavorites } from '../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../wailsjs/runtime/runtime';
+  import { GetFavorites } from '../../../bindings/gamevault/app';
+  import { EventsOn } from '../wails/runtime';
   import { getDisplayTitle } from '../utils/titleUtils';
   import { parseDateToMs } from '../utils/dateUtils';
 

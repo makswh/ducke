@@ -189,7 +189,7 @@ type MetadataRecentItem struct {
 	GameID    int64  `json:"gameId"`
 	Title     string `json:"title"`
 	AppID     int    `json:"appId"`
-	Status    string `json:"status"` // "steam" | "sgdb" | "not_found" | "backoff"
+	Status    string `json:"status"` // "steam" | "sgdb" | "p2p" | "not_found" | "backoff"
 	Message   string `json:"message,omitempty"`
 	Timestamp int64  `json:"timestamp"`
 }
@@ -205,6 +205,7 @@ type MetadataDetailedStatus struct {
 	SessionProcessed int                      `json:"sessionProcessed"`
 	SessionMatched   int                      `json:"sessionMatched"`
 	SessionSgdb      int                      `json:"sessionSgdb"`
+	SessionP2P       int                      `json:"sessionP2p"`
 	SessionNotFound  int                      `json:"sessionNotFound"`
 	SessionErrors    int                      `json:"sessionErrors"`
 	StartedAt        int64                    `json:"startedAt"`

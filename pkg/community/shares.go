@@ -641,14 +641,19 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 	// Process custom cover if supplied.
 	var customCoverHash string
 	if req.CustomCoverPath != "" {
-		covBytes, err := os.ReadFile(req.CustomCoverPath)
+		rawCov, err := ReadFileBounded(req.CustomCoverPath, MaxCoverImageBytes)
 		if err != nil {
 			return nil, fmt.Errorf("не удалось прочитать обложку: %w", err)
+		}
+		covBytes, _, err := SanitizeImageForSend(rawCov)
+		if err != nil {
+			return nil, fmt.Errorf("обложка: %w", err)
 		}
 		customCoverHash, err = s.StoreLocalMedia(covBytes, MaxCoverImageBytes)
 		if err != nil {
 			return nil, fmt.Errorf("обложка: %w", err)
 		}
+		s.recordMediaScope(customCoverHash, false, req.RoomID, "")
 	}
 
 	pieceSize := choosePieceSize(totalBytes)
@@ -827,7 +832,11 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 	manifest.Tags = cleanTags(req.Tags)
 	manifest.SteamAppID = req.SteamAppID
 	if req.CustomCoverPath != "" {
-		covBytes, err := os.ReadFile(req.CustomCoverPath)
+		rawCov, err := ReadFileBounded(req.CustomCoverPath, MaxCoverImageBytes)
+		if err != nil {
+			return nil, err
+		}
+		covBytes, _, err := SanitizeImageForSend(rawCov)
 		if err != nil {
 			return nil, err
 		}
@@ -835,6 +844,7 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 		if err != nil {
 			return nil, err
 		}
+		s.recordMediaScope(h, false, rec.RoomID, "")
 		manifest.CustomCoverHash = h
 	}
 	manifest.UpdatedAt = time.Now().Unix()
@@ -905,45 +915,45 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 		}
 	}
 	existing, _ := s.db.GetCommunityShare(m.ShareID)
-	if existing != nil && existing.UpdatedAt > m.UpdatedAt {
-		return
-	}
-	// Preserve existing full manifest if we already downloaded it and hash didn't change
-	manifestJSON := string(msg.ShareJSON)
-	if existing != nil && existing.ManifestHash == m.ManifestHash && len(existing.ManifestJSON) > len(manifestJSON) {
-		var full SharedFolderManifest
-		if json.Unmarshal([]byte(existing.ManifestJSON), &full) == nil && len(full.PieceHashes) == full.PieceCount {
-			full.Title = m.Title
-			full.Description = m.Description
-			full.Version = m.Version
-			full.Tags = m.Tags
-			full.SteamAppID = m.SteamAppID
-			full.CustomCoverHash = m.CustomCoverHash
-			full.UpdatedAt = m.UpdatedAt
-			full.OwnerSignature = m.OwnerSignature
-			if b, err := json.Marshal(&full); err == nil {
-				manifestJSON = string(b)
+	skipDBUpsert := existing != nil && existing.UpdatedAt > m.UpdatedAt
+	if !skipDBUpsert {
+		// Preserve existing full manifest if we already downloaded it and hash didn't change
+		manifestJSON := string(msg.ShareJSON)
+		if existing != nil && existing.ManifestHash == m.ManifestHash && len(existing.ManifestJSON) > len(manifestJSON) {
+			var full SharedFolderManifest
+			if json.Unmarshal([]byte(existing.ManifestJSON), &full) == nil && len(full.PieceHashes) == full.PieceCount {
+				full.Title = m.Title
+				full.Description = m.Description
+				full.Version = m.Version
+				full.Tags = m.Tags
+				full.SteamAppID = m.SteamAppID
+				full.CustomCoverHash = m.CustomCoverHash
+				full.UpdatedAt = m.UpdatedAt
+				full.OwnerSignature = m.OwnerSignature
+				if b, err := json.Marshal(&full); err == nil {
+					manifestJSON = string(b)
+				}
 			}
 		}
+		_ = s.db.UpsertCommunityShare(database.CommunityShareRecord{
+			ShareID:         m.ShareID,
+			RoomID:          m.RoomID,
+			OwnerPeerID:     m.OwnerPeerID,
+			ManifestHash:    m.ManifestHash,
+			Title:           m.Title,
+			Description:     m.Description,
+			Version:         m.Version,
+			Tags:            m.Tags,
+			SteamAppID:      m.SteamAppID,
+			CustomCoverHash: m.CustomCoverHash,
+			TotalBytes:      m.TotalBytes,
+			FileCount:       m.FileCount,
+			ManifestJSON:    manifestJSON,
+			CreatedAt:       m.CreatedAt,
+			UpdatedAt:       m.UpdatedAt,
+		})
 	}
-	_ = s.db.UpsertCommunityShare(database.CommunityShareRecord{
-		ShareID:         m.ShareID,
-		RoomID:          m.RoomID,
-		OwnerPeerID:     m.OwnerPeerID,
-		ManifestHash:    m.ManifestHash,
-		Title:           m.Title,
-		Description:     m.Description,
-		Version:         m.Version,
-		Tags:            m.Tags,
-		SteamAppID:      m.SteamAppID,
-		CustomCoverHash: m.CustomCoverHash,
-		TotalBytes:      m.TotalBytes,
-		FileCount:       m.FileCount,
-		ManifestJSON:    manifestJSON,
-		CreatedAt:       m.CreatedAt,
-		UpdatedAt:       m.UpdatedAt,
-	})
-	if s.transfer != nil {
+	if s.transfer != nil && (existing == nil || existing.ManifestHash == m.ManifestHash) {
 		if msg.IsSeeding {
 			s.transfer.NoteRemoteSeeder(m.ManifestHash, fromPeerID)
 		} else {

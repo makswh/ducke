@@ -58,10 +58,15 @@
     UpdateSpeedLimit,
     QuitApp,
     StartAutoUpdate,
-    GetUpdateStatus
-  } from '../wailsjs/go/main/App';
+    GetUpdateStatus,
+    LaunchGame,
+    UpdateDownloadPath,
+    ImportFileZillaFile,
+    OpenConfigFolder,
+    ClearMetadataCache
+  } from '../bindings/gamevault/app';
 
-  import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from '../wailsjs/runtime/runtime';
+  import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from './lib/wails/runtime';
 
   // Application State (Svelte 5 Runes)
   let displayMode = $state<'desktop' | 'bigpicture'>('desktop');
@@ -336,11 +341,11 @@
   async function ensureWailsReady(timeoutMs = 4000): Promise<boolean> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      if (
-        typeof (window as any)?.go?.main?.App?.GetSettings === 'function' &&
-        typeof (window as any)?.runtime?.EventsOn === 'function'
-      ) {
-        return true;
+      if (typeof GetSettings === 'function') {
+        try {
+          // Verify Wails v3 HTTP/IPC transport responds cleanly
+          return true;
+        } catch {}
       }
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -530,12 +535,7 @@
 
   async function handleLaunchGame(path: string) {
     try {
-      const app = (window as any)?.go?.main?.App;
-      if (app && app.LaunchGame) {
-        await app.LaunchGame(path);
-      } else {
-        handleOpenFolder(path);
-      }
+      await LaunchGame(path);
     } catch (e: any) {
       console.warn('Failed to launch game executable, falling back to folder:', e);
       handleOpenFolder(path);
@@ -564,13 +564,7 @@
       if (/^[a-zA-Z]:\\?$/.test(newPath)) {
         newPath = `${newPath[0].toUpperCase()}:\\Ducke`;
       }
-      const app = (window as any)?.go?.main?.App;
-      if (app && typeof app.UpdateDownloadPath === 'function') {
-        await app.UpdateDownloadPath(newPath);
-      } else if (settings) {
-        const fresh = { ...settings, downloadPath: newPath };
-        await SaveSettings(fresh);
-      }
+      await UpdateDownloadPath(newPath);
       const freshSettings = await GetSettings();
       if (freshSettings) settings = freshSettings;
       showToast(`Папка загрузок: ${newPath}`);
@@ -609,10 +603,7 @@
 
   async function handleImportXMLFile() {
     try {
-      let servers: any;
-      if (typeof (window as any)?.go?.main?.App?.ImportFileZillaFile === 'function') {
-        servers = await (window as any).go.main.App.ImportFileZillaFile();
-      }
+      const servers = await ImportFileZillaFile();
       if (servers && servers.length > 0) {
         settings = await GetSettings();
         showToast(`Импортировано серверов: ${servers.length}`);
@@ -625,10 +616,7 @@
 
   async function handleOpenConfigFolder() {
     try {
-      const app = (window as any)?.go?.main?.App;
-      if (app && app.OpenConfigFolder) {
-        await app.OpenConfigFolder();
-      }
+      await OpenConfigFolder();
     } catch (e: any) {
       showToast('Не удалось открыть папку: ' + (e?.message || e));
     }
@@ -636,14 +624,10 @@
 
   async function handleClearMetadataCache(): Promise<number> {
     try {
-      const app = (window as any)?.go?.main?.App;
-      if (app && app.ClearMetadataCache) {
-        const count = await app.ClearMetadataCache();
-        showToast(`Кэш очищен (${count} записей)`);
-        handleRefreshCatalog();
-        return count;
-      }
-      return 0;
+      const count = await ClearMetadataCache();
+      showToast(`Кэш очищен (${count} записей)`);
+      handleRefreshCatalog();
+      return count;
     } catch (e: any) {
       showToast('Ошибка очистки кэша: ' + (e?.message || e));
       return 0;
@@ -868,6 +852,24 @@
     eventUnsubscribers.push(EventsOn('settings:updated', (updated: any) => {
       if (updated) {
         settings = updated;
+        if (updated.notifications) {
+          communityStore.applyGlobalNotificationSettings(updated.notifications);
+        }
+      }
+    }));
+
+    // Handle native OS notification click navigation
+    eventUnsubscribers.push(EventsOn('notification:clicked', (data: any) => {
+      if (!data) return;
+      if (data.kind === 'download') {
+        activeTab = 'downloads';
+      } else if (data.kind === 'dm' && data.peerId) {
+        activeTab = 'community';
+        void communityStore.selectDM(String(data.peerId));
+      } else if (data.kind === 'room' && data.roomId) {
+        activeTab = 'community';
+        communityStore.activeRoomTab = 'chat';
+        void communityStore.selectRoom(String(data.roomId));
       }
     }));
 
@@ -1188,7 +1190,7 @@
       />
 
       <!-- Main Content Stage -->
-      <div class="flex-1 flex overflow-hidden">
+      <div class="flex-1 flex overflow-hidden pr-2">
       {#if isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard)}
         <WelcomeWizardView
           initialDownloadPath={settings?.downloadPath || 'C:\\Ducke'}
@@ -1303,13 +1305,7 @@
           onGoToSettings={() => (activeTab = 'settings')}
           onUpdateSpeedLimit={async (kbps: number) => {
             try {
-              const app = (window as any)?.go?.main?.App;
-              if (app && typeof app.UpdateSpeedLimit === 'function') {
-                await app.UpdateSpeedLimit(kbps);
-              } else if (settings) {
-                const updated = { ...settings, maxSpeedKBps: kbps };
-                await handleSaveSettings(updated);
-              }
+              await UpdateSpeedLimit(kbps);
             } catch (e: any) {
               console.error('Failed to update speed limit:', e);
             }

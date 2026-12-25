@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { Plus, Trash, Copy, Key, CheckCircle, WarningCircle, Check, X } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { playMessageSound } from '../../utils/notifySound';
   import type { SignalTestResult } from '../../types/community';
@@ -20,6 +20,8 @@
   let servers = $state<string[]>([]);
   let allowTurnFallback = $state(true);
   let autoSeedDownloads = $state(true);
+  let metaP2PEnabled = $state(true);
+  let metaCommunityOnly = $state(false);
   let notifySound = $state(true);
   let notifyDesktop = $state(true);
   let maxUploadKBps = $state(0);
@@ -43,6 +45,8 @@
     activeUrl = c.activeSignalingUrl || nextServers[0] || '';
     allowTurnFallback = c.allowTurnFallback ?? true;
     autoSeedDownloads = c.autoSeedDownloads ?? true;
+    metaP2PEnabled = settings?.metadataP2p?.enabled ?? true;
+    metaCommunityOnly = settings?.metadataP2p?.communityOnly ?? false;
     notifySound = !c.muteNotifySound;
     notifyDesktop = !c.muteDesktopNotify;
     maxUploadKBps = c.maxUploadKBps || 0;
@@ -63,6 +67,12 @@
   async function save(silent = false) {
     const next = {
       ...settings,
+      metadataP2p: {
+        ...(settings?.metadataP2p || {}),
+        enabled: metaP2PEnabled,
+        communityOnly: metaCommunityOnly,
+        configured: true
+      },
       community: {
         ...(settings?.community || {}),
         enabled: true,
@@ -461,8 +471,36 @@
 
       <div class="flex items-center justify-between gap-4 text-xs">
         <div>
+          <span class="text-[13px] text-white/85 font-medium block">Обмен метаданными и кешем Steam</span>
+          <span class="text-[11.5px] text-white/40">
+            Обмен описаниями, обложками и отзывами с участниками комнат{metaCommunityOnly ? ' · режим «Только из сообщества»' : ''}
+          </span>
+        </div>
+        <button
+          data-nav-item
+          type="button"
+          aria-label="Обмен метаданными и кешем Steam"
+          aria-pressed={metaP2PEnabled}
+          onclick={() => {
+            metaP2PEnabled = !metaP2PEnabled;
+            save(true);
+          }}
+          class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {metaP2PEnabled
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {metaP2PEnabled
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-4 text-xs">
+        <div>
           <span class="text-[13px] text-white/85 font-medium block">Лимит скорости отдачи</span>
-          <span class="text-[11.5px] text-white/40">КБ/с, 0 — без ограничений</span>
+          <span class="text-[11.5px] text-white/40">Общий с торрентами лимит (КБ/с, 0 — без ограничений)</span>
         </div>
         <input
           data-nav-item
@@ -487,7 +525,7 @@
         type="button"
         onclick={async () => {
           playMessageSound('room');
-          await (AppAPI as any).TestCommunityNotification?.().catch(() => {});
+          await AppAPI.TestNotification?.().catch(() => {});
         }}
         class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-[11.5px] text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
       >
@@ -525,7 +563,7 @@
       <div class="flex items-center justify-between gap-4 text-xs">
         <div>
           <span class="text-[13px] text-white/85 font-medium block">Системные уведомления</span>
-          <span class="text-[11.5px] text-white/40">Нативные уведомления Windows и Linux, когда окно не в фокусе</span>
+          <span class="text-[11.5px] text-white/40">ЛС и упоминания в комнатах (подробные настройки — в разделе «Настройки → Уведомления»)</span>
         </div>
         <button
           data-nav-item

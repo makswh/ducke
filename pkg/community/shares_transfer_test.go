@@ -93,7 +93,7 @@ func TestShareIndexing_EdgeCasesAndMetadata(t *testing.T) {
 	}
 
 	// 5. Valid custom cover (<= 512 KiB) succeeds.
-	goodCoverBytes := bytes.Repeat([]byte{0x89, 0x50, 0x4E, 0x47}, 100)
+	goodCoverBytes := makeTestPNG(t, 64, 64)
 	goodCover := filepath.Join(t.TempDir(), "cover.png")
 	_ = os.WriteFile(goodCover, goodCoverBytes, 0644)
 
@@ -300,7 +300,7 @@ func TestDownload_RealDownloadManagerE2EAndCustomCover(t *testing.T) {
 	_, _ = rand.Read(bin)
 	_ = os.WriteFile(filepath.Join(srcDir, "game.dat"), bin, 0644)
 
-	coverBytes := bytes.Repeat([]byte("COVER"), 500)
+	coverBytes := makeTestPNG(t, 64, 64)
 	coverPath := filepath.Join(t.TempDir(), "cover.png")
 	_ = os.WriteFile(coverPath, coverBytes, 0644)
 

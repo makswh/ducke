@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"gamevault/pkg/database"
 )
 
 const (
@@ -33,6 +35,9 @@ func (s *SteamService) FetchSteamReviewSummaryCtx(ctx context.Context, appID int
 		if desc, pct, tot, pos, ok := s.memCache.GetReviewSummary(appID); ok {
 			return desc, pct, tot, pos
 		}
+	}
+	if s.isCommunityOnly() {
+		return "", 0, 0, 0
 	}
 
 	key := fmt.Sprintf("reviews:%d", appID)
@@ -117,6 +122,43 @@ func (s *SteamService) FetchReviewsCtx(ctx context.Context, appID int, cursor st
 		}
 	}
 
+	// Persistent SQLite reviews cache
+	if s.db != nil {
+		if rawJSON, ok := s.db.GetSteamReviewsCache(cacheKey, 24*3600); ok {
+			var cachedResp SteamReviewsResponse
+			if json.Unmarshal([]byte(rawJSON), &cachedResp) == nil && (len(cachedResp.Reviews) > 0 || cachedResp.TotalReviews > 0) {
+				if s.memCache != nil {
+					s.memCache.SetReviewsPage(cacheKey, &cachedResp, reviewsPageTTL)
+				}
+				return &cachedResp, nil
+			}
+		}
+	}
+
+	// P2P-first community lookup for review pages
+	p2p := s.getP2PProvider()
+	if p2p != nil && p2p.IsP2PEnabled() {
+		p2pCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		peerResp, prov, found := p2p.LookupReviews(p2pCtx, appID, cleanLang, cleanCursor)
+		cancel()
+		if found && peerResp != nil {
+			if cleanResp, sanErr := ValidateAndSanitizeP2PReviews(peerResp); sanErr == nil {
+				if s.db != nil {
+					if b, mErr := json.Marshal(cleanResp); mErr == nil {
+						_, _ = s.db.SaveSteamReviewsCache(cacheKey, appID, cleanLang, cleanCursor, string(b), prov)
+					}
+				}
+				if s.memCache != nil {
+					s.memCache.SetReviewsPage(cacheKey, cleanResp, reviewsPageTTL)
+				}
+				return cleanResp, nil
+			}
+		}
+	}
+	if p2p != nil && p2p.IsCommunityOnly() {
+		return &SteamReviewsResponse{Reviews: []SteamAnonymizedReview{}, HasMore: false}, ErrCommunityOnlyMiss
+	}
+
 	key := fmt.Sprintf("fetch_revs:%s", cacheKey)
 	res, err, _ := s.sf.Do(key, func() (interface{}, error) {
 		endpoint := fmt.Sprintf(
@@ -134,6 +176,9 @@ func (s *SteamService) FetchReviewsCtx(ctx context.Context, appID int, cursor st
 		var raw steamRawReviewsResponse
 		if err := json.Unmarshal(body, &raw); err != nil {
 			return nil, err
+		}
+		if raw.Success != 1 {
+			return nil, fmt.Errorf("steam reviews API returned success=%d", raw.Success)
 		}
 
 		response := &SteamReviewsResponse{
@@ -171,6 +216,14 @@ func (s *SteamService) FetchReviewsCtx(ctx context.Context, appID int, cursor st
 
 		if s.memCache != nil {
 			s.memCache.SetReviewsPage(cacheKey, response, reviewsPageTTL)
+		}
+		if s.db != nil {
+			if b, mErr := json.Marshal(response); mErr == nil {
+				_, _ = s.db.SaveSteamReviewsCache(cacheKey, appID, cleanLang, cleanCursor, string(b), database.MetadataProvenance{
+					Source:    "steam",
+					TrustRank: database.TrustRankSteam,
+				})
+			}
 		}
 
 		return response, nil

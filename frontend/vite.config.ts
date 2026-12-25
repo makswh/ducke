@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import tailwindcss from '@tailwindcss/vite'
+import wails from '@wailsio/runtime/plugins/vite'
+import { sveltePhosphorOptimize } from 'phosphor-svelte/vite'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -22,9 +24,25 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(resolveAppVersion())
   },
+  server: {
+    host: '127.0.0.1',
+    port: Number(process.env.WAILS_VITE_PORT) || 9245,
+    strictPort: true,
+    headers: {
+      'Cache-Control': 'no-store'
+    }
+  },
+  resolve: {
+    dedupe: ['svelte']
+  },
+  optimizeDeps: {
+    exclude: ['phosphor-svelte']
+  },
   plugins: [
     tailwindcss(),
-    svelte()
+    svelte(),
+    sveltePhosphorOptimize(),
+    wails('./bindings')
   ],
   build: {
     chunkSizeWarningLimit: 700,

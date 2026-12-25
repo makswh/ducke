@@ -78,6 +78,9 @@ func buildTrackerTiers(urls []string) [][]string {
 type TorrentEngine struct {
 	client           *torrent.Client
 	rateLimiter      *rate.Limiter
+	uploadLimiter    *rate.Limiter
+	dlShared         *RateLimiter
+	ulShared         *RateLimiter
 	countryFilter    *geoip.CountryFilter
 	dataDir          string
 	mu               sync.RWMutex
@@ -98,6 +101,23 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geo
 		filter = filters[0]
 	} else {
 		filter = geoip.NewCountryFilter(nil, nil, false)
+	}
+	dlShared := NewSharedRateLimiter(initialSpeedLimitKBps)
+	ulShared := NewSharedRateLimiter(0)
+	return NewTorrentEngineWithLimiters(dataDir, dlShared, ulShared, filter)
+}
+
+// NewTorrentEngineWithLimiters initializes a BitTorrent client sharing global download/upload RateLimiters
+// and a unified CountryFilter with the rest of the application.
+func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimiter, filter *geoip.CountryFilter) (*TorrentEngine, error) {
+	if filter == nil {
+		filter = geoip.NewCountryFilter(nil, nil, false)
+	}
+	if dlLimiter == nil {
+		dlLimiter = NewSharedRateLimiter(0)
+	}
+	if ulLimiter == nil {
+		ulLimiter = NewSharedRateLimiter(0)
 	}
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -141,9 +161,10 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geo
 	// 3. DHT Continuous Discovery & Re-announcing
 	cfg.PeriodicallyAnnounceTorrentsToDht = true
 
-	// 4. Rate Limiter with generous burst to prevent thread sleep stutters
-	limiter := newDownloadRateLimiter(initialSpeedLimitKBps)
+	// 4. Shared global Download & Upload Rate Limiters
+	limiter := dlLimiter.Raw()
 	cfg.DownloadRateLimiter = limiter
+	cfg.UploadRateLimiter = ulLimiter.Raw()
 	cfg.NoUpload = false
 	cfg.DisableTCP = false
 	cfg.DisableUTP = false
@@ -151,7 +172,7 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geo
 
 	// 5. Strict GeoIP Country Filtering across Peer IPs, DHT, WebSeeds & WebTorrent
 	cfg.IPBlocklist = filter
-	cfg.HTTPDialContext = filter.DialContext
+	cfg.HTTPDialContext = filter.DialContextFor(geoip.SubsystemTorrent)
 	cfg.DisableWebtorrent = true
 	cfg.NoDefaultPortForwarding = filter.IsActive()
 	cfg.Callbacks.CompletedHandshake = func(pc *torrent.PeerConn, _ infohash.T) {
@@ -184,28 +205,20 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geo
 		return nil, fmt.Errorf("failed to init torrent client: %w", err)
 	}
 
-	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, Hashers: %d, MaxConns: %d, GeoFilterActive: %v)",
-		dataDir, initialSpeedLimitKBps, cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent, filter.IsActive())
+	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, UploadLimit: %d KB/s, Hashers: %d, MaxConns: %d, GeoFilterActive: %v)",
+		dataDir, dlLimiter.LimitKBps(), ulLimiter.LimitKBps(), cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent, filter.IsActive())
 
 	return &TorrentEngine{
 		client:         client,
 		rateLimiter:    limiter,
+		uploadLimiter:  ulLimiter.Raw(),
+		dlShared:       dlLimiter,
+		ulShared:       ulLimiter,
 		countryFilter:  filter,
 		dataDir:        dataDir,
 		torrents:       make(map[string]*torrent.Torrent),
 		infoHashOwners: make(map[infohash.T]string),
 	}, nil
-}
-
-func newDownloadRateLimiter(kbps int) *rate.Limiter {
-	if kbps <= 0 {
-		return rate.NewLimiter(rate.Inf, 16*1024*1024)
-	}
-	burst := kbps * 1024 * 2
-	if burst < 4*1024*1024 {
-		burst = 4 * 1024 * 1024
-	}
-	return rate.NewLimiter(rate.Limit(kbps*1024), burst)
 }
 
 // SanitizeFilename strips or replaces characters illegal in Windows and cross-platform
@@ -524,21 +537,37 @@ func (te *TorrentEngine) CleanupOrphanStates(keepIDs map[string]bool) int {
 
 // SetSpeedLimit dynamically adjusts the global download rate limiter
 func (te *TorrentEngine) SetSpeedLimit(kbps int) {
-	if te.rateLimiter == nil {
-		return
+	if te.dlShared != nil {
+		te.dlShared.SetLimit(kbps)
+	} else if te.rateLimiter != nil {
+		if kbps <= 0 {
+			te.rateLimiter.SetLimit(rate.Inf)
+			te.rateLimiter.SetBurst(16 * 1024 * 1024)
+		} else {
+			burst := kbps * 1024 * 2
+			if burst < 4*1024*1024 {
+				burst = 4 * 1024 * 1024
+			}
+			te.rateLimiter.SetLimit(rate.Limit(kbps * 1024))
+			te.rateLimiter.SetBurst(burst)
+		}
 	}
 	if kbps <= 0 {
-		te.rateLimiter.SetLimit(rate.Inf)
-		te.rateLimiter.SetBurst(16 * 1024 * 1024)
-		log.Printf("[Torrent] Speed limit set to unlimited (Burst: 16 MB)")
+		log.Printf("[Torrent] Download speed limit set to unlimited (Burst: 16 MB)")
 	} else {
-		burst := kbps * 1024 * 2
-		if burst < 4*1024*1024 {
-			burst = 4 * 1024 * 1024
-		}
-		te.rateLimiter.SetLimit(rate.Limit(kbps * 1024))
-		te.rateLimiter.SetBurst(burst)
-		log.Printf("[Torrent] Speed limit set to %d KB/s (Burst: %d KB)", kbps, burst/1024)
+		log.Printf("[Torrent] Download speed limit set to %d KB/s", kbps)
+	}
+}
+
+// SetUploadSpeedLimit dynamically adjusts the global upload rate limiter
+func (te *TorrentEngine) SetUploadSpeedLimit(kbps int) {
+	if te.ulShared != nil {
+		te.ulShared.SetLimit(kbps)
+	}
+	if kbps <= 0 {
+		log.Printf("[Torrent] Upload speed limit set to unlimited")
+	} else {
+		log.Printf("[Torrent] Upload speed limit set to %d KB/s", kbps)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"golang.org/x/time/rate"
+	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/signalproto"
 )
 
@@ -595,14 +596,39 @@ func (h *Hub) handlePublishPublicRoom(c *ClientConn, reqID string, p signalproto
 		return
 	}
 	now := time.Now()
-	ownerPeerID, err := signalproto.VerifyPublicRoomCard(p.Card, now)
+	ownerPeerID, signerPeerID, err := signalproto.VerifyPublicRoomCardWithSigner(p.Card, now)
 	if err != nil {
 		c.sendError(reqID, signalproto.ErrInvalidSignature, err.Error())
 		return
 	}
-	if ownerPeerID != c.peerID {
-		c.sendError(reqID, signalproto.ErrUnauthorized, "only the room owner can publish or refresh this card")
+	if signerPeerID != c.peerID {
+		c.sendError(reqID, signalproto.ErrUnauthorized, "card must be signed by the publishing peer")
 		return
+	}
+	if p.Card.PublisherPubKey == "" {
+		if ownerPeerID != c.peerID {
+			c.sendError(reqID, signalproto.ErrUnauthorized, "only the room owner can publish or refresh this card")
+			return
+		}
+	} else {
+		// Moderator heartbeat on behalf of an offline owner: the signed manifest must prove moderator rights.
+		var m crypto.RoomManifest
+		if p.ManifestJSON == "" || len(p.ManifestJSON) > 256*1024 || json.Unmarshal([]byte(p.ManifestJSON), &m) != nil {
+			c.sendError(reqID, signalproto.ErrBadRequest, "moderator publish requires a valid manifest")
+			return
+		}
+		if err := m.VerifyStandalone(); err != nil {
+			c.sendError(reqID, signalproto.ErrInvalidSignature, "invalid room manifest: "+err.Error())
+			return
+		}
+		if m.RoomID != p.Card.RoomID || m.OwnerPubKey != p.Card.OwnerPubKey || !m.IsPublic || !m.IsModerator(c.peerID) || m.IsBanned(c.peerID) {
+			c.sendError(reqID, signalproto.ErrUnauthorized, "peer is not a moderator of this public room")
+			return
+		}
+		if m.EffectiveInitialOwnerPubKey() != effectiveKeySeed(p.Card) {
+			c.sendError(reqID, signalproto.ErrUnauthorized, "key seed does not match manifest")
+			return
+		}
 	}
 
 	h.mu.Lock()
@@ -612,6 +638,13 @@ func (h *Hub) handlePublishPublicRoom(c *ClientConn, reqID string, p signalproto
 		expiresAt:   now.Add(h.cfg.PublicRoomTTL),
 	}
 	h.mu.Unlock()
+}
+
+func effectiveKeySeed(card signalproto.PublicRoomCard) string {
+	if card.KeySeedPubKey != "" {
+		return card.KeySeedPubKey
+	}
+	return card.OwnerPubKey
 }
 
 func (h *Hub) handleUnpublishPublicRoom(c *ClientConn, reqID string, p signalproto.UnpublishPublicRoomPayload) {

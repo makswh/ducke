@@ -43,6 +43,12 @@ func (s *SteamService) FetchAppMoviesPriority(appID int) ([]database.SteamMovie,
 			}
 		}
 	}
+	if s.isCommunityOnly() {
+		if meta != nil && len(meta.Movies) > 0 {
+			return meta.Movies, nil
+		}
+		return []database.SteamMovie{}, ErrCommunityOnlyMiss
+	}
 
 	key := fmt.Sprintf("appmovies:%d", appID)
 	res, err, _ := s.sf.Do(key, func() (interface{}, error) {
@@ -83,27 +89,29 @@ func (s *SteamService) fetchAppDetailsInternal(ctx context.Context, appID int, p
 		if cached, err := s.db.GetSteamMetadataFromCache(appID); err == nil && cached != nil {
 			hasRichContent := (cached.ShortDescription != "" || cached.DetailedDescription != "") || (len(cached.Screenshots) > 0 || len(cached.Genres) > 0)
 			if hasRichContent {
-				// On-demand lightweight fills (negative-cached in memCache so 0-review / missing-icon / empty-tag apps aren't hammered)
-				if cached.ReviewScoreDesc == "" && cached.TotalReviews == 0 {
-					desc, pct, tot, pos := s.FetchSteamReviewSummaryCtx(ctx, appID, priority)
-					if tot > 0 {
-						cached.ReviewScoreDesc = desc
-						cached.ReviewPercent = pct
-						cached.TotalReviews = tot
-						cached.TotalPositive = pos
-						_ = s.db.UpdateSteamReviewSummary(appID, desc, pct, tot, pos)
+				// On-demand lightweight fills (skipped when CommunityOnly is enabled)
+				if !s.isCommunityOnly() {
+					if cached.ReviewScoreDesc == "" && cached.TotalReviews == 0 {
+						desc, pct, tot, pos := s.FetchSteamReviewSummaryCtx(ctx, appID, priority)
+						if tot > 0 {
+							cached.ReviewScoreDesc = desc
+							cached.ReviewPercent = pct
+							cached.TotalReviews = tot
+							cached.TotalPositive = pos
+							_ = s.db.UpdateSteamReviewSummary(appID, desc, pct, tot, pos)
+						}
 					}
-				}
-				if cached.IconURL == "" {
-					if icon := s.FetchGameIconCtx(ctx, appID, cached.Title, priority); icon != "" {
-						cached.IconURL = icon
-						_ = s.db.UpdateSteamMetadataIcon(appID, icon)
+					if cached.IconURL == "" {
+						if icon := s.FetchGameIconCtx(ctx, appID, cached.Title, priority); icon != "" {
+							cached.IconURL = icon
+							_ = s.db.UpdateSteamMetadataIcon(appID, icon)
+						}
 					}
-				}
-				if len(cached.Tags) == 0 {
-					if tags := s.FetchAppTagsCtx(ctx, appID, priority); len(tags) > 0 {
-						cached.Tags = tags
-						_ = s.db.UpdateSteamMetadataTags(appID, tags)
+					if len(cached.Tags) == 0 {
+						if tags := s.FetchAppTagsCtx(ctx, appID, priority); len(tags) > 0 {
+							cached.Tags = tags
+							_ = s.db.UpdateSteamMetadataTags(appID, tags)
+						}
 					}
 				}
 				if s.memCache != nil {
@@ -112,10 +120,32 @@ func (s *SteamService) fetchAppDetailsInternal(ctx context.Context, appID int, p
 				return cached, nil
 			}
 			const stubTTL = 24 * 60 * 60
-			if cached.CachedAt > 0 && time.Now().Unix()-cached.CachedAt < stubTTL {
+			if !s.isCommunityOnly() && cached.CachedAt > 0 && time.Now().Unix()-cached.CachedAt < stubTTL {
 				return nil, fmt.Errorf("%w: appid %d (cached stub)", ErrNotFound, appID)
 			}
 		}
+	}
+
+	// 2.5 P2P-first community lookup before Steam API
+	p2p := s.getP2PProvider()
+	if p2p != nil && p2p.IsP2PEnabled() {
+		p2pCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		meta, prov, found := p2p.LookupMetadata(p2pCtx, appID)
+		cancel()
+		if found && meta != nil {
+			if clean, sanErr := ValidateAndSanitizeP2PMetadata(meta); sanErr == nil {
+				if s.db != nil {
+					_, _ = s.db.UpsertSteamMetadataWithTrust(*clean, prov)
+				}
+				if s.memCache != nil {
+					s.memCache.SetMetadata(appID, clean, 15*time.Minute)
+				}
+				return clean, nil
+			}
+		}
+	}
+	if p2p != nil && p2p.IsCommunityOnly() {
+		return nil, ErrCommunityOnlyMiss
 	}
 
 	// 3. Network fetch coalesced with SingleFlightGroup

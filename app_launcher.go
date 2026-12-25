@@ -10,8 +10,6 @@ import (
 	"strings"
 
 	"gamevault/pkg/launcher"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (a *App) OpenGameFolder(gameID int64) error {
@@ -152,24 +150,23 @@ func scanFolderExecutables(folderPath string) ([]string, error) {
 
 // SelectGameExeFile opens a file dialog filtered to executable files and returns the chosen path
 func (a *App) SelectGameExeFile(defaultDir string) string {
-	opts := wailsRuntime.OpenDialogOptions{
-		Title: "Выберите исполняемый файл игры",
-		Filters: []wailsRuntime.FileFilter{
-			{DisplayName: "Исполняемые файлы (*.exe, *.bat, *.cmd)", Pattern: "*.exe;*.bat;*.cmd"},
-			{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
-		},
-	}
+	resolvedDir := ""
 	defaultDir = strings.TrimSpace(defaultDir)
 	if defaultDir != "" {
 		if fi, err := os.Stat(defaultDir); err == nil {
 			if fi.IsDir() {
-				opts.DefaultDirectory = defaultDir
+				resolvedDir = defaultDir
 			} else {
-				opts.DefaultDirectory = filepath.Dir(defaultDir)
+				resolvedDir = filepath.Dir(defaultDir)
 			}
 		}
 	}
-	path, err := wailsRuntime.OpenFileDialog(a.ctx, opts)
+	path, err := a.openFileDialog(
+		"Выберите исполняемый файл игры",
+		resolvedDir,
+		fileFilter{DisplayName: "Исполняемые файлы (*.exe, *.bat, *.cmd)", Pattern: "*.exe;*.bat;*.cmd"},
+		fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+	)
 	if err != nil {
 		return ""
 	}

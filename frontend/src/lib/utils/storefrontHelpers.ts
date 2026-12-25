@@ -143,6 +143,59 @@ function computeQualityScore(g: GameEntity): number {
 
 const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
 
+const MAX_CATEGORY_COVER_POOL = 16;
+
+interface GenreBucket {
+  cat: (typeof STOREFRONT_CATEGORIES)[number];
+  count: number;
+  top: { score: number; img: string }[];
+}
+
+function pushTopCategoryCover(
+  top: { score: number; img: string }[],
+  score: number,
+  img: string
+): void {
+  if (!img || score < 0) return;
+  for (let i = 0; i < top.length; i++) {
+    if (top[i].img === img) return;
+  }
+  if (top.length < MAX_CATEGORY_COVER_POOL) {
+    top.push({ score, img });
+    top.sort((a, b) => b.score - a.score);
+  } else if (score > top[top.length - 1].score) {
+    top[top.length - 1] = { score, img };
+    top.sort((a, b) => b.score - a.score);
+  }
+}
+
+function finalizeGenreTiles(buckets: GenreBucket[]): GenreTileStat[] {
+  const usedCovers = new Set<string>();
+  return buckets.map((b) => {
+    const pool = b.top.slice();
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    const uniqueIdx = pool.findIndex((item) => !usedCovers.has(item.img));
+    if (uniqueIdx > 0) {
+      const [picked] = pool.splice(uniqueIdx, 1);
+      pool.unshift(picked);
+    }
+    if (pool.length > 0) {
+      usedCovers.add(pool[0].img);
+    }
+    return {
+      id: b.cat.id,
+      label: b.cat.label,
+      count: b.count,
+      previewImages: pool.map((t) => t.img)
+    };
+  });
+}
+
 /**
  * Single-pass O(N) precomputation of normalized keys, timestamps, quality scores,
  * genre counts, and pre-sorted buckets so Storefront shelves execute in < 1ms.
@@ -153,10 +206,10 @@ export function prepareStorefrontPool(games: GameEntity[]): PreparedStorefrontPo
   const byTitleKey = new Map<string, GameEntity>();
   const items: PreparedGame[] = [];
 
-  const buckets = STOREFRONT_CATEGORIES.map((cat) => ({
+  const buckets: GenreBucket[] = STOREFRONT_CATEGORIES.map((cat) => ({
     cat,
     count: 0,
-    top: [] as { score: number; img: string }[]
+    top: []
   }));
 
   const topRatedBucket: PreparedGame[] = [];
@@ -239,13 +292,7 @@ export function prepareStorefrontPool(games: GameEntity[]): PreparedStorefrontPo
           if (!preparedMatchesKeywords(prep, bucket.cat.keywords)) continue;
           bucket.count++;
           if (img) {
-            if (bucket.top.length < 3) {
-              bucket.top.push({ score: qualityScore, img });
-              bucket.top.sort((a, b) => b.score - a.score);
-            } else if (qualityScore > bucket.top[2].score) {
-              bucket.top[2] = { score: qualityScore, img };
-              bucket.top.sort((a, b) => b.score - a.score);
-            }
+            pushTopCategoryCover(bucket.top, qualityScore, img);
           }
         }
       }
@@ -289,12 +336,7 @@ export function prepareStorefrontPool(games: GameEntity[]): PreparedStorefrontPo
     return b.updatedMs - a.updatedMs;
   });
 
-  const genreTiles: GenreTileStat[] = buckets.map((b) => ({
-    id: b.cat.id,
-    label: b.cat.label,
-    count: b.count,
-    previewImages: b.top.map((t) => t.img)
-  }));
+  const genreTiles = finalizeGenreTiles(buckets);
 
   return {
     items,
@@ -641,10 +683,10 @@ export function getGenreTileStats(
   games: GameEntity[],
   isExcluded?: (g: GameEntity) => boolean
 ): GenreTileStat[] {
-  const buckets = STOREFRONT_CATEGORIES.map((cat) => ({
+  const buckets: GenreBucket[] = STOREFRONT_CATEGORIES.map((cat) => ({
     cat,
     count: 0,
-    top: [] as { score: number; img: string }[]
+    top: []
   }));
 
   if (!games || games.length === 0) {
@@ -683,23 +725,12 @@ export function getGenreTileStats(
 
       bucket.count++;
       if (img && score >= 0) {
-        if (bucket.top.length < 3) {
-          bucket.top.push({ score, img });
-          bucket.top.sort((a, b) => b.score - a.score);
-        } else if (score > bucket.top[2].score) {
-          bucket.top[2] = { score, img };
-          bucket.top.sort((a, b) => b.score - a.score);
-        }
+        pushTopCategoryCover(bucket.top, score, img);
       }
     }
   }
 
-  return buckets.map((b) => ({
-    id: b.cat.id,
-    label: b.cat.label,
-    count: b.count,
-    previewImages: b.top.map((t) => t.img)
-  }));
+  return finalizeGenreTiles(buckets);
 }
 
 /**

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import {
     PaperPlaneRight,
     Image as ImageIcon,
+    Paperclip,
     Smiley,
     ArrowBendUpLeft,
     ArrowDown,
@@ -12,13 +13,25 @@
     Checks,
     Clock,
     FolderSimple,
+    FolderOpen,
     Shield,
-    Trash
+    Trash,
+    File as FileIcon,
+    FileZip,
+    FileText,
+    FileCode,
+    DownloadSimple,
+    Warning,
+    Prohibit,
+    Pause,
+    Play
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
-  import { BrowserOpenURL } from '../../../../wailsjs/runtime/runtime';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import { BrowserOpenURL, OnFileDrop, OnFileDropOff } from '../../wails/runtime';
   import { communityStore } from '../../stores/community.svelte';
+  import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
+  import { formatSpeedRu } from '../../utils/downloadFormatters';
   import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
   import { formatNotificationBody } from '../../utils/notifySound';
   import {
@@ -29,7 +42,13 @@
     type RetroStickerCategory
   } from '../../utils/retroStickers';
   import RetroSticker from './RetroSticker.svelte';
-  import type { CommunityMessage, CommunityDM, ShareDTO } from '../../types/community';
+  import type {
+    CommunityMessage,
+    CommunityDM,
+    ShareDTO,
+    ChatFileAttachment,
+    FileInspection
+  } from '../../types/community';
 
   let {
     mode = 'room' as 'room' | 'dm',
@@ -58,7 +77,7 @@
     isSelf: boolean;
     role: 'owner' | 'moderator' | 'member';
     timestamp: number;
-    kind: 'text' | 'image' | 'share_card' | 'system';
+    kind: 'text' | 'image' | 'file' | 'share_card' | 'system';
     body: string;
     replyToMsgId?: string;
     attachmentJson?: string;
@@ -95,6 +114,11 @@
   let hoveredStickerId = $state<string | null>(null);
   let isSending = $state(false);
   let errorMsg = $state('');
+  let pendingFile = $state<{ path: string; info: FileInspection } | null>(null);
+  let isInspectingFile = $state(false);
+  let isDragOver = $state(false);
+  let dragDepth = 0;
+  let warningDownloadAtt = $state<{ att: ChatFileAttachment; reason?: string } | null>(null);
   let failedEmbedCovers = $state<Record<string, boolean>>({});
   let copiedMsgId = $state<string | null>(null);
   let confirmDeleteMsgId = $state<string | null>(null);
@@ -158,6 +182,8 @@
       lastTargetKey = key;
       lastItemCount = 0;
       replyTo = null;
+      pendingFile = null;
+      warningDownloadAtt = null;
       errorMsg = '';
       emojiOpen = false;
       isNearBottom = true;
@@ -304,7 +330,9 @@
       ? formatNotificationBody(m.body).replace(/\s+/g, ' ').trim()
       : m.kind === 'image'
         ? 'Изображение'
-        : 'Раздача';
+        : m.kind === 'file'
+          ? `Файл: ${parseAtt(m.attachmentJson)?.name || 'файл'}`
+          : 'Раздача';
     return {
       msgId: m.msgId,
       senderPeerId: m.senderPeerId,
@@ -432,18 +460,160 @@
 
   function handleWindowKeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (lightboxUrl) {
+    if (warningDownloadAtt) {
+      warningDownloadAtt = null;
+    } else if (lightboxUrl) {
       lightboxUrl = '';
     } else if (emojiOpen) {
       emojiOpen = false;
+    } else if (pendingFile) {
+      pendingFile = null;
     } else if (replyTo) {
       replyTo = null;
     }
   }
 
+  async function inspectAndStageFile(filePath: string) {
+    if (!filePath || !targetId) return;
+    errorMsg = '';
+    emojiOpen = false;
+    isInspectingFile = true;
+    try {
+      const info: FileInspection = await (AppAPI as any).InspectChatFile(filePath);
+      pendingFile = { path: filePath, info };
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    } finally {
+      isInspectingFile = false;
+    }
+  }
+
+  async function pickChatFile() {
+    if (!targetId) return;
+    errorMsg = '';
+    emojiOpen = false;
+    try {
+      const path = await (AppAPI as any).SelectChatFile();
+      if (!path) return;
+      await inspectAndStageFile(path);
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+
+  function isArchiveExt(name: string): boolean {
+    return /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/i.test(name || '');
+  }
+
+  function isCodeOrConfigExt(name: string): boolean {
+    return /\.(cfg|ini|json|xml|yaml|yml|toml|log|md|sh|py|rs|go|ts|css|html)$/i.test(name || '');
+  }
+
+  function isTextExt(name: string): boolean {
+    return /\.(txt|pdf|doc|docx|xls|xlsx|csv|rtf)$/i.test(name || '');
+  }
+
+  function fileEffectiveRisk(att: ChatFileAttachment): { level: 'safe' | 'warning' | 'blocked'; reason: string } {
+    const status = communityStore.chatFileStatuses[att.fileId];
+    if (status?.riskLevel) {
+      return { level: status.riskLevel, reason: status.riskReason || '' };
+    }
+    const lvl = att.riskLevel || 'safe';
+    return { level: lvl, reason: '' };
+  }
+
+  async function initiateFileDownload(att: ChatFileAttachment) {
+    if (!att?.fileId) return;
+    errorMsg = '';
+    const risk = fileEffectiveRisk(att);
+    if (risk.level === 'blocked') {
+      errorMsg = risk.reason || 'Скачивание этого типа файла заблокировано политикой безопасности';
+      return;
+    }
+    if (risk.level === 'warning') {
+      warningDownloadAtt = { att, reason: risk.reason };
+      return;
+    }
+    await confirmFileDownload(att.fileId);
+  }
+
+  async function confirmFileDownload(fileId: string) {
+    warningDownloadAtt = null;
+    errorMsg = '';
+    try {
+      const dlId = await (AppAPI as any).StartChatFileDownload(fileId);
+      if (dlId) {
+        await downloadsStore.refresh();
+      }
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+
+  async function revealSavedFile(filePath: string) {
+    if (!filePath) return;
+    try {
+      await (AppAPI as any).RevealChatFileInFolder(filePath);
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+
+  onMount(() => {
+    try {
+      OnFileDrop((_x, _y, paths) => {
+        isDragOver = false;
+        dragDepth = 0;
+        if (paths && paths.length > 0 && targetId) {
+          void inspectAndStageFile(paths[0]);
+        }
+      }, true);
+    } catch {}
+  });
+
+  onDestroy(() => {
+    try {
+      OnFileDropOff();
+    } catch {}
+  });
+
   async function send() {
+    if (!targetId || isSending) return;
+    if (pendingFile) {
+      if (!pendingFile.info.canSend || pendingFile.info.riskLevel === 'blocked') {
+        errorMsg = pendingFile.info.riskReason || 'Этот файл заблокирован политикой безопасности';
+        return;
+      }
+      isSending = true;
+      errorMsg = '';
+      emojiOpen = false;
+      const filePath = pendingFile.path;
+      const caption = draft.trim();
+      const replyId = replyTo?.msgId || '';
+      try {
+        if (mode === 'room') {
+          await (AppAPI as any).SendRoomFile(targetId, filePath, caption, replyId);
+        } else {
+          await (AppAPI as any).SendDirectFile(targetId, filePath, caption, replyId);
+        }
+        pendingFile = null;
+        draft = '';
+        replyTo = null;
+        isNearBottom = true;
+        queueMicrotask(() => {
+          if (listEl) listEl.scrollTop = listEl.scrollHeight;
+        });
+      } catch (e: any) {
+        errorMsg = e?.message || String(e);
+      } finally {
+        isSending = false;
+        communityStore.chatFileIndexing = null;
+      }
+      return;
+    }
+
     const text = draft.trim();
-    if (!text || !targetId || isSending) return;
+    if (!text) return;
     isSending = true;
     errorMsg = '';
     emojiOpen = false;
@@ -486,26 +656,34 @@
   }
 
   async function openImage(hash: string) {
-    const url = await communityStore.loadMedia(hash);
+    const url = await communityStore.loadMedia(hash, mode, targetId);
     if (url) lightboxUrl = url;
   }
 
-  // Lazy-load media & avatars referenced in current stream
+  // Lazy-load media, avatars & chat file statuses referenced in current stream
   $effect(() => {
     const items = streamItems;
+    const curMode = mode;
+    const curTarget = targetId;
     untrack(() => {
       const seenAvatars = new Set<string>();
+      const missingFileIds: string[] = [];
       for (const m of items) {
         if (m.kind === 'image') {
           const att = parseAtt(m.attachmentJson);
           if (att?.hash && !communityStore.mediaCache[att.hash]) {
-            communityStore.loadMedia(att.hash);
+            communityStore.loadMedia(att.hash, curMode, curTarget);
+          }
+        } else if (m.kind === 'file') {
+          const att = parseAtt(m.attachmentJson);
+          if (att?.fileId && !communityStore.chatFileStatuses[att.fileId]) {
+            missingFileIds.push(att.fileId);
           }
         } else if (m.kind === 'share_card') {
           const att = parseAtt(m.attachmentJson);
           const coverHash = findShare(att?.shareId)?.customCoverHash || att?.coverHash || '';
           if (coverHash && !communityStore.mediaCache[coverHash]) {
-            communityStore.loadMedia(coverHash);
+            communityStore.loadMedia(coverHash, 'room', curTarget);
           }
         }
         if (m.senderPeerId) {
@@ -515,6 +693,9 @@
             communityStore.loadMedia(avatarHash);
           }
         }
+      }
+      if (missingFileIds.length > 0) {
+        void communityStore.refreshChatFileStatuses(missingFileIds);
       }
     });
   });
@@ -592,6 +773,125 @@
         </div>
       </div>
     </button>
+  {:else if item.kind === 'file' && att}
+    {@const fAtt = att as ChatFileAttachment}
+    {@const fStatus = communityStore.chatFileStatuses[fAtt.fileId]}
+    {@const fRisk = fileEffectiveRisk(fAtt)}
+    {@const dl = downloadsStore.getDownloadForShare(fAtt.fileId, fAtt.manifestHash)}
+    {@const dlPct = dl ? Math.min(100, Math.max(0, dl.progressPercent || 0)) : 0}
+    {@const isActiveDl = dl && (dl.status === 'downloading' || dl.status === 'queued' || dl.status === 'paused')}
+    {@const hasLocalFile = Boolean(fStatus?.localExists && fStatus?.localPath)}
+    {#if item.body}
+      {@render richText(item.body)}
+    {/if}
+    <div class="mt-1.5 w-full max-w-[400px] rounded-[8px] border border-white/[0.08] bg-panel/90 px-3 py-2.5 space-y-2">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-[6px] bg-white/[0.05] border border-white/[0.06] flex items-center justify-center flex-shrink-0 {fRisk.level === 'blocked' ? 'text-rose-400' : fRisk.level === 'warning' ? 'text-amber-400' : 'text-accent'}">
+          {#if fRisk.level === 'blocked'}
+            <Prohibit size={18} />
+          {:else if isArchiveExt(fAtt.name)}
+            <FileZip size={18} />
+          {:else if isCodeOrConfigExt(fAtt.name)}
+            <FileCode size={18} />
+          {:else if isTextExt(fAtt.name)}
+            <FileText size={18} />
+          {:else}
+            <FileIcon size={18} />
+          {/if}
+        </div>
+
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="text-[13px] font-medium text-white truncate" title={fAtt.name}>
+            {fAtt.name}
+          </div>
+          <div class="flex items-center gap-1.5 text-[11px] text-white/45 font-mono tabular-nums min-w-0">
+            <span class="flex-shrink-0">{formatBytes(fAtt.size)}</span>
+            {#if fRisk.level === 'blocked'}
+              <span class="text-rose-400 font-sans truncate">· Заблокировано</span>
+            {:else if fRisk.level === 'warning'}
+              <span class="text-amber-400 font-sans flex-shrink-0">· Требует проверки</span>
+            {:else if fStatus?.onlineSeeders > 0}
+              <span class="text-white/40 font-sans flex-shrink-0">· сиды: {fStatus.onlineSeeders}</span>
+            {/if}
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1 flex-shrink-0">
+          {#if isActiveDl && dl}
+            <button
+              type="button"
+              onclick={() => (dl.status === 'paused' ? downloadsStore.resume(dl.id) : downloadsStore.pause(dl.id))}
+              title={dl.status === 'paused' ? 'Продолжить' : 'Пауза'}
+              class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {#if dl.status === 'paused'}
+                <Play size={13} weight="fill" />
+              {:else}
+                <Pause size={13} weight="fill" />
+              {/if}
+            </button>
+            <button
+              type="button"
+              onclick={() => downloadsStore.cancel(dl.id)}
+              title="Отменить"
+              class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          {:else if hasLocalFile && fStatus?.localPath}
+            <button
+              type="button"
+              onclick={() => revealSavedFile(fStatus.localPath!)}
+              class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] font-medium text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FolderOpen size={13} />
+              <span>Показать в папке</span>
+            </button>
+          {:else if fRisk.level === 'blocked'}
+            <span class="h-7 px-2.5 rounded-[6px] bg-rose-500/10 text-[11px] font-medium text-rose-400 flex items-center">
+              Заблокировано
+            </span>
+          {:else}
+            <button
+              type="button"
+              onclick={() => initiateFileDownload(fAtt)}
+              class="h-7 px-2.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <DownloadSimple size={13} weight="bold" />
+              <span>Скачать</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if isActiveDl && dl}
+        <div class="space-y-1">
+          <div class="h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+            <div
+              class="h-full transition-all duration-150 {dl.status === 'paused' ? 'bg-amber-400' : 'bg-accent'}"
+              style="width: {dlPct}%"
+            ></div>
+          </div>
+          <div class="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-white/45">
+            <span>{dl.status === 'paused' ? 'Пауза' : dl.currentFile || 'Загрузка…'}</span>
+            <span>
+              {Math.round(dlPct)}%{dl.speedBytesPerSec > 0 && dl.status === 'downloading' ? ` · ${formatSpeedRu(dl.speedBytesPerSec)}` : ''}
+            </span>
+          </div>
+        </div>
+      {:else if dl && dl.status === 'failed'}
+        <div class="text-[11px] text-rose-400 flex items-center justify-between gap-2">
+          <span class="truncate">{dl.errorMessage || 'Ошибка загрузки'}</span>
+          <button
+            type="button"
+            onclick={() => initiateFileDownload(fAtt)}
+            class="text-accent hover:underline flex-shrink-0 cursor-pointer"
+          >
+            Повторить
+          </button>
+        </div>
+      {/if}
+    </div>
   {:else if item.kind === 'image' && att?.hash}
     {@const url = communityStore.mediaCache[att.hash]}
     {#if item.body}
@@ -625,7 +925,37 @@
   {/if}
 {/snippet}
 
-<div class="h-full flex flex-col relative overflow-hidden">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="h-full flex flex-col relative overflow-hidden"
+  data-file-drop-target
+  style="--wails-drop-target: drop;"
+  ondragenter={(e) => {
+    e.preventDefault();
+    dragDepth++;
+    if (e.dataTransfer?.types?.includes('Files')) isDragOver = true;
+  }}
+  ondragover={(e) => {
+    e.preventDefault();
+  }}
+  ondragleave={(e) => {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) isDragOver = false;
+  }}
+  ondrop={(e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    isDragOver = false;
+  }}
+>
+  {#if isDragOver}
+    <div class="absolute inset-3 z-40 rounded-[10px] border-2 border-dashed border-accent/60 bg-canvas/90 flex flex-col items-center justify-center gap-2 pointer-events-none select-none">
+      <Paperclip size={28} class="text-accent" />
+      <span class="text-[13.5px] font-medium text-white">Отпустите файл для отправки</span>
+      <span class="text-[11.5px] text-white/45">Перед отправкой файл будет проверен</span>
+    </div>
+  {/if}
   <div class="chat-pattern-bg" aria-hidden="true"></div>
   <!-- Open, Box-Free Message Stream (unified for Room & DM) -->
   <div
@@ -702,7 +1032,9 @@
                     ? formatNotificationBody(item.body).replace(/\s+/g, ' ').trim()
                     : item.kind === 'image'
                       ? 'Изображение'
-                      : 'Раздача';
+                      : item.kind === 'file'
+                        ? `Файл: ${parseAtt(item.attachmentJson)?.name || 'файл'}`
+                        : 'Раздача';
                   replyTo = {
                     msgId: item.msgId,
                     sender: item.senderName,
@@ -968,7 +1300,68 @@
       </div>
     {/if}
 
+    {#if pendingFile || isInspectingFile}
+      <div class="px-5 pt-2.5 pb-1">
+        {#if isInspectingFile}
+          <div class="px-3 py-2 rounded-[8px] bg-white/[0.04] border border-white/[0.07] text-[12px] text-white/55">
+            Проверка безопасности файла…
+          </div>
+        {:else if pendingFile}
+          {@const p = pendingFile.info}
+          <div class="px-3 py-2 rounded-[8px] border {p.riskLevel === 'blocked' ? 'border-rose-500/40 bg-rose-500/10' : p.riskLevel === 'warning' ? 'border-amber-500/40 bg-amber-500/10' : 'border-white/[0.08] bg-white/[0.04]'} space-y-1.5">
+            <div class="flex items-center justify-between gap-2.5 min-w-0">
+              <div class="flex items-center gap-2 min-w-0">
+                {#if p.riskLevel === 'blocked'}
+                  <Prohibit size={15} class="text-rose-400 flex-shrink-0" />
+                {:else if p.riskLevel === 'warning'}
+                  <Warning size={15} class="text-amber-400 flex-shrink-0" />
+                {:else}
+                  <Paperclip size={15} class="text-accent flex-shrink-0" />
+                {/if}
+                <span class="text-[12.5px] font-medium text-white truncate">{p.safeName}</span>
+                <span class="text-[11px] font-mono text-white/45 flex-shrink-0">{formatBytes(p.size)}</span>
+              </div>
+              <button
+                type="button"
+                onclick={() => (pendingFile = null)}
+                aria-label="Убрать файл"
+                class="text-white/45 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            {#if p.riskReason}
+              <div class="text-[11px] {p.riskLevel === 'blocked' ? 'text-rose-400' : 'text-amber-400'}">
+                {p.riskReason}
+              </div>
+            {/if}
+            {#if isSending && communityStore.chatFileIndexing}
+              {@const idx = communityStore.chatFileIndexing}
+              <div class="space-y-1 pt-0.5">
+                <div class="h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                  <div class="h-full bg-accent transition-all duration-150" style="width: {Math.min(100, idx.percent)}%"></div>
+                </div>
+                <div class="text-[10.5px] font-mono text-white/45 tabular-nums">
+                  Подготовка файла… {Math.round(idx.percent)}% ({formatBytes(idx.processed)} / {formatBytes(idx.total)})
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
+
     <div class="px-3.5 py-2.5 flex items-end gap-1">
+      <button
+        type="button"
+        onclick={pickChatFile}
+        title="Прикрепить файл"
+        aria-label="Прикрепить файл"
+        class="h-8 w-8 rounded-[6px] hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {pendingFile ? 'bg-white/[0.08] text-accent' : ''}"
+      >
+        <Paperclip size={17} />
+      </button>
+
       <button
         type="button"
         onclick={pickAndSendImage}
@@ -1008,7 +1401,7 @@
 
       <button
         type="button"
-        disabled={isSending || !draft.trim()}
+        disabled={isSending || (!draft.trim() && !(pendingFile && pendingFile.info.canSend))}
         onclick={send}
         aria-label="Отправить"
         class="h-8 w-8 rounded-[6px] text-accent hover:bg-white/[0.06] flex items-center justify-center flex-shrink-0 disabled:text-white/20 disabled:hover:bg-transparent transition-colors cursor-pointer"
@@ -1018,6 +1411,74 @@
     </div>
   </div>
 </div>
+
+{#if warningDownloadAtt}
+  {@const wAtt = warningDownloadAtt.att}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-fade-in"
+    onclick={() => (warningDownloadAtt = null)}
+  >
+    <div
+      class="w-full max-w-[440px] rounded-[10px] bg-elevated border border-white/[0.10] p-5 space-y-4"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Подтверждение безопасности файла"
+    >
+      <div class="flex items-start gap-3">
+        <div class="w-9 h-9 rounded-[8px] bg-amber-500/15 text-amber-400 flex items-center justify-center flex-shrink-0">
+          <Warning size={19} weight="fill" />
+        </div>
+        <div class="space-y-1 min-w-0">
+          <h3 class="text-[14.5px] font-semibold text-white">Проверьте файл перед скачиванием</h3>
+          <p class="text-[12px] text-white/55 leading-relaxed">
+            {warningDownloadAtt.reason || 'Этот тип файла может представлять риск при открытии или запуске.'}
+          </p>
+        </div>
+      </div>
+
+      <div class="rounded-[8px] bg-white/[0.04] border border-white/[0.07] p-3 space-y-1.5 text-[11.5px]">
+        <div class="flex justify-between gap-3">
+          <span class="text-white/45 flex-shrink-0">Файл</span>
+          <span class="text-white font-medium truncate" title={wAtt.name}>{wAtt.name}</span>
+        </div>
+        <div class="flex justify-between gap-3">
+          <span class="text-white/45 flex-shrink-0">Размер</span>
+          <span class="text-white/85 font-mono tabular-nums">{formatBytes(wAtt.size)}</span>
+        </div>
+        {#if wAtt.fileBlake3}
+          <div class="flex justify-between gap-3">
+            <span class="text-white/45 flex-shrink-0">BLAKE3</span>
+            <span class="text-white/70 font-mono text-[10.5px] truncate" title={wAtt.fileBlake3}>{wAtt.fileBlake3.slice(0, 20)}…</span>
+          </div>
+        {/if}
+      </div>
+
+      <p class="text-[11px] text-white/45 leading-relaxed">
+        Файл будет сохранён через «Сохранить как…» с меткой безопасности Windows (Mark-of-the-Web) и никогда не запускается автоматически.
+      </p>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="button"
+          onclick={() => (warningDownloadAtt = null)}
+          class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          onclick={() => confirmFileDownload(wAtt.fileId)}
+          class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer"
+        >
+          Всё равно скачать
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if lightboxUrl}
   <!-- svelte-ignore a11y_click_events_have_key_events -->

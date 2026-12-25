@@ -43,7 +43,9 @@ type SteamService struct {
 	memCache       *MemoryCache
 	sf             *SingleFlightGroup
 	sgdb           *SteamGridDBService
-	workerCtx        context.Context
+	p2pProvider    P2PMetadataProvider
+	imageCache     *SteamImageCache
+	workerCtx      context.Context
 	cancelFunc       context.CancelFunc
 	workerWG         sync.WaitGroup
 	mu               sync.Mutex
@@ -56,6 +58,7 @@ type SteamService struct {
 	sessionProcessed int
 	sessionMatched   int
 	sessionSgdb      int
+	sessionP2P       int
 	sessionNotFound  int
 	sessionErrors    int
 	startedAt        int64
@@ -85,6 +88,31 @@ func NewSteamService(db *database.Database) *SteamService {
 		sgdb:          NewSteamGridDBService(""),
 		failedBackoff: make(map[int64]backoffEntry),
 	}
+}
+
+// SetP2PProvider attaches the community P2P metadata provider.
+func (s *SteamService) SetP2PProvider(p P2PMetadataProvider) {
+	s.mu.Lock()
+	s.p2pProvider = p
+	s.mu.Unlock()
+}
+
+// SetImageCache attaches the local content-addressed Steam/SGDB image cache.
+func (s *SteamService) SetImageCache(c *SteamImageCache) {
+	s.mu.Lock()
+	s.imageCache = c
+	s.mu.Unlock()
+}
+
+func (s *SteamService) getP2PProvider() P2PMetadataProvider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.p2pProvider
+}
+
+func (s *SteamService) isCommunityOnly() bool {
+	p := s.getP2PProvider()
+	return p != nil && p.IsCommunityOnly()
 }
 
 // ClearMemoryCache flushes the in-memory metadata, candidate, and transient backoff caches.
@@ -193,6 +221,17 @@ func (s *SteamService) waitIfPaused(ctx context.Context) error {
 	}
 }
 
+// RecordP2PItem logs a metadata item received from community P2P in recent sync activity.
+func (s *SteamService) RecordP2PItem(gameID int64, title string, appID int, message string) {
+	s.recordRecentItem(MetadataRecentItem{
+		GameID:  gameID,
+		Title:   title,
+		AppID:   appID,
+		Status:  "p2p",
+		Message: message,
+	})
+}
+
 func (s *SteamService) recordRecentItem(item MetadataRecentItem) {
 	if item.Timestamp == 0 {
 		item.Timestamp = time.Now().Unix()
@@ -205,6 +244,8 @@ func (s *SteamService) recordRecentItem(item MetadataRecentItem) {
 		s.sessionMatched++
 	case "sgdb":
 		s.sessionSgdb++
+	case "p2p":
+		s.sessionP2P++
 	case "not_found":
 		s.sessionNotFound++
 	case "backoff":
@@ -252,6 +293,7 @@ func (s *SteamService) GetDetailedStatus() MetadataDetailedStatus {
 		SessionProcessed: s.sessionProcessed,
 		SessionMatched:   s.sessionMatched,
 		SessionSgdb:      s.sessionSgdb,
+		SessionP2P:       s.sessionP2P,
 		SessionNotFound:  s.sessionNotFound,
 		SessionErrors:    s.sessionErrors,
 		StartedAt:        s.startedAt,

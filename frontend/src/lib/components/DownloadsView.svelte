@@ -32,6 +32,7 @@
     formatDownloadDate,
     formatEta
   } from '../utils/downloadFormatters';
+  import * as AppAPI from '../../../bindings/gamevault/app';
 
   interface DownloadItem {
     downloadId: string;
@@ -160,7 +161,7 @@
     inFlightLogos.add(key);
 
     try {
-      const app = (window as any)?.go?.main?.App;
+      const app = AppAPI as any;
       if (app && typeof app.ResolveGameLogo === 'function') {
         const g = findGameInCatalog(catalogIndex, { gameId, title });
         const appId = g?.steamAppId || 0;
@@ -186,7 +187,7 @@
     inFlightCovers.add(key);
 
     try {
-      const app = (window as any)?.go?.main?.App;
+      const app = AppAPI as any;
       if (app) {
         let url = '';
         const g = findGameInCatalog(catalogIndex, { gameId, title });
@@ -360,7 +361,7 @@
   let installingId = $state<string | null>(null);
 
   async function checkInstallers() {
-    const app = (window as any)?.go?.main?.App;
+    const app = AppAPI as any;
     if (!app) return;
 
     if (!isLinux) {
@@ -391,7 +392,7 @@
     if (!installerPath) return;
     try {
       if (recordId) installingId = recordId;
-      const app = (window as any)?.go?.main?.App;
+      const app = AppAPI as any;
       if (app && typeof app.LaunchLinuxInstaller === 'function') {
         await app.LaunchLinuxInstaller(installerPath);
       }
@@ -420,7 +421,7 @@
 
   async function loadDiskSpace() {
     try {
-      const app = (window as any)?.go?.main?.App;
+      const app = AppAPI as any;
       if (app && app.GetDiskSpaceInfo) {
         const info = await app.GetDiskSpaceInfo(downloadPath);
         if (isMounted && info && info.freeBytes > 0) {

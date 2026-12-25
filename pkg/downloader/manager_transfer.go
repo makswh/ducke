@@ -60,7 +60,11 @@ func (dm *DownloadManager) executeDownload(task *DownloadTask, srvCfg config.Ser
 	}()
 
 	settings := dm.cfgManager.GetSettings()
-	limiter := NewRateLimiter(settings.MaxSpeedKBps)
+	limiter := dm.downloadLimiter
+	if limiter == nil {
+		limiter = NewSharedRateLimiter(settings.MaxSpeedKBps)
+		dm.downloadLimiter = limiter
+	}
 
 	task.mu.Lock()
 	task.limiter = limiter

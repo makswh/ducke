@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { slide } from 'svelte/transition';
+  import { sanitizeSteamHtml } from '../utils/sanitizeHtml';
+  import { toSteamImageProxyUrl } from '../utils/mediaUtils';
   import {
     GameController as Gamepad2,
     HardDrive,
@@ -62,8 +64,9 @@
     SteamAnonymizedReview,
     SteamReviewsResponse
   } from '../types/game';
-  import { EventsOn, BrowserOpenURL } from '../../../wailsjs/runtime/runtime';
-  import { SetFavoriteStatus, RemoveFromFavorites, SetFavoriteLaunchConfig, SelectGameExeFile, LaunchGameWithCustomConfig, AddGameToSteam, CheckGameInSteam, RemoveGameFromSteam, GetTorrentSeedsBatch, GetSteamReviews, OpenURL } from '../../../wailsjs/go/main/App';
+  import { EventsOn, BrowserOpenURL } from '../wails/runtime';
+  import * as AppAPI from '../../../bindings/gamevault/app';
+  import { SetFavoriteStatus, RemoveFromFavorites, SetFavoriteLaunchConfig, SelectGameExeFile, LaunchGameWithCustomConfig, AddGameToSteam, CheckGameInSteam, RemoveGameFromSteam, GetTorrentSeedsBatch, GetSteamReviews, OpenURL } from '../../../bindings/gamevault/app';
   import { isPlaceholderTitle, cleanTorrentTitle, getDisplayTitle } from '../utils/titleUtils';
   import { parseDateToMs, getGameUpdatedTime } from '../utils/dateUtils';
   import { downloadsStore } from '../stores/downloads.svelte';
@@ -107,7 +110,7 @@
     } else if (game?.id) {
       const targetGame = pageDetails?.game || game;
       if (targetGame?.favoriteStatus) {
-        const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+        const app = AppAPI as any;
         if (app && app.GetFavoriteLaunchConfig) {
           app.GetFavoriteLaunchConfig(targetGame.id).then((cfg: any) => {
             if (cfg && cfg.exePath) {
@@ -137,7 +140,7 @@
     if (!curId) return;
     isScanningCandidates = true;
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.FindGameExecutables) {
         const found = await app.FindGameExecutables(curId);
         if (Array.isArray(found)) {
@@ -161,7 +164,7 @@
 
   async function handleBrowseExe() {
     const defaultDir = pageDetails?.localPath || '';
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+    const app = AppAPI as any;
     let path = '';
     if (app && app.SelectGameExeFile) {
       path = await app.SelectGameExeFile(defaultDir);
@@ -321,6 +324,9 @@
   let isLoadingDetails = $state<boolean>(false);
   let activeTab = $state<'description' | 'info' | 'requirements' | 'specs' | 'reviews'>('description');
   let activeMediaIndex = $state<number>(0);
+  let communityOnlyMode = $state<boolean>(false);
+  let countryFilterActive = $state<boolean>(false);
+  let allowExternalTrailer = $state<boolean>(false);
 
   // Steam Reviews state
   let steamReviews = $state<SteamAnonymizedReview[]>([]);
@@ -329,6 +335,7 @@
   let steamReviewsTotal = $state<number>(0);
   let isLoadingReviews = $state<boolean>(false);
   let isLoadingMoreReviews = $state<boolean>(false);
+  let reviewsError = $state<string>('');
   let reviewLanguage = $state<'russian' | 'all'>('russian');
   let expandedReviewIds = $state<Record<string, boolean>>({});
   let lastLoadedReviewsAppId = 0;
@@ -363,6 +370,7 @@
 
     if (reset) {
       steamReviewsCursor = '*';
+      reviewsError = '';
       isLoadingReviews = true;
     } else {
       isLoadingMoreReviews = true;
@@ -388,9 +396,14 @@
         steamReviewsCursor = res.cursor || '';
         steamReviewsHasMore = !!res.hasMore;
         steamReviewsTotal = res.totalReviews || steamReviews.length;
+        lastLoadedReviewsAppId = appId;
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to load Steam reviews:', e);
+      if (reset) {
+        lastLoadedReviewsAppId = 0;
+        reviewsError = e?.message ? String(e.message) : 'Не удалось загрузить отзывы Steam';
+      }
     } finally {
       isLoadingReviews = false;
       isLoadingMoreReviews = false;
@@ -499,7 +512,7 @@
 
   async function loadTorrentSourcesMap() {
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.GetTorrentSources) {
         const sources = await app.GetTorrentSources();
         if (Array.isArray(sources)) {
@@ -860,6 +873,7 @@
 
       // 1. Reset all interactive view state for the new game immediately
       activeMediaIndex = 0;
+    allowExternalTrailer = false;
       activeTab = 'description';
       coverAspectRatio = null;
       isDescriptionExpanded = false;
@@ -920,7 +934,7 @@
     isLoadingDetails = true;
 
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (!app) return;
 
       let res: GamePageDetails | null = null;
@@ -976,7 +990,7 @@
       return;
     }
 
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+    const app = AppAPI as any;
     if (app && app.ExtractDominantColor) {
       app.ExtractDominantColor(coverUrl).then((color: string) => {
         if (isMounted && seq === switchSequence && color) {
@@ -994,7 +1008,7 @@
     const hasValidHls = currentMovies.some((m) => m.hls && m.hls.trim() !== '');
     if (hasValidHls) return;
 
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+    const app = AppAPI as any;
     if (app && app.GetGameMovies) {
       app.GetGameMovies(g.steamAppId).then((freshMovies: SteamMovie[]) => {
         if (isMounted && seq === switchSequence && freshMovies && freshMovies.length > 0) {
@@ -1025,7 +1039,7 @@
     enrichingGameIds.add(curId);
     isEnrichingCurrentGame = true;
 
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+    const app = AppAPI as any;
     if (app && app.EnrichGameNow) {
       app.EnrichGameNow(curId).then((enriched: any) => {
         enrichingGameIds.delete(curId);
@@ -1155,6 +1169,7 @@
           }
           thumb = thumb.replace(/shared\.fastly\.steamstatic\.com/gi, 'shared.steamstatic.com')
                        .replace(/shared\.akamai\.steamstatic\.com/gi, 'shared.steamstatic.com');
+          thumb = toSteamImageProxyUrl(thumb, game.steamAppId, 'screenshot') || thumb;
         }
 
         if (hls || mp4 || webm || thumb) {
@@ -1179,11 +1194,12 @@
       for (let i = 0; i < currentScreenshots.length; i++) {
         const rawUrl = typeof currentScreenshots[i] === 'string' ? currentScreenshots[i] : (currentScreenshots[i] as any)?.url;
         if (rawUrl) {
+          const normalizedShot = rawUrl.replace(/^http:\/\//i, 'https://');
           items.push({
             type: 'image',
             id: i,
             name: `Скриншот ${i + 1}`,
-            url: rawUrl.replace(/^http:\/\//i, 'https://')
+            url: toSteamImageProxyUrl(normalizedShot, game.steamAppId, 'screenshot') || normalizedShot
           });
         }
       }
@@ -1284,7 +1300,7 @@
       coverColorCache.set(src, chosen);
     } catch {
       try {
-        const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+        const app = AppAPI as any;
         if (app && app.ExtractDominantColor) {
           const color = await app.ExtractDominantColor(src);
           if (color) {
@@ -1328,7 +1344,7 @@
     if (!game) return;
     try {
       try { localStorage.setItem('ducke_last_launched_game_id', String(game.id)); } catch {}
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.LaunchGameByGameID) {
         await app.LaunchGameByGameID(game.id);
       } else if (app && app.OpenGameFolder) {
@@ -1344,7 +1360,7 @@
   async function handleOpenFolder() {
     if (!game) return;
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.OpenGameFolder) {
         await app.OpenGameFolder(game.id);
       }
@@ -1387,7 +1403,7 @@
     if (!cleanQuery) return;
     isSearchingSteam = true;
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.SearchSteamCandidates) {
         const results = await app.SearchSteamCandidates(cleanQuery);
         steamCandidates = (results as SteamCandidateItem[]) || [];
@@ -1412,7 +1428,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.UpdateSteamAppID) {
         await app.UpdateSteamAppID(game.id, appId);
       }
@@ -1439,7 +1455,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
+      const app = AppAPI as any;
       if (app && app.ResetGameMetadata) {
         await app.ResetGameMetadata(game.id);
       } else if (app && app.UpdateSteamAppID) {
@@ -1497,6 +1513,15 @@
   onMount(() => {
     window.addEventListener('keydown', handleWindowKeyDown);
     window.addEventListener('pointerdown', handleWindowPointerDown, true);
+
+    const app = AppAPI as any;
+    if (app && typeof app.GetSettings === 'function') {
+      app.GetSettings().then((st: any) => {
+        if (!isMounted || !st) return;
+        communityOnlyMode = !!st?.metadataP2p?.communityOnly;
+        countryFilterActive = Array.isArray(st?.torrentAllowedCountries) && st.torrentAllowedCountries.length > 0;
+      }).catch(() => {});
+    }
 
     const onFsChange = () => {
       isScreenshotFullscreen = document.fullscreenElement === screenshotViewport;
@@ -1844,15 +1869,54 @@
               class="relative w-full aspect-video overflow-hidden group/viewer flex items-center justify-center select-none {isScreenshotFullscreen ? 'w-screen h-screen max-w-none max-h-none rounded-none bg-black' : 'max-h-[480px] rounded-[10px] bg-black/50'}"
             >
               {#if activeMedia?.type === 'video'}
-                <VideoPlayer
-                  hls={activeMedia.hls}
-                  mp4={activeMedia.mp4}
-                  webm={activeMedia.webm}
-                  poster={activeMedia.thumbnail}
-                  title={activeMedia.name}
-                  autoplay={false}
-                  controls={true}
-                />
+                {#if communityOnlyMode}
+                  <div class="relative w-full h-full flex items-center justify-center bg-black">
+                    {#if activeMedia.thumbnail}
+                      <img src={activeMedia.thumbnail} alt={activeMedia.name} class="w-full h-full object-cover opacity-35" />
+                    {/if}
+                    <div class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center bg-black/55">
+                      <Film class="w-7 h-7 text-white/60" />
+                      <div class="text-sm font-medium text-white">Видеотрейлеры недоступны</div>
+                      <p class="text-xs text-white/65 max-w-md">
+                        Включён режим «Только из сообщества» — внешние видеопотоки Steam отключены. Скриншоты и превью доступны из локального и P2P-кеша.
+                      </p>
+                    </div>
+                  </div>
+                {:else if countryFilterActive && !allowExternalTrailer}
+                  <div class="relative w-full h-full flex items-center justify-center bg-black">
+                    {#if activeMedia.thumbnail}
+                      <img src={activeMedia.thumbnail} alt={activeMedia.name} class="w-full h-full object-cover opacity-45" />
+                    {/if}
+                    <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center bg-black/55">
+                      <Film class="w-7 h-7 text-white/75" />
+                      <div class="space-y-1">
+                        <div class="text-sm font-medium text-white">{activeMedia.name}</div>
+                        <p class="text-xs text-white/70 max-w-md">
+                          Включён фильтр стран. Видеопоток загружается напрямую с серверов Steam (внешний трафик).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-nav-item
+                        onclick={() => (allowExternalTrailer = true)}
+                        class="h-8 px-4 rounded-[6px] bg-white text-[#0b0d12] hover:bg-white/90 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Play class="w-3.5 h-3.5 fill-current" />
+                        <span>Загрузить трейлер</span>
+                      </button>
+                    </div>
+                  </div>
+                {:else}
+                  <VideoPlayer
+                    hls={activeMedia.hls}
+                    mp4={activeMedia.mp4}
+                    webm={activeMedia.webm}
+                    poster={activeMedia.thumbnail}
+                    title={activeMedia.name}
+                    autoplay={false}
+                    controls={true}
+                  />
+                {/if}
               {:else if activeMedia?.type === 'image'}
                 <img
                   src={activeMedia.url}
@@ -1932,14 +1996,24 @@
               {/if}
             </div>
 
-            <!-- Horizontal Thumbnail Strip (opacity contrast only, no active borders) -->
+            <!-- Horizontal Thumbnail Strip (isolated dark media islands so overlays stay crisp in light theme) -->
             {#if mediaList.length > 1}
-              <div class="flex items-center gap-2 overflow-x-auto no-scrollbar flex-shrink-0">
+              <div
+                class="flex items-center gap-2 overflow-x-auto pb-2 flex-shrink-0"
+                onwheel={(e) => {
+                  const el = e.currentTarget as HTMLDivElement;
+                  if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.preventDefault();
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+              >
                 {#each mediaList as item, idx}
                   <button
                     data-nav-item
+                    data-surface="dark"
                     type="button"
-                    class="relative flex-shrink-0 w-28 sm:w-32 aspect-video rounded-[6px] overflow-hidden transition-opacity duration-150 cursor-pointer group/thumb text-left {activeMediaIndex === idx ? 'opacity-100' : 'opacity-45 hover:opacity-85'}"
+                    class="relative flex-shrink-0 w-28 sm:w-32 aspect-video rounded-[6px] overflow-hidden bg-[#0b0d12] transition-opacity duration-150 cursor-pointer group/thumb text-left {activeMediaIndex === idx ? 'opacity-100 ring-1 ring-inset ring-accent' : 'opacity-65 hover:opacity-95'}"
                     onclick={() => (activeMediaIndex = idx)}
                     title={item.name}
                   >
@@ -1950,17 +2024,17 @@
                     />
 
                     {#if item.type === 'video'}
-                      <div class="absolute inset-0 bg-black/35 flex items-center justify-center group-hover/thumb:bg-black/15 transition-colors duration-150">
-                        <div class="w-5 h-5 rounded-[5px] bg-black/75 flex items-center justify-center text-white">
-                          <Play class="w-2.5 h-2.5 ml-0.5 fill-white" />
+                      <div class="absolute inset-0 pb-4 bg-black/30 flex items-center justify-center group-hover/thumb:bg-black/15 transition-colors duration-150">
+                        <div class="w-6 h-6 rounded-[5px] bg-black/75 flex items-center justify-center text-white">
+                          <Play size={12} weight="fill" />
                         </div>
                       </div>
-                      <span class="absolute bottom-1.5 inset-x-1.5 text-[9px] font-medium text-white/90 truncate px-1 bg-black/75 rounded-[4px] flex items-center gap-1 z-10">
-                        <Film class="w-2.5 h-2.5 text-white/75" />
+                      <span class="absolute bottom-1 inset-x-1 text-[9px] leading-tight font-medium text-white truncate px-1.5 py-0.5 bg-black/75 rounded-[4px] flex items-center gap-1 z-10">
+                        <Film class="w-2.5 h-2.5 text-white/80 shrink-0" />
                         <span class="truncate">{item.name}</span>
                       </span>
                     {:else}
-                      <span class="absolute bottom-1.5 right-1.5 text-[9px] font-mono font-medium text-white/85 px-1 py-0.5 bg-black/75 rounded-[4px] z-10 tabular-nums">
+                      <span class="absolute bottom-1 right-1 text-[9px] leading-tight font-mono font-medium text-white px-1.5 py-0.5 bg-black/75 rounded-[4px] z-10 tabular-nums">
                         {idx + 1}
                       </span>
                     {/if}
@@ -1992,7 +2066,7 @@
               <!-- Short Synopsis -->
               {#if g.shortDescription}
                 <div class="text-[13px] text-white/75 leading-relaxed font-normal line-clamp-3 sm:line-clamp-4">
-                  {@html g.shortDescription}
+                  {@html sanitizeSteamHtml(g.shortDescription)}
                 </div>
               {/if}
 
@@ -2856,7 +2930,7 @@
                 bind:this={descriptionEl}
                 class="steam-html-content space-y-3 text-sm text-white/75 leading-relaxed [&_img]:w-full [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-[6px] [&_img]:my-3 [&_img]:block {isDescriptionOverflowing && !isDescriptionExpanded ? 'max-h-[420px] overflow-hidden' : ''}"
               >
-                {@html g.detailedDescription}
+                {@html sanitizeSteamHtml(g.detailedDescription)}
               </div>
 
               {#if isDescriptionOverflowing && !isDescriptionExpanded}
@@ -2969,7 +3043,7 @@
             Системные требования
           </h4>
           <div class="steam-html-content text-xs text-white/65 leading-relaxed [&_ul]:my-2 [&_ul]:pl-4 [&_li]:mb-1 [&_strong]:text-white/90 [&_h2]:text-xs [&_h2]:font-medium [&_h2]:text-white/85">
-            {@html g.pcRequirements}
+            {@html sanitizeSteamHtml(g.pcRequirements)}
           </div>
         </div>
       {/snippet}
@@ -3040,6 +3114,18 @@
                   </div>
                 {/each}
               </div>
+            {:else if reviewsError && steamReviews.length === 0}
+              <div class="p-8 rounded-[10px] bg-white/[0.025] text-center text-xs text-white/45 space-y-2.5">
+                <p>Не удалось загрузить отзывы Steam.</p>
+                <p class="text-[11px] text-white/35 break-words">{reviewsError}</p>
+                <button
+                  type="button"
+                  class="px-3.5 py-1.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-accent hover:text-white cursor-pointer transition-colors duration-150"
+                  onclick={() => loadSteamReviews(true, true)}
+                >
+                  Повторить
+                </button>
+              </div>
             {:else if steamReviews.length === 0}
               <div class="p-8 rounded-[10px] bg-white/[0.025] text-center text-xs text-white/45 space-y-2">
                 <p>Отзывов нет{reviewLanguage === 'russian' ? ' на русском' : ''}.</p>
@@ -3077,7 +3163,7 @@
 
                         <span class="text-white/20">·</span>
                         <span class="text-xs font-mono text-white/60 tabular-nums">
-                          {rev.playtimeHours} ч.
+                          {rev.playtimeHours?.includes('ч') ? rev.playtimeHours : `${rev.playtimeHours} ч.`}
                         </span>
                       </div>
 
@@ -3090,13 +3176,10 @@
                     <div class="relative">
                       <div
                         class="text-xs sm:text-[13px] text-white/75 leading-relaxed break-words font-normal {isLong && !isExpanded ? 'max-h-36 sm:max-h-40 overflow-hidden' : ''}"
+                        style={isLong && !isExpanded ? '-webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent 100%); mask-image: linear-gradient(to bottom, #000 60%, transparent 100%);' : ''}
                       >
                         {@html formatSteamReviewBBCode(rev.review)}
                       </div>
-
-                      {#if isLong && !isExpanded}
-                        <div class="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-panel via-panel/80 to-transparent pointer-events-none"></div>
-                      {/if}
                     </div>
 
                     <!-- Bottom Row -->

@@ -2,12 +2,18 @@ import {
   GetDownloads,
   GetDownloadHistory,
   StartDownload,
+  StartTorrentDownload,
+  StartDDLDownload,
   StartCommunityShareDownload,
   PauseDownload,
   ResumeDownload,
-  CancelDownload
-} from '../../../wailsjs/go/main/App';
-import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime';
+  CancelDownload,
+  PauseAllDownloads,
+  ResumeAllDownloads,
+  ClearCompletedDownloads,
+  DeleteDownloadRecord
+} from '../../../bindings/gamevault/app';
+import { EventsOn, EventsOff } from '../wails/runtime';
 import type { GameEntity } from '../types/game';
 
 export interface DownloadItem {
@@ -329,25 +335,13 @@ class DownloadsStore {
   }
 
   async startTorrent(gameId: number, targetPath: string): Promise<string> {
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
-    let dlId: string;
-    if (app && typeof app.StartTorrentDownload === 'function') {
-      dlId = await app.StartTorrentDownload(gameId, targetPath);
-    } else {
-      dlId = await StartDownload(gameId, targetPath);
-    }
+    const dlId = await StartTorrentDownload(gameId, targetPath);
     await this.refresh();
     return dlId;
   }
 
   async startDDL(gameId: number, hoster: string, targetPath: string): Promise<string> {
-    const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
-    let dlId: string;
-    if (app && typeof app.StartDDLDownload === 'function') {
-      dlId = await app.StartDDLDownload(gameId, hoster, targetPath);
-    } else {
-      dlId = await StartDownload(gameId, targetPath);
-    }
+    const dlId = await StartDDLDownload(gameId, hoster, targetPath);
     await this.refresh();
     return dlId;
   }
@@ -381,40 +375,28 @@ class DownloadsStore {
   }
 
   async pauseAll() {
-    const app = (window as any)?.go?.main?.App;
-    if (app && app.PauseAllDownloads) {
-      await app.PauseAllDownloads();
-      await this.refresh();
-    }
+    await PauseAllDownloads();
+    await this.refresh();
   }
 
   async resumeAll() {
-    const app = (window as any)?.go?.main?.App;
-    if (app && app.ResumeAllDownloads) {
-      await app.ResumeAllDownloads();
-      await this.refresh();
-    }
+    await ResumeAllDownloads();
+    await this.refresh();
   }
 
   async clearCompleted() {
-    const app = (window as any)?.go?.main?.App;
-    if (app && app.ClearCompletedDownloads) {
-      await app.ClearCompletedDownloads();
-      this.activeDownloads = this.activeDownloads.filter(
-        (d) => d && d.status !== 'completed' && d.status !== 'cancelled'
-      );
-      await this.refresh();
-    }
+    await ClearCompletedDownloads();
+    this.activeDownloads = this.activeDownloads.filter(
+      (d) => d && d.status !== 'completed' && d.status !== 'cancelled'
+    );
+    await this.refresh();
   }
 
   async deleteRecord(downloadId: string, removeFiles: boolean = false) {
-    const app = (window as any)?.go?.main?.App;
-    if (app && app.DeleteDownloadRecord) {
-      await app.DeleteDownloadRecord(downloadId, removeFiles);
-      this.activeDownloads = this.activeDownloads.filter((d) => d && d.downloadId !== downloadId);
-      this.downloadHistory = this.downloadHistory.filter((r) => r && r.id !== downloadId);
-      await this.refresh();
-    }
+    await DeleteDownloadRecord(downloadId, removeFiles);
+    this.activeDownloads = this.activeDownloads.filter((d) => d && d.downloadId !== downloadId);
+    this.downloadHistory = this.downloadHistory.filter((r) => r && r.id !== downloadId);
+    await this.refresh();
   }
 
   destroy() {

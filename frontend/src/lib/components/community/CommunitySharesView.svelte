@@ -84,7 +84,7 @@
         type="text"
         bind:value={search}
         placeholder="Поиск в каталоге..."
-        class="w-full h-9 pl-9 pr-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+        class="w-full h-9 pl-9 pr-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
       />
     </div>
 
@@ -105,7 +105,7 @@
         onclick={() => (selectedTag = '')}
         class="px-2.5 py-1 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {selectedTag === ''
           ? 'bg-white text-canvas font-medium'
-          : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+          : 'bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-white/55 hover:text-white'}"
       >
         Все
       </button>
@@ -115,7 +115,7 @@
           onclick={() => (selectedTag = selectedTag === tag ? '' : tag)}
           class="px-2.5 py-1 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {selectedTag === tag
             ? 'bg-white text-canvas font-medium'
-            : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+            : 'bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-white/55 hover:text-white'}"
         >
           {tag}
         </button>
@@ -143,7 +143,10 @@
             class="group w-full cursor-pointer select-none text-left"
           >
             <!-- 16:9 Art (matches StorefrontWideCard) -->
-            <div class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden bg-panel">
+            <div
+              data-surface={showImg ? 'dark' : undefined}
+              class="relative aspect-[16/9] w-full rounded-[8px] overflow-hidden {showImg ? 'bg-panel' : 'bg-card border border-white/[0.08] group-hover:border-white/20'} transition-colors duration-150"
+            >
               {#if showImg}
                 <img
                   src={img}
@@ -155,8 +158,8 @@
                 />
                 <div class="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
               {:else}
-                <div class="w-full h-full flex items-center justify-center bg-card text-white/20">
-                  <FolderSimple size={30} weight="regular" />
+                <div class="w-full h-full flex items-center justify-center bg-card text-white/30">
+                  <FolderSimple size={32} weight="regular" />
                 </div>
               {/if}
               {#if dl}
@@ -164,12 +167,12 @@
                 {@const isPaused = dl.status === 'paused'}
                 {@const isQueued = dl.status === 'queued'}
                 <span
-                  class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] bg-black/75 text-[10.5px] font-mono tabular-nums font-medium pointer-events-none {isFailed
+                  class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] {showImg ? 'bg-black/75' : 'bg-panel border border-white/10'} text-[10.5px] font-mono tabular-nums font-medium pointer-events-none {isFailed
                     ? 'text-rose-300'
                     : isPaused
-                      ? 'text-amber-300/90'
+                      ? 'text-amber-300'
                       : isQueued
-                        ? 'text-white/75'
+                        ? 'text-white/80'
                         : 'text-accent'}"
                 >
                   {#if isFailed}
@@ -182,22 +185,22 @@
                     {Math.round(dlPct)}%
                   {/if}
                 </span>
-                <div class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50 pointer-events-none">
+                <div class="absolute inset-x-0 bottom-0 h-[3px] {showImg ? 'bg-black/50' : 'bg-white/15'} pointer-events-none">
                   <div
                     class="h-full transition-all duration-200 {isFailed
                       ? 'bg-rose-500'
                       : isPaused
-                        ? 'bg-amber-400/80'
+                        ? 'bg-amber-400'
                         : 'bg-accent'}"
                     style="width: {dlPct}%"
                   ></div>
                 </div>
               {:else if share.isSeeding}
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] bg-black/65 text-[10.5px] font-medium text-accent pointer-events-none">
+                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] {showImg ? 'bg-black/70 text-accent' : 'bg-panel border border-white/10 text-accent'} text-[10.5px] font-medium pointer-events-none">
                   Раздаётся
                 </span>
               {:else if share.localPath}
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] bg-black/65 text-[10.5px] font-medium text-white/80 pointer-events-none">
+                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-[5px] {showImg ? 'bg-black/70 text-white/90' : 'bg-panel border border-white/10 text-white/85'} text-[10.5px] font-medium pointer-events-none">
                   Скачано
                 </span>
               {/if}

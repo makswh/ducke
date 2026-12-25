@@ -11,11 +11,11 @@
     UploadSimple,
     X
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../wailsjs/go/main/App';
-  import type { metadata } from '../../../wailsjs/go/models';
+  import * as AppAPI from '../../../bindings/gamevault/app';
+  import type * as metadata from '../../../bindings/gamevault/pkg/metadata/models';
   import { formatEta, formatBytesRu } from '../utils/downloadFormatters';
 
-  type ActivityFilter = 'all' | 'steam' | 'sgdb' | 'not_found' | 'backoff';
+  type ActivityFilter = 'all' | 'steam' | 'sgdb' | 'p2p' | 'not_found' | 'backoff';
 
   let {
     metadataProgress = {
@@ -50,14 +50,107 @@
   let feedback = $state<{ type: 'success' | 'error'; text: string } | null>(null);
   let activityFilter = $state<ActivityFilter>('all');
 
+  let p2pStatus = $state<any>(null);
+  let isClearingImgCache = $state(false);
+  let isSavingP2P = $state(false);
+  let isTriggeringP2PSync = $state(false);
+  const CACHE_PRESETS_MB = [256, 512, 1024, 2048, 5120];
+
+  async function loadP2PStatus() {
+    try {
+      const api = getAppAPI();
+      if (typeof api?.GetMetadataP2PStatus === 'function') {
+        const res = await api.GetMetadataP2PStatus();
+        if (isMounted && res) {
+          p2pStatus = res;
+        }
+      }
+    } catch (e) {
+      console.warn('[MetadataSettingsView] Failed to load P2P status:', e);
+    }
+  }
+
+  async function updateP2PSettings(patch: Record<string, any>) {
+    if (!p2pStatus?.settings) return;
+    isSavingP2P = true;
+    const next = {
+      ...p2pStatus.settings,
+      ...patch,
+      configured: true
+    };
+    p2pStatus = { ...p2pStatus, settings: next };
+    try {
+      const api = getAppAPI();
+      if (typeof api?.UpdateMetadataP2PSettings === 'function') {
+        await api.UpdateMetadataP2PSettings(next);
+      }
+      await loadP2PStatus();
+    } catch (e: any) {
+      feedback = { type: 'error', text: `Не удалось сохранить настройки обмена: ${e?.message || e}` };
+    } finally {
+      isSavingP2P = false;
+    }
+  }
+
+  function toggleTrustedRoom(roomId: string) {
+    const cur: string[] = Array.isArray(p2pStatus?.settings?.trustedRoomIds)
+      ? [...p2pStatus.settings.trustedRoomIds]
+      : [];
+    const idx = cur.indexOf(roomId);
+    if (idx >= 0) cur.splice(idx, 1);
+    else cur.push(roomId);
+    updateP2PSettings({ trustedRoomIds: cur });
+  }
+
+  async function handleClearImageCache() {
+    isClearingImgCache = true;
+    feedback = null;
+    try {
+      const api = getAppAPI();
+      if (typeof api?.ClearSteamImageCache === 'function') {
+        await api.ClearSteamImageCache();
+      }
+      feedback = { type: 'success', text: 'Дисковый кеш изображений Steam очищен' };
+      await loadP2PStatus();
+    } catch (e: any) {
+      feedback = { type: 'error', text: `Ошибка очистки кеша изображений: ${e?.message || e}` };
+    } finally {
+      isClearingImgCache = false;
+    }
+  }
+
+  async function handleTriggerP2PSync() {
+    isTriggeringP2PSync = true;
+    feedback = null;
+    try {
+      const api = getAppAPI();
+      if (typeof api?.TriggerCommunityMetadataSync === 'function') {
+        await api.TriggerCommunityMetadataSync();
+      }
+      feedback = { type: 'success', text: 'Сверка метаданных с участниками сообщества запущена' };
+      setTimeout(() => { if (isMounted) loadP2PStatus(); }, 800);
+    } catch (e: any) {
+      feedback = { type: 'error', text: `Ошибка сверки: ${e?.message || e}` };
+    } finally {
+      isTriggeringP2PSync = false;
+    }
+  }
+
+  function formatCachePreset(mb: number): string {
+    return mb >= 1024 ? `${mb / 1024} ГБ` : `${mb} МБ`;
+  }
+
+  let cacheUsedBytes = $derived(p2pStatus?.cacheStats?.totalBytes || 0);
+  let cacheMaxBytes = $derived(p2pStatus?.cacheStats?.maxBytes || 1024 * 1024 * 1024);
+  let cacheUsedPct = $derived(
+    cacheMaxBytes > 0 ? Math.min(100, Math.round((cacheUsedBytes / cacheMaxBytes) * 100)) : 0
+  );
+
   let pollTimer: any = null;
   let refreshTimer: any = null;
   let isMounted = true;
 
   function getAppAPI(): any {
-    if (typeof window !== 'undefined' && (window as any)?.go?.main?.App) {
-      return (window as any).go.main.App;
-    }
     return AppAPI;
   }
 
@@ -175,6 +268,7 @@
     pollTimer = setInterval(() => {
       if (isMounted && !document.hidden) {
         loadStatus();
+        loadP2PStatus();
       }
     }, intervalMs);
     return () => {
@@ -349,6 +443,7 @@
 
   function getItemDotClass(st: string): string {
     if (st === 'steam') return 'bg-accent';
+    if (st === 'p2p') return 'bg-emerald-400';
     if (st === 'sgdb') return 'bg-white/55';
     if (st === 'backoff') return 'bg-amber-400';
     return 'bg-white/20';
@@ -356,6 +451,7 @@
 
   function getItemLabel(st: string): string {
     if (st === 'steam') return 'Steam';
+    if (st === 'p2p') return 'Сообщество';
     if (st === 'sgdb') return 'SGDB';
     if (st === 'backoff') return 'Повтор позже';
     return 'Не найдено';
@@ -363,6 +459,7 @@
 
   function getItemLabelClass(st: string): string {
     if (st === 'steam') return 'text-accent';
+    if (st === 'p2p') return 'text-emerald-300';
     if (st === 'sgdb') return 'text-white/65';
     if (st === 'backoff') return 'text-amber-300';
     return 'text-white/35';
@@ -371,6 +468,7 @@
   onMount(() => {
     isMounted = true;
     loadStatus();
+    loadP2PStatus();
   });
 
   onDestroy(() => {
@@ -488,7 +586,13 @@
     {#if cooldownSeconds > 0}
       <div class="flex items-center gap-2 px-3 py-2 rounded-[6px] bg-amber-500/10 text-amber-300 text-xs">
         <Warning size={14} weight="bold" class="flex-shrink-0" />
-        <span>Ожидание лимита Steam API: ещё {cooldownSeconds} сек</span>
+        <span>
+          {#if isSyncing || stats.pendingGames > 0}
+            Ожидание лимита Steam API: ещё {cooldownSeconds} сек
+          {:else}
+            Steam API временно ограничил запросы (пауза ещё {cooldownSeconds} сек) — новые запросы и догрузка иконок возобновятся автоматически
+          {/if}
+        </span>
       </div>
     {/if}
   </div>
@@ -657,6 +761,191 @@
     {/if}
   </div>
 
+  <!-- Community P2P Metadata & Image Cache Section -->
+  {#if p2pStatus?.settings}
+    {@const p2pCfg = p2pStatus.settings}
+    {@const p2pStats = p2pStatus.stats || {}}
+    {@const rooms = p2pStatus.rooms || []}
+    <div class="space-y-4 pt-2 border-t border-white/[0.06]">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-0.5">
+          <div class="text-[12px] font-medium uppercase tracking-wider text-white/50">
+            Обмен метаданными и кешем в сообществе
+          </div>
+          <p class="text-[12px] text-white/40">
+            Сначала запрашивается кеш участников комнат (P2P), затем Steam и SteamGridDB как запасной источник
+          </p>
+        </div>
+
+        <button
+          data-nav-item
+          type="button"
+          disabled={isTriggeringP2PSync || !p2pCfg.enabled}
+          onclick={handleTriggerP2PSync}
+          class="h-8 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-xs font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:opacity-40 shrink-0"
+        >
+          <ArrowClockwise size={13} class={isTriggeringP2PSync ? 'animate-spin' : ''} />
+          <span>Сверить сейчас</span>
+        </button>
+      </div>
+
+      <div class="space-y-3.5">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <span class="text-[13px] text-white/85 font-medium block">Автоматический P2P-обмен</span>
+            <span class="text-[11.5px] text-white/40">
+              Передача описаний, привязок, отзывов и кеша изображений (обложки, фоны, скриншоты)
+            </span>
+          </div>
+          <button
+            data-nav-item
+            type="button"
+            aria-label="Автоматический P2P-обмен"
+            aria-pressed={p2pCfg.enabled}
+            disabled={isSavingP2P}
+            onclick={() => updateP2PSettings({ enabled: !p2pCfg.enabled })}
+            class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {p2pCfg.enabled ? 'bg-accent' : 'bg-white/[0.10]'}"
+          >
+            <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {p2pCfg.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <span class="text-[13px] text-white/85 font-medium block">Только из сообщества</span>
+            <span class="text-[11.5px] text-white/40">
+              Полностью запрещает прямые запросы к Steam и SteamGridDB (включая загрузку изображений в интерфейсе)
+            </span>
+          </div>
+          <button
+            data-nav-item
+            type="button"
+            aria-label="Только из сообщества"
+            aria-pressed={p2pCfg.communityOnly}
+            disabled={isSavingP2P}
+            onclick={() => updateP2PSettings({ communityOnly: !p2pCfg.communityOnly })}
+            class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {p2pCfg.communityOnly ? 'bg-accent' : 'bg-white/[0.10]'}"
+          >
+            <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {p2pCfg.communityOnly ? 'left-[22px]' : 'left-[3px]'}"></span>
+          </button>
+        </div>
+
+        {#if p2pCfg.communityOnly && (p2pStatus.onlineEligiblePeers || 0) === 0}
+          <div class="px-3 py-2 rounded-[6px] bg-amber-500/10 text-amber-300 text-[11.5px] flex items-center gap-2">
+            <Warning size={14} class="shrink-0" />
+            <span>Нет подключённых пиров сообщества — новые обложки и описания не будут загружаться до подключения участников.</span>
+          </div>
+        {/if}
+
+        <div class="space-y-2 pt-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[12.5px] text-white/80 font-medium">Модель доверия</span>
+            <div class="flex items-center gap-1 flex-wrap">
+              {#each [
+                { id: 'all_rooms', label: 'Все комнаты' },
+                { id: 'moderators_only', label: 'Только модераторы' },
+                { id: 'selected_rooms', label: 'Выбранные комнаты' }
+              ] as mode (mode.id)}
+                <button
+                  data-nav-item
+                  type="button"
+                  disabled={isSavingP2P}
+                  onclick={() => updateP2PSettings({ trustMode: mode.id })}
+                  class="h-7 px-2.5 rounded-[6px] text-[11px] transition-colors duration-150 cursor-pointer {p2pCfg.trustMode === mode.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
+                >
+                  {mode.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <p class="text-[11px] text-white/35">
+            В публичных комнатах данные от обычных участников принимаются по кворуму {p2pCfg.publicQuorum || 2} пиров. При бане пира его данные и картинки автоматически удаляются.
+          </p>
+
+          {#if p2pCfg.trustMode === 'selected_rooms'}
+            {#if rooms.length === 0}
+              <p class="text-[11.5px] text-white/35">Вы ещё не состоите ни в одной комнате сообщества.</p>
+            {:else}
+              <div class="flex flex-wrap gap-2 pt-1">
+                {#each rooms as room (room.roomId)}
+                  {@const selected = (p2pCfg.trustedRoomIds || []).includes(room.roomId)}
+                  <button
+                    data-nav-item
+                    type="button"
+                    onclick={() => toggleTrustedRoom(room.roomId)}
+                    class="h-7 px-2.5 rounded-[6px] text-[11.5px] border transition-colors cursor-pointer {selected ? 'bg-accent/15 border-accent/40 text-white' : 'bg-white/[0.03] border-white/10 text-white/55 hover:text-white'}"
+                  >
+                    {room.title}{room.isPublic ? ' · публ.' : ''}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          {/if}
+        </div>
+
+        <!-- Compact Exchange Counters -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          <div class="px-3 py-2 rounded-[6px] bg-white/[0.03] border border-white/[0.06]">
+            <div class="text-[10.5px] text-white/40 uppercase tracking-wide">Метаданные</div>
+            <div class="text-[14px] font-mono text-white tabular-nums mt-0.5">{(p2pStats.metaReceived || 0).toLocaleString('ru-RU')}</div>
+          </div>
+          <div class="px-3 py-2 rounded-[6px] bg-white/[0.03] border border-white/[0.06]">
+            <div class="text-[10.5px] text-white/40 uppercase tracking-wide">Изображения</div>
+            <div class="text-[14px] font-mono text-white tabular-nums mt-0.5">{(p2pStats.imagesReceived || 0).toLocaleString('ru-RU')}</div>
+          </div>
+          <div class="px-3 py-2 rounded-[6px] bg-white/[0.03] border border-white/[0.06]">
+            <div class="text-[10.5px] text-white/40 uppercase tracking-wide">Отзывы</div>
+            <div class="text-[14px] font-mono text-white tabular-nums mt-0.5">{(p2pStats.reviewsReceived || 0).toLocaleString('ru-RU')}</div>
+          </div>
+          <div class="px-3 py-2 rounded-[6px] bg-white/[0.03] border border-white/[0.06]">
+            <div class="text-[10.5px] text-white/40 uppercase tracking-wide">Отдано пирам</div>
+            <div class="text-[14px] font-mono text-white tabular-nums mt-0.5">{(p2pStats.itemsServed || 0).toLocaleString('ru-RU')}</div>
+          </div>
+        </div>
+
+        <!-- Disk Image Cache Quota -->
+        <div class="space-y-2.5 pt-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="space-y-0.5">
+              <span class="text-[12.5px] text-white/85 font-medium block">Дисковый кеш изображений</span>
+              <span class="text-[11px] text-white/40 font-mono tabular-nums">
+                {formatBytesRu(cacheUsedBytes)} / {formatBytesRu(cacheMaxBytes)} · {(p2pStatus.cacheStats?.fileCount || 0).toLocaleString('ru-RU')} файлов
+              </span>
+            </div>
+            <button
+              data-nav-item
+              type="button"
+              disabled={isClearingImgCache}
+              onclick={handleClearImageCache}
+              class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Trash size={13} class="text-white/60" />
+              <span>{isClearingImgCache ? 'Очистка...' : 'Очистить кеш изображений'}</span>
+            </button>
+          </div>
+
+          <div class="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+            <div class="h-full bg-accent transition-all duration-200" style="width: {cacheUsedPct}%"></div>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            {#each CACHE_PRESETS_MB as mb (mb)}
+              <button
+                data-nav-item
+                type="button"
+                disabled={isSavingP2P}
+                onclick={() => updateP2PSettings({ imageCacheMaxMb: mb })}
+                class="h-6 px-2.5 rounded-[5px] text-[11px] transition-colors cursor-pointer {(p2pCfg.imageCacheMaxMb || 1024) === mb ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+              >
+                {formatCachePreset(mb)}
+              </button>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   <!-- Recent Processed Items -->
   <div class="space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -676,6 +965,7 @@
           { id: 'all', label: 'Все' },
           { id: 'steam', label: 'Steam' },
           { id: 'sgdb', label: 'SGDB' },
+          { id: 'p2p', label: 'Сообщество' },
           { id: 'not_found', label: 'Не найдено' },
           { id: 'backoff', label: 'Ошибки' }
         ] as pill (pill.id)}

@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { GameController } from 'phosphor-svelte';
   import type { GameEntity } from '../../types/game';
-  import { GetGameDetails } from '../../../../wailsjs/go/main/App';
+  import { GetGameDetails } from '../../../../bindings/gamevault/app';
   import { storefrontStore } from '../../stores/storefront.svelte';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import {

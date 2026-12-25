@@ -12,7 +12,7 @@
     X,
     ArrowSquareOut
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';

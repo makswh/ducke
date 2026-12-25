@@ -15,6 +15,7 @@ import (
 	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 	"gamevault/pkg/community/crypto"
+	"gamevault/pkg/geoip"
 	"gamevault/pkg/signalproto"
 )
 
@@ -78,7 +79,77 @@ type MeshManager struct {
 	seenMu   sync.Mutex
 	seenMsgs map[string]time.Time
 
-	closed atomic.Bool
+	countryFilter atomic.Pointer[geoip.CountryFilter]
+	closed        atomic.Bool
+}
+
+// SetCountryFilter attaches the shared GeoIP filter used to enforce P2P country policy.
+func (m *MeshManager) SetCountryFilter(f *geoip.CountryFilter) {
+	m.countryFilter.Store(f)
+}
+
+// ApplyCountryPolicy disconnects any active WebRTC peer whose selected remote IP violates the active policy.
+func (m *MeshManager) ApplyCountryPolicy() int {
+	cf := m.countryFilter.Load()
+	if cf == nil || !cf.IsActive() {
+		return 0
+	}
+	m.mu.RLock()
+	links := make([]*peerLink, 0, len(m.peers))
+	for _, pl := range m.peers {
+		links = append(links, pl)
+	}
+	m.mu.RUnlock()
+
+	closed := 0
+	for _, pl := range links {
+		if m.enforceGeoIPOnPeer(pl, cf) {
+			closed++
+		}
+	}
+	return closed
+}
+
+func (m *MeshManager) enforceGeoIPOnPeer(pl *peerLink, cf *geoip.CountryFilter) bool {
+	if pl == nil || cf == nil || !cf.IsActive() {
+		return false
+	}
+	stats := pl.pc.GetStats()
+	remoteCandidates := make(map[string]webrtc.ICECandidateStats)
+	var selectedPair *webrtc.ICECandidatePairStats
+	for _, s := range stats {
+		switch v := s.(type) {
+		case webrtc.ICECandidateStats:
+			if v.Type == webrtc.StatsTypeRemoteCandidate {
+				remoteCandidates[v.ID] = v
+			}
+		case webrtc.ICECandidatePairStats:
+			if v.Nominated && v.State == webrtc.StatsICECandidatePairStateSucceeded {
+				cp := v
+				selectedPair = &cp
+			}
+		}
+	}
+	if selectedPair == nil {
+		return false
+	}
+	rc := remoteCandidates[selectedPair.RemoteCandidateID]
+	ip := net.ParseIP(rc.IP)
+	if ip == nil || !cf.IsIPBlockedFor(geoip.SubsystemP2P, ip) {
+		return false
+	}
+	log.Printf("[Community/Mesh] [GeoIP] Closing disallowed peer %s (remote=%s)", pl.peerID, rc.IP)
+	m.mu.Lock()
+	if m.peers[pl.peerID] == pl {
+		delete(m.peers, pl.peerID)
+	}
+	m.mu.Unlock()
+	pl.ready.Store(false)
+	_ = pl.pc.Close()
+	if m.cb.onPeerClosed != nil {
+		m.cb.onPeerClosed(pl.peerID)
+	}
+	return true
 }
 
 const (
@@ -443,6 +514,9 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 			iceServers = custom
 		}
 	}
+	if cf := m.countryFilter.Load(); cf != nil && cf.IsActive() {
+		iceServers = filterICEServersByGeoIP(cf, iceServers)
+	}
 	pc, err := m.api.NewPeerConnection(webrtc.Configuration{ICEServers: iceServers})
 	if err != nil {
 		m.mu.Unlock()
@@ -760,6 +834,9 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 		if json.Unmarshal([]byte(p.Data), &offer) != nil {
 			return
 		}
+		if cf := m.countryFilter.Load(); cf != nil && cf.IsActive() {
+			offer.SDP = filterSDPByGeoIP(cf, offer.SDP)
+		}
 		if err := pl.pc.SetRemoteDescription(offer); err != nil {
 			return
 		}
@@ -785,6 +862,9 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 		if json.Unmarshal([]byte(p.Data), &answer) != nil {
 			return
 		}
+		if cf := m.countryFilter.Load(); cf != nil && cf.IsActive() {
+			answer.SDP = filterSDPByGeoIP(cf, answer.SDP)
+		}
 		if err := pl.pc.SetRemoteDescription(answer); err != nil {
 			return
 		}
@@ -793,6 +873,10 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 	case signalproto.SignalICE:
 		var cand webrtc.ICECandidateInit
 		if json.Unmarshal([]byte(p.Data), &cand) != nil {
+			return
+		}
+		if cf := m.countryFilter.Load(); cf != nil && cf.IsActive() && !isICECandidateAllowed(cf, cand.Candidate) {
+			log.Printf("[Community/Mesh] [GeoIP] Dropped disallowed ICE candidate from %s: %s", p.FromPeerID, cand.Candidate)
 			return
 		}
 		if pl.iceSet.Load() {
@@ -840,6 +924,22 @@ func (m *MeshManager) updateConnectionType(pl *peerLink) {
 	}
 	lc := localCandidates[selectedPair.LocalCandidateID]
 	rc := remoteCandidates[selectedPair.RemoteCandidateID]
+	if cf := m.countryFilter.Load(); cf != nil && cf.IsActive() {
+		if ip := net.ParseIP(rc.IP); ip != nil && cf.IsIPBlockedFor(geoip.SubsystemP2P, ip) {
+			log.Printf("[Community/Mesh] [GeoIP] Closing disallowed peer %s after ICE selection (remote=%s)", pl.peerID, rc.IP)
+			m.mu.Lock()
+			if m.peers[pl.peerID] == pl {
+				delete(m.peers, pl.peerID)
+			}
+			m.mu.Unlock()
+			pl.ready.Store(false)
+			_ = pl.pc.Close()
+			if m.cb.onPeerClosed != nil {
+				m.cb.onPeerClosed(pl.peerID)
+			}
+			return
+		}
+	}
 	var nextType string
 	var isRelayed bool
 	if lc.CandidateType == webrtc.ICECandidateTypeRelay || rc.CandidateType == webrtc.ICECandidateTypeRelay {
@@ -1138,6 +1238,40 @@ func (m *MeshManager) CtrlBufferedAmount(peerID string) uint64 {
 		return 0
 	}
 	return dc.BufferedAmount()
+}
+
+// MediaBufferedAmount reports pending buffered bytes on peer's media DataChannel.
+func (m *MeshManager) MediaBufferedAmount(peerID string) uint64 {
+	m.mu.RLock()
+	pl := m.peers[peerID]
+	m.mu.RUnlock()
+	if pl == nil {
+		return 0
+	}
+	pl.mu.Lock()
+	dc := pl.mediaDC
+	pl.mu.Unlock()
+	if dc == nil {
+		return 0
+	}
+	return dc.BufferedAmount()
+}
+
+// IsPeerInRendezvous reports whether peerID is connected and announced membership in rendezvousID.
+func (m *MeshManager) IsPeerInRendezvous(peerID, rendezvousID string) bool {
+	if peerID == "" || rendezvousID == "" {
+		return false
+	}
+	m.mu.RLock()
+	pl := m.peers[peerID]
+	m.mu.RUnlock()
+	if pl == nil || !pl.ready.Load() {
+		return false
+	}
+	pl.mu.Lock()
+	_, in := pl.rooms[rendezvousID]
+	pl.mu.Unlock()
+	return in
 }
 
 // SwarmBufferedAmount reports pending buffered bytes on peer's swarm DataChannel.

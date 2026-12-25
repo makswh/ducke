@@ -6,18 +6,38 @@
   let {
     maxConcurrentFiles = $bindable(4),
     maxSpeedKBps = $bindable(0),
+    maxUploadSpeedKBps = $bindable(0),
     steamDeckMode = $bindable(true),
     autoExtractArchives = $bindable(true),
     torrentAllowedCountries = $bindable<string[]>([]),
+    countryAllowLan = $bindable<boolean>(true),
+    countryStrictMode = $bindable<boolean>(false),
     onTriggerSave = (() => {}) as () => void
   }: {
     maxConcurrentFiles?: number;
     maxSpeedKBps?: number;
+    maxUploadSpeedKBps?: number;
     steamDeckMode?: boolean;
     autoExtractArchives?: boolean;
     torrentAllowedCountries?: string[];
+    countryAllowLan?: boolean;
+    countryStrictMode?: boolean;
     onTriggerSave?: () => void;
   } = $props();
+
+  const UPLOAD_PRESETS = [
+    { kbps: 0, label: 'Без лимита' },
+    { kbps: 512, label: '512 КБ/с' },
+    { kbps: 1024, label: '1 МБ/с' },
+    { kbps: 2048, label: '2 МБ/с' },
+    { kbps: 5120, label: '5 МБ/с' }
+  ];
+
+  function setUploadSpeedLimit(kbps: number) {
+    sound.playSelect();
+    maxUploadSpeedKBps = kbps;
+    onTriggerSave();
+  }
 
   const SPEED_PRESETS = [
     { kbps: 0, label: 'Без лимита' },
@@ -76,8 +96,8 @@
 
     <div class="space-y-3 py-2 border-b border-white/[0.06]">
       <div>
-        <span class="text-sm font-bold text-white font-mono">Ограничение скорости</span>
-        <p class="text-xs text-[#64748b] font-mono">Лимит входящего трафика</p>
+        <span class="text-sm font-bold text-white font-mono">Лимит скорости загрузки</span>
+        <p class="text-xs text-[#64748b] font-mono">Общий лимит входящего трафика (торренты, DDL, FTP/SFTP и P2P)</p>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         {#each SPEED_PRESETS as preset (preset.kbps)}
@@ -86,6 +106,25 @@
             type="button"
             class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {maxSpeedKBps === preset.kbps ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
             onclick={() => setSpeedLimit(preset.kbps)}
+          >
+            {preset.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="space-y-3 py-2 border-b border-white/[0.06]">
+      <div>
+        <span class="text-sm font-bold text-white font-mono">Лимит скорости отдачи</span>
+        <p class="text-xs text-[#64748b] font-mono">Общий лимит отдачи для торрентов и P2P-раздач</p>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        {#each UPLOAD_PRESETS as preset (preset.kbps)}
+          <button
+            data-nav-item
+            type="button"
+            class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {(maxUploadSpeedKBps || 0) === preset.kbps ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
+            onclick={() => setUploadSpeedLimit(preset.kbps)}
           >
             {preset.label}
           </button>
@@ -173,6 +212,8 @@
     <TorrentCountryFilter
       isBigPicture={true}
       bind:allowedCountries={torrentAllowedCountries}
+      bind:allowLan={countryAllowLan}
+      bind:strictMode={countryStrictMode}
       onChanged={onTriggerSave}
     />
   </div>

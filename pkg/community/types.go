@@ -21,8 +21,11 @@ const (
 	ChannelSwarm = "swarm"
 )
 
-// MaxMediaImageBytes limits inline chat/DM image attachments (4 MiB).
-const MaxMediaImageBytes = 4 * 1024 * 1024
+// MaxMediaImageBytes limits inline chat/DM image attachments and P2P cached Steam media (10 MiB).
+const MaxMediaImageBytes = 10 * 1024 * 1024
+
+// MaxMediaCacheBytes caps the on-disk community_media image cache (256 MiB).
+const MaxMediaCacheBytes = 256 * 1024 * 1024
 
 // MaxCoverImageBytes limits custom shared-folder covers (512 KiB).
 const MaxCoverImageBytes = 512 * 1024
@@ -48,25 +51,61 @@ type CommunityStatus struct {
 	LastError       string `json:"lastError,omitempty"`
 }
 
+// PendingTransferDTO describes an active two-step ownership transfer offer for a room.
+type PendingTransferDTO struct {
+	FromPeerID   string `json:"fromPeerId"`
+	FromNickname string `json:"fromNickname"`
+	ToPeerID     string `json:"toPeerId"`
+	ToNickname   string `json:"toNickname"`
+	CreatedAt    int64  `json:"createdAt"`
+	ExpiresAt    int64  `json:"expiresAt"`
+	IsForMe      bool   `json:"isForMe"`
+	IsByMe       bool   `json:"isByMe"`
+}
+
+// RoomLeaveCheckDTO reports whether the current user can leave, delete, or must transfer ownership first.
+type RoomLeaveCheckDTO struct {
+	RoomID            string              `json:"roomId"`
+	RoomTitle         string              `json:"roomTitle"`
+	IsOwner           bool                `json:"isOwner"`
+	CanLeave          bool                `json:"canLeave"`
+	CanDelete         bool                `json:"canDelete"`
+	OtherMembersCount int                 `json:"otherMembersCount"`
+	OnlineOtherPeers  int                 `json:"onlineOtherPeers"`
+	Reason            string              `json:"reason,omitempty"`
+	PendingTransfer   *PendingTransferDTO `json:"pendingTransfer,omitempty"`
+	Candidates        []RoomMemberDTO     `json:"candidates"`
+}
+
+// OwnershipDeclineNotice is a signed Ed25519 refusal sent by a recipient declining an ownership offer.
+type OwnershipDeclineNotice struct {
+	RoomID       string `json:"roomId"`
+	OfferVersion uint64 `json:"offerVersion"`
+	ToPeerID     string `json:"toPeerId"`
+	ToPubKey     string `json:"toPubKey"`
+	Signature    string `json:"signature"`
+}
+
 // RoomSummaryDTO is sent to the frontend for the rooms sidebar.
 type RoomSummaryDTO struct {
-	RoomID       string   `json:"roomId"`
-	RendezvousID string   `json:"rendezvousId"`
-	SignalURL    string   `json:"signalUrl"`
-	Title        string   `json:"title"`
-	Description  string   `json:"description"`
-	Tags         []string `json:"tags"`
-	IsPublic     bool     `json:"isPublic"`
-	KeyEpoch     uint32   `json:"keyEpoch"`
-	OwnerPeerID  string   `json:"ownerPeerId"`
-	Moderators   []string `json:"moderators"`
-	BannedPeers  []string `json:"bannedPeers"`
-	OnlineCount  int      `json:"onlineCount"`
-	UnreadCount  int      `json:"unreadCount"`
-	IsOwner      bool     `json:"isOwner"`
-	IsModerator  bool     `json:"isModerator"`
-	IsMeshLarge  bool     `json:"isMeshLarge"`
-	UpdatedAt    int64    `json:"updatedAt"`
+	RoomID          string              `json:"roomId"`
+	RendezvousID    string              `json:"rendezvousId"`
+	SignalURL       string              `json:"signalUrl"`
+	Title           string              `json:"title"`
+	Description     string              `json:"description"`
+	Tags            []string            `json:"tags"`
+	IsPublic        bool                `json:"isPublic"`
+	KeyEpoch        uint32              `json:"keyEpoch"`
+	OwnerPeerID     string              `json:"ownerPeerId"`
+	Moderators      []string            `json:"moderators"`
+	BannedPeers     []string            `json:"bannedPeers"`
+	OnlineCount     int                 `json:"onlineCount"`
+	UnreadCount     int                 `json:"unreadCount"`
+	IsOwner         bool                `json:"isOwner"`
+	IsModerator     bool                `json:"isModerator"`
+	IsMeshLarge     bool                `json:"isMeshLarge"`
+	UpdatedAt       int64               `json:"updatedAt"`
+	PendingTransfer *PendingTransferDTO `json:"pendingTransfer,omitempty"`
 }
 
 // RoomMemberDTO represents a peer inside a room for the members panel.
@@ -109,7 +148,7 @@ type CreateRoomRequest struct {
 
 // RoomChatPayload is the decrypted plaintext inside a RoomEnvelope.
 type RoomChatPayload struct {
-	Kind           string `json:"kind"` // "text" | "image" | "share_card" | "system"
+	Kind           string `json:"kind"` // "text" | "image" | "file" | "share_card" | "system"
 	Body           string `json:"body"`
 	ReplyToMsgID   string `json:"replyToMsgId,omitempty"`
 	AttachmentJSON string `json:"attachmentJson,omitempty"`
@@ -145,8 +184,9 @@ type CtrlMessage struct {
 	SinceTs   int64    `json:"sinceTs,omitempty"`
 	KnownIDs  []string `json:"knownIds,omitempty"`
 	Envelopes [][]byte `json:"envelopes,omitempty"`
-	// shared folders
+	// shared folders & chat files
 	ShareID      string          `json:"shareId,omitempty"`
+	FileID       string          `json:"fileId,omitempty"`
 	ManifestHash string          `json:"manifestHash,omitempty"`
 	ShareJSON    []byte          `json:"shareJson,omitempty"`
 	IsSeeding    bool              `json:"isSeeding,omitempty"`
@@ -157,6 +197,13 @@ type CtrlMessage struct {
 	Compressed   bool            `json:"compressed,omitempty"`
 	// media requests
 	MediaHash string `json:"mediaHash,omitempty"`
+	// metadata & reviews P2P sync
+	MetaReqID       string `json:"metaReqId,omitempty"`
+	MetaPayload     []byte `json:"metaPayload,omitempty"`
+	MetaChunkIndex  int    `json:"metaChunkIndex,omitempty"`
+	MetaTotalChunks int    `json:"metaTotalChunks,omitempty"`
+	// room ownership transfer decline
+	OwnershipDecline *OwnershipDeclineNotice `json:"ownershipDecline,omitempty"`
 }
 
 // ShareTombstone is a signed Ed25519 deletion record preventing offline peers from resurrecting deleted shares.
@@ -172,14 +219,19 @@ type ShareTombstone struct {
 
 // MediaFrame is sent over the "media" DataChannel.
 type MediaFrame struct {
-	Type       string `json:"type"` // "media_req" | "media_chunk" | "media_err"
-	Hash       string `json:"hash"`
-	MimeType   string `json:"mimeType,omitempty"`
-	TotalSize  int    `json:"totalSize,omitempty"`
-	ChunkIndex int    `json:"chunkIndex,omitempty"`
-	TotalChunk int    `json:"totalChunks,omitempty"`
-	Data       []byte `json:"data,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Type        string `json:"type"` // "media_req" | "media_chunk" | "media_err" | "steam_img_req" | "steam_img_chunk" | "steam_img_err"
+	Hash        string `json:"hash"`
+	ReqID       string `json:"reqId,omitempty"`
+	URLKey      string `json:"urlKey,omitempty"`
+	AppID       int    `json:"appId,omitempty"`
+	AssetKind   string `json:"assetKind,omitempty"`
+	ContentHash string `json:"contentHash,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+	TotalSize   int    `json:"totalSize,omitempty"`
+	ChunkIndex  int    `json:"chunkIndex,omitempty"`
+	TotalChunk  int    `json:"totalChunks,omitempty"`
+	Data        []byte `json:"data,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SignalTestResult reports latency and capabilities of a signaling server URL.
@@ -329,10 +381,69 @@ type UploadSessionDTO struct {
 // CommunityNotifyEvent describes a live incoming room message or DM eligible for sound/OS alerts.
 type CommunityNotifyEvent struct {
 	Kind      string `json:"kind"` // "room" | "dm"
+	MsgID     string `json:"msgId,omitempty"`
 	RoomID    string `json:"roomId,omitempty"`
 	RoomTitle string `json:"roomTitle,omitempty"`
 	PeerID    string `json:"peerId"`
 	Sender    string `json:"sender"`
-	MsgKind   string `json:"msgKind"` // "text" | "image" | "share_card" | "system"
+	MsgKind   string `json:"msgKind"` // "text" | "image" | "file" | "share_card" | "system"
 	Body      string `json:"body"`
+	Mentioned bool   `json:"mentioned,omitempty"`
+}
+
+// ChatFileManifest is the Ed25519-signed piece-hash manifest for a single chat/DM file.
+type ChatFileManifest struct {
+	FileID         string   `json:"fileId"`
+	Scope          string   `json:"scope"` // "room" | "dm"
+	RoomID         string   `json:"roomId,omitempty"`
+	OwnerPeerID    string   `json:"ownerPeerId"`
+	OwnerPubKey    string   `json:"ownerPubKey"` // base64 Ed25519 pubkey
+	ManifestHash   string   `json:"manifestHash"`
+	FileName       string   `json:"fileName"`
+	TotalBytes     int64    `json:"totalBytes"`
+	PieceSize      int64    `json:"pieceSize"`
+	PieceCount     int      `json:"pieceCount"`
+	PieceHashes    []string `json:"pieceHashes"`
+	FileBLAKE3     string   `json:"fileBlake3"`
+	CreatedAt      int64    `json:"createdAt"`
+	OwnerSignature string   `json:"ownerSignature"`
+}
+
+// ChatFileAttachment is the compact JSON payload carried inside RoomChatPayload/DMPayload.AttachmentJSON.
+type ChatFileAttachment struct {
+	FileID            string        `json:"fileId"`
+	ManifestHash      string        `json:"manifestHash"`
+	Name              string        `json:"name"`
+	Size              int64         `json:"size"`
+	PieceSize         int64         `json:"pieceSize"`
+	PieceCount        int           `json:"pieceCount"`
+	Mime              string        `json:"mime,omitempty"`
+	RiskLevel         FileRiskLevel `json:"riskLevel,omitempty"`
+	FileKey           string        `json:"fileKey"` // base64 32-byte per-file encryption key
+	InlinePieceHashes []string      `json:"inlinePieceHashes,omitempty"`
+	FileBLAKE3        string        `json:"fileBlake3,omitempty"`
+}
+
+// ChatFileStatusDTO reports local file state, independent risk assessment, and online seeders for UI.
+type ChatFileStatusDTO struct {
+	FileID        string        `json:"fileId"`
+	ManifestHash  string        `json:"manifestHash"`
+	FileName      string        `json:"fileName"`
+	LocalPath     string        `json:"localPath,omitempty"`
+	LocalExists   bool          `json:"localExists"`
+	IsSeeding     bool          `json:"isSeeding"`
+	OnlineSeeders int           `json:"onlineSeeders"`
+	RiskLevel     FileRiskLevel `json:"riskLevel"`
+	RiskReason    string        `json:"riskReason,omitempty"`
+}
+
+// ChatFileIndexProgressEvent reports streaming BLAKE3 hashing progress for large chat files.
+type ChatFileIndexProgressEvent struct {
+	Scope     string  `json:"scope"` // "room" | "dm"
+	TargetID  string  `json:"targetId"`
+	FileName  string  `json:"fileName"`
+	Processed int64   `json:"processed"`
+	Total     int64   `json:"total"`
+	Percent   float64 `json:"percent"`
+	Done      bool    `json:"done"`
 }

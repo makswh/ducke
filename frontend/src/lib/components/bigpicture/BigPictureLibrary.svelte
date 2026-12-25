@@ -16,8 +16,8 @@
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
-  import { GetFavorites } from '../../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../../wailsjs/runtime/runtime';
+  import { GetFavorites } from '../../../../bindings/gamevault/app';
+  import { EventsOn } from '../../wails/runtime';
   import {
     buildCatalogIndex,
     enrichFavoriteEntity,

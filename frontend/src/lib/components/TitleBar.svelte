@@ -6,9 +6,10 @@
     WindowMinimise,
     WindowToggleMaximise,
     WindowIsMaximised,
+    WindowClose,
     Quit
-  } from '../../../wailsjs/runtime/runtime';
-  import { QuitApp } from '../../../wailsjs/go/main/App';
+  } from '../wails/runtime';
+  import { QuitApp } from '../../../bindings/gamevault/app';
 
   let {
     onToggleBigPicture = () => {},
@@ -65,7 +66,7 @@
 
   function handleClose() {
     try {
-      Quit();
+      WindowClose();
     } catch (e) {
       console.error(e);
     }
@@ -96,7 +97,7 @@
 <!-- Lightweight Seamless Window Titlebar (40px, no bottom border) -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
-  class="h-10 w-full bg-canvas flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
+  class="h-10 w-full bg-canvas theme-chrome-top flex items-center justify-between select-none z-50 flex-shrink-0 px-3"
   style="--wails-draggable: drag;"
   ondblclick={handleToggleMaximise}
 >

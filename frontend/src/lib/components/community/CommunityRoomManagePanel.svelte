@@ -16,9 +16,10 @@
     SignOut,
     MagnifyingGlass,
     X,
-    Warning
+    Warning,
+    Crown
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
@@ -31,7 +32,9 @@
     onRefreshRoom = () => {},
     onRefreshMembers = () => {},
     onRefreshShares = () => {},
-    onLeaveRoom = () => {},
+    onOpenTransferModal = () => {},
+    onOpenLeaveModal = () => {},
+    onOpenDeleteModal = () => {},
     onToast = (_msg: string) => {}
   }: {
     room: RoomSummary;
@@ -40,7 +43,9 @@
     onRefreshRoom: () => void;
     onRefreshMembers: () => void;
     onRefreshShares: () => void;
-    onLeaveRoom: () => void;
+    onOpenTransferModal: () => void;
+    onOpenLeaveModal: () => void;
+    onOpenDeleteModal: () => void;
     onToast: (msg: string) => void;
   } = $props();
 
@@ -314,14 +319,19 @@
     }
   }
 
-  function handleLeaveClick() {
-    if (!confirmLeave) {
-      confirmLeave = true;
-      scheduleConfirmClear('leave');
-      return;
+  async function cancelPendingTransfer() {
+    busyKey = 'cancel-transfer';
+    errorMsg = '';
+    try {
+      await AppAPI.CancelRoomOwnershipOffer(room.roomId);
+      await communityStore.refreshRooms();
+      onRefreshRoom();
+      onToast('Предложение о передаче прав отозвано');
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    } finally {
+      busyKey = null;
     }
-    confirmLeave = false;
-    onLeaveRoom();
   }
 </script>
 
@@ -787,25 +797,87 @@
           </button>
         </section>
 
+        <!-- Ownership Transfer (owner only) -->
+        {#if room.isOwner}
+          <section class="space-y-2.5 pt-5 border-t border-white/[0.06]">
+            <div class="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-white/45">
+              <Crown size={13} class="text-accent" />
+              <span>Передача прав владельца</span>
+            </div>
+            {#if room.pendingTransfer}
+              <p class="text-xs text-white/65 leading-relaxed">
+                Ожидается подтверждение от <span class="text-white font-medium">{room.pendingTransfer.toNickname}</span>. После принятия вы останетесь модератором и сможете выйти без потери комнаты.
+              </p>
+              <button
+                type="button"
+                disabled={busyKey === 'cancel-transfer'}
+                onclick={cancelPendingTransfer}
+                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/15 text-xs font-medium text-white/75 hover:text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <ArrowCounterClockwise size={13} />
+                <span>Отозвать предложение</span>
+              </button>
+            {:else}
+              <p class="text-xs text-white/45 leading-relaxed">
+                Владелец не может покинуть комнату с участниками. Выберите преемника — права перейдут после его подтверждения.
+              </p>
+              <button
+                type="button"
+                onclick={onOpenTransferModal}
+                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/85 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Crown size={13} />
+                <span>Выбрать нового владельца…</span>
+              </button>
+            {/if}
+          </section>
+        {/if}
+
         <!-- Danger Zone -->
         <section class="space-y-2.5 pt-5 border-t border-white/[0.06]">
           <div class="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-rose-300/80">
             <Warning size={13} />
-            <span>Выход из комнаты</span>
+            <span>{room.isOwner ? 'Удаление комнаты' : 'Выход из комнаты'}</span>
           </div>
-          <p class="text-xs text-white/45 leading-relaxed">
-            Удаляет локальную историю и ключи этой комнаты. Если комната публичная, карточка будет снята с каталога.
-          </p>
-          <button
-            type="button"
-            onclick={handleLeaveClick}
-            class="h-8 px-3.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer {confirmLeave
-              ? 'bg-rose-500/25 text-rose-300'
-              : 'bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300'}"
-          >
-            <SignOut size={13} />
-            <span>{confirmLeave ? 'Точно покинуть?' : 'Покинуть комнату'}</span>
-          </button>
+          {#if room.isOwner}
+            {#if members.length > 1 || room.onlineCount > 1}
+              <p class="text-xs text-white/45 leading-relaxed">
+                В комнате есть другие участники — удаление и выход заблокированы, чтобы не потерять общий контент. Сначала передайте права владельца.
+              </p>
+              <button
+                type="button"
+                onclick={onOpenTransferModal}
+                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Crown size={13} />
+                <span>Передать права и выйти…</span>
+              </button>
+            {:else}
+              <p class="text-xs text-white/45 leading-relaxed">
+                Если в комнате больше нет других участников, её можно удалить безвозвратно с подтверждением по названию и таймером безопасности.
+              </p>
+              <button
+                type="button"
+                onclick={onOpenDeleteModal}
+                class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Trash size={13} />
+                <span>Удалить комнату…</span>
+              </button>
+            {/if}
+          {:else}
+            <p class="text-xs text-white/45 leading-relaxed">
+              Удаляет локальную историю и ключи этой комнаты только на вашем устройстве. Сама комната останется у остальных участников.
+            </p>
+            <button
+              type="button"
+              onclick={onOpenLeaveModal}
+              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <SignOut size={13} />
+              <span>Покинуть комнату…</span>
+            </button>
+          {/if}
         </section>
       </div>
     {/if}

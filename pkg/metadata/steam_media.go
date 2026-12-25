@@ -36,6 +36,9 @@ func (s *SteamService) FetchGameIconCtx(ctx context.Context, appID int, gameTitl
 			return cached
 		}
 	}
+	if s.isCommunityOnly() {
+		return ""
+	}
 
 	cleanTitle := remote.SanitizeForSteamSearch(gameTitle)
 	if cleanTitle == "" {
@@ -130,6 +133,9 @@ func (s *SteamService) FetchAppTagsCtx(ctx context.Context, appID int, priority 
 		if tags, ok := s.memCache.GetTags(appID); ok {
 			return tags
 		}
+	}
+	if s.isCommunityOnly() {
+		return nil
 	}
 
 	key := fmt.Sprintf("tags:%d", appID)
@@ -245,6 +251,9 @@ func IsHorizontalAsset(url string) bool {
 
 // GetSteamGridCover returns a portrait 600x900 cover from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridCover(title string) (string, error) {
+	if s.isCommunityOnly() {
+		return "", ErrCommunityOnlyMiss
+	}
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")
 	}
@@ -267,6 +276,9 @@ func (s *SteamService) GetSteamGridCover(title string) (string, error) {
 
 // GetSteamGridBanner returns a landscape or portrait banner/cover from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridBanner(title string) (string, error) {
+	if s.isCommunityOnly() {
+		return "", ErrCommunityOnlyMiss
+	}
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")
 	}
@@ -298,6 +310,9 @@ func (s *SteamService) GetSteamGridBanner(title string) (string, error) {
 
 // GetSteamGridLogo returns a transparent logo from SteamGridDB for the given title.
 func (s *SteamService) GetSteamGridLogo(title string) (string, error) {
+	if s.isCommunityOnly() {
+		return "", ErrCommunityOnlyMiss
+	}
 	if s.sgdb == nil {
 		return "", fmt.Errorf("steamgriddb service not initialized")
 	}

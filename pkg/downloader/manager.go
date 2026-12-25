@@ -26,6 +26,8 @@ type DownloadManager struct {
 	torrentEngine          *TorrentEngine
 	p2pEngine              P2PTransferEngine
 	countryFilter          *geoip.CountryFilter
+	downloadLimiter        *RateLimiter
+	uploadLimiter          *RateLimiter
 	scraper                *TrackerScraper
 	ticker                 *time.Ticker
 	stopTicker             chan struct{}
@@ -40,7 +42,6 @@ func NewDownloadManager(
 	onListChanged ...func(),
 ) *DownloadManager {
 	settings := cfgManager.GetSettings()
-
 	geoDB, isCustomGeo, geoErr := geoip.LoadDatabase(cfgManager.AppDir())
 	if geoErr != nil {
 		log.Printf("[GeoIP] Warning: failed to load GeoIP database: %v", geoErr)
@@ -50,8 +51,28 @@ func NewDownloadManager(
 			v4, v6, cc, isCustomGeo)
 	}
 	countryFilter := geoip.NewCountryFilter(geoDB, settings.TorrentAllowedCountries, isCustomGeo)
+	countryFilter.SetPolicy(settings.TorrentAllowedCountries, settings.CountryAllowLAN, settings.CountryStrictMode)
+	return NewDownloadManagerWithFilter(db, cfgManager, countryFilter, onEvent, onListChanged...)
+}
 
-	te, err := NewTorrentEngine(settings.DownloadPath, settings.MaxSpeedKBps, countryFilter)
+// NewDownloadManagerWithFilter creates a DownloadManager sharing an app-level CountryFilter.
+func NewDownloadManagerWithFilter(
+	db *database.Database,
+	cfgManager *config.ConfigManager,
+	countryFilter *geoip.CountryFilter,
+	onEvent func(event DownloadProgressEvent),
+	onListChanged ...func(),
+) *DownloadManager {
+	settings := cfgManager.GetSettings()
+	if countryFilter == nil {
+		countryFilter = geoip.NewCountryFilter(nil, settings.TorrentAllowedCountries, false)
+		countryFilter.SetPolicy(settings.TorrentAllowedCountries, settings.CountryAllowLAN, settings.CountryStrictMode)
+	}
+
+	downloadLimiter := NewSharedRateLimiter(settings.MaxSpeedKBps)
+	uploadLimiter := NewSharedRateLimiter(settings.MaxUploadSpeedKBps)
+
+	te, err := NewTorrentEngineWithLimiters(settings.DownloadPath, downloadLimiter, uploadLimiter, countryFilter)
 	if err != nil {
 		log.Printf("[Downloader] Warning: failed to init torrent engine: %v", err)
 	}
@@ -70,6 +91,8 @@ func NewDownloadManager(
 		onListChanged:          listChangedCb,
 		torrentEngine:          te,
 		countryFilter:          countryFilter,
+		downloadLimiter:        downloadLimiter,
+		uploadLimiter:          uploadLimiter,
 		scraper:                NewTrackerScraper(),
 		stopTicker:             make(chan struct{}),
 		torrentMetadataTimeout: defaultTorrentMetadataTimeout,

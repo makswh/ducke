@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -437,6 +439,20 @@ func TestCommunityE2E_SignalTestAndDisconnectState(t *testing.T) {
 	}
 }
 
+func makeTestPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	_, _ = rand.Read(img.Pix)
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png encode failed: %v", err)
+	}
+	return buf.Bytes()
+}
+
 func TestCommunityE2E_OfflineDMOutboxAndMediaTransfer(t *testing.T) {
 	wsURL := startLoopbackSignal(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -468,10 +484,9 @@ func TestCommunityE2E_OfflineDMOutboxAndMediaTransfer(t *testing.T) {
 		return alice.mesh.IsPeerConnected(bob.id.PeerID) && bob.mesh.IsPeerConnected(alice.id.PeerID)
 	})
 
-	// 1. E2EE Image Transfer (180 KiB) over WebRTC media DataChannel.
-	imgBytes := make([]byte, 180*1024)
-	_, _ = rand.Read(imgBytes)
-	imgPath := filepath.Join(t.TempDir(), "test.bin")
+	// 1. E2EE Image Transfer (valid PNG) over WebRTC media DataChannel.
+	imgBytes := makeTestPNG(t, 256, 256)
+	imgPath := filepath.Join(t.TempDir(), "test.png")
 	_ = os.WriteFile(imgPath, imgBytes, 0644)
 
 	imgMsg, err := alice.SendRoomImage(room.RoomID, imgPath, "Скриншот")
@@ -558,12 +573,13 @@ func TestCommunityE2E_RelayTurnBlocksFilesAndMedia(t *testing.T) {
 		return alice.mesh.IsPeerConnected(bob.id.PeerID) && bob.mesh.IsPeerConnected(alice.id.PeerID)
 	})
 
-	// Cache a media blob on Alice and share a folder.
-	blob := bytes.Repeat([]byte("IMG"), 2000)
+	// Cache a valid media image on Alice, scope it to the room, and share a folder.
+	blob := makeTestPNG(t, 64, 64)
 	mediaHash, err := alice.StoreLocalMedia(blob, MaxMediaImageBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
+	alice.recordMediaScope(mediaHash, false, room.RoomID, "")
 	srcDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(srcDir, "a.bin"), bytes.Repeat([]byte("G"), 80000), 0644)
 	shareDTO, err := alice.IndexAndPublishFolder(ctx, CreateShareRequest{

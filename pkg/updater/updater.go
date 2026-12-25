@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gamevault/pkg/geoip"
 )
 
 const (
@@ -50,6 +52,7 @@ type Updater struct {
 	HTTPClient     *http.Client
 	DownloadClient *http.Client
 	BeforeExit     func()
+	countryFilter  *geoip.CountryFilter
 
 	mu               sync.Mutex
 	status           UpdateStatus
@@ -98,6 +101,46 @@ func NewUpdater(repo, currentVersion, appDataDir string) *Updater {
 	}
 	go u.cleanupStaleArtifacts()
 	return u
+}
+
+// SetCountryFilter attaches a GeoIP filter to updater check and download HTTP transports.
+func (u *Updater) SetCountryFilter(f *geoip.CountryFilter) {
+	u.mu.Lock()
+	u.countryFilter = f
+	u.mu.Unlock()
+	if f == nil {
+		return
+	}
+	dialCtx := f.DialContextFor(geoip.SubsystemCatalog)
+	if u.HTTPClient != nil {
+		if tr, ok := u.HTTPClient.Transport.(*http.Transport); ok && tr != nil {
+			tr.DialContext = dialCtx
+			tr.CloseIdleConnections()
+		} else {
+			u.HTTPClient.Transport = &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
+				DialContext:         dialCtx,
+				TLSHandshakeTimeout: 15 * time.Second,
+				IdleConnTimeout:     60 * time.Second,
+			}
+		}
+	}
+	if u.DownloadClient != nil {
+		if tr, ok := u.DownloadClient.Transport.(*http.Transport); ok && tr != nil {
+			tr.DialContext = dialCtx
+			tr.CloseIdleConnections()
+		}
+	}
+}
+
+// CloseIdleConnections closes pooled HTTP connections after a GeoIP policy change.
+func (u *Updater) CloseIdleConnections() {
+	if u.HTTPClient != nil {
+		u.HTTPClient.CloseIdleConnections()
+	}
+	if u.DownloadClient != nil {
+		u.DownloadClient.CloseIdleConnections()
+	}
 }
 
 func (u *Updater) cleanupStaleArtifacts() {

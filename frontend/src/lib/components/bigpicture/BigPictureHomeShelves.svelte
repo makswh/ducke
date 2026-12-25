@@ -45,8 +45,8 @@
     GetGameDetails,
     GetGameMovies,
     EnrichGameNow
-  } from '../../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../../wailsjs/runtime/runtime';
+  } from '../../../../bindings/gamevault/app';
+  import { EventsOn } from '../../wails/runtime';
   import type { SteamMovie } from '../../types/game';
 
   type HomeFilter = 'all' | 'installed' | 'favorites' | 'catalog' | 'torrents';

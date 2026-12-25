@@ -16,7 +16,7 @@
     EyeSlash
   } from 'phosphor-svelte';
   import { sound } from '../navigation/audio';
-  import * as AppAPI from '../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../bindings/gamevault/app';
 
   interface TorrentSourceItem {
     id: string;

@@ -11,7 +11,10 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"gamevault/pkg/geoip"
 )
 
 var (
@@ -21,9 +24,23 @@ var (
 	// Shared direct HTTP client for DoH lookups to avoid per-lookup transport leaks
 	dohHTTPClient = &http.Client{Timeout: 4 * time.Second}
 
+	ddlCountryFilter atomic.Pointer[geoip.CountryFilter]
+
 	sharedResilientTransportOnce sync.Once
 	sharedResilientTransport     *http.Transport
 )
+
+// SetCountryFilter attaches the shared GeoIP filter to all DDL HTTP & DoH connections.
+func SetCountryFilter(f *geoip.CountryFilter) {
+	ddlCountryFilter.Store(f)
+}
+
+// CloseIdleConnections drops pooled DDL HTTP connections (call after changing country policy).
+func CloseIdleConnections() {
+	if sharedResilientTransport != nil {
+		sharedResilientTransport.CloseIdleConnections()
+	}
+}
 
 type dohEntry struct {
 	ips     []string
@@ -53,6 +70,11 @@ func ResolveHostDoH(ctx context.Context, host string) ([]string, error) {
 	if err == nil && len(ips) > 0 {
 		cacheIPs(hostKey, ips, 10*time.Minute)
 		return ips, nil
+	}
+
+	// In strict country mode, do not fall back to external DoH services (Cloudflare/Google).
+	if cf := ddlCountryFilter.Load(); cf != nil && cf.IsActive() && cf.IsStrictMode() {
+		return nil, fmt.Errorf("geoip strict mode: system DNS failed for %s: %v", hostKey, err)
 	}
 
 	// 3. Fallback to Cloudflare DoH
@@ -149,17 +171,40 @@ func getResilientTransport() *http.Transport {
 					return dialer.DialContext(ctx, network, addr)
 				}
 
-				if net.ParseIP(host) != nil {
+				cf := ddlCountryFilter.Load()
+				filterActive := cf != nil && cf.IsActive()
+
+				if parsed := net.ParseIP(host); parsed != nil {
+					if filterActive && cf.IsIPBlockedFor(geoip.SubsystemDDL, parsed) {
+						return nil, fmt.Errorf("geoip filter (ddl): blocked connection to %s (country not allowed)", parsed.String())
+					}
 					return dialer.DialContext(ctx, network, addr)
 				}
 
 				ips, err := ResolveHostDoH(ctx, host)
 				if err != nil || len(ips) == 0 {
+					if filterActive {
+						return cf.DialContextFor(geoip.SubsystemDDL)(ctx, network, addr)
+					}
 					return dialer.DialContext(ctx, network, addr)
 				}
 
+				var allowedIPs []string
+				for _, ipStr := range ips {
+					if filterActive {
+						p := net.ParseIP(ipStr)
+						if p == nil || cf.IsIPBlockedFor(geoip.SubsystemDDL, p) {
+							continue
+						}
+					}
+					allowedIPs = append(allowedIPs, ipStr)
+				}
+				if filterActive && len(allowedIPs) == 0 {
+					return nil, fmt.Errorf("geoip filter (ddl): сервер %s находится вне разрешённых стран", host)
+				}
+
 				var lastErr error
-				for _, ip := range ips {
+				for _, ip := range allowedIPs {
 					targetAddr := net.JoinHostPort(ip, port)
 					ipCtx, ipCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 					conn, dErr := dialer.DialContext(ipCtx, network, targetAddr)

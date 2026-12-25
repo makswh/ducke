@@ -24,8 +24,8 @@
   import BigPictureDetailModal from './detail/BigPictureDetailModal.svelte';
   import BigPictureDownloadWizard from './detail/BigPictureDownloadWizard.svelte';
   import BigPictureSteamLinkModal from './detail/BigPictureSteamLinkModal.svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
-  import { BrowserOpenURL } from '../../../../wailsjs/runtime/runtime';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import { BrowserOpenURL } from '../../wails/runtime';
   import type {
     GameEntity,
     SteamMovie,
@@ -125,9 +125,6 @@
   let switchSequence = 0;
 
   function getAppAPI(): any {
-    if (typeof window !== 'undefined' && (window as any)?.go?.main?.App) {
-      return (window as any).go.main.App;
-    }
     return AppAPI;
   }
 

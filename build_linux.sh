@@ -10,9 +10,9 @@ echo "===================================================="
 echo "=== Step 1: Toolchain Verification               ==="
 echo "===================================================="
 echo "Go:          $(go version)"
-echo "Wails:       $(wails version)"
+echo "Wails3:      $(wails3 version 2>/dev/null || echo 'not installed (using go build)')"
 echo "GCC:         $(gcc --version | head -n 1)"
-echo "WebKit:      $(pkg-config --modversion webkit2gtk-4.1)"
+echo "WebKit:      $(pkg-config --modversion webkitgtk-6.0 2>/dev/null || pkg-config --modversion webkit2gtk-4.1 2>/dev/null || echo 'unknown')"
 echo "Flatpak:     $(flatpak --version)"
 echo "Project Dir: ${PROJECT_DIR}"
 
@@ -21,7 +21,10 @@ echo "===================================================="
 echo "=== Step 2: Compiling Linux Binary (AMD64)       ==="
 echo "===================================================="
 cd "${PROJECT_DIR}"
-wails build -platform linux/amd64 -tags webkit2_41 -s -clean=false
+mkdir -p "${PROJECT_DIR}/build/bin"
+# Wails v3 defaults to GTK4/webkitgtk-6.0; set DUCKE_LINUX_TAGS="production,gtk3" for legacy GTK3/webkit2gtk-4.1.
+LINUX_TAGS="${DUCKE_LINUX_TAGS:-production}"
+CGO_ENABLED=1 go build -tags "${LINUX_TAGS}" -ldflags "-s -w" -o "${PROJECT_DIR}/build/bin/Ducke" .
 
 echo ""
 echo "===================================================="

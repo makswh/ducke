@@ -11,14 +11,33 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/config"
+	"gamevault/pkg/geoip"
 
 	"github.com/jlaffaye/ftp"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
+
+var globalCountryFilter atomic.Pointer[geoip.CountryFilter]
+
+// SetCountryFilter configures the shared GeoIP filter for all FTP/FTPS/SFTP connections.
+func SetCountryFilter(f *geoip.CountryFilter) {
+	globalCountryFilter.Store(f)
+}
+
+func dialRemoteTCP(network, addr string, timeout time.Duration) (net.Conn, error) {
+	if cf := globalCountryFilter.Load(); cf != nil && cf.IsActive() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return cf.DialContextFor(geoip.SubsystemFTP)(ctx, network, addr)
+	}
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 15 * time.Second}
+	return dialer.Dial(network, addr)
+}
 
 // ScanProgressCallback reports progress during repository scanning
 type ScanProgressCallback func(foundCount int, currentPath string)
@@ -78,10 +97,16 @@ func (s *SFTPClient) Connect(cfg config.ServerConfig) error {
 	}
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	conn, err := ssh.Dial("tcp", addr, sshConfig)
+	rawConn, err := dialRemoteTCP("tcp", addr, 12*time.Second)
 	if err != nil {
-		return fmt.Errorf("SFTP SSH connection failed to %s: %w", addr, err)
+		return fmt.Errorf("SFTP connection failed to %s: %w", addr, err)
 	}
+	sshConn, chans, reqs, err := ssh.NewClientConn(rawConn, addr, sshConfig)
+	if err != nil {
+		_ = rawConn.Close()
+		return fmt.Errorf("SFTP SSH handshake failed to %s: %w", addr, err)
+	}
+	conn := ssh.NewClient(sshConn, chans, reqs)
 
 	sc, err := sftp.NewClient(conn)
 	if err != nil {
@@ -274,6 +299,9 @@ func (f *FTPClient) Connect(cfg config.ServerConfig) error {
 
 	baseOpts := []ftp.DialOption{
 		ftp.DialWithDialer(dialer),
+		ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+			return dialRemoteTCP(network, address, 10*time.Second)
+		}),
 		ftp.DialWithTimeout(10 * time.Second),
 		ftp.DialWithDisabledEPSV(true),
 		ftp.DialWithTrustPasvIP(false),

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gamevault/pkg/database"
+	"gamevault/pkg/geoip"
 )
 
 var (
@@ -81,6 +82,24 @@ func NewStopGameService(db *database.Database) *StopGameService {
 			Transport: tr,
 			Timeout:   15 * time.Second,
 		},
+	}
+}
+
+// SetCountryFilter attaches a GeoIP filter to StopGame HTTP requests.
+func (s *StopGameService) SetCountryFilter(f *geoip.CountryFilter) {
+	if s == nil || s.client == nil || f == nil {
+		return
+	}
+	if tr, ok := s.client.Transport.(*http.Transport); ok && tr != nil {
+		tr.DialContext = f.DialContextFor(geoip.SubsystemCatalog)
+		tr.CloseIdleConnections()
+	}
+}
+
+// CloseIdleConnections drops pooled StopGame HTTP connections.
+func (s *StopGameService) CloseIdleConnections() {
+	if s != nil && s.client != nil {
+		s.client.CloseIdleConnections()
 	}
 }
 

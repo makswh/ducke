@@ -15,6 +15,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"gamevault/pkg/community/crypto"
+	"gamevault/pkg/geoip"
 	"gamevault/pkg/signalproto"
 )
 
@@ -53,9 +54,15 @@ type SignalClient struct {
 	pending   map[string]chan signalproto.Envelope
 	reqSeq    atomic.Uint64
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx           context.Context
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
+	countryFilter atomic.Pointer[geoip.CountryFilter]
+}
+
+// SetCountryFilter attaches a GeoIP filter applied to signaling WSS connections when strict mode is enabled.
+func (sc *SignalClient) SetCountryFilter(f *geoip.CountryFilter) {
+	sc.countryFilter.Store(f)
 }
 
 // NewSignalClient constructs a SignalClient (call Start to connect).
@@ -152,6 +159,9 @@ func (sc *SignalClient) runLoop() {
 
 func (sc *SignalClient) connectAndServe(onAuthenticated func()) error {
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	if cf := sc.countryFilter.Load(); cf != nil && cf.IsActive() && cf.IsStrictMode() {
+		dialer.NetDialContext = cf.ServiceDialContext()
+	}
 	conn, _, err := dialer.DialContext(sc.ctx, sc.url, nil)
 	if err != nil {
 		return err
@@ -436,6 +446,11 @@ func (sc *SignalClient) SendSignal(p signalproto.SignalPayload) error {
 // PublishPublicRoom publishes/refreshes a signed public room card.
 func (sc *SignalClient) PublishPublicRoom(card signalproto.PublicRoomCard) error {
 	return sc.send(signalproto.TypePublishPublicRoom, "", signalproto.PublishPublicRoomPayload{Card: card})
+}
+
+// PublishPublicRoomWithManifest lets a moderator refresh a public card for an offline owner.
+func (sc *SignalClient) PublishPublicRoomWithManifest(card signalproto.PublicRoomCard, manifestJSON string) error {
+	return sc.send(signalproto.TypePublishPublicRoom, "", signalproto.PublishPublicRoomPayload{Card: card, ManifestJSON: manifestJSON})
 }
 
 // UnpublishPublicRoom removes an owned public room card.

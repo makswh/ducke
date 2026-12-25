@@ -15,9 +15,10 @@
   } from 'phosphor-svelte';
   import { downloadsStore } from '../stores/downloads.svelte';
   import { formatSpeedRu, formatEta } from '../utils/downloadFormatters';
-  import { GetDiskSpaceInfo, GetStorageDrives } from '../../../wailsjs/go/main/App';
-  import { WindowGetSize, WindowSetSize, WindowIsMaximised } from '../../../wailsjs/runtime/runtime';
-  import type { main, downloader } from '../../../wailsjs/go/models';
+  import { GetDiskSpaceInfo, GetStorageDrives } from '../../../bindings/gamevault/app';
+  import { WindowGetSize, WindowSetSize, WindowIsMaximised } from '../wails/runtime';
+  import type * as main from '../../../bindings/gamevault/models';
+  import type * as downloader from '../../../bindings/gamevault/pkg/downloader/models';
 
   let {
     gamesCount = 0,
@@ -314,7 +315,7 @@
 
 <footer
   bind:this={rootEl}
-  class="relative h-7 w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 bg-canvas text-[11px] text-white/40 select-none flex-shrink-0 z-30"
+  class="relative h-7 w-full grid grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 bg-canvas theme-chrome-bottom text-[11px] text-white/40 select-none flex-shrink-0 z-30"
 >
   <!-- Left Zone: Catalog Count & Active Metadata Progress -->
   <div class="flex items-center gap-2 min-w-0 justify-self-start overflow-hidden max-w-full">

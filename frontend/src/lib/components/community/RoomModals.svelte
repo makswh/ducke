@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { ArrowLeft, Users, Lock, Globe, MagnifyingGlass } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import type { PublicRoomCard } from '../../types/community';
 

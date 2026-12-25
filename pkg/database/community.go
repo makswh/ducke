@@ -41,7 +41,7 @@ type CommunityMessageRecord struct {
 	KeyEpoch       uint32 `json:"keyEpoch"`
 	LamportClock   uint64 `json:"lamportClock"`
 	Timestamp      int64  `json:"timestamp"`
-	Kind           string `json:"kind"` // "text" | "image" | "share_card" | "system"
+	Kind           string `json:"kind"` // "text" | "image" | "file" | "share_card" | "system"
 	Body           string `json:"body"`
 	ReplyToMsgID   string `json:"replyToMsgId,omitempty"`
 	AttachmentJSON string `json:"attachmentJson,omitempty"`
@@ -55,7 +55,7 @@ type CommunityDMRecord struct {
 	PeerID         string `json:"peerId"`    // remote conversation partner
 	Direction      string `json:"direction"` // "in" | "out"
 	Timestamp      int64  `json:"timestamp"`
-	Kind           string `json:"kind"` // "text" | "image"
+	Kind           string `json:"kind"` // "text" | "image" | "file"
 	Body           string `json:"body"`
 	ReplyToMsgID   string `json:"replyToMsgId,omitempty"`
 	AttachmentJSON string `json:"attachmentJson,omitempty"`
@@ -760,6 +760,27 @@ func (d *Database) GetRoomShareTombstones(roomID string) ([]CommunityShareTombst
 	return out, nil
 }
 
+// CommunityChatFileRecord stores metadata, per-file encryption key, signed manifest,
+// and local seeding state for direct chat/DM file attachments.
+type CommunityChatFileRecord struct {
+	FileID       string `json:"fileId"`
+	Scope        string `json:"scope"` // "room" | "dm"
+	RoomID       string `json:"roomId"`
+	PeerID       string `json:"peerId"` // remote conversation partner for DM
+	SenderPeerID string `json:"senderPeerId"`
+	MsgID        string `json:"msgId"`
+	ManifestHash string `json:"manifestHash"`
+	FileName     string `json:"fileName"`
+	TotalBytes   int64  `json:"totalBytes"`
+	PieceSize    int64  `json:"pieceSize"`
+	PieceCount   int    `json:"pieceCount"`
+	FileKey      []byte `json:"-"`
+	ManifestJSON string `json:"manifestJson,omitempty"`
+	LocalPath    string `json:"localPath,omitempty"`
+	IsSeeding    bool   `json:"isSeeding"`
+	CreatedAt    int64  `json:"createdAt"`
+}
+
 func (d *Database) PruneOldShareTombstones(beforeTs int64) error {
 	return withRetry(func() error {
 		d.writeMu.Lock()
@@ -767,4 +788,201 @@ func (d *Database) PruneOldShareTombstones(beforeTs int64) error {
 		_, err := d.db.Exec(`DELETE FROM community_share_tombstones WHERE deleted_at < ?`, beforeTs)
 		return err
 	}, 3)
+}
+
+func (d *Database) UpsertCommunityChatFile(r CommunityChatFileRecord) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		if r.CreatedAt == 0 {
+			r.CreatedAt = time.Now().Unix()
+		}
+		isSeed := 0
+		if r.IsSeeding {
+			isSeed = 1
+		}
+		_, err := d.db.Exec(`
+			INSERT INTO community_chat_files (
+				file_id, scope, room_id, peer_id, sender_peer_id, msg_id,
+				manifest_hash, file_name, total_bytes, piece_size, piece_count,
+				file_key, manifest_json, local_path, is_seeding, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(file_id) DO UPDATE SET
+				msg_id = CASE WHEN excluded.msg_id != '' THEN excluded.msg_id ELSE community_chat_files.msg_id END,
+				manifest_json = CASE WHEN excluded.manifest_json != '' THEN excluded.manifest_json ELSE community_chat_files.manifest_json END,
+				local_path = CASE WHEN excluded.local_path != '' THEN excluded.local_path ELSE community_chat_files.local_path END,
+				is_seeding = CASE WHEN excluded.local_path != '' THEN excluded.is_seeding ELSE community_chat_files.is_seeding END
+		`, r.FileID, r.Scope, r.RoomID, r.PeerID, r.SenderPeerID, r.MsgID,
+			r.ManifestHash, r.FileName, r.TotalBytes, r.PieceSize, r.PieceCount,
+			r.FileKey, r.ManifestJSON, r.LocalPath, isSeed, r.CreatedAt)
+		return err
+	}, 3)
+}
+
+func scanChatFileRecord(row interface{ Scan(dest ...any) error }) (*CommunityChatFileRecord, error) {
+	var r CommunityChatFileRecord
+	var isSeed int
+	err := row.Scan(
+		&r.FileID, &r.Scope, &r.RoomID, &r.PeerID, &r.SenderPeerID, &r.MsgID,
+		&r.ManifestHash, &r.FileName, &r.TotalBytes, &r.PieceSize, &r.PieceCount,
+		&r.FileKey, &r.ManifestJSON, &r.LocalPath, &isSeed, &r.CreatedAt,
+	)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	r.IsSeeding = isSeed != 0
+	return &r, nil
+}
+
+const chatFileSelectCols = `
+	file_id, scope, room_id, peer_id, sender_peer_id, msg_id,
+	manifest_hash, file_name, total_bytes, piece_size, piece_count,
+	file_key, manifest_json, local_path, is_seeding, created_at
+`
+
+func (d *Database) GetCommunityChatFile(fileID string) (*CommunityChatFileRecord, error) {
+	row := d.db.QueryRow(`SELECT `+chatFileSelectCols+` FROM community_chat_files WHERE file_id = ?`, fileID)
+	return scanChatFileRecord(row)
+}
+
+func (d *Database) GetCommunityChatFileByManifestHash(manifestHash string) (*CommunityChatFileRecord, error) {
+	row := d.db.QueryRow(`SELECT `+chatFileSelectCols+` FROM community_chat_files WHERE manifest_hash = ? LIMIT 1`, manifestHash)
+	return scanChatFileRecord(row)
+}
+
+func (d *Database) GetCommunityChatFileByMsgID(msgID string) (*CommunityChatFileRecord, error) {
+	row := d.db.QueryRow(`SELECT `+chatFileSelectCols+` FROM community_chat_files WHERE msg_id = ? LIMIT 1`, msgID)
+	return scanChatFileRecord(row)
+}
+
+func (d *Database) ListSeedingChatFiles() ([]CommunityChatFileRecord, error) {
+	rows, err := d.db.Query(`SELECT ` + chatFileSelectCols + ` FROM community_chat_files WHERE is_seeding = 1 AND local_path != ''`)
+	if err != nil {
+		return []CommunityChatFileRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityChatFileRecord, 0)
+	for rows.Next() {
+		r, err := scanChatFileRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		if r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+func (d *Database) UpdateChatFileLocalState(fileID, localPath string, isSeeding bool) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		isSeed := 0
+		if isSeeding {
+			isSeed = 1
+		}
+		_, err := d.db.Exec(`
+			UPDATE community_chat_files SET local_path = ?, is_seeding = ? WHERE file_id = ?
+		`, localPath, isSeed, fileID)
+		return err
+	}, 3)
+}
+
+func (d *Database) UpdateChatFileManifest(fileID, manifestJSON string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`
+			UPDATE community_chat_files SET manifest_json = ? WHERE file_id = ?
+		`, manifestJSON, fileID)
+		return err
+	}, 3)
+}
+
+func (d *Database) DisableChatFileSeedingByMsgID(msgID string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`
+			UPDATE community_chat_files SET is_seeding = 0 WHERE msg_id = ?
+		`, msgID)
+		return err
+	}, 3)
+}
+
+// FindMediaScopeForHash resolves whether a cached media hash belongs to public avatars/covers,
+// specific rooms, or specific DM conversations for post-restart ACL enforcement.
+func (d *Database) FindMediaScopeForHash(hash string) (isPublic bool, roomIDs []string, dmPeerIDs []string) {
+	if hash == "" {
+		return false, nil, nil
+	}
+	pattern := "%" + hash + "%"
+
+	var cnt int
+	if err := d.db.QueryRow(`SELECT COUNT(1) FROM community_peers WHERE avatar_hash = ?`, hash).Scan(&cnt); err == nil && cnt > 0 {
+		isPublic = true
+	}
+	if err := d.db.QueryRow(`SELECT COUNT(1) FROM community_shares WHERE custom_cover_hash = ?`, hash).Scan(&cnt); err == nil && cnt > 0 {
+		if rows, err := d.db.Query(`SELECT DISTINCT room_id FROM community_shares WHERE custom_cover_hash = ?`, hash); err == nil {
+			for rows.Next() {
+				var rid string
+				if rows.Scan(&rid) == nil && rid != "" {
+					roomIDs = append(roomIDs, rid)
+				}
+			}
+			rows.Close()
+		}
+	}
+	if rows, err := d.db.Query(`SELECT DISTINCT room_id FROM community_messages WHERE kind = 'image' AND attachment_json LIKE ?`, pattern); err == nil {
+		for rows.Next() {
+			var rid string
+			if rows.Scan(&rid) == nil && rid != "" {
+				roomIDs = append(roomIDs, rid)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := d.db.Query(`SELECT DISTINCT peer_id FROM community_dms WHERE kind = 'image' AND attachment_json LIKE ?`, pattern); err == nil {
+		for rows.Next() {
+			var pid string
+			if rows.Scan(&pid) == nil && pid != "" {
+				dmPeerIDs = append(dmPeerIDs, pid)
+			}
+		}
+		rows.Close()
+	}
+	return isPublic, roomIDs, dmPeerIDs
+}
+
+// GetKnownRoomPeerIDs returns distinct non-empty peer IDs that have posted messages, shares, or chat files in roomID.
+func (d *Database) GetKnownRoomPeerIDs(roomID string) ([]string, error) {
+	if d == nil || d.db == nil || roomID == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	addRows := func(query string) {
+		rows, err := d.db.Query(query, roomID)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var pid string
+			if rows.Scan(&pid) == nil && pid != "" {
+				seen[pid] = struct{}{}
+			}
+		}
+	}
+	addRows(`SELECT DISTINCT sender_peer_id FROM community_messages WHERE room_id = ?`)
+	addRows(`SELECT DISTINCT owner_peer_id FROM community_shares WHERE room_id = ?`)
+	addRows(`SELECT DISTINCT sender_peer_id FROM community_chat_files WHERE room_id = ?`)
+	out := make([]string, 0, len(seen))
+	for pid := range seen {
+		out = append(out, pid)
+	}
+	return out, nil
 }

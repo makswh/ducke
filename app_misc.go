@@ -8,8 +8,6 @@ import (
 
 	"gamevault/pkg/logger"
 	"gamevault/pkg/updater"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type AppInfo struct {
@@ -52,12 +50,10 @@ func (a *App) StartUpdateDownload() error {
 		}()
 		ctx := context.Background()
 		_, err := a.updater.DownloadUpdate(ctx, func(p updater.UpdateProgress) {
-			if a.ctx != nil {
-				wailsRuntime.EventsEmit(a.ctx, "update:progress", p)
-			}
+			a.emitEvent("update:progress", p)
 		})
-		if err != nil && a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
+		if err != nil {
+			a.emitEvent("update:error", err.Error())
 		}
 	}()
 	return nil
@@ -80,9 +76,7 @@ func (a *App) StartAutoUpdate() error {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("[Updater] Recovered from panic in auto-update goroutine: %v", r)
-				if a.ctx != nil {
-					wailsRuntime.EventsEmit(a.ctx, "update:error", fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
-				}
+				a.emitEvent("update:error", fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
 			}
 		}()
 
@@ -92,38 +86,26 @@ func (a *App) StartAutoUpdate() error {
 			info, err := a.updater.CheckForUpdates(checkCtx)
 			cancel()
 			if err != nil {
-				if a.ctx != nil {
-					wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
-				}
+				a.emitEvent("update:error", err.Error())
 				return
 			}
 			if info == nil || !info.HasUpdate || info.DownloadURL == "" {
-				if a.ctx != nil {
-					wailsRuntime.EventsEmit(a.ctx, "update:error", "Обновление для этой ОС недоступно для скачивания")
-				}
+				a.emitEvent("update:error", "Обновление для этой ОС недоступно для скачивания")
 				return
 			}
 		}
 
 		_, err := a.updater.DownloadUpdate(context.Background(), func(p updater.UpdateProgress) {
-			if a.ctx != nil {
-				wailsRuntime.EventsEmit(a.ctx, "update:progress", p)
-			}
+			a.emitEvent("update:progress", p)
 		})
 		if err != nil {
-			if a.ctx != nil {
-				wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
-			}
+			a.emitEvent("update:error", err.Error())
 			return
 		}
 
-		if a.ctx != nil {
-			wailsRuntime.EventsEmit(a.ctx, "update:applying", true)
-		}
+		a.emitEvent("update:applying", true)
 		if err := a.updater.ApplyUpdateAndRestart(); err != nil {
-			if a.ctx != nil {
-				wailsRuntime.EventsEmit(a.ctx, "update:error", err.Error())
-			}
+			a.emitEvent("update:error", err.Error())
 		}
 	}()
 	return nil
@@ -166,15 +148,13 @@ func (a *App) GetLogsText() string {
 func (a *App) ExportLogs(targetPath string) (string, error) {
 	if targetPath == "" {
 		defaultFilename := fmt.Sprintf("ducke_logs_%s.txt", time.Now().Format("20060102_150405"))
-		chosenPath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
-			DefaultFilename: defaultFilename,
-			Title:           "Экспорт журнала логов",
-			Filters: []wailsRuntime.FileFilter{
-				{DisplayName: "Текстовые файлы (*.txt)", Pattern: "*.txt"},
-				{DisplayName: "Логи (*.log)", Pattern: "*.log"},
-				{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
-			},
-		})
+		chosenPath, err := a.saveFileDialog(
+			"Экспорт журнала логов",
+			defaultFilename,
+			fileFilter{DisplayName: "Текстовые файлы (*.txt)", Pattern: "*.txt"},
+			fileFilter{DisplayName: "Логи (*.log)", Pattern: "*.log"},
+			fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+		)
 		if err != nil || chosenPath == "" {
 			return "", err
 		}

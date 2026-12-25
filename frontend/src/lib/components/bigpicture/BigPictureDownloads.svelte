@@ -30,6 +30,7 @@
     formatEta
   } from '../../utils/downloadFormatters';
   import BigPictureSpeedChart from './downloads/BigPictureSpeedChart.svelte';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
 
   let {
     games = [] as any[],
@@ -81,15 +82,10 @@
     if (resolvedLogos[key] !== undefined || inFlightLogos.has(key)) return;
     inFlightLogos.add(key);
     try {
-      const app = (window as any)?.go?.main?.App;
-      if (app?.ResolveGameLogo) {
-        const g = findGameInCatalog(catalogIndex, { gameId, title });
-        const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-        const url = await app.ResolveGameLogo(g?.id || gameId || 0, searchTitle, g?.steamAppId || 0);
-        if (isMounted) resolvedLogos[key] = sanitizeMediaUrl(url || '');
-      } else if (isMounted) {
-        resolvedLogos[key] = '';
-      }
+      const g = findGameInCatalog(catalogIndex, { gameId, title });
+      const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
+      const url = await AppAPI.ResolveGameLogo(g?.id || gameId || 0, searchTitle, g?.steamAppId || 0);
+      if (isMounted) resolvedLogos[key] = sanitizeMediaUrl(url || '');
     } catch {
       if (isMounted) resolvedLogos[key] = '';
     }
@@ -101,19 +97,12 @@
     if (resolvedCovers[key] !== undefined || inFlightCovers.has(key)) return;
     inFlightCovers.add(key);
     try {
-      const app = (window as any)?.go?.main?.App;
-      if (app) {
-        const g = findGameInCatalog(catalogIndex, { gameId, title });
-        const appId = g?.steamAppId || 0;
-        const gId = g?.id || gameId || 0;
-        const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-        let url = '';
-        if (app.ResolveGameBanner) url = await app.ResolveGameBanner(gId, searchTitle, appId);
-        else if (app.ResolveGameCover) url = await app.ResolveGameCover(gId, searchTitle, appId);
-        if (isMounted) resolvedCovers[key] = sanitizeMediaUrl(url || '');
-      } else if (isMounted) {
-        resolvedCovers[key] = '';
-      }
+      const g = findGameInCatalog(catalogIndex, { gameId, title });
+      const appId = g?.steamAppId || 0;
+      const gId = g?.id || gameId || 0;
+      const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
+      const url = (await AppAPI.ResolveGameBanner(gId, searchTitle, appId)) || (await AppAPI.ResolveGameCover(gId, searchTitle, appId));
+      if (isMounted) resolvedCovers[key] = sanitizeMediaUrl(url || '');
     } catch {
       if (isMounted) resolvedCovers[key] = '';
     }
@@ -206,18 +195,16 @@
   let installingId = $state<string | null>(null);
 
   async function checkInstallers() {
-    const app = (window as any)?.go?.main?.App;
-    if (!app) return;
     if (!isLinux) {
       try {
-        if (app.IsLinuxSystem) isLinux = await app.IsLinuxSystem();
+        isLinux = await AppAPI.IsLinuxSystem();
       } catch {}
     }
     if (!isLinux) return;
     for (const record of safeDownloadHistory) {
       if (record.status === 'completed' && record.localPath && !installerMap[record.id]) {
         try {
-          const inst = await app.FindLinuxInstaller?.(record.localPath);
+          const inst = await AppAPI.FindLinuxInstaller(record.localPath);
           if (inst) installerMap[record.id] = inst;
         } catch {}
       }
@@ -229,7 +216,7 @@
     sound.playSelect();
     try {
       if (recordId) installingId = recordId;
-      await (window as any)?.go?.main?.App?.LaunchLinuxInstaller?.(installerPath);
+      await AppAPI.LaunchLinuxInstaller(installerPath);
     } finally {
       setTimeout(() => {
         if (installingId === recordId) installingId = null;
@@ -246,7 +233,7 @@
 
   async function loadDiskSpace() {
     try {
-      const info = await (window as any)?.go?.main?.App?.GetDiskSpaceInfo?.(downloadPath);
+      const info = await AppAPI.GetDiskSpaceInfo(downloadPath);
       if (isMounted && info && info.freeBytes > 0) diskSpace = info;
     } catch {}
   }

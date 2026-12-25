@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/pion/stun/v3"
 	"golang.org/x/time/rate"
+	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/signalproto"
 )
 
@@ -667,5 +668,94 @@ func TestHubPublicDirectorySearchFilterAndPagination(t *testing.T) {
 	page := queryDir("q-page", signalproto.ListPublicRoomsPayload{Offset: 1, Limit: 1})
 	if page.Total != 3 || len(page.Rooms) != 1 || page.Rooms[0].RoomID != "pub-mid" {
 		t.Fatalf("expected page [pub-mid] with total=3, got %+v", page)
+	}
+}
+
+func TestModeratorHeartbeatAndOwnerOnlyUnpublish(t *testing.T) {
+	_, _, wsURL := startTestSignalServer(t, HubConfig{AllowPublicDir: true})
+
+	owner := dialAndAuth(t, wsURL)
+	defer owner.conn.Close()
+	mod := dialAndAuth(t, wsURL)
+	defer mod.conn.Close()
+	stranger := dialAndAuth(t, wsURL)
+	defer stranger.conn.Close()
+
+	ownerID, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerID.SignPub = owner.pub
+	ownerID.SignPriv = owner.priv
+	ownerID.PeerID = signalproto.DerivePeerID(owner.pub)
+	modPeerID := signalproto.DerivePeerID(mod.pub)
+
+	roomID := "mod-heartbeat-room"
+	rid := signalproto.DeriveRendezvousID(roomID)
+	ownerPubB64 := base64.StdEncoding.EncodeToString(owner.pub)
+	modPubB64 := base64.StdEncoding.EncodeToString(mod.pub)
+
+	manifest := crypto.RoomManifest{
+		RoomID:             roomID,
+		Version:            1,
+		KeyEpoch:           1,
+		OwnerPubKey:        ownerPubB64,
+		InitialOwnerPubKey: ownerPubB64,
+		Title:              "Mod Kept Alive",
+		IsPublic:           true,
+		Moderators:         []string{modPeerID},
+		BannedPeers:        []string{},
+		UpdatedAt:          time.Now().Unix(),
+	}
+	manifest.Sign(ownerID)
+	manifestJSON, _ := json.Marshal(manifest)
+
+	// 1. Moderator refreshes public card on behalf of offline owner -> accepted.
+	modCard := signalproto.PublicRoomCard{
+		RoomID:          roomID,
+		RendezvousID:    rid,
+		OwnerPubKey:     ownerPubB64,
+		KeySeedPubKey:   ownerPubB64,
+		PublisherPubKey: modPubB64,
+		Title:           manifest.Title,
+		UpdatedAt:       time.Now().Unix(),
+	}
+	modCard.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(mod.priv, signalproto.PublicRoomCardSignPayload(modCard)))
+	writeEnv(t, mod.conn, signalproto.TypePublishPublicRoom, "mod-pub", signalproto.PublishPublicRoomPayload{
+		Card:         modCard,
+		ManifestJSON: string(manifestJSON),
+	})
+
+	// 2. Stranger tries to refresh same card -> ErrUnauthorized.
+	badCard := modCard
+	badCard.PublisherPubKey = base64.StdEncoding.EncodeToString(stranger.pub)
+	badCard.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(stranger.priv, signalproto.PublicRoomCardSignPayload(badCard)))
+	writeEnv(t, stranger.conn, signalproto.TypePublishPublicRoom, "bad-pub", signalproto.PublishPublicRoomPayload{
+		Card:         badCard,
+		ManifestJSON: string(manifestJSON),
+	})
+	errEnv := readEnv(t, stranger.conn)
+	if errEnv.Type != signalproto.TypeError {
+		t.Fatalf("expected unauthorized error for stranger heartbeat, got %s", errEnv.Type)
+	}
+
+	// 3. Moderator cannot unpublish; room stays listed.
+	writeEnv(t, mod.conn, signalproto.TypeUnpublishPublicRoom, "mod-unpub", signalproto.UnpublishPublicRoomPayload{RendezvousID: rid})
+	writeEnv(t, stranger.conn, signalproto.TypeListPublicRooms, "list-1", signalproto.ListPublicRoomsPayload{})
+	listEnv := readEnv(t, stranger.conn)
+	var list1 signalproto.PublicRoomsListPayload
+	_ = json.Unmarshal(listEnv.Payload, &list1)
+	if list1.Total != 1 || list1.Rooms[0].RoomID != roomID {
+		t.Fatalf("expected room kept alive by moderator and protected from mod unpublish, got %+v", list1)
+	}
+
+	// 4. Owner can unpublish.
+	writeEnv(t, owner.conn, signalproto.TypeUnpublishPublicRoom, "owner-unpub", signalproto.UnpublishPublicRoomPayload{RendezvousID: rid})
+	writeEnv(t, stranger.conn, signalproto.TypeListPublicRooms, "list-2", signalproto.ListPublicRoomsPayload{})
+	listEnv2 := readEnv(t, stranger.conn)
+	var list2 signalproto.PublicRoomsListPayload
+	_ = json.Unmarshal(listEnv2.Payload, &list2)
+	if list2.Total != 0 {
+		t.Fatalf("expected owner unpublish to remove card, got %+v", list2)
 	}
 }

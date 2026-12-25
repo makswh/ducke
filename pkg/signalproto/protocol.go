@@ -197,6 +197,8 @@ type PublicRoomCard struct {
 	RoomID           string   `json:"roomId"`
 	RendezvousID     string   `json:"rendezvousId"`
 	OwnerPubKey      string   `json:"ownerPubKey"` // base64 Ed25519 pubkey
+	KeySeedPubKey    string   `json:"keySeedPubKey,omitempty"`   // original creator pubkey used by DerivePublicRoomKey
+	PublisherPubKey  string   `json:"publisherPubKey,omitempty"` // moderator pubkey when refreshing for an offline owner
 	Title            string   `json:"title"`
 	Description      string   `json:"description"`
 	Tags             []string `json:"tags"`
@@ -208,7 +210,8 @@ type PublicRoomCard struct {
 
 // PublishPublicRoomPayload publishes or refreshes a public room card (heartbeat).
 type PublishPublicRoomPayload struct {
-	Card PublicRoomCard `json:"card"`
+	Card         PublicRoomCard `json:"card"`
+	ManifestJSON string         `json:"manifestJson,omitempty"` // required for moderator heartbeats
 }
 
 // UnpublishPublicRoomPayload removes a public room card owned by the caller.
@@ -323,9 +326,9 @@ func VerifyAuthSignature(nonceBase64 string, payload AuthPayload, now time.Time)
 	return DerivePeerID(ed25519.PublicKey(pubBytes)), nil
 }
 
-// PublicRoomCardSignPayload returns the canonical bytes signed by the room owner.
+// PublicRoomCardSignPayload returns the canonical bytes signed by the room owner (or the publishing moderator).
 func PublicRoomCardSignPayload(card PublicRoomCard) []byte {
-	return []byte(strings.Join([]string{
+	fields := []string{
 		PublicRoomSignDomain,
 		card.RoomID,
 		card.RendezvousID,
@@ -334,53 +337,77 @@ func PublicRoomCardSignPayload(card PublicRoomCard) []byte {
 		strings.Join(card.Tags, ","),
 		strconv.FormatBool(card.RequiresPassword),
 		strconv.FormatInt(card.UpdatedAt, 10),
-	}, "\n"))
+	}
+	if card.KeySeedPubKey != "" || card.PublisherPubKey != "" {
+		fields = append(fields, card.OwnerPubKey, card.KeySeedPubKey, card.PublisherPubKey)
+	}
+	return []byte(strings.Join(fields, "\n"))
 }
 
-// VerifyPublicRoomCard validates a PublicRoomCard's structure, rendezvousId derivation, and owner signature.
-// Returns the derived owner PeerID on success.
+// VerifyPublicRoomCard validates a PublicRoomCard and returns the derived owner PeerID.
+// The signature may come from the owner or, when PublisherPubKey is set, from a publishing moderator;
+// use VerifyPublicRoomCardWithSigner when the signer identity matters (e.g. on the signaling server).
 func VerifyPublicRoomCard(card PublicRoomCard, now time.Time) (string, error) {
+	owner, _, err := VerifyPublicRoomCardWithSigner(card, now)
+	return owner, err
+}
+
+// VerifyPublicRoomCardWithSigner validates structure, rendezvousId derivation and signature.
+// Returns the owner PeerID (derived from OwnerPubKey) and the signer PeerID.
+func VerifyPublicRoomCardWithSigner(card PublicRoomCard, now time.Time) (string, string, error) {
 	if strings.TrimSpace(card.RoomID) == "" || len(card.RoomID) > 128 {
-		return "", errors.New("invalid roomId")
+		return "", "", errors.New("invalid roomId")
 	}
 	if strings.TrimSpace(card.Title) == "" || len([]rune(card.Title)) > 80 {
-		return "", errors.New("invalid title")
+		return "", "", errors.New("invalid title")
 	}
 	if len([]rune(card.Description)) > 400 {
-		return "", errors.New("description too long")
+		return "", "", errors.New("description too long")
 	}
 	if len(card.Tags) > 8 {
-		return "", errors.New("too many tags")
+		return "", "", errors.New("too many tags")
 	}
 	for _, t := range card.Tags {
 		if len([]rune(t)) > 24 || strings.Contains(t, ",") || strings.Contains(t, "\n") {
-			return "", errors.New("invalid tag")
+			return "", "", errors.New("invalid tag")
 		}
 	}
 	expectedRendezvous := DeriveRendezvousID(card.RoomID)
 	if card.RendezvousID != expectedRendezvous {
-		return "", errors.New("rendezvousId does not match roomId")
+		return "", "", errors.New("rendezvousId does not match roomId")
 	}
 	pubBytes, err := base64.StdEncoding.DecodeString(card.OwnerPubKey)
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-		return "", errors.New("invalid ownerPubKey")
+		return "", "", errors.New("invalid ownerPubKey")
+	}
+	signerBytes := pubBytes
+	if card.PublisherPubKey != "" {
+		signerBytes, err = base64.StdEncoding.DecodeString(card.PublisherPubKey)
+		if err != nil || len(signerBytes) != ed25519.PublicKeySize {
+			return "", "", errors.New("invalid publisherPubKey")
+		}
+	}
+	if card.KeySeedPubKey != "" {
+		if seed, serr := base64.StdEncoding.DecodeString(card.KeySeedPubKey); serr != nil || len(seed) != ed25519.PublicKeySize {
+			return "", "", errors.New("invalid keySeedPubKey")
+		}
 	}
 	sigBytes, err := base64.StdEncoding.DecodeString(card.Signature)
 	if err != nil || len(sigBytes) != ed25519.SignatureSize {
-		return "", errors.New("invalid signature")
+		return "", "", errors.New("invalid signature")
 	}
 	diff := now.Unix() - card.UpdatedAt
 	if diff < 0 {
 		diff = -diff
 	}
 	if diff > 300 {
-		return "", errors.New("public room card timestamp too old or in future")
+		return "", "", errors.New("public room card timestamp too old or in future")
 	}
 	msg := PublicRoomCardSignPayload(card)
-	if !ed25519.Verify(ed25519.PublicKey(pubBytes), msg, sigBytes) {
-		return "", errors.New("public room card signature verification failed")
+	if !ed25519.Verify(ed25519.PublicKey(signerBytes), msg, sigBytes) {
+		return "", "", errors.New("public room card signature verification failed")
 	}
-	return DerivePeerID(ed25519.PublicKey(pubBytes)), nil
+	return DerivePeerID(ed25519.PublicKey(pubBytes)), DerivePeerID(ed25519.PublicKey(signerBytes)), nil
 }
 
 // GenerateTURNCredentials generates RFC 8489 / coturn / pion-turn compatible ephemeral HMAC-SHA1 credentials.

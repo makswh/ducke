@@ -13,8 +13,8 @@
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
-  import { EventsOn } from '../../../../wailsjs/runtime/runtime';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import { EventsOn } from '../../wails/runtime';
   import TorrentSourcesManager from '../TorrentSourcesManager.svelte';
   import HelpView from '../HelpView.svelte';
   import BigPictureSettingsStorage, { type StorageDrive } from './settings/BigPictureSettingsStorage.svelte';
@@ -28,6 +28,7 @@
     downloadPath: string;
     maxConcurrentFiles: number;
     maxSpeedKBps: number;
+    maxUploadSpeedKBps?: number;
     theme: string;
     accentColor?: string;
     steamDeckMode: boolean;
@@ -39,6 +40,10 @@
     savedServers: ServerConfig[];
     torrentSources?: any[];
     torrentAllowedCountries?: string[];
+    countryAllowLan?: boolean;
+    countryStrictMode?: boolean;
+    countryPolicyConfigured?: boolean;
+    notifications?: any;
   }
 
   interface Props {
@@ -129,9 +134,6 @@
   let exportMessage = $state<string | null>(null);
 
   function getAppAPI(): any {
-    if (typeof window !== 'undefined' && (window as any)?.go?.main?.App) {
-      return (window as any).go.main.App;
-    }
     return AppAPI;
   }
 
@@ -156,6 +158,7 @@
           downloadPath: current.downloadPath || 'C:\\Ducke',
           maxConcurrentFiles: current.maxConcurrentFiles || 4,
           maxSpeedKBps: current.maxSpeedKBps || 0,
+          maxUploadSpeedKBps: current.maxUploadSpeedKBps || 0,
           theme: current.theme || 'dark',
           accentColor: current.accentColor || 'steam',
           steamDeckMode: current.steamDeckMode ?? true,
@@ -166,7 +169,11 @@
           savedServers,
           activeServer,
           torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
-          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : []
+          torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : [],
+          countryAllowLan: current.countryAllowLan !== undefined ? !!current.countryAllowLan : true,
+          countryStrictMode: !!current.countryStrictMode,
+          countryPolicyConfigured: true,
+          notifications: current.notifications ? { ...current.notifications } : undefined
         };
 
         if (!selectedServerId && activeServer) {
@@ -704,9 +711,12 @@
         <BigPictureSettingsDownloads
           bind:maxConcurrentFiles={localSettings.maxConcurrentFiles}
           bind:maxSpeedKBps={localSettings.maxSpeedKBps}
+          bind:maxUploadSpeedKBps={localSettings.maxUploadSpeedKBps}
           bind:steamDeckMode={localSettings.steamDeckMode}
           bind:autoExtractArchives={localSettings.autoExtractArchives}
           bind:torrentAllowedCountries={localSettings.torrentAllowedCountries}
+          bind:countryAllowLan={localSettings.countryAllowLan}
+          bind:countryStrictMode={localSettings.countryStrictMode}
           onTriggerSave={triggerSave}
         />
       {:else if activeCategory === 'appearance'}

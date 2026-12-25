@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +114,267 @@ type RoomManifest struct {
 	UpdatedAt    int64    `json:"updatedAt"`
 	SignerPeerID string   `json:"signerPeerId"` // PeerID of owner or moderator who signed this version
 	Signature    string   `json:"signature"`    // base64 Ed25519 signature
+
+	// SignerPubKey lets any peer (or the signaling server) verify the manifest standalone.
+	// It is bound to the signature through SignerPeerID = DerivePeerID(SignerPubKey).
+	SignerPubKey string `json:"signerPubKey,omitempty"`
+
+	// Ownership delegation (all optional; empty values keep the legacy v1 canonical format).
+	InitialOwnerPubKey string                  `json:"initialOwnerPubKey,omitempty"`
+	OwnerHistory       []OwnerTransferRecord   `json:"ownerHistory,omitempty"`
+	PendingTransfer    *OwnershipTransferOffer `json:"pendingTransfer,omitempty"`
+}
+
+// OwnershipTransferOffer is an owner-signed proposal to hand room ownership to another peer.
+type OwnershipTransferOffer struct {
+	RoomID          string `json:"roomId"`
+	FromOwnerPubKey string `json:"fromOwnerPubKey"` // base64 Ed25519 pubkey
+	ToPeerID        string `json:"toPeerId"`
+	ToOwnerPubKey   string `json:"toOwnerPubKey"` // base64 Ed25519 pubkey
+	ManifestVersion uint64 `json:"manifestVersion"`
+	CreatedAt       int64  `json:"createdAt"`
+	ExpiresAt       int64  `json:"expiresAt"`
+	FromSignature   string `json:"fromSignature"`
+}
+
+// OwnerTransferRecord is a dual-signed (old owner + new owner) ownership delegation link.
+type OwnerTransferRecord struct {
+	RoomID          string `json:"roomId"`
+	FromOwnerPubKey string `json:"fromOwnerPubKey"`
+	ToPeerID        string `json:"toPeerId"`
+	ToOwnerPubKey   string `json:"toOwnerPubKey"`
+	ManifestVersion uint64 `json:"manifestVersion"`
+	CreatedAt       int64  `json:"createdAt"`
+	ExpiresAt       int64  `json:"expiresAt"`
+	AcceptedAt      int64  `json:"acceptedAt"`
+	FromSignature   string `json:"fromSignature"`
+	ToSignature     string `json:"toSignature"`
+}
+
+// OwnershipTransferTTLSeconds is the validity window of a pending ownership offer (7 days).
+const OwnershipTransferTTLSeconds int64 = 7 * 24 * 3600
+
+func offerCanonicalFields(roomID, fromPub, toPeerID, toPub string, ver uint64, created, expires int64) string {
+	return strings.Join([]string{
+		roomID, fromPub, toPeerID, toPub,
+		strconv.FormatUint(ver, 10),
+		strconv.FormatInt(created, 10),
+		strconv.FormatInt(expires, 10),
+	}, "\n")
+}
+
+func ownershipOfferCanonicalBytes(o *OwnershipTransferOffer) []byte {
+	return []byte("ducke-room-owner-offer-v1\n" +
+		offerCanonicalFields(o.RoomID, o.FromOwnerPubKey, o.ToPeerID, o.ToOwnerPubKey, o.ManifestVersion, o.CreatedAt, o.ExpiresAt))
+}
+
+func ownershipAcceptCanonicalBytes(r *OwnerTransferRecord) []byte {
+	return []byte("ducke-room-owner-accept-v1\n" +
+		offerCanonicalFields(r.RoomID, r.FromOwnerPubKey, r.ToPeerID, r.ToOwnerPubKey, r.ManifestVersion, r.CreatedAt, r.ExpiresAt) +
+		"\n" + r.FromSignature + "\n" + strconv.FormatInt(r.AcceptedAt, 10))
+}
+
+func decodeEd25519Pub(b64 string) (ed25519.PublicKey, error) {
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid ed25519 public key")
+	}
+	return ed25519.PublicKey(b), nil
+}
+
+// SignOwnershipOffer creates an owner-signed ownership transfer offer.
+func SignOwnershipOffer(owner *Identity, roomID, toPeerID, toOwnerPubKey string, manifestVersion uint64, now, ttlSec int64) (*OwnershipTransferOffer, error) {
+	if owner == nil {
+		return nil, errors.New("owner identity required")
+	}
+	toPub, err := decodeEd25519Pub(toOwnerPubKey)
+	if err != nil {
+		return nil, err
+	}
+	if signalproto.DerivePeerID(toPub) != toPeerID {
+		return nil, errors.New("toPeerId does not match toOwnerPubKey")
+	}
+	if ttlSec <= 0 {
+		ttlSec = OwnershipTransferTTLSeconds
+	}
+	o := &OwnershipTransferOffer{
+		RoomID:          roomID,
+		FromOwnerPubKey: base64.StdEncoding.EncodeToString(owner.SignPub),
+		ToPeerID:        toPeerID,
+		ToOwnerPubKey:   toOwnerPubKey,
+		ManifestVersion: manifestVersion,
+		CreatedAt:       now,
+		ExpiresAt:       now + ttlSec,
+	}
+	if o.FromOwnerPubKey == o.ToOwnerPubKey {
+		return nil, errors.New("cannot transfer ownership to self")
+	}
+	o.FromSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(owner.SignPriv, ownershipOfferCanonicalBytes(o)))
+	return o, nil
+}
+
+// VerifyOwnershipOffer validates structure and the old owner's signature of an offer.
+func VerifyOwnershipOffer(o *OwnershipTransferOffer, expectedRoomID, expectedFromPub string) error {
+	if o == nil {
+		return errors.New("nil ownership offer")
+	}
+	if o.RoomID != expectedRoomID {
+		return errors.New("ownership offer roomId mismatch")
+	}
+	if expectedFromPub != "" && o.FromOwnerPubKey != expectedFromPub {
+		return errors.New("ownership offer not issued by current owner")
+	}
+	fromPub, err := decodeEd25519Pub(o.FromOwnerPubKey)
+	if err != nil {
+		return err
+	}
+	toPub, err := decodeEd25519Pub(o.ToOwnerPubKey)
+	if err != nil {
+		return err
+	}
+	if o.FromOwnerPubKey == o.ToOwnerPubKey {
+		return errors.New("ownership offer to self")
+	}
+	if signalproto.DerivePeerID(toPub) != o.ToPeerID {
+		return errors.New("ownership offer toPeerId mismatch")
+	}
+	if o.ExpiresAt <= o.CreatedAt {
+		return errors.New("ownership offer invalid expiry")
+	}
+	sig, err := base64.StdEncoding.DecodeString(o.FromSignature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("ownership offer invalid signature encoding")
+	}
+	if !ed25519.Verify(fromPub, ownershipOfferCanonicalBytes(o), sig) {
+		return errors.New("ownership offer signature verification failed")
+	}
+	return nil
+}
+
+// SignOwnershipAccept lets the recipient countersign an offer, producing a dual-signed record.
+func SignOwnershipAccept(newOwner *Identity, offer *OwnershipTransferOffer, now int64) (*OwnerTransferRecord, error) {
+	if newOwner == nil || offer == nil {
+		return nil, errors.New("identity and offer required")
+	}
+	if newOwner.PeerID != offer.ToPeerID || base64.StdEncoding.EncodeToString(newOwner.SignPub) != offer.ToOwnerPubKey {
+		return nil, errors.New("offer is not addressed to this identity")
+	}
+	if now > offer.ExpiresAt {
+		return nil, errors.New("ownership offer expired")
+	}
+	r := &OwnerTransferRecord{
+		RoomID:          offer.RoomID,
+		FromOwnerPubKey: offer.FromOwnerPubKey,
+		ToPeerID:        offer.ToPeerID,
+		ToOwnerPubKey:   offer.ToOwnerPubKey,
+		ManifestVersion: offer.ManifestVersion,
+		CreatedAt:       offer.CreatedAt,
+		ExpiresAt:       offer.ExpiresAt,
+		AcceptedAt:      now,
+		FromSignature:   offer.FromSignature,
+	}
+	r.ToSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(newOwner.SignPriv, ownershipAcceptCanonicalBytes(r)))
+	return r, nil
+}
+
+// VerifyOwnerTransferRecord checks both signatures of a delegation link.
+func VerifyOwnerTransferRecord(r *OwnerTransferRecord, expectedRoomID string) error {
+	if r == nil {
+		return errors.New("nil transfer record")
+	}
+	if err := VerifyOwnershipOffer(&OwnershipTransferOffer{
+		RoomID:          r.RoomID,
+		FromOwnerPubKey: r.FromOwnerPubKey,
+		ToPeerID:        r.ToPeerID,
+		ToOwnerPubKey:   r.ToOwnerPubKey,
+		ManifestVersion: r.ManifestVersion,
+		CreatedAt:       r.CreatedAt,
+		ExpiresAt:       r.ExpiresAt,
+		FromSignature:   r.FromSignature,
+	}, expectedRoomID, ""); err != nil {
+		return err
+	}
+	if r.AcceptedAt < r.CreatedAt || r.AcceptedAt > r.ExpiresAt {
+		return errors.New("transfer record accepted outside validity window")
+	}
+	toPub, err := decodeEd25519Pub(r.ToOwnerPubKey)
+	if err != nil {
+		return err
+	}
+	sig, err := base64.StdEncoding.DecodeString(r.ToSignature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("transfer record invalid acceptance signature encoding")
+	}
+	if !ed25519.Verify(toPub, ownershipAcceptCanonicalBytes(r), sig) {
+		return errors.New("transfer record acceptance signature verification failed")
+	}
+	return nil
+}
+
+// verifyHistoryLinks validates every record and contiguity (prev.To == next.From, increasing versions).
+func verifyHistoryLinks(roomID string, history []OwnerTransferRecord) error {
+	for i := range history {
+		if err := VerifyOwnerTransferRecord(&history[i], roomID); err != nil {
+			return err
+		}
+		if i > 0 {
+			if history[i-1].ToOwnerPubKey != history[i].FromOwnerPubKey {
+				return errors.New("ownership chain is not contiguous")
+			}
+			if history[i].ManifestVersion <= history[i-1].ManifestVersion {
+				return errors.New("ownership chain versions must increase")
+			}
+		}
+	}
+	return nil
+}
+
+// VerifyOwnershipChain verifies that history delegates ownership from startOwnerPub to targetOwnerPub.
+func VerifyOwnershipChain(startOwnerPub, targetOwnerPub, roomID string, history []OwnerTransferRecord) error {
+	if len(history) == 0 {
+		if startOwnerPub != targetOwnerPub {
+			return errors.New("owner changed without ownership history")
+		}
+		return nil
+	}
+	if err := verifyHistoryLinks(roomID, history); err != nil {
+		return err
+	}
+	if startOwnerPub == targetOwnerPub {
+		if history[len(history)-1].ToOwnerPubKey != targetOwnerPub {
+			return errors.New("ownership chain does not end at current owner")
+		}
+		return nil
+	}
+	startIdx := -1
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].FromOwnerPubKey == startOwnerPub {
+			startIdx = i
+			break
+		}
+	}
+	if startIdx < 0 {
+		return errors.New("ownership chain does not start at expected owner")
+	}
+	if history[len(history)-1].ToOwnerPubKey != targetOwnerPub {
+		return errors.New("ownership chain does not end at current owner")
+	}
+	return nil
+}
+
+// EffectiveInitialOwnerPubKey returns the room creator's pubkey (used to derive public room keys).
+func (m *RoomManifest) EffectiveInitialOwnerPubKey() string {
+	if m.InitialOwnerPubKey != "" {
+		return m.InitialOwnerPubKey
+	}
+	return m.OwnerPubKey
+}
+
+func hashJSON(v any) string {
+	b, _ := json.Marshal(v)
+	h := blake3.New(32, nil)
+	_, _ = h.Write(b)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // OwnerPeerID derives the owner's PeerID from OwnerPubKey.
@@ -139,7 +401,7 @@ func (m *RoomManifest) IsBanned(peerID string) bool {
 }
 
 func (m *RoomManifest) canonicalBytes() []byte {
-	return []byte(strings.Join([]string{
+	fields := []string{
 		"ducke-room-manifest-v1",
 		m.RoomID,
 		strconv.FormatUint(m.Version, 10),
@@ -153,20 +415,64 @@ func (m *RoomManifest) canonicalBytes() []byte {
 		strings.Join(m.BannedPeers, ","),
 		strconv.FormatInt(m.UpdatedAt, 10),
 		m.SignerPeerID,
-	}, "\n"))
+	}
+	if m.InitialOwnerPubKey != "" || len(m.OwnerHistory) > 0 || m.PendingTransfer != nil {
+		fields[0] = "ducke-room-manifest-v2"
+		pending := ""
+		if m.PendingTransfer != nil {
+			pending = hashJSON(m.PendingTransfer)
+		}
+		history := ""
+		if len(m.OwnerHistory) > 0 {
+			history = hashJSON(m.OwnerHistory)
+		}
+		fields = append(fields, m.InitialOwnerPubKey, history, pending)
+	}
+	return []byte(strings.Join(fields, "\n"))
 }
 
 // Sign signs the manifest with signer's Ed25519 private key.
 func (m *RoomManifest) Sign(id *Identity) {
 	m.SignerPeerID = id.PeerID
+	m.SignerPubKey = base64.StdEncoding.EncodeToString(id.SignPub)
 	sig := ed25519.Sign(id.SignPriv, m.canonicalBytes())
 	m.Signature = base64.StdEncoding.EncodeToString(sig)
 }
 
-// Verify checks the manifest signature and permission invariants against prev (if present).
-func (m *RoomManifest) Verify(prev *RoomManifest, signerPub ed25519.PublicKey) error {
+// SignerPublicKey returns the embedded signer public key when present and consistent with SignerPeerID.
+func (m *RoomManifest) SignerPublicKey() (ed25519.PublicKey, bool) {
+	if m.SignerPubKey == "" {
+		return nil, false
+	}
+	pub, err := decodeEd25519Pub(m.SignerPubKey)
+	if err != nil || signalproto.DerivePeerID(pub) != m.SignerPeerID {
+		return nil, false
+	}
+	return pub, true
+}
+
+// VerifyStandalone verifies signature, offer and ownership chain without a previous manifest.
+// It uses the embedded SignerPubKey, so it works for owner- and moderator-signed manifests.
+func (m *RoomManifest) VerifyStandalone() error {
+	pub, ok := m.SignerPublicKey()
+	if !ok {
+		return errors.New("manifest lacks a valid signerPubKey")
+	}
+	if err := m.verifySignatureAndOwnership(pub); err != nil {
+		return err
+	}
 	ownerID, err := m.OwnerPeerID()
 	if err != nil {
+		return err
+	}
+	if m.SignerPeerID != ownerID && !slices.Contains(m.Moderators, m.SignerPeerID) {
+		return errors.New("manifest signer is neither owner nor moderator")
+	}
+	return nil
+}
+
+func (m *RoomManifest) verifySignatureAndOwnership(signerPub ed25519.PublicKey) error {
+	if _, err := m.OwnerPeerID(); err != nil {
 		return err
 	}
 	if m.RoomID == "" || m.Version == 0 || m.KeyEpoch == 0 {
@@ -182,9 +488,46 @@ func (m *RoomManifest) Verify(prev *RoomManifest, signerPub ed25519.PublicKey) e
 	if !ed25519.Verify(signerPub, m.canonicalBytes(), sigBytes) {
 		return errors.New("manifest signature verification failed")
 	}
+	if m.PendingTransfer != nil {
+		if err := VerifyOwnershipOffer(m.PendingTransfer, m.RoomID, m.OwnerPubKey); err != nil {
+			return err
+		}
+	}
+	if len(m.OwnerHistory) > 0 {
+		if m.EffectiveInitialOwnerPubKey() == m.OwnerPubKey {
+			if err := VerifyOwnershipChain(m.OwnerPubKey, m.OwnerPubKey, m.RoomID, m.OwnerHistory); err != nil {
+				return err
+			}
+		} else {
+			if m.OwnerHistory[0].FromOwnerPubKey != m.EffectiveInitialOwnerPubKey() {
+				return errors.New("ownership history does not start at initial owner")
+			}
+			if err := VerifyOwnershipChain(m.EffectiveInitialOwnerPubKey(), m.OwnerPubKey, m.RoomID, m.OwnerHistory); err != nil {
+				return err
+			}
+		}
+	} else if m.EffectiveInitialOwnerPubKey() != m.OwnerPubKey {
+		return errors.New("owner differs from initial owner without ownership history")
+	}
+	return nil
+}
+
+// Verify checks the manifest signature and permission invariants against prev (if present).
+func (m *RoomManifest) Verify(prev *RoomManifest, signerPub ed25519.PublicKey) error {
+	ownerID, err := m.OwnerPeerID()
+	if err != nil {
+		return err
+	}
+	if err := m.verifySignatureAndOwnership(signerPub); err != nil {
+		return err
+	}
 	if prev != nil {
-		if m.RoomID != prev.RoomID || m.OwnerPubKey != prev.OwnerPubKey {
-			return errors.New("manifest roomId or owner mismatch")
+		if m.RoomID != prev.RoomID {
+			return errors.New("manifest roomId mismatch")
+		}
+		if m.EffectiveInitialOwnerPubKey() != prev.EffectiveInitialOwnerPubKey() &&
+			!(prev.InitialOwnerPubKey == "" && m.OwnerPubKey == prev.OwnerPubKey) {
+			return errors.New("manifest initial owner mismatch")
 		}
 		if m.Version <= prev.Version {
 			return errors.New("stale manifest version")
@@ -192,14 +535,31 @@ func (m *RoomManifest) Verify(prev *RoomManifest, signerPub ed25519.PublicKey) e
 		if m.KeyEpoch < prev.KeyEpoch {
 			return errors.New("keyEpoch cannot decrease")
 		}
-		if m.SignerPeerID != ownerID {
+		ownerChanged := m.OwnerPubKey != prev.OwnerPubKey
+		if ownerChanged {
+			if len(m.OwnerHistory) <= len(prev.OwnerHistory) {
+				return errors.New("owner changed without new ownership record")
+			}
+			if err := VerifyOwnershipChain(prev.OwnerPubKey, m.OwnerPubKey, m.RoomID, m.OwnerHistory); err != nil {
+				return err
+			}
+			if m.SignerPeerID != ownerID {
+				return errors.New("ownership transfer must be signed by the new owner")
+			}
+		} else if m.SignerPeerID != ownerID {
 			if !prev.IsModerator(m.SignerPeerID) {
 				return errors.New("unauthorized manifest signer")
 			}
-			// Moderators cannot change title/description/tags/isPublic/moderators, nor ban owner/moderators.
+			// Moderators cannot change title/description/tags/isPublic/moderators/ownership, nor ban owner/moderators.
 			if m.Title != prev.Title || m.Description != prev.Description || m.IsPublic != prev.IsPublic ||
 				!slices.Equal(m.Tags, prev.Tags) || !slices.Equal(m.Moderators, prev.Moderators) {
 				return errors.New("moderator cannot alter room metadata or moderators")
+			}
+			if len(m.OwnerHistory) != len(prev.OwnerHistory) || m.InitialOwnerPubKey != prev.InitialOwnerPubKey {
+				return errors.New("moderator cannot alter ownership history")
+			}
+			if hashJSON(m.PendingTransfer) != hashJSON(prev.PendingTransfer) {
+				return errors.New("moderator cannot alter pending ownership transfer")
 			}
 			for _, bp := range m.BannedPeers {
 				if bp == ownerID || prev.IsModerator(bp) {

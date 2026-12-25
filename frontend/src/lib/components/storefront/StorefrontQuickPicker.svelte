@@ -168,7 +168,7 @@
         class="group rounded-[10px] bg-white/[0.025] hover:bg-white/[0.04] p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors duration-150 cursor-pointer"
       >
         <div class="flex items-center gap-4 min-w-0 flex-1">
-          <div class="w-[140px] sm:w-[176px] aspect-[16/9] rounded-[6px] overflow-hidden bg-black/40 flex-shrink-0">
+          <div class="w-[154px] sm:w-[192px] aspect-[460/215] rounded-[6px] overflow-hidden bg-black/40 flex-shrink-0">
             {#if thumb}
               <img src={thumb} alt={getDisplayTitle(g)} class="w-full h-full object-cover" />
             {:else}

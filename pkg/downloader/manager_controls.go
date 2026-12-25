@@ -281,24 +281,56 @@ func (dm *DownloadManager) CancelAll() {
 	dm.notifyListChanged()
 }
 
-// UpdateSpeedLimit updates rate limiter dynamically across all active tasks
-func (dm *DownloadManager) UpdateSpeedLimit(kbps int) {
-	dm.tasksMu.RLock()
-	defer dm.tasksMu.RUnlock()
-
-	if kbps <= 0 {
-		log.Printf("[Downloader] Speed limit updated: unlimited")
-	} else {
-		log.Printf("[Downloader] Speed limit updated: %s", FormatSpeed(int64(kbps)*1024))
+// DownloadLimiter returns the shared global download RateLimiter.
+func (dm *DownloadManager) DownloadLimiter() *RateLimiter {
+	if dm == nil {
+		return nil
 	}
+	return dm.downloadLimiter
+}
 
-	if dm.torrentEngine != nil {
+// UploadLimiter returns the shared global upload RateLimiter (Torrents + Community P2P).
+func (dm *DownloadManager) UploadLimiter() *RateLimiter {
+	if dm == nil {
+		return nil
+	}
+	return dm.uploadLimiter
+}
+
+// UpdateSpeedLimit updates the shared global download rate limiter dynamically across all active tasks.
+func (dm *DownloadManager) UpdateSpeedLimit(kbps int) {
+	if kbps <= 0 {
+		log.Printf("[Downloader] Global download speed limit updated: unlimited")
+	} else {
+		log.Printf("[Downloader] Global download speed limit updated: %s", FormatSpeed(int64(kbps)*1024))
+	}
+	if dm.downloadLimiter != nil {
+		dm.downloadLimiter.SetLimit(kbps)
+	} else if dm.torrentEngine != nil {
 		dm.torrentEngine.SetSpeedLimit(kbps)
 	}
+}
 
-	for _, task := range dm.tasks {
-		task.SetSpeedLimit(kbps)
+// UpdateUploadSpeedLimit updates the shared global upload rate limiter dynamically (Torrents + P2P).
+func (dm *DownloadManager) UpdateUploadSpeedLimit(kbps int) {
+	if kbps <= 0 {
+		log.Printf("[Downloader] Global upload speed limit updated: unlimited")
+	} else {
+		log.Printf("[Downloader] Global upload speed limit updated: %s", FormatSpeed(int64(kbps)*1024))
 	}
+	if dm.uploadLimiter != nil {
+		dm.uploadLimiter.SetLimit(kbps)
+	} else if dm.torrentEngine != nil {
+		dm.torrentEngine.SetUploadSpeedLimit(kbps)
+	}
+}
+
+// ApplyCountryPolicy enforces the active CountryFilter across existing torrent peer connections.
+func (dm *DownloadManager) ApplyCountryPolicy() int {
+	if dm == nil || dm.torrentEngine == nil {
+		return 0
+	}
+	return dm.torrentEngine.EnforceCountryFilterOnActivePeers()
 }
 
 // UpdateTorrentCountries updates the allowed country whitelist for torrent peers and

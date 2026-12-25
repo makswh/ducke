@@ -27,7 +27,8 @@
     X,
     Sun,
     Moon,
-    Desktop
+    Desktop,
+    Bell
   } from 'phosphor-svelte';
   import {
     themeStore,
@@ -36,8 +37,8 @@
     getPresetSwatchColor,
     type ThemeMode
   } from '../stores/theme.svelte';
-  import * as AppAPI from '../../../wailsjs/go/main/App';
-  import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime';
+  import * as AppAPI from '../../../bindings/gamevault/app';
+  import { EventsOn, EventsOff } from '../wails/runtime';
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
   import TorrentCountryFilter from './TorrentCountryFilter.svelte';
   import MetadataSettingsView from './MetadataSettingsView.svelte';
@@ -76,6 +77,7 @@
     downloadPath: string;
     maxConcurrentFiles: number;
     maxSpeedKBps: number;
+    maxUploadSpeedKBps?: number;
     theme: string;
     accentColor?: string;
     steamDeckMode: boolean;
@@ -87,10 +89,25 @@
     savedServers: ServerConfig[];
     torrentSources?: any[];
     torrentAllowedCountries?: string[];
+    countryAllowLan?: boolean;
+    countryStrictMode?: boolean;
+    countryPolicyConfigured?: boolean;
     community?: any;
+    notifications?: NotificationSettings;
   }
 
-  type SettingsTab = 'storage' | 'server' | 'torrents' | 'community' | 'downloads' | 'metadata' | 'interface' | 'logs' | 'help' | 'about';
+  interface NotificationSettings {
+    enabled: boolean;
+    downloadComplete: boolean;
+    directMessages: boolean;
+    roomMentions: boolean;
+    roomAllMessages: boolean;
+    sound: boolean;
+    onlyWhenInactive: boolean;
+    configured?: boolean;
+  }
+
+  type SettingsTab = 'storage' | 'server' | 'torrents' | 'community' | 'downloads' | 'metadata' | 'interface' | 'notifications' | 'logs' | 'help' | 'about';
 
   interface MetadataProgressProp {
     isSyncing: boolean;
@@ -139,6 +156,7 @@
     downloadPath: 'C:\\Ducke',
     maxConcurrentFiles: 4,
     maxSpeedKBps: 0,
+    maxUploadSpeedKBps: 0,
     theme: 'dark',
     accentColor: 'steam',
     steamDeckMode: false,
@@ -149,6 +167,19 @@
     savedServers: [],
     torrentSources: [],
     torrentAllowedCountries: [],
+    countryAllowLan: true,
+    countryStrictMode: false,
+    countryPolicyConfigured: true,
+    notifications: {
+      enabled: true,
+      downloadComplete: true,
+      directMessages: true,
+      roomMentions: true,
+      roomAllMessages: false,
+      sound: true,
+      onlyWhenInactive: false,
+      configured: true
+    },
     activeServer: {
       id: 'srv_1',
       name: 'Основной сервер',
@@ -172,6 +203,46 @@
   let showPassword = $state<boolean>(false);
   let isClearingCache = $state<boolean>(false);
   let cacheClearMessage = $state<string | null>(null);
+  let notifyTestFeedback = $state<string | null>(null);
+  let isTestingNotify = $state<boolean>(false);
+
+  async function handleTestNotification() {
+    if (isTestingNotify) return;
+    isTestingNotify = true;
+    notifyTestFeedback = null;
+    try {
+      await AppAPI.TestNotification();
+      notifyTestFeedback = 'Тестовое уведомление отправлено';
+    } catch (e: any) {
+      notifyTestFeedback = e?.message || 'Не удалось отправить уведомление';
+    } finally {
+      isTestingNotify = false;
+      setTimeout(() => {
+        notifyTestFeedback = null;
+      }, 3000);
+    }
+  }
+
+  function updateNotificationFlag(key: keyof NotificationSettings) {
+    if (!localSettings.notifications) {
+      localSettings.notifications = {
+        enabled: true,
+        downloadComplete: true,
+        directMessages: true,
+        roomMentions: true,
+        roomAllMessages: false,
+        sound: true,
+        onlyWhenInactive: false,
+        configured: true
+      };
+    }
+    localSettings.notifications = {
+      ...localSettings.notifications,
+      [key]: !localSettings.notifications[key],
+      configured: true
+    };
+    handleSave();
+  }
 
   // Updater state
   interface UpdateInfo {
@@ -214,8 +285,6 @@
       let res: any = null;
       if (typeof (AppAPI as any)?.CheckForUpdates === 'function') {
         res = await (AppAPI as any).CheckForUpdates();
-      } else if (typeof (window as any)?.go?.main?.App?.CheckForUpdates === 'function') {
-        res = await (window as any).go.main.App.CheckForUpdates();
       }
 
       if (res) {
@@ -253,12 +322,8 @@
     try {
       if (typeof (AppAPI as any)?.StartAutoUpdate === 'function') {
         await (AppAPI as any).StartAutoUpdate();
-      } else if (typeof (window as any)?.go?.main?.App?.StartAutoUpdate === 'function') {
-        await (window as any).go.main.App.StartAutoUpdate();
       } else if (typeof (AppAPI as any)?.StartUpdateDownload === 'function') {
         await (AppAPI as any).StartUpdateDownload();
-      } else if (typeof (window as any)?.go?.main?.App?.StartUpdateDownload === 'function') {
-        await (window as any).go.main.App.StartUpdateDownload();
       }
     } catch (e: any) {
       isDownloadingUpdate = false;
@@ -271,8 +336,6 @@
     try {
       if (typeof (AppAPI as any)?.ApplyUpdateAndRestart === 'function') {
         await (AppAPI as any).ApplyUpdateAndRestart();
-      } else if (typeof (window as any)?.go?.main?.App?.ApplyUpdateAndRestart === 'function') {
-        await (window as any).go.main.App.ApplyUpdateAndRestart();
       }
     } catch (e: any) {
       updateErrorMessage = e?.message || 'Ошибка применения обновления';
@@ -402,6 +465,7 @@
           downloadPath: current.downloadPath || 'C:\\Ducke',
           maxConcurrentFiles: current.maxConcurrentFiles || 4,
           maxSpeedKBps: current.maxSpeedKBps || 0,
+          maxUploadSpeedKBps: current.maxUploadSpeedKBps || 0,
           theme: current.theme || 'dark',
           accentColor: current.accentColor || 'steam',
           steamDeckMode: !!current.steamDeckMode,
@@ -413,6 +477,9 @@
           activeServer,
           torrentSources: Array.isArray(current.torrentSources) ? current.torrentSources.map((s: any) => ({ ...s })) : [],
           torrentAllowedCountries: Array.isArray(current.torrentAllowedCountries) ? [...current.torrentAllowedCountries] : [],
+          countryAllowLan: current.countryAllowLan !== undefined ? !!current.countryAllowLan : true,
+          countryStrictMode: !!current.countryStrictMode,
+          countryPolicyConfigured: true,
           community: current.community
             ? {
                 ...current.community,
@@ -420,7 +487,28 @@
                   ? [...current.community.signalingServers]
                   : []
               }
-            : undefined
+            : undefined,
+          notifications: current.notifications
+            ? {
+                enabled: current.notifications.enabled !== undefined ? !!current.notifications.enabled : true,
+                downloadComplete: current.notifications.downloadComplete !== undefined ? !!current.notifications.downloadComplete : true,
+                directMessages: current.notifications.directMessages !== undefined ? !!current.notifications.directMessages : true,
+                roomMentions: current.notifications.roomMentions !== undefined ? !!current.notifications.roomMentions : true,
+                roomAllMessages: !!current.notifications.roomAllMessages,
+                sound: current.notifications.sound !== undefined ? !!current.notifications.sound : true,
+                onlyWhenInactive: !!current.notifications.onlyWhenInactive,
+                configured: true
+              }
+            : {
+                enabled: true,
+                downloadComplete: true,
+                directMessages: true,
+                roomMentions: true,
+                roomAllMessages: false,
+                sound: true,
+                onlyWhenInactive: false,
+                configured: true
+              }
         };
 
         if (!selectedServerId && activeServer) {
@@ -443,8 +531,6 @@
       let drives: any = null;
       if (typeof (AppAPI as any)?.GetStorageDrives === 'function') {
         drives = await (AppAPI as any).GetStorageDrives();
-      } else if (typeof (window as any)?.go?.main?.App?.GetStorageDrives === 'function') {
-        drives = await (window as any).go.main.App.GetStorageDrives();
       }
       if (Array.isArray(drives) && drives.length > 0) {
         storageDrives = drives;
@@ -462,9 +548,6 @@
         if (typeof (AppAPI as any)?.GetAppInfo === 'function') {
           const info = await (AppAPI as any).GetAppInfo();
           if (info) appInfo = info;
-        } else if (typeof (window as any)?.go?.main?.App?.GetAppInfo === 'function') {
-          const info = await (window as any).go.main.App.GetAppInfo();
-          if (info) appInfo = info;
         }
       } catch (e) {
         console.warn('Failed to get app info:', e);
@@ -474,8 +557,6 @@
         let status: any = null;
         if (typeof (AppAPI as any)?.GetUpdateStatus === 'function') {
           status = await (AppAPI as any).GetUpdateStatus();
-        } else if (typeof (window as any)?.go?.main?.App?.GetUpdateStatus === 'function') {
-          status = await (window as any).go.main.App.GetUpdateStatus();
         }
         if (status) {
           if (status.updateInfo) {
@@ -923,6 +1004,19 @@
         {/if}
         <Sliders size={16} weight={activeSubTab === 'interface' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'interface' ? 'text-accent' : 'text-white/40'}" />
         <span>Интерфейс</span>
+      </button>
+
+      <button
+        data-nav-item
+        type="button"
+        class="relative w-full flex items-center gap-2.5 px-3 py-2 rounded-[7px] text-[13px] transition-colors duration-150 cursor-pointer text-left {activeSubTab === 'notifications' ? 'bg-white/[0.08] text-white font-medium' : 'text-white/50 hover:text-white/90 hover:bg-white/[0.04]'}"
+        onclick={() => (activeSubTab = 'notifications')}
+      >
+        {#if activeSubTab === 'notifications'}
+          <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-[16px] bg-accent rounded-r-full"></span>
+        {/if}
+        <Bell size={16} weight={activeSubTab === 'notifications' ? 'fill' : 'regular'} class="flex-shrink-0 {activeSubTab === 'notifications' ? 'text-accent' : 'text-white/40'}" />
+        <span>Уведомления</span>
       </button>
 
       {#if localSettings.enableLogs}
@@ -1487,12 +1581,12 @@
               </div>
             </div>
 
-            <!-- Speed Limit -->
+            <!-- Speed Limit (Download) -->
             <div class="space-y-3">
               <div class="flex items-center justify-between gap-4 text-xs">
                 <div>
-                  <span class="text-[13px] text-white/85 font-medium block">Лимит скорости</span>
-                  <span class="text-[11.5px] text-white/40">Применяется сразу без перезапуска</span>
+                  <span class="text-[13px] text-white/85 font-medium block">Лимит скорости загрузки</span>
+                  <span class="text-[11.5px] text-white/40">Общий лимит на все загрузки (торренты, DDL, FTP/SFTP и P2P). Применяется сразу</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <input
@@ -1525,11 +1619,58 @@
                 {/each}
               </div>
             </div>
+
+            <!-- Upload Speed Limit (Shared: Torrents + P2P) -->
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-4 text-xs">
+                <div>
+                  <span class="text-[13px] text-white/85 font-medium block">Лимит скорости отдачи</span>
+                  <span class="text-[11.5px] text-white/40">Общий лимит отдачи для сидирования торрентов и P2P-раздач сообщества</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input
+                    data-nav-item
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    step="256"
+                    bind:value={localSettings.maxUploadSpeedKBps}
+                    onchange={handleSave}
+                    class="w-24 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] px-3 py-1.5 rounded-[6px] text-right text-white font-mono text-xs focus:outline-none tabular-nums transition-colors duration-150"
+                  />
+                  <span class="text-xs font-mono text-white/45">КБ/с</span>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 flex-wrap">
+                {#each [
+                  { label: 'Без ограничений', value: 0 },
+                  { label: '5 МБ/с', value: 5120 },
+                  { label: '2 МБ/с', value: 2048 },
+                  { label: '1 МБ/с', value: 1024 },
+                  { label: '512 КБ/с', value: 512 }
+                ] as preset}
+                  <button
+                    data-nav-item
+                    type="button"
+                    class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {(localSettings.maxUploadSpeedKBps || 0) === preset.value ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
+                    onclick={() => {
+                      localSettings.maxUploadSpeedKBps = preset.value;
+                      handleSave();
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
           </div>
 
-          <!-- Torrent Allowed Countries Filter -->
+          <!-- App-wide Allowed Countries Filter -->
           <TorrentCountryFilter
             bind:allowedCountries={localSettings.torrentAllowedCountries}
+            bind:allowLan={localSettings.countryAllowLan}
+            bind:strictMode={localSettings.countryStrictMode}
             onChanged={handleSave}
           />
         </div>
@@ -1745,6 +1886,166 @@
                   <span>Очистить кэш</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    <!-- NOTIFICATIONS -->
+    {:else if activeSubTab === 'notifications'}
+      {@const n = localSettings.notifications || {
+        enabled: true,
+        downloadComplete: true,
+        directMessages: true,
+        roomMentions: true,
+        roomAllMessages: false,
+        sound: true,
+        onlyWhenInactive: false
+      }}
+      <div class="space-y-6">
+        <div class="flex items-center justify-between gap-4">
+          <h2 class="text-lg font-semibold text-white tracking-tight">Уведомления</h2>
+          <div class="flex items-center gap-3">
+            {#if notifyTestFeedback}
+              <span class="text-[11.5px] text-white/55">{notifyTestFeedback}</span>
+            {/if}
+            <button
+              data-nav-item
+              type="button"
+              disabled={isTestingNotify}
+              onclick={handleTestNotification}
+              class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/85 hover:text-white transition-colors duration-150 cursor-pointer disabled:opacity-50"
+            >
+              {isTestingNotify ? 'Отправка...' : 'Проверить'}
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-[10px] border border-white/[0.07] bg-white/[0.02] p-5 space-y-5">
+          <div class="flex items-center justify-between gap-4 text-xs">
+            <div>
+              <span class="text-[13.5px] text-white font-medium block">Системные уведомления</span>
+              <span class="text-[11.5px] text-white/45">Показывать нативные уведомления Windows и Linux</span>
+            </div>
+            <button
+              data-nav-item
+              type="button"
+              aria-label="Системные уведомления"
+              aria-pressed={n.enabled}
+              onclick={() => updateNotificationFlag('enabled')}
+              class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.enabled ? 'bg-accent' : 'bg-white/[0.10]'}"
+            >
+              <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.enabled ? 'left-[22px]' : 'left-[3px]'}"></span>
+            </button>
+          </div>
+
+          <div class="h-px bg-white/[0.06]"></div>
+
+          <div class="space-y-5 transition-opacity duration-150 {n.enabled ? 'opacity-100' : 'opacity-50'}">
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Завершение загрузки</span>
+                <span class="text-[11.5px] text-white/45">Уведомление с обложкой игры после успешной загрузки</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Завершение загрузки"
+                aria-pressed={n.downloadComplete}
+                onclick={() => updateNotificationFlag('downloadComplete')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.downloadComplete ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.downloadComplete ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Личные сообщения</span>
+                <span class="text-[11.5px] text-white/45">Уведомлять о новых сообщениях в личных чатах сообщества</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Личные сообщения"
+                aria-pressed={n.directMessages}
+                onclick={() => updateNotificationFlag('directMessages')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.directMessages ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.directMessages ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Упоминания в общем чате</span>
+                <span class="text-[11.5px] text-white/45">Отметка @ник, @все или ответ на ваше сообщение</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Упоминания в общем чате"
+                aria-pressed={n.roomMentions}
+                onclick={() => updateNotificationFlag('roomMentions')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.roomMentions ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.roomMentions ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Все сообщения в комнатах</span>
+                <span class="text-[11.5px] text-white/45">Показывать уведомление на каждое сообщение, даже без упоминания</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Все сообщения в комнатах"
+                aria-pressed={n.roomAllMessages}
+                onclick={() => updateNotificationFlag('roomAllMessages')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.roomAllMessages ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.roomAllMessages ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="h-px bg-white/[0.06]"></div>
+
+          <div class="space-y-5">
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Звук уведомлений</span>
+                <span class="text-[11.5px] text-white/45">Воспроизводить звуковой сигнал при получении уведомлений</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Звук уведомлений"
+                aria-pressed={n.sound}
+                onclick={() => updateNotificationFlag('sound')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.sound ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.sound ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/90 font-medium block">Только когда окно неактивно</span>
+                <span class="text-[11.5px] text-white/45">Не показывать уведомления, пока окно Ducke открыто и в фокусе</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Только когда окно неактивно"
+                aria-pressed={n.onlyWhenInactive}
+                onclick={() => updateNotificationFlag('onlyWhenInactive')}
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {n.onlyWhenInactive ? 'bg-accent' : 'bg-white/[0.10]'}"
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {n.onlyWhenInactive ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
             </div>
           </div>
         </div>

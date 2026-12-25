@@ -17,7 +17,7 @@
     X
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
-  import { EventsOn } from '../../../../wailsjs/runtime/runtime';
+  import { EventsOn } from '../../wails/runtime';
 
   let {
     activeTab = 'home',

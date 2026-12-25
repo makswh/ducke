@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,10 +30,189 @@ type WireEnvelopeKind struct {
 }
 
 type mediaAssembly struct {
-	chunks      [][]byte
-	totalChunks int
-	received    int
-	mimeType    string
+	chunks        [][]byte
+	totalChunks   int
+	received      int
+	receivedBytes int
+	mimeType      string
+	createdAt     time.Time
+}
+
+type mediaScope struct {
+	public  bool
+	rooms   map[string]struct{}
+	dmPeers map[string]struct{}
+}
+
+const (
+	maxMediaInflightEntries = 32
+	mediaAssemblyTTL        = 20 * time.Second
+	mediaReqWindow          = 10 * time.Second
+	maxMediaReqPerWindow    = 20
+	maxMediaChunks          = (MaxMediaImageBytes + MediaChunkBytes - 1) / MediaChunkBytes // 256
+)
+
+func (s *CommunityService) recordMediaScope(hash string, isPublic bool, roomID, dmPeerID string) {
+	if hash == "" {
+		return
+	}
+	s.mediaScopeMu.Lock()
+	if s.mediaScopes == nil {
+		s.mediaScopes = make(map[string]*mediaScope)
+	}
+	sc := s.mediaScopes[hash]
+	if sc == nil {
+		sc = &mediaScope{
+			rooms:   make(map[string]struct{}),
+			dmPeers: make(map[string]struct{}),
+		}
+		s.mediaScopes[hash] = sc
+	}
+	if isPublic {
+		sc.public = true
+	}
+	if roomID != "" {
+		sc.rooms[roomID] = struct{}{}
+	}
+	if dmPeerID != "" {
+		sc.dmPeers[dmPeerID] = struct{}{}
+	}
+	s.mediaScopeMu.Unlock()
+}
+
+func (s *CommunityService) allowMediaRequest(peerID string) bool {
+	now := time.Now()
+	cutoff := now.Add(-mediaReqWindow)
+	s.mediaReqMu.Lock()
+	defer s.mediaReqMu.Unlock()
+	if s.mediaReqTimes == nil {
+		s.mediaReqTimes = make(map[string][]time.Time)
+	}
+	list := s.mediaReqTimes[peerID]
+	kept := list[:0]
+	for _, ts := range list {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= maxMediaReqPerWindow {
+		s.mediaReqTimes[peerID] = kept
+		return false
+	}
+	s.mediaReqTimes[peerID] = append(kept, now)
+	return true
+}
+
+func (s *CommunityService) isPeerAuthorizedForMedia(peerID, hash string) bool {
+	if peerID == "" || hash == "" {
+		return false
+	}
+	if s.id != nil && peerID == s.id.PeerID {
+		return true
+	}
+	// Populate scope from DB lazily if not yet cached in memory (e.g. after app restart).
+	s.mediaScopeMu.RLock()
+	sc := s.mediaScopes[hash]
+	var pub bool
+	var roomIDs []string
+	var dmOK bool
+	if sc != nil {
+		pub = sc.public
+		_, dmOK = sc.dmPeers[peerID]
+		for rid := range sc.rooms {
+			roomIDs = append(roomIDs, rid)
+		}
+	}
+	s.mediaScopeMu.RUnlock()
+
+	if sc == nil && s.db != nil {
+		dbPub, dbRooms, dbDMs := s.db.FindMediaScopeForHash(hash)
+		if dbPub || len(dbRooms) > 0 || len(dbDMs) > 0 {
+			for _, rid := range dbRooms {
+				s.recordMediaScope(hash, false, rid, "")
+			}
+			for _, pid := range dbDMs {
+				s.recordMediaScope(hash, false, "", pid)
+			}
+			if dbPub {
+				s.recordMediaScope(hash, true, "", "")
+			}
+			pub = dbPub
+			roomIDs = dbRooms
+			for _, pid := range dbDMs {
+				if pid == peerID {
+					dmOK = true
+					break
+				}
+			}
+		}
+	}
+
+	if pub || dmOK {
+		return true
+	}
+	if s.db == nil || len(roomIDs) == 0 {
+		return false
+	}
+	for _, rid := range roomIDs {
+		roomRec, err := s.db.GetCommunityRoom(rid)
+		if err != nil || roomRec == nil {
+			continue
+		}
+		var manifest crypto.RoomManifest
+		_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+		if manifest.IsBanned(peerID) {
+			continue
+		}
+		if s.mesh == nil || s.mesh.IsPeerInRendezvous(peerID, roomRec.RendezvousID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *CommunityService) pruneMediaCacheIfNeeded() {
+	dir := s.mediaDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type cacheFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	var files []cacheFile
+	var total int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".bin") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		total += info.Size()
+		files = append(files, cacheFile{
+			path:    filepath.Join(dir, e.Name()),
+			size:    info.Size(),
+			modTime: info.ModTime(),
+		})
+	}
+	if total <= MaxMediaCacheBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].modTime.Before(files[j].modTime)
+	})
+	for _, f := range files {
+		if total <= MaxMediaCacheBytes {
+			break
+		}
+		if os.Remove(f.path) == nil {
+			total -= f.size
+		}
+	}
 }
 
 func (s *CommunityService) mediaDir() string {
@@ -41,13 +221,16 @@ func (s *CommunityService) mediaDir() string {
 	return dir
 }
 
-// StoreLocalMedia hashes bytes with BLAKE3 and caches them under community_media/.
+// StoreLocalMedia validates raster image bytes, hashes with BLAKE3, and caches under community_media/.
 func (s *CommunityService) StoreLocalMedia(data []byte, maxBytes int) (string, error) {
 	if len(data) == 0 {
 		return "", errors.New("пустой файл")
 	}
 	if len(data) > maxBytes {
 		return "", fmt.Errorf("файл превышает лимит (%d КБ)", maxBytes/1024)
+	}
+	if _, err := ValidateSafeImageBytes(data); err != nil {
+		return "", err
 	}
 	sum := blake3.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
@@ -56,6 +239,7 @@ func (s *CommunityService) StoreLocalMedia(data []byte, maxBytes int) (string, e
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			return "", err
 		}
+		go s.pruneMediaCacheIfNeeded()
 	}
 	return hash, nil
 }
@@ -126,9 +310,13 @@ func (s *CommunityService) SendRoomMessage(roomID, kind, body, replyToMsgID, att
 	return rec, nil
 }
 
-// SendRoomImage reads an image file (≤ 4 MiB), caches it, sends a message referencing its hash, and broadcasts.
+// SendRoomImage reads an image file (≤ 4 MiB), validates it, strips EXIF/GPS metadata, caches it, and broadcasts.
 func (s *CommunityService) SendRoomImage(roomID, imagePath, caption string) (database.CommunityMessageRecord, error) {
-	data, err := os.ReadFile(imagePath)
+	raw, err := ReadFileBounded(imagePath, MaxMediaImageBytes)
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	data, _, err := SanitizeImageForSend(raw)
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
@@ -136,10 +324,11 @@ func (s *CommunityService) SendRoomImage(roomID, imagePath, caption string) (dat
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
+	s.recordMediaScope(hash, false, roomID, "")
 	att, _ := json.Marshal(map[string]any{
 		"hash": hash,
 		"size": len(data),
-		"name": filepath.Base(imagePath),
+		"name": SanitizeChatFilename(filepath.Base(imagePath)),
 	})
 	return s.SendRoomMessage(roomID, "image", caption, "", string(att))
 }
@@ -233,6 +422,18 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 		return false
 	}
 
+	if chatPayload.Kind == "image" && chatPayload.AttachmentJSON != "" {
+		var imgAtt struct {
+			Hash string `json:"hash"`
+		}
+		if json.Unmarshal([]byte(chatPayload.AttachmentJSON), &imgAtt) == nil && signalproto.IsValidRendezvousID(imgAtt.Hash) {
+			s.recordMediaScope(imgAtt.Hash, false, env.RoomID, "")
+		}
+	}
+	if chatPayload.Kind == "file" && chatPayload.AttachmentJSON != "" {
+		s.registerIncomingChatFile("room", env.RoomID, "", env.SenderPeerID, env.MsgID, chatPayload.AttachmentJSON)
+	}
+
 	if env.SenderPeerID != s.id.PeerID {
 		_ = s.db.IncrementCommunityRoomUnread(env.RoomID)
 	}
@@ -258,17 +459,34 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 				if preview == "" {
 					preview = "[Изображение]"
 				}
+			case "file":
+				if preview == "" {
+					preview = chatFilePreview(chatPayload.AttachmentJSON)
+				}
 			case "share_card":
 				preview = "Поделился папкой: " + preview
 			}
+			replySender := ""
+			if chatPayload.ReplyToMsgID != "" {
+				if replied, err := s.db.GetCommunityMessage(env.RoomID, chatPayload.ReplyToMsgID); err == nil && replied != nil {
+					replySender = replied.SenderPeerID
+				}
+			}
+			myNick := ""
+			if s.cfg != nil {
+				myNick = s.cfg.GetSettings().Community.Nickname
+			}
+			mentioned := detectRoomMention(chatPayload.Body, myNick, replySender, s.id.PeerID)
 			s.emit("community:notify", CommunityNotifyEvent{
 				Kind:      "room",
+				MsgID:     env.MsgID,
 				RoomID:    env.RoomID,
 				RoomTitle: manifest.Title,
 				PeerID:    env.SenderPeerID,
 				Sender:    senderNick,
 				MsgKind:   chatPayload.Kind,
 				Body:      preview,
+				Mentioned: mentioned,
 			})
 		}
 	}
@@ -341,9 +559,13 @@ func (s *CommunityService) SendDirectMessage(targetPeerID, kind, body, replyToMs
 	return rec, nil
 }
 
-// SendDirectImage sends an E2EE image attachment in a direct message.
+// SendDirectImage sends a validated, EXIF-stripped E2EE image attachment in a direct message.
 func (s *CommunityService) SendDirectImage(targetPeerID, imagePath, caption string) (database.CommunityDMRecord, error) {
-	data, err := os.ReadFile(imagePath)
+	raw, err := ReadFileBounded(imagePath, MaxMediaImageBytes)
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	data, _, err := SanitizeImageForSend(raw)
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
@@ -351,10 +573,11 @@ func (s *CommunityService) SendDirectImage(targetPeerID, imagePath, caption stri
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
+	s.recordMediaScope(hash, false, "", targetPeerID)
 	att, _ := json.Marshal(map[string]any{
 		"hash": hash,
 		"size": len(data),
-		"name": filepath.Base(imagePath),
+		"name": SanitizeChatFilename(filepath.Base(imagePath)),
 	})
 	return s.SendDirectMessage(targetPeerID, "image", caption, "", string(att))
 }
@@ -394,6 +617,17 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 			AttachmentJSON: p.AttachmentJSON,
 			DeliveryStatus: "delivered",
 		}
+		if p.Kind == "image" && p.AttachmentJSON != "" {
+			var imgAtt struct {
+				Hash string `json:"hash"`
+			}
+			if json.Unmarshal([]byte(p.AttachmentJSON), &imgAtt) == nil && signalproto.IsValidRendezvousID(imgAtt.Hash) {
+				s.recordMediaScope(imgAtt.Hash, false, "", env.SenderPeerID)
+			}
+		}
+		if p.Kind == "file" && p.AttachmentJSON != "" {
+			s.registerIncomingChatFile("dm", "", env.SenderPeerID, env.SenderPeerID, env.MsgID, p.AttachmentJSON)
+		}
 		if inserted, _ := s.db.SaveCommunityDM(rec); inserted && s.emit != nil {
 			s.emit("community:dm", rec)
 			senderNick := env.SenderPeerID
@@ -406,9 +640,12 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 			preview := p.Body
 			if p.Kind == "image" && preview == "" {
 				preview = "[Изображение]"
+			} else if p.Kind == "file" && preview == "" {
+				preview = chatFilePreview(p.AttachmentJSON)
 			}
 			s.emit("community:notify", CommunityNotifyEvent{
 				Kind:    "dm",
+				MsgID:   env.MsgID,
 				PeerID:  env.SenderPeerID,
 				Sender:  senderNick,
 				MsgKind: p.Kind,
@@ -664,6 +901,7 @@ func (s *CommunityService) DeleteRoomMessage(roomID, msgID string) error {
 	if err := s.db.DeleteCommunityMessage(roomID, msgID); err != nil {
 		return err
 	}
+	s.stopChatFileSeedingForMessage(msgID)
 	tomb := &MessageTombstone{
 		MsgID:           msgID,
 		RoomID:          roomID,
@@ -707,6 +945,7 @@ func (s *CommunityService) handleMessageDelete(peerID string, msg CtrlMessage) {
 	if err := s.db.DeleteCommunityMessage(t.RoomID, t.MsgID); err != nil {
 		return
 	}
+	s.stopChatFileSeedingForMessage(t.MsgID)
 	if s.emit != nil {
 		s.emit("community:message:deleted", map[string]string{
 			"roomId": t.RoomID,
@@ -721,10 +960,26 @@ func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {
 		return
 	}
 	switch frame.Type {
+	case "steam_img_req", "steam_img_chunk", "steam_img_err":
+		s.handleIncomingSteamImage(fromPeerID, frame)
+		return
+	}
+	if !signalproto.IsValidRendezvousID(frame.Hash) {
+		return
+	}
+	switch frame.Type {
 	case "media_req":
 		// Hard-block images/covers over TURN relay connections (strictly direct P2P only).
 		if s.mesh.IsRelayed(fromPeerID) {
 			_ = s.mesh.SendMedia(fromPeerID, MediaFrame{Type: "media_err", Hash: frame.Hash, Error: "direct_p2p_required"})
+			return
+		}
+		if !s.allowMediaRequest(fromPeerID) {
+			_ = s.mesh.SendMedia(fromPeerID, MediaFrame{Type: "media_err", Hash: frame.Hash, Error: "rate_limited"})
+			return
+		}
+		if !s.isPeerAuthorizedForMedia(fromPeerID, frame.Hash) {
+			_ = s.mesh.SendMedia(fromPeerID, MediaFrame{Type: "media_err", Hash: frame.Hash, Error: "unauthorized"})
 			return
 		}
 		data, err := s.ReadLocalMedia(frame.Hash)
@@ -732,8 +987,15 @@ func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {
 			_ = s.mesh.SendMedia(fromPeerID, MediaFrame{Type: "media_err", Hash: frame.Hash, Error: "not found"})
 			return
 		}
+		if _, err := ValidateSafeImageBytes(data); err != nil {
+			_ = s.mesh.SendMedia(fromPeerID, MediaFrame{Type: "media_err", Hash: frame.Hash, Error: "invalid media"})
+			return
+		}
 		totalChunks := (len(data) + MediaChunkBytes - 1) / MediaChunkBytes
 		for i := 0; i < totalChunks; i++ {
+			for wait := 0; wait < 200 && s.mesh.MediaBufferedAmount(fromPeerID) > 1024*1024; wait++ {
+				time.Sleep(15 * time.Millisecond)
+			}
 			start := i * MediaChunkBytes
 			end := start + MediaChunkBytes
 			if end > len(data) {
@@ -749,22 +1011,68 @@ func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {
 			})
 		}
 	case "media_chunk":
+		// Reject unsolicited chunks — only accept hashes actively requested by a waiter.
+		s.mediaWaitMu.Lock()
+		hasWaiter := len(s.mediaWaiters[frame.Hash]) > 0
+		s.mediaWaitMu.Unlock()
+		if !hasWaiter {
+			return
+		}
+		if frame.TotalChunk <= 0 || frame.TotalChunk > maxMediaChunks {
+			return
+		}
+		if frame.TotalSize <= 0 || frame.TotalSize > MaxMediaImageBytes {
+			return
+		}
+		if len(frame.Data) == 0 || len(frame.Data) > MediaChunkBytes {
+			return
+		}
+		if frame.ChunkIndex < 0 || frame.ChunkIndex >= frame.TotalChunk {
+			return
+		}
+
+		now := time.Now()
 		s.mediaMu.Lock()
+		if s.mediaInflight == nil {
+			s.mediaInflight = make(map[string]*mediaAssembly)
+		}
+		for h, old := range s.mediaInflight {
+			if now.Sub(old.createdAt) > mediaAssemblyTTL {
+				delete(s.mediaInflight, h)
+			}
+		}
 		asm := s.mediaInflight[frame.Hash]
-		if asm == nil && frame.TotalChunk > 0 && frame.TotalChunk <= 512 {
+		if asm == nil {
+			if len(s.mediaInflight) >= maxMediaInflightEntries {
+				s.mediaMu.Unlock()
+				return
+			}
 			asm = &mediaAssembly{
 				chunks:      make([][]byte, frame.TotalChunk),
 				totalChunks: frame.TotalChunk,
 				mimeType:    frame.MimeType,
+				createdAt:   now,
 			}
 			s.mediaInflight[frame.Hash] = asm
 		}
+		if asm.totalChunks != frame.TotalChunk {
+			s.mediaMu.Unlock()
+			return
+		}
 		var completed []byte
-		if asm != nil && frame.ChunkIndex >= 0 && frame.ChunkIndex < asm.totalChunks && asm.chunks[frame.ChunkIndex] == nil {
-			asm.chunks[frame.ChunkIndex] = frame.Data
+		if asm.chunks[frame.ChunkIndex] == nil {
+			if asm.receivedBytes+len(frame.Data) > MaxMediaImageBytes {
+				delete(s.mediaInflight, frame.Hash)
+				s.mediaMu.Unlock()
+				return
+			}
+			chunkCopy := make([]byte, len(frame.Data))
+			copy(chunkCopy, frame.Data)
+			asm.chunks[frame.ChunkIndex] = chunkCopy
 			asm.received++
+			asm.receivedBytes += len(chunkCopy)
 			if asm.received == asm.totalChunks {
-				completed = make([]byte, 0, frame.TotalSize)
+				completed = make([]byte, 0, asm.receivedBytes)
 				for _, c := range asm.chunks {
 					completed = append(completed, c...)
 				}
@@ -773,9 +1081,14 @@ func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {
 		}
 		s.mediaMu.Unlock()
 		if len(completed) > 0 {
+			if _, err := ValidateSafeImageBytes(completed); err != nil {
+				return
+			}
 			sum := blake3.Sum256(completed)
 			if hex.EncodeToString(sum[:]) == frame.Hash {
-				_, _ = s.StoreLocalMedia(completed, MaxMediaImageBytes)
+				if _, err := s.StoreLocalMedia(completed, MaxMediaImageBytes); err != nil {
+					return
+				}
 				s.mediaWaitMu.Lock()
 				for _, ch := range s.mediaWaiters[frame.Hash] {
 					close(ch)
@@ -806,27 +1119,62 @@ func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {
 
 // FetchMedia ensures a media blob is cached locally by requesting it from online peers if missing.
 func (s *CommunityService) FetchMedia(hash string, timeout time.Duration) ([]byte, error) {
+	return s.FetchMediaScoped(hash, "", "", timeout)
+}
+
+// FetchMediaScoped fetches a media blob strictly from peers authorized for the given scope
+// ("dm" -> only targetID, "room" -> only connected members of room targetID).
+func (s *CommunityService) FetchMediaScoped(hash, scope, targetID string, timeout time.Duration) ([]byte, error) {
 	if data, err := s.ReadLocalMedia(hash); err == nil {
+		if _, vErr := ValidateSafeImageBytes(data); vErr != nil {
+			return nil, vErr
+		}
 		return data, nil
 	}
 	if !signalproto.IsValidRendezvousID(hash) {
 		return nil, errors.New("invalid hash")
 	}
 
-	s.mesh.mu.RLock()
-	peerIDs := make([]string, 0, len(s.mesh.peers))
-	for pid, pl := range s.mesh.peers {
-		if pl.ready.Load() && !pl.relayed.Load() {
-			peerIDs = append(peerIDs, pid)
+	var roomRendezvous string
+	if scope == "room" && targetID != "" && s.db != nil {
+		if roomRec, _ := s.db.GetCommunityRoom(targetID); roomRec != nil {
+			roomRendezvous = roomRec.RendezvousID
 		}
 	}
-	s.mesh.mu.RUnlock()
+
+	var peerIDs []string
+	if scope == "dm" && targetID != "" {
+		s.mesh.mu.RLock()
+		pl := s.mesh.peers[targetID]
+		if pl != nil && pl.ready.Load() && !pl.relayed.Load() {
+			peerIDs = append(peerIDs, targetID)
+		}
+		s.mesh.mu.RUnlock()
+	} else if scope == "room" && roomRendezvous != "" {
+		for _, pid := range s.mesh.ConnectedRoomPeers(roomRendezvous) {
+			if !s.mesh.IsRelayed(pid) {
+				peerIDs = append(peerIDs, pid)
+			}
+		}
+	} else {
+		s.mesh.mu.RLock()
+		peerIDs = make([]string, 0, len(s.mesh.peers))
+		for pid, pl := range s.mesh.peers {
+			if pl.ready.Load() && !pl.relayed.Load() {
+				peerIDs = append(peerIDs, pid)
+			}
+		}
+		s.mesh.mu.RUnlock()
+	}
 	if len(peerIDs) == 0 {
 		return nil, errors.New("no direct P2P peers available for media transfer")
 	}
 
 	ch := make(chan struct{})
 	s.mediaWaitMu.Lock()
+	if s.mediaWaiters == nil {
+		s.mediaWaiters = make(map[string][]chan struct{})
+	}
 	if s.mediaRemaining == nil {
 		s.mediaRemaining = make(map[string]int)
 	}
@@ -844,15 +1192,32 @@ func (s *CommunityService) FetchMedia(hash string, timeout time.Duration) ([]byt
 	case <-ch:
 		return s.ReadLocalMedia(hash)
 	case <-time.After(timeout):
+		s.mediaWaitMu.Lock()
+		waiters := s.mediaWaiters[hash]
+		for i, w := range waiters {
+			if w == ch {
+				s.mediaWaiters[hash] = append(waiters[:i], waiters[i+1:]...)
+				break
+			}
+		}
+		if len(s.mediaWaiters[hash]) == 0 {
+			delete(s.mediaWaiters, hash)
+			delete(s.mediaRemaining, hash)
+		}
+		s.mediaWaitMu.Unlock()
 		return nil, errors.New("media fetch timeout")
 	}
 }
 
-// mediaState keeps transient reassembly maps inside CommunityService.
+// mediaState keeps transient reassembly, ACL scope, and rate-limit maps inside CommunityService.
 type mediaState struct {
 	mediaMu        sync.Mutex
 	mediaInflight  map[string]*mediaAssembly
 	mediaWaitMu    sync.Mutex
 	mediaWaiters   map[string][]chan struct{}
 	mediaRemaining map[string]int
+	mediaScopeMu   sync.RWMutex
+	mediaScopes    map[string]*mediaScope
+	mediaReqMu     sync.Mutex
+	mediaReqTimes  map[string][]time.Time
 }

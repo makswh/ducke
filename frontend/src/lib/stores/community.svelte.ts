@@ -1,5 +1,5 @@
-import { EventsOn } from '../../../wailsjs/runtime/runtime';
-import * as AppAPI from '../../../wailsjs/go/main/App';
+import { EventsOn } from '../wails/runtime';
+import * as AppAPI from '../../../bindings/gamevault/app';
 import { playMessageSound, formatNotificationBody } from '../utils/notifySound';
 import type {
   CommunityStatus,
@@ -11,7 +11,9 @@ import type {
   ShareDTO,
   IndexProgressEvent,
   IndexTaskDTO,
-  UploadSessionDTO
+  UploadSessionDTO,
+  ChatFileStatusDTO,
+  ChatFileIndexProgressEvent
 } from '../types/community';
 
 class CommunityStore {
@@ -43,10 +45,22 @@ class CommunityStore {
   indexTasks = $state<IndexTaskDTO[]>([]);
   roomUploads = $state<UploadSessionDTO[]>([]);
   indexProgress = $state<IndexProgressEvent | null>(null);
+  chatFileStatuses = $state<Record<string, ChatFileStatusDTO>>({});
+  chatFileIndexing = $state<ChatFileIndexProgressEvent | null>(null);
   mediaCache = $state<Record<string, string>>({});
   isViewVisible = $state(false);
   muteNotifySound = $state(false);
   muteDesktopNotify = $state(false);
+  notificationSettings = $state({
+    enabled: true,
+    downloadComplete: true,
+    directMessages: true,
+    roomMentions: true,
+    roomAllMessages: false,
+    sound: true,
+    onlyWhenInactive: false,
+    configured: true
+  });
 
   private initialized = false;
   private unsubs: (() => void)[] = [];
@@ -57,6 +71,46 @@ class CommunityStore {
     if (!c) return;
     this.muteNotifySound = Boolean(c.muteNotifySound);
     this.muteDesktopNotify = Boolean(c.muteDesktopNotify);
+  }
+
+  applyGlobalNotificationSettings(n?: {
+    enabled?: boolean;
+    downloadComplete?: boolean;
+    directMessages?: boolean;
+    roomMentions?: boolean;
+    roomAllMessages?: boolean;
+    sound?: boolean;
+    onlyWhenInactive?: boolean;
+    configured?: boolean;
+  }) {
+    if (!n) return;
+    this.notificationSettings = {
+      enabled: n.enabled !== undefined ? Boolean(n.enabled) : this.notificationSettings.enabled,
+      downloadComplete:
+        n.downloadComplete !== undefined
+          ? Boolean(n.downloadComplete)
+          : this.notificationSettings.downloadComplete,
+      directMessages:
+        n.directMessages !== undefined
+          ? Boolean(n.directMessages)
+          : this.notificationSettings.directMessages,
+      roomMentions:
+        n.roomMentions !== undefined
+          ? Boolean(n.roomMentions)
+          : this.notificationSettings.roomMentions,
+      roomAllMessages:
+        n.roomAllMessages !== undefined
+          ? Boolean(n.roomAllMessages)
+          : this.notificationSettings.roomAllMessages,
+      sound: n.sound !== undefined ? Boolean(n.sound) : this.notificationSettings.sound,
+      onlyWhenInactive:
+        n.onlyWhenInactive !== undefined
+          ? Boolean(n.onlyWhenInactive)
+          : this.notificationSettings.onlyWhenInactive,
+      configured: true
+    };
+    this.muteNotifySound = !this.notificationSettings.sound;
+    this.muteDesktopNotify = !this.notificationSettings.enabled;
   }
 
   get activeIndexingCount(): number {
@@ -98,6 +152,20 @@ class CommunityStore {
       const u = EventsOn(name, fn);
       if (typeof u === 'function') this.unsubs.push(u);
     };
+
+    sub('settings:updated', (updated: any) => {
+      if (updated?.notifications) {
+        this.applyGlobalNotificationSettings(updated.notifications);
+      } else if (updated?.community) {
+        this.applyNotificationSettings(updated.community);
+      }
+    });
+    void AppAPI.GetSettings?.()
+      .then((s: any) => {
+        if (s?.notifications) this.applyGlobalNotificationSettings(s.notifications);
+        else if (s?.community) this.applyNotificationSettings(s.community);
+      })
+      .catch(() => {});
 
     sub('community:ready', () => {
       this.retryAttempts = 0;
@@ -173,6 +241,14 @@ class CommunityStore {
     sub('community:index:progress', (evt: IndexProgressEvent) => {
       this.indexProgress = evt.done ? null : evt;
     });
+    sub('community:chatfile:indexing', (evt: ChatFileIndexProgressEvent) => {
+      this.chatFileIndexing = evt?.done ? null : evt;
+    });
+    sub('community:chatfile:updated', (fileId: string) => {
+      if (fileId) {
+        void this.refreshChatFileStatuses([fileId]);
+      }
+    });
     sub('community:index:tasks', (roomId: string) => {
       if (this.activeRoomId && (roomId === this.activeRoomId || !roomId)) {
         this.refreshIndexTasks(this.activeRoomId);
@@ -211,16 +287,36 @@ class CommunityStore {
           (evt.kind === 'dm' && this.activeMode === 'dm' && this.activeDmPeerId === evt.peerId));
       if (viewingSame) return;
 
-      if (!this.muteNotifySound) {
+      const cfg = this.notificationSettings;
+      const mentioned = Boolean(evt.mentioned);
+      const eligible =
+        evt.kind === 'dm'
+          ? cfg.directMessages
+          : (mentioned && cfg.roomMentions) || cfg.roomAllMessages;
+      if (!eligible) return;
+      if (cfg.onlyWhenInactive && focused) return;
+
+      if (cfg.sound && !this.muteNotifySound) {
         playMessageSound(evt.kind === 'dm' ? 'dm' : 'room');
       }
-      if (!this.muteDesktopNotify) {
+      if (cfg.enabled && !this.muteDesktopNotify) {
+        const sender = evt.sender || 'Участник';
         const title =
           evt.kind === 'dm'
-            ? `${evt.sender || 'Участник'} · Личное сообщение`
-            : `${evt.sender || 'Участник'} · ${evt.roomTitle || 'Комната'}`;
+            ? `${sender} · Личное сообщение`
+            : mentioned
+              ? `${sender} упомянул вас · ${evt.roomTitle || 'Комната'}`
+              : `${sender} · ${evt.roomTitle || 'Комната'}`;
         const body = formatNotificationBody(evt.body || '');
-        (AppAPI as any).ShowCommunityNotification?.(title, body)?.catch?.(() => {});
+        AppAPI.ShowCommunityMessageNotification?.(
+          evt.msgId || '',
+          evt.kind || 'room',
+          evt.roomId || '',
+          evt.peerId || '',
+          title,
+          body,
+          mentioned
+        )?.catch?.(() => {});
       }
     });
 
@@ -509,11 +605,27 @@ class CommunityStore {
     }
   }
 
-  async loadMedia(hash: string): Promise<string> {
+  async refreshChatFileStatuses(fileIds: string[]): Promise<void> {
+    const clean = Array.from(new Set(fileIds.filter(Boolean)));
+    if (clean.length === 0) return;
+    try {
+      const res = await (AppAPI as any).GetChatFileStatuses?.(clean);
+      if (res && typeof res === 'object') {
+        this.chatFileStatuses = { ...this.chatFileStatuses, ...res };
+      }
+    } catch {}
+  }
+
+  async loadMedia(hash: string, scope?: 'room' | 'dm', targetId?: string): Promise<string> {
     if (!hash) return '';
     if (this.mediaCache[hash]) return this.mediaCache[hash];
     try {
-      const url = await (AppAPI as any).GetCommunityMediaDataURL?.(hash);
+      let url = '';
+      if (scope && targetId && typeof (AppAPI as any).GetCommunityMediaDataURLScoped === 'function') {
+        url = await (AppAPI as any).GetCommunityMediaDataURLScoped(hash, scope, targetId);
+      } else {
+        url = await (AppAPI as any).GetCommunityMediaDataURL?.(hash);
+      }
       if (url) {
         this.mediaCache = { ...this.mediaCache, [hash]: url };
         return url;

@@ -45,6 +45,7 @@ GEMINI.md
 # Executables & libraries
 *.exe
 *.exe~
+*.syso
 *.dll
 *.so
 *.so.*

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -9,8 +11,10 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -312,15 +316,39 @@ func (a *App) ExtractDominantColor(imageURL string) string {
 		}
 	}
 
-	resp, err := getDominantColorHTTPClient().Get(imageURL)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return "#66c0f4"
+	var img image.Image
+	var err error
+	targetURL := imageURL
+	appID := 0
+	kind := ""
+	if strings.HasPrefix(imageURL, "/api/steam-image") {
+		if parsed, pErr := url.Parse(imageURL); pErr == nil {
+			if raw := parsed.Query().Get("url"); raw != "" {
+				targetURL = raw
+			}
+			appID, _ = strconv.Atoi(parsed.Query().Get("appId"))
+			kind = parsed.Query().Get("kind")
+		}
 	}
-	defer resp.Body.Close()
+	if a.steamImageCache != nil {
+		if data, _, cErr := a.steamImageCache.GetOrFetch(context.Background(), targetURL, appID, kind); cErr == nil && len(data) > 0 {
+			img, _, err = image.Decode(bytes.NewReader(data))
+		}
+	}
+	if img == nil {
+		if a.cfgManager != nil && a.cfgManager.GetSettings().MetadataP2P.CommunityOnly {
+			return "#66c0f4"
+		}
+		resp, getErr := getDominantColorHTTPClient().Get(targetURL)
+		if getErr != nil || resp.StatusCode != http.StatusOK {
+			return "#66c0f4"
+		}
+		defer resp.Body.Close()
 
-	// Guard against memory exhaustion with bounded reader (max 10MB)
-	img, _, err := image.Decode(io.LimitReader(resp.Body, 10<<20))
-	if err != nil {
+		// Guard against memory exhaustion with bounded reader (max 10MB)
+		img, _, err = image.Decode(io.LimitReader(resp.Body, 10<<20))
+	}
+	if err != nil || img == nil {
 		return "#66c0f4"
 	}
 

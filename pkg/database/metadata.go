@@ -320,13 +320,18 @@ func (d *Database) SaveSteamMetadata(meta SteamMetadata) error {
 		devsJSON, _ := json.Marshal(meta.Developers)
 		pubsJSON, _ := json.Marshal(meta.Publishers)
 
+		src := "steam"
+		if meta.AppID < 0 {
+			src = "sgdb"
+		}
 		_, err := d.db.Exec(`
 			INSERT INTO steam_metadata (
 				appid, title, short_description, detailed_description, header_image, capsule_image,
 				background_image, icon_url, screenshots, movies, genres, tags, developers, publishers, release_date,
 				controller_support, pc_requirements, metacritic_score,
-				review_score_desc, review_percent, total_reviews, total_positive, cached_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				review_score_desc, review_percent, total_reviews, total_positive, cached_at,
+				source, source_peer_id, source_room_id, trust_rank
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 100)
 			ON CONFLICT(appid) DO UPDATE SET
 				title = CASE WHEN excluded.title != '' THEN excluded.title ELSE steam_metadata.title END,
 				short_description = CASE WHEN excluded.short_description != '' THEN excluded.short_description ELSE steam_metadata.short_description END,
@@ -349,14 +354,18 @@ func (d *Database) SaveSteamMetadata(meta SteamMetadata) error {
 				review_percent = CASE WHEN excluded.review_percent > 0 THEN excluded.review_percent ELSE steam_metadata.review_percent END,
 				total_reviews = CASE WHEN excluded.total_reviews > 0 THEN excluded.total_reviews ELSE steam_metadata.total_reviews END,
 				total_positive = CASE WHEN excluded.total_positive > 0 THEN excluded.total_positive ELSE steam_metadata.total_positive END,
-				cached_at = excluded.cached_at
+				cached_at = excluded.cached_at,
+				source = excluded.source,
+				source_peer_id = '',
+				source_room_id = '',
+				trust_rank = 100
 		`,
 			meta.AppID, meta.Title, meta.ShortDescription, meta.DetailedDescription,
 			meta.HeaderImage, meta.CapsuleImage, meta.BackgroundImage, meta.IconURL,
 			string(screenshotsJSON), string(moviesJSON), string(genresJSON), string(tagsJSON), string(devsJSON), string(pubsJSON),
 			meta.ReleaseDate, meta.ControllerSupport, meta.PCRequirements, meta.MetacriticScore,
 			meta.ReviewScoreDesc, meta.ReviewPercent, meta.TotalReviews, meta.TotalPositive,
-			time.Now().Unix(),
+			time.Now().Unix(), src,
 		)
 
 		return err

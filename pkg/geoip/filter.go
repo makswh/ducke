@@ -11,25 +11,42 @@ import (
 	"github.com/anacrolix/torrent/iplist"
 )
 
+// Subsystem identifies which network component triggered a GeoIP check.
+type Subsystem string
+
+const (
+	SubsystemTorrent Subsystem = "torrent"
+	SubsystemDDL     Subsystem = "ddl"
+	SubsystemFTP     Subsystem = "ftp"
+	SubsystemP2P     Subsystem = "p2p"
+	SubsystemCatalog Subsystem = "catalog"
+	SubsystemService Subsystem = "service"
+)
+
 // StatusInfo describes the current GeoIP database and country filter state for UI telemetry.
 type StatusInfo struct {
-	Loaded           bool     `json:"loaded"`
-	IPv4Ranges       int      `json:"ipv4Ranges"`
-	IPv6Ranges       int      `json:"ipv6Ranges"`
-	CountryCount     int      `json:"countryCount"`
-	UpdatedAt        int64    `json:"updatedAt"`
-	Source           string   `json:"source"`
-	IsCustomUpdated  bool     `json:"isCustomUpdated"`
-	IsActive         bool     `json:"isActive"`
-	AllowedCountries []string `json:"allowedCountries"`
-	BlockedCount     int64    `json:"blockedCount"`
-	AllowedCount     int64    `json:"allowedCount"`
+	Loaded             bool              `json:"loaded"`
+	IPv4Ranges         int               `json:"ipv4Ranges"`
+	IPv6Ranges         int               `json:"ipv6Ranges"`
+	CountryCount       int               `json:"countryCount"`
+	UpdatedAt          int64             `json:"updatedAt"`
+	Source             string            `json:"source"`
+	IsCustomUpdated    bool              `json:"isCustomUpdated"`
+	IsActive           bool              `json:"isActive"`
+	AllowLAN           bool              `json:"allowLan"`
+	StrictMode         bool              `json:"strictMode"`
+	AllowedCountries   []string          `json:"allowedCountries"`
+	BlockedCount       int64             `json:"blockedCount"`
+	AllowedCount       int64             `json:"allowedCount"`
+	BlockedBySubsystem map[string]uint64 `json:"blockedBySubsystem"`
 }
 
 type filterState struct {
 	db              *Database
 	isCustomUpdated bool
 	active          bool
+	allowLAN        bool
+	strictMode      bool
 	allowedCodes    []string
 	allowed         map[string]struct{}
 }
@@ -37,19 +54,62 @@ type filterState struct {
 // CountryFilter implements anacrolix/torrent/iplist.Ranger and strict DialContext filtering
 // using an atomic snapshot so peer lookups are lock-free and race-free.
 type CountryFilter struct {
-	state        atomic.Pointer[filterState]
-	blockedCount atomic.Int64
-	allowedCount atomic.Int64
+	state          atomic.Pointer[filterState]
+	blockedCount   atomic.Int64
+	allowedCount   atomic.Int64
+	blockedTorrent atomic.Uint64
+	blockedDDL     atomic.Uint64
+	blockedFTP     atomic.Uint64
+	blockedP2P     atomic.Uint64
+	blockedCatalog atomic.Uint64
+	blockedService atomic.Uint64
+}
+
+func isPrivateOrLAN(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+}
+
+func (cf *CountryFilter) recordBlocked(subsystem Subsystem) {
+	cf.blockedCount.Add(1)
+	switch subsystem {
+	case SubsystemTorrent:
+		cf.blockedTorrent.Add(1)
+	case SubsystemDDL:
+		cf.blockedDDL.Add(1)
+	case SubsystemFTP:
+		cf.blockedFTP.Add(1)
+	case SubsystemP2P:
+		cf.blockedP2P.Add(1)
+	case SubsystemCatalog:
+		cf.blockedCatalog.Add(1)
+	case SubsystemService:
+		cf.blockedService.Add(1)
+	}
+}
+
+func (cf *CountryFilter) resetCounters() {
+	cf.blockedCount.Store(0)
+	cf.allowedCount.Store(0)
+	cf.blockedTorrent.Store(0)
+	cf.blockedDDL.Store(0)
+	cf.blockedFTP.Store(0)
+	cf.blockedP2P.Store(0)
+	cf.blockedCatalog.Store(0)
+	cf.blockedService.Store(0)
 }
 
 // NewCountryFilter creates a CountryFilter initialized with db and allowedCodes.
+// By default allowLAN=false and strictMode=false (fail-closed) unless updated via SetPolicy.
 func NewCountryFilter(db *Database, allowedCodes []string, isCustomUpdated bool) *CountryFilter {
 	cf := &CountryFilter{}
-	cf.storeState(db, allowedCodes, isCustomUpdated)
+	cf.storeState(db, allowedCodes, isCustomUpdated, false, false)
 	return cf
 }
 
-func (cf *CountryFilter) storeState(db *Database, allowedCodes []string, isCustomUpdated bool) {
+func (cf *CountryFilter) storeState(db *Database, allowedCodes []string, isCustomUpdated, allowLAN, strictMode bool) {
 	norm := NormalizeCountryCodes(allowedCodes)
 	allowedMap := make(map[string]struct{}, len(norm))
 	for _, c := range norm {
@@ -59,13 +119,15 @@ func (cf *CountryFilter) storeState(db *Database, allowedCodes []string, isCusto
 		db:              db,
 		isCustomUpdated: isCustomUpdated,
 		active:          len(norm) > 0,
+		allowLAN:        allowLAN,
+		strictMode:      strictMode,
 		allowedCodes:    norm,
 		allowed:         allowedMap,
 	})
 }
 
-// SetAllowedCountries atomically updates the allowed country whitelist and resets counters if changed.
-func (cf *CountryFilter) SetAllowedCountries(codes []string) {
+// SetPolicy atomically updates the allowed country whitelist, LAN allowance, and strict mode flag.
+func (cf *CountryFilter) SetPolicy(codes []string, allowLAN, strictMode bool) {
 	norm := NormalizeCountryCodes(codes)
 	cur := cf.state.Load()
 	var db *Database
@@ -74,25 +136,58 @@ func (cf *CountryFilter) SetAllowedCountries(codes []string) {
 	if cur != nil {
 		db = cur.db
 		isCustom = cur.isCustomUpdated
-		changed = !slices.Equal(cur.allowedCodes, norm)
+		changed = !slices.Equal(cur.allowedCodes, norm) || cur.allowLAN != allowLAN || cur.strictMode != strictMode
 	} else {
-		changed = len(norm) > 0
+		changed = len(norm) > 0 || allowLAN || strictMode
 	}
-	cf.storeState(db, norm, isCustom)
+	cf.storeState(db, norm, isCustom, allowLAN, strictMode)
 	if changed {
-		cf.blockedCount.Store(0)
-		cf.allowedCount.Store(0)
+		cf.resetCounters()
 	}
 }
 
-// SetDatabase atomically replaces the active GeoIP database while preserving allowed countries.
+// SetAllowedCountries atomically updates the allowed country whitelist while preserving LAN/strict flags.
+func (cf *CountryFilter) SetAllowedCountries(codes []string) {
+	cur := cf.state.Load()
+	allowLAN := false
+	strictMode := false
+	if cur != nil {
+		allowLAN = cur.allowLAN
+		strictMode = cur.strictMode
+	}
+	cf.SetPolicy(codes, allowLAN, strictMode)
+}
+
+// SetDatabase atomically replaces the active GeoIP database while preserving policy flags.
 func (cf *CountryFilter) SetDatabase(db *Database, isCustomUpdated bool) {
 	cur := cf.state.Load()
 	var codes []string
+	allowLAN := false
+	strictMode := false
 	if cur != nil {
 		codes = cur.allowedCodes
+		allowLAN = cur.allowLAN
+		strictMode = cur.strictMode
 	}
-	cf.storeState(db, codes, isCustomUpdated)
+	cf.storeState(db, codes, isCustomUpdated, allowLAN, strictMode)
+}
+
+// AllowLAN reports whether private/loopback/link-local addresses bypass country blocking.
+func (cf *CountryFilter) AllowLAN() bool {
+	if cf == nil {
+		return false
+	}
+	st := cf.state.Load()
+	return st != nil && st.allowLAN
+}
+
+// IsStrictMode reports whether lightweight service traffic should also be country-filtered.
+func (cf *CountryFilter) IsStrictMode() bool {
+	if cf == nil {
+		return false
+	}
+	st := cf.state.Load()
+	return st != nil && st.strictMode
 }
 
 // IsActive reports whether strict country filtering is currently enabled.
@@ -157,9 +252,19 @@ func (cf *CountryFilter) Status() StatusInfo {
 		Loaded:           st.db != nil,
 		IsCustomUpdated:  st.isCustomUpdated,
 		IsActive:         st.active,
+		AllowLAN:         st.allowLAN,
+		StrictMode:       st.strictMode,
 		AllowedCountries: allowedCopy,
 		BlockedCount:     cf.blockedCount.Load(),
 		AllowedCount:     cf.allowedCount.Load(),
+		BlockedBySubsystem: map[string]uint64{
+			string(SubsystemTorrent): cf.blockedTorrent.Load(),
+			string(SubsystemDDL):     cf.blockedDDL.Load(),
+			string(SubsystemFTP):     cf.blockedFTP.Load(),
+			string(SubsystemP2P):     cf.blockedP2P.Load(),
+			string(SubsystemCatalog): cf.blockedCatalog.Load(),
+			string(SubsystemService): cf.blockedService.Load(),
+		},
 	}
 	if st.db != nil {
 		info.IPv4Ranges, info.IPv6Ranges, info.CountryCount, info.UpdatedAt, info.Source = st.db.Stats()
@@ -167,11 +272,7 @@ func (cf *CountryFilter) Status() StatusInfo {
 	return info
 }
 
-// Lookup implements iplist.Ranger.
-// In anacrolix/torrent, returning ok=true BLOCKS the IP, and ok=false ALLOWS it.
-// When active, this enforces fail-closed semantics: unknown, private, loopback, or
-// unallocated IPs are blocked alongside IPs from non-selected countries.
-func (cf *CountryFilter) Lookup(ip net.IP) (iplist.Range, bool) {
+func (cf *CountryFilter) lookupFor(subsystem Subsystem, ip net.IP) (iplist.Range, bool) {
 	if cf == nil {
 		return iplist.Range{}, false
 	}
@@ -179,21 +280,31 @@ func (cf *CountryFilter) Lookup(ip net.IP) (iplist.Range, bool) {
 	if st == nil || !st.active {
 		return iplist.Range{}, false
 	}
+	if st.allowLAN && isPrivateOrLAN(ip) {
+		cf.allowedCount.Add(1)
+		return iplist.Range{}, false
+	}
 	if st.db == nil {
-		cf.blockedCount.Add(1)
+		cf.recordBlocked(subsystem)
 		return iplist.Range{First: ip, Last: ip, Description: "geoip db unavailable"}, true
 	}
 	cc := st.db.LookupCountry(ip)
 	if cc == "" {
-		cf.blockedCount.Add(1)
+		cf.recordBlocked(subsystem)
 		return iplist.Range{First: ip, Last: ip, Description: "unknown/unallocated IP blocked"}, true
 	}
 	if _, ok := st.allowed[cc]; !ok {
-		cf.blockedCount.Add(1)
+		cf.recordBlocked(subsystem)
 		return iplist.Range{First: ip, Last: ip, Description: "country " + cc + " blocked"}, true
 	}
 	cf.allowedCount.Add(1)
 	return iplist.Range{}, false
+}
+
+// Lookup implements iplist.Ranger (used by anacrolix/torrent).
+// In anacrolix/torrent, returning ok=true BLOCKS the IP, and ok=false ALLOWS it.
+func (cf *CountryFilter) Lookup(ip net.IP) (iplist.Range, bool) {
+	return cf.lookupFor(SubsystemTorrent, ip)
 }
 
 // NumRanges implements iplist.Ranger.
@@ -213,8 +324,36 @@ func (cf *CountryFilter) NumRanges() int {
 
 // IsIPBlocked reports whether ip should be blocked under the current filter policy.
 func (cf *CountryFilter) IsIPBlocked(ip net.IP) bool {
-	_, blocked := cf.Lookup(ip)
+	_, blocked := cf.lookupFor(SubsystemTorrent, ip)
 	return blocked
+}
+
+// IsIPBlockedFor reports whether ip should be blocked for the given subsystem and updates its counter.
+func (cf *CountryFilter) IsIPBlockedFor(subsystem Subsystem, ip net.IP) bool {
+	_, blocked := cf.lookupFor(subsystem, ip)
+	return blocked
+}
+
+// IsHostAllowedFor resolves host (or parses an IP literal) and reports whether at least one IP is permitted.
+func (cf *CountryFilter) IsHostAllowedFor(subsystem Subsystem, host string) bool {
+	if !cf.IsActive() {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !cf.IsIPBlockedFor(subsystem, ip)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(resolved) == 0 {
+		return false
+	}
+	for _, r := range resolved {
+		if !cf.IsIPBlockedFor(subsystem, r.IP) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsAddrBlocked extracts the IP from addr (net.Addr, torrent.PeerRemoteAddr, or fmt.Stringer)
@@ -269,51 +408,73 @@ func ExtractIPFromAddr(addr any) net.IP {
 }
 
 // DialContext provides a country-filtered net.Dialer.DialContext suitable for WebSeeds
-// and HTTP torrent metainfo sources. When filtering is active, DNS resolution is performed
-// upfront and only verified allowed IP literals are dialed (preventing DNS rebinding).
+// and HTTP torrent metainfo sources.
 func (cf *CountryFilter) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{
-		Timeout:   15 * time.Second,
-		KeepAlive: 30 * time.Second,
-	}
-	if !cf.IsActive() {
-		return dialer.DialContext(ctx, network, addr)
-	}
+	return cf.DialContextFor(SubsystemTorrent)(ctx, network, addr)
+}
 
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("geoip filter: invalid target address %q: %w", addr, err)
-	}
-
-	if ip := net.ParseIP(host); ip != nil {
-		if cf.IsIPBlocked(ip) {
-			return nil, fmt.Errorf("geoip filter: blocked connection to %s (country not allowed)", ip.String())
+// DialContextFor returns a country-filtered DialContext tagged to a specific subsystem.
+// When filtering is active, DNS resolution is performed upfront and only verified allowed IP
+// literals are dialed (preventing DNS rebinding).
+func (cf *CountryFilter) DialContextFor(subsystem Subsystem) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialer := &net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
 		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-	}
-
-	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("geoip filter: dns lookup failed for %s: %w", host, err)
-	}
-
-	var allowedIPs []net.IP
-	for _, r := range resolved {
-		if !cf.IsIPBlocked(r.IP) {
-			allowedIPs = append(allowedIPs, r.IP)
+		if !cf.IsActive() {
+			return dialer.DialContext(ctx, network, addr)
 		}
-	}
-	if len(allowedIPs) == 0 {
-		return nil, fmt.Errorf("geoip filter: all resolved IPs for %s belong to blocked countries", host)
-	}
 
-	var lastErr error
-	for _, ip := range allowedIPs {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		if dialErr == nil {
-			return conn, nil
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("geoip filter (%s): invalid target address %q: %w", subsystem, addr, err)
 		}
-		lastErr = dialErr
+
+		if ip := net.ParseIP(host); ip != nil {
+			if cf.IsIPBlockedFor(subsystem, ip) {
+				return nil, fmt.Errorf("geoip filter (%s): blocked connection to %s (country not allowed)", subsystem, ip.String())
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+
+		resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("geoip filter (%s): dns lookup failed for %s: %w", subsystem, host, err)
+		}
+
+		var allowedIPs []net.IP
+		for _, r := range resolved {
+			if !cf.IsIPBlockedFor(subsystem, r.IP) {
+				allowedIPs = append(allowedIPs, r.IP)
+			}
+		}
+		if len(allowedIPs) == 0 {
+			return nil, fmt.Errorf("geoip filter (%s): all resolved IPs for %s belong to blocked countries", subsystem, host)
+		}
+
+		var lastErr error
+		for _, ip := range allowedIPs {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
 	}
-	return nil, lastErr
+}
+
+// ServiceDialContext dials directly unless both country filtering and strict mode are enabled.
+func (cf *CountryFilter) ServiceDialContext() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !cf.IsActive() || !cf.IsStrictMode() {
+			dialer := &net.Dialer{
+				Timeout:   15 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+		return cf.DialContextFor(SubsystemService)(ctx, network, addr)
+	}
 }

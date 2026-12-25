@@ -29,6 +29,10 @@
   :root {
     color-scheme: dark;
 
+    --bg-chrome: #07080a;
+    --bg-sidebar: #07080a;
+    --border-chrome: transparent;
+
     --bg-rail: #07080a;
     --bg-master: #07080a;
     --bg-detail: #07080a;
@@ -59,49 +63,57 @@
     --text-primary: #ededed;
     --text-secondary: #94a3b8;
     --text-muted: #64748b;
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
   }
 
   :root[data-theme="light"] {
     color-scheme: light;
 
-    --color-canvas: #f3f5f8;
+    --color-canvas: #f2f4f7;
     --color-panel: #ffffff;
-    --color-card: #e9edf3;
+    --color-card: #e5e9f0;
     --color-elevated: #ffffff;
-    --color-muted: #475569;
-    --color-subtle: #334155;
+    --color-muted: #334155;
+    --color-subtle: #1e293b;
     --color-white: #0f172a;
 
-    --bg-rail: #f3f5f8;
-    --bg-master: #f3f5f8;
-    --bg-detail: #f3f5f8;
-    --bg-canvas: #f3f5f8;
+    --bg-chrome: #e6eaf0;
+    --bg-sidebar: #ecf0f5;
+    --border-chrome: rgba(15, 23, 42, 0.12);
+
+    --bg-rail: #e6eaf0;
+    --bg-master: #ecf0f5;
+    --bg-detail: #f2f4f7;
+    --bg-canvas: #f2f4f7;
     --bg-card: #ffffff;
-    --bg-card-hover: #e9edf3;
+    --bg-card-hover: #eef1f6;
     --bg-card-active: #dfe5ee;
     --bg-elevated: #ffffff;
-    --bg-surface: rgba(15, 23, 42, 0.035);
-    --bg-surface-hover: rgba(15, 23, 42, 0.07);
-    --bg-input: rgba(15, 23, 42, 0.045);
+    --bg-surface: rgba(15, 23, 42, 0.055);
+    --bg-surface-hover: rgba(15, 23, 42, 0.095);
+    --bg-input: #ffffff;
 
     --text-primary: #0f172a;
-    --text-secondary: #475569;
-    --text-muted: #64748b;
+    --text-secondary: #334155;
+    --text-muted: #526074;
+    --scrollbar-thumb: rgba(15, 23, 42, 0.28);
+    --scrollbar-thumb-hover: rgba(15, 23, 42, 0.46);
 
-    --color-slate-100: #1e293b;
-    --color-slate-200: #334155;
-    --color-slate-300: #475569;
-    --color-slate-400: #64748b;
+    --color-slate-100: #0f172a;
+    --color-slate-200: #1e293b;
+    --color-slate-300: #334155;
+    --color-slate-400: #475569;
 
-    --color-emerald-300: #047857;
-    --color-emerald-400: #059669;
-    --color-amber-300: #b45309;
-    --color-amber-400: #d97706;
-    --color-rose-200: #be123c;
+    --color-emerald-300: #065f46;
+    --color-emerald-400: #047857;
+    --color-amber-300: #92400e;
+    --color-amber-400: #b45309;
+    --color-rose-200: #9f1239;
     --color-rose-300: #be123c;
-    --color-rose-400: #e11d48;
-    --color-purple-300: #6d28d9;
-    --color-purple-400: #7c3aed;
+    --color-rose-400: #be123c;
+    --color-purple-300: #5b21b6;
+    --color-purple-400: #6d28d9;
   }
 
   :root[data-theme="light"] [data-surface="dark"] {
@@ -134,6 +146,8 @@
     --color-rose-400: oklch(71.2% .194 13.428);
     --color-purple-300: oklch(82.7% .119 306.383);
     --color-purple-400: oklch(71.4% .203 305.504);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
 
     color: #ffffff;
   }
@@ -152,7 +166,7 @@
   }
 
   :root[data-theme="light"] :focus-visible {
-    outline-color: rgba(15, 23, 42, 0.35);
+    outline-color: rgba(15, 23, 42, 0.48);
   }
 
   .gamepad-focused:focus-visible {
@@ -185,34 +199,179 @@
 
 /* Precise Slim Desktop Scrollbar */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 3px;
+  background: var(--scrollbar-thumb, rgba(255, 255, 255, 0.16));
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--scrollbar-thumb-hover, rgba(255, 255, 255, 0.28));
 }
 
-:root[data-theme="light"] ::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.16);
+/* ─── Light Theme Architectural Layering & Contrast Scale ────────── */
+:root[data-theme="light"] .theme-chrome-top {
+  background-color: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-chrome);
 }
-:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(15, 23, 42, 0.28);
+
+:root[data-theme="light"] .theme-chrome-left {
+  background-color: var(--bg-chrome);
+  border-right: 1px solid var(--border-chrome);
+}
+
+:root[data-theme="light"] .theme-chrome-bottom {
+  background-color: var(--bg-chrome);
+  border-top: 1px solid var(--border-chrome);
+}
+
+:root[data-theme="light"] .theme-sidebar-surface {
+  background-color: var(--bg-sidebar);
+  border-right: 1px solid var(--border-chrome);
 }
 
 :root[data-theme="light"] .bg-elevated {
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
 }
 
 :root[data-theme="light"] .theme-ambient-backdrop {
-  opacity: 0.22;
+  opacity: 0.16;
+}
+
+/* Light theme readable slate typography ramp (excludes [data-surface="dark"] islands) */
+:root[data-theme="light"] :is(.text-white\/10, .text-white\/15, .text-white\/20, .text-white\/25):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #7c899c;
+}
+:root[data-theme="light"] :is(.text-white\/30, .text-white\/35):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #64748b;
+}
+:root[data-theme="light"] :is(.text-white\/40, .text-white\/\[0\.42\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #57657a;
+}
+:root[data-theme="light"] :is(.text-white\/45, .text-white\/50, .text-white\/\[0\.50\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #475569;
+}
+:root[data-theme="light"] :is(.text-white\/55, .text-white\/60):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #334155;
+}
+:root[data-theme="light"] :is(.text-white\/65, .text-white\/70, .text-white\/75):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #1e293b;
+}
+:root[data-theme="light"] :is(.text-white\/80, .text-white\/85, .text-white\/\[0\.88\], .text-white\/90, .text-white\/\[0\.92\], .text-white\/95, .text-white\/\[0\.95\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #0f172a;
+}
+:root[data-theme="light"] .placeholder\:text-white\/30:not([data-surface="dark"]):not([data-surface="dark"] *)::placeholder {
+  color: #64748b;
+}
+
+:root[data-theme="light"] :is(.hover\:text-white\/55, .hover\:text-white\/60):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  color: #334155;
+}
+:root[data-theme="light"] :is(.hover\:text-white\/75, .hover\:text-white\/80):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  color: #1e293b;
+}
+:root[data-theme="light"] :is(.hover\:text-white\/85, .hover\:text-white\/90, .hover\:text-white\/95, .hover\:text-white):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  color: #0f172a;
+}
+:root[data-theme="light"] .group:hover :is(.group-hover\:text-white\/70, .group-hover\:text-white\/75):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #1e293b;
+}
+:root[data-theme="light"] .group:hover .group-hover\:text-white:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  color: #0f172a;
+}
+
+/* Light theme tactile neutral surfaces & fills (excludes [data-surface="dark"] islands) */
+:root[data-theme="light"] :is(.bg-white\/\[0\.02\], .bg-white\/\[0\.025\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.04);
+}
+:root[data-theme="light"] :is(.bg-white\/\[0\.03\], .bg-white\/\[0\.035\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+:root[data-theme="light"] .bg-white\/\[0\.04\]:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.075);
+}
+:root[data-theme="light"] :is(.bg-white\/\[0\.05\], .bg-white\/5):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.09);
+}
+:root[data-theme="light"] .bg-white\/\[0\.06\]:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.105);
+}
+:root[data-theme="light"] .bg-white\/\[0\.07\]:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.12);
+}
+:root[data-theme="light"] .bg-white\/\[0\.08\]:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.135);
+}
+:root[data-theme="light"] :is(.bg-white\/\[0\.09\], .bg-white\/\[0\.1\], .bg-white\/\[0\.10\], .bg-white\/10):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.15);
+}
+:root[data-theme="light"] :is(.bg-white\/\[0\.12\], .bg-white\/12):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.175);
+}
+:root[data-theme="light"] .bg-white\/15:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.21);
+}
+:root[data-theme="light"] :is(.bg-white\/\[0\.18\], .bg-white\/20):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  background-color: rgba(15, 23, 42, 0.26);
+}
+
+:root[data-theme="light"] :is(.hover\:bg-white\/\[0\.022\], .hover\:bg-white\/\[0\.03\], .hover\:bg-white\/\[0\.04\]):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  background-color: rgba(15, 23, 42, 0.085);
+}
+:root[data-theme="light"] :is(.hover\:bg-white\/\[0\.05\], .hover\:bg-white\/5, .hover\:bg-white\/\[0\.06\]):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  background-color: rgba(15, 23, 42, 0.115);
+}
+:root[data-theme="light"] :is(.hover\:bg-white\/\[0\.07\], .hover\:bg-white\/\[0\.08\], .hover\:bg-white\/\[0\.09\]):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  background-color: rgba(15, 23, 42, 0.145);
+}
+:root[data-theme="light"] :is(.hover\:bg-white\/\[0\.1\], .hover\:bg-white\/\[0\.10\], .hover\:bg-white\/10, .hover\:bg-white\/\[0\.11\], .hover\:bg-white\/\[0\.12\]):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  background-color: rgba(15, 23, 42, 0.18);
+}
+:root[data-theme="light"] :is(.hover\:bg-white\/\[0\.13\], .hover\:bg-white\/\[0\.14\], .hover\:bg-white\/\[0\.15\], .hover\:bg-white\/15, .hover\:bg-white\/\[0\.18\], .hover\:bg-white\/20):not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  background-color: rgba(15, 23, 42, 0.23);
+}
+
+:root[data-theme="light"] :is(.focus\:bg-white\/\[0\.07\], .focus\:bg-white\/\[0\.08\], .focus\:bg-white\/\[0\.09\]):not([data-surface="dark"]):not([data-surface="dark"] *):focus {
+  background-color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.22);
+}
+:root[data-theme="light"] :is(.focus-within\:bg-white\/\[0\.05\], .focus-within\:bg-white\/\[0\.06\], .focus-within\:bg-white\/\[0\.08\]):not([data-surface="dark"]):not([data-surface="dark"] *):focus-within {
+  background-color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.22);
+}
+
+/* Light theme crisp structural borders & dividers */
+:root[data-theme="light"] :is(.border-white\/\[0\.04\], .border-white\/\[0\.05\], .border-white\/5):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.10);
+}
+:root[data-theme="light"] :is(.border-white\/\[0\.06\], .border-white\/\[0\.07\]):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.13);
+}
+:root[data-theme="light"] :is(.border-white\/\[0\.08\], .border-white\/10):not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.16);
+}
+:root[data-theme="light"] .border-white\/15:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.21);
+}
+:root[data-theme="light"] .border-white\/20:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.27);
+}
+:root[data-theme="light"] .border-white\/25:not([data-surface="dark"]):not([data-surface="dark"] *) {
+  border-color: rgba(15, 23, 42, 0.34);
+}
+:root[data-theme="light"] .hover\:border-white\/20:not([data-surface="dark"]):not([data-surface="dark"] *):hover {
+  border-color: rgba(15, 23, 42, 0.28);
+}
+:root[data-theme="light"] .focus\:border-white\/25:not([data-surface="dark"]):not([data-surface="dark"] *):focus {
+  border-color: rgba(15, 23, 42, 0.38);
+}
+:root[data-theme="light"] :is(.divide-white\/\[0\.05\], .divide-white\/\[0\.06\]):not([data-surface="dark"]):not([data-surface="dark"] *) > :not(:last-child) {
+  border-color: rgba(15, 23, 42, 0.10);
 }
 
 /* Hide scrollbar utility */

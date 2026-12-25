@@ -332,7 +332,7 @@
   {@const color = peerColor(conv.peerId)}
   {@const avatarUrl = conv.avatarHash ? communityStore.mediaCache[conv.avatarHash] : ''}
   {@const isOnline = onlinePeerIds.has(conv.peerId)}
-  {@const preview = conv.lastKind === 'image' ? '[фото]' : conv.lastMessage || ''}
+  {@const preview = conv.lastKind === 'image' ? '[фото]' : conv.lastKind === 'file' ? '[файл]' : conv.lastMessage || ''}
   {@const timeStr = formatCompactTime(conv.lastTimestamp)}
   <div class="group relative">
     {#if active}
@@ -409,7 +409,7 @@
   </div>
 {/snippet}
 
-<aside class="relative z-20 w-[256px] lg:w-[268px] flex-shrink-0 bg-canvas flex flex-col select-none">
+<aside class="relative z-20 w-[256px] lg:w-[268px] flex-shrink-0 bg-canvas theme-sidebar-surface flex flex-col select-none">
   <div class="sidebar-accent-edge" aria-hidden="true"></div>
 
   <!-- Compact Pinned Header: Search + Actions + Filter Tabs -->

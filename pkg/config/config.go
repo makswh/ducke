@@ -83,13 +83,92 @@ type CommunitySettings struct {
 	initialized        bool
 }
 
+// NotificationSettings configures native OS notifications and sound alerts.
+type NotificationSettings struct {
+	Enabled          bool `json:"enabled"`
+	DownloadComplete bool `json:"downloadComplete"`
+	DirectMessages   bool `json:"directMessages"`
+	RoomMentions     bool `json:"roomMentions"`
+	RoomAllMessages  bool `json:"roomAllMessages"`
+	Sound            bool `json:"sound"`
+	OnlyWhenInactive bool `json:"onlyWhenInactive"`
+	Configured       bool `json:"configured,omitempty"`
+}
+
+// MetadataP2PSettings configures secure automatic P2P exchange of Steam/SGDB metadata, reviews, and image cache.
+type MetadataP2PSettings struct {
+	Enabled         bool     `json:"enabled"`
+	CommunityOnly   bool     `json:"communityOnly"`
+	TrustMode       string   `json:"trustMode"` // "all_rooms" | "moderators_only" | "selected_rooms"
+	TrustedRoomIDs  []string `json:"trustedRoomIds"`
+	PublicQuorum    int      `json:"publicQuorum"`    // default 2, min 2
+	ImageCacheMaxMB int      `json:"imageCacheMaxMb"` // default 1024, clamped [128, 10240]
+	Configured      bool     `json:"configured,omitempty"`
+}
+
+func defaultMetadataP2PSettings() MetadataP2PSettings {
+	return MetadataP2PSettings{
+		Enabled:         true,
+		CommunityOnly:   false,
+		TrustMode:       "all_rooms",
+		TrustedRoomIDs:  []string{},
+		PublicQuorum:    2,
+		ImageCacheMaxMB: 1024,
+		Configured:      true,
+	}
+}
+
+// Sanitize normalizes MetadataP2PSettings and fills safe defaults.
+func (m *MetadataP2PSettings) Sanitize() {
+	if !m.Configured && !m.Enabled && !m.CommunityOnly && m.TrustMode == "" && m.PublicQuorum == 0 && m.ImageCacheMaxMB == 0 && len(m.TrustedRoomIDs) == 0 {
+		*m = defaultMetadataP2PSettings()
+		return
+	}
+	m.Configured = true
+	switch strings.ToLower(strings.TrimSpace(m.TrustMode)) {
+	case "moderators_only":
+		m.TrustMode = "moderators_only"
+	case "selected_rooms":
+		m.TrustMode = "selected_rooms"
+	default:
+		m.TrustMode = "all_rooms"
+	}
+	if m.PublicQuorum < 2 {
+		m.PublicQuorum = 2
+	} else if m.PublicQuorum > 10 {
+		m.PublicQuorum = 10
+	}
+	if m.ImageCacheMaxMB == 0 {
+		m.ImageCacheMaxMB = 1024
+	} else if m.ImageCacheMaxMB < 128 {
+		m.ImageCacheMaxMB = 128
+	} else if m.ImageCacheMaxMB > 10240 {
+		m.ImageCacheMaxMB = 10240
+	}
+	cleanedRooms := make([]string, 0, len(m.TrustedRoomIDs))
+	seen := make(map[string]struct{}, len(m.TrustedRoomIDs))
+	for _, raw := range m.TrustedRoomIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		cleanedRooms = append(cleanedRooms, id)
+	}
+	m.TrustedRoomIDs = cleanedRooms
+}
+
 // AppSettings contains global user preferences
 type AppSettings struct {
 	DownloadPath            string                `json:"downloadPath"`
 	MaxConcurrentFiles      int                   `json:"maxConcurrentFiles"`
-	MaxSpeedKBps            int                   `json:"maxSpeedKBps"` // 0 = unlimited
-	Theme                   string                `json:"theme"`        // "dark", "light", or "system"
-	AccentColor             string                `json:"accentColor"`  // preset ID or "#rrggbb"
+	MaxSpeedKBps            int                   `json:"maxSpeedKBps"`       // 0 = unlimited, shared across all downloads
+	MaxUploadSpeedKBps      int                   `json:"maxUploadSpeedKBps"` // 0 = unlimited, shared across Torrents + P2P
+	Theme                   string                `json:"theme"`              // "dark", "light", or "system"
+	AccentColor             string                `json:"accentColor"`        // preset ID or "#rrggbb"
 	SteamDeckMode           bool                  `json:"steamDeckMode"`
 	SteamApiKey             string                `json:"steamApiKey"`         // Optional Steam Web API key
 	EnableLogs              bool                  `json:"enableLogs"`          // Toggle system diagnostics logging
@@ -99,7 +178,12 @@ type AppSettings struct {
 	SavedServers            []ServerConfig        `json:"savedServers"`
 	TorrentSources          []TorrentSourceConfig `json:"torrentSources"`
 	TorrentAllowedCountries []string              `json:"torrentAllowedCountries"`
+	CountryAllowLAN         bool                  `json:"countryAllowLan"`
+	CountryStrictMode       bool                  `json:"countryStrictMode"`
+	CountryPolicyConfigured bool                  `json:"countryPolicyConfigured,omitempty"`
 	Community               CommunitySettings     `json:"community"`
+	Notifications           NotificationSettings  `json:"notifications"`
+	MetadataP2P             MetadataP2PSettings   `json:"metadataP2p"`
 }
 
 // Sanitize cleans and normalizes all settings, ensuring valid defaults
@@ -162,6 +246,9 @@ func (s *AppSettings) Sanitize() {
 
 	if s.MaxSpeedKBps < 0 {
 		s.MaxSpeedKBps = 0
+	}
+	if s.MaxUploadSpeedKBps < 0 {
+		s.MaxUploadSpeedKBps = 0
 	}
 
 	s.Theme = strings.ToLower(strings.TrimSpace(s.Theme))
@@ -253,6 +340,32 @@ func (s *AppSettings) Sanitize() {
 
 	// Sanitize community P2P settings with safe defaults on first boot
 	s.Community.Sanitize()
+
+	// Initialize global country policy & migrate legacy community upload limit once
+	if !s.CountryPolicyConfigured {
+		s.CountryAllowLAN = true
+		s.CountryStrictMode = false
+		if s.MaxUploadSpeedKBps == 0 && s.Community.MaxUploadKBps > 0 {
+			s.MaxUploadSpeedKBps = s.Community.MaxUploadKBps
+		}
+		s.CountryPolicyConfigured = true
+	}
+
+	// Initialize unified notification settings defaults (inheriting legacy community mute flags once)
+	if !s.Notifications.Configured {
+		s.Notifications = NotificationSettings{
+			Enabled:          !s.Community.MuteDesktopNotify,
+			DownloadComplete: true,
+			DirectMessages:   true,
+			RoomMentions:     true,
+			RoomAllMessages:  false,
+			Sound:            !s.Community.MuteNotifySound,
+			OnlyWhenInactive: false,
+			Configured:       true,
+		}
+	}
+
+	s.MetadataP2P.Sanitize()
 }
 
 // Sanitize normalizes CommunitySettings and fills defaults when unset.
@@ -537,6 +650,7 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 			DownloadPath:            GetDefaultDownloadPath(),
 			MaxConcurrentFiles:      4,
 			MaxSpeedKBps:            0,
+			MaxUploadSpeedKBps:      0,
 			Theme:                   "dark",
 			AccentColor:             "steam",
 			SteamDeckMode:           IsSteamDeckEnvironment(),
@@ -544,6 +658,10 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 			AutoCheckUpdates:        true,
 			SavedServers:            make([]ServerConfig, 0),
 			TorrentAllowedCountries: make([]string, 0),
+			CountryAllowLAN:         true,
+			CountryStrictMode:       false,
+			CountryPolicyConfigured: true,
+			MetadataP2P:             defaultMetadataP2PSettings(),
 		},
 	}
 
@@ -585,6 +703,10 @@ func (cm *ConfigManager) GetSettings() AppSettings {
 		cp.TorrentAllowedCountries = make([]string, len(cm.settings.TorrentAllowedCountries))
 		copy(cp.TorrentAllowedCountries, cm.settings.TorrentAllowedCountries)
 	}
+	if cm.settings.MetadataP2P.TrustedRoomIDs != nil {
+		cp.MetadataP2P.TrustedRoomIDs = make([]string, len(cm.settings.MetadataP2P.TrustedRoomIDs))
+		copy(cp.MetadataP2P.TrustedRoomIDs, cm.settings.MetadataP2P.TrustedRoomIDs)
+	}
 	if cm.settings.ActiveServer != nil {
 		act := *cm.settings.ActiveServer
 		cp.ActiveServer = &act
@@ -602,8 +724,27 @@ func (cm *ConfigManager) SaveSettings(settings AppSettings) error {
 	if settings.TorrentAllowedCountries == nil && len(cm.settings.TorrentAllowedCountries) > 0 {
 		settings.TorrentAllowedCountries = cm.settings.TorrentAllowedCountries
 	}
+	if !settings.CountryPolicyConfigured && cm.settings.CountryPolicyConfigured {
+		settings.CountryAllowLAN = cm.settings.CountryAllowLAN
+		settings.CountryStrictMode = cm.settings.CountryStrictMode
+		settings.CountryPolicyConfigured = true
+	}
+	if !settings.MetadataP2P.Configured && cm.settings.MetadataP2P.Configured {
+		settings.MetadataP2P = cm.settings.MetadataP2P
+	}
 	settings.Sanitize()
 	cm.settings = settings
+	return cm.save()
+}
+
+// UpdateMetadataP2PSettings normalizes and persists P2P metadata/cache exchange settings.
+func (cm *ConfigManager) UpdateMetadataP2PSettings(cfg MetadataP2PSettings) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	cfg.Configured = true
+	cfg.Sanitize()
+	cm.settings.MetadataP2P = cfg
+	cm.settings.Sanitize()
 	return cm.save()
 }
 
@@ -615,6 +756,21 @@ func (cm *ConfigManager) SetTorrentAllowedCountries(codes []string) error {
 		codes = make([]string, 0)
 	}
 	cm.settings.TorrentAllowedCountries = codes
+	cm.settings.Sanitize()
+	return cm.save()
+}
+
+// SetCountryPolicy atomically updates the allowed countries list, LAN allowance, and strict mode flag.
+func (cm *ConfigManager) SetCountryPolicy(codes []string, allowLAN, strictMode bool) error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	if codes == nil {
+		codes = make([]string, 0)
+	}
+	cm.settings.TorrentAllowedCountries = codes
+	cm.settings.CountryAllowLAN = allowLAN
+	cm.settings.CountryStrictMode = strictMode
+	cm.settings.CountryPolicyConfigured = true
 	cm.settings.Sanitize()
 	return cm.save()
 }

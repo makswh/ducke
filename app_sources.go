@@ -10,8 +10,6 @@ import (
 
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
-
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // SourceSyncItemReport summarizes the sync result for a single JSON source.
@@ -186,29 +184,20 @@ func (a *App) AddTorrentSource(sourceURL string) (*config.TorrentSourceConfig, e
 	log.Printf("[Torrent] Added source \"%s\" (%d items, +%d/~%d/conflict=%d) from %s",
 		res.SourceName, res.TotalItems, totalStats.Added, totalStats.Updated, totalStats.SkippedConflict, sourceURL)
 
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
-		wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
-	}
+	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	a.emitEvent("torrents:updated", nil)
 
 	return &srcConfig, nil
 }
 
 // ImportTorrentSourceFile opens native file dialog to select a JSON source catalog and imports it
 func (a *App) ImportTorrentSourceFile() (*config.TorrentSourceConfig, error) {
-	filePath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-		Title: "Выберите JSON-каталог источников",
-		Filters: []wailsRuntime.FileFilter{
-			{
-				DisplayName: "JSON Files (*.json)",
-				Pattern:     "*.json",
-			},
-			{
-				DisplayName: "All Files (*.*)",
-				Pattern:     "*.*",
-			},
-		},
-	})
+	filePath, err := a.openFileDialog(
+		"Выберите JSON-каталог источников",
+		"",
+		fileFilter{DisplayName: "JSON Files (*.json)", Pattern: "*.json"},
+		fileFilter{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+	)
 	if err != nil || filePath == "" {
 		return nil, err
 	}
@@ -258,10 +247,8 @@ func (a *App) RemoveTorrentSource(id string) error {
 
 	log.Printf("[Torrent] Removed source %s", id)
 
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
-		wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
-	}
+	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	a.emitEvent("torrents:updated", nil)
 	return nil
 }
 
@@ -284,10 +271,8 @@ func (a *App) ToggleTorrentSource(id string, enabled bool) error {
 
 	a.invalidateTorrentCache()
 
-	if a.ctx != nil {
-		wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
-		wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
-	}
+	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	a.emitEvent("torrents:updated", nil)
 	return nil
 }
 
@@ -320,11 +305,8 @@ func (a *App) syncSingleSourceInternal(
 	}
 
 	emitProgress := func(stage string, processed, added, updated, removed int, errMsg string) {
-		if a.ctx == nil {
-			return
-		}
 		done := int(atomic.LoadInt32(doneCounter))
-		wailsRuntime.EventsEmit(a.ctx, "torrents:sync-progress", SourceSyncProgressEvent{
+		a.emitEvent("torrents:sync-progress", SourceSyncProgressEvent{
 			SourceID:   src.ID,
 			SourceName: src.Name,
 			Stage:      stage,
@@ -528,13 +510,11 @@ func (a *App) runSyncSources(targets []config.TorrentSourceConfig, force bool) *
 		a.invalidateTorrentCache()
 	}
 
-	if a.ctx != nil {
-		if metaChanged || report.DataChanged {
-			wailsRuntime.EventsEmit(a.ctx, "settings:updated", a.cfgManager.GetSettings())
-		}
-		if report.DataChanged {
-			wailsRuntime.EventsEmit(a.ctx, "torrents:updated", nil)
-		}
+	if metaChanged || report.DataChanged {
+		a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	}
+	if report.DataChanged {
+		a.emitEvent("torrents:updated", nil)
 	}
 
 	return report

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowLeft, FolderOpen, Image as ImageIcon, MagnifyingGlass } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import type { ShareDTO } from '../../types/community';
 
   let {

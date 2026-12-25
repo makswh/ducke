@@ -474,13 +474,20 @@ func flattenV6Intervals(intervals []rawV6Interval) []ipv6Range {
 // DownloadAndCompile fetches the latest upstream IPv4 and IPv6 country CSV files,
 // compiles them into a validated Database, and encodes the compressed binary blob.
 func DownloadAndCompile(ctx context.Context) (*Database, []byte, error) {
+	return DownloadAndCompileWithClient(ctx, nil)
+}
+
+// DownloadAndCompileWithClient fetches upstream GeoIP CSV files using client (or a default client if nil).
+func DownloadAndCompileWithClient(ctx context.Context, client *http.Client) (*Database, []byte, error) {
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 	}
 
-	client := &http.Client{Timeout: 60 * time.Second}
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	}
 
 	fetchStream := func(url string) (io.ReadCloser, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -529,10 +536,15 @@ func DownloadAndCompile(ctx context.Context) (*Database, []byte, error) {
 // UpdateDatabaseOnDisk downloads the latest GeoIP database, compiles it, and writes it
 // atomically to <appDataDir>/geoip/geoip.bin.gz.
 func UpdateDatabaseOnDisk(ctx context.Context, appDataDir string) (*Database, error) {
+	return UpdateDatabaseOnDiskWithClient(ctx, appDataDir, nil)
+}
+
+// UpdateDatabaseOnDiskWithClient downloads using client (or default if nil) and persists the GeoIP database.
+func UpdateDatabaseOnDiskWithClient(ctx context.Context, appDataDir string, client *http.Client) (*Database, error) {
 	if strings.TrimSpace(appDataDir) == "" {
 		return nil, errors.New("empty appDataDir")
 	}
-	db, blob, err := DownloadAndCompile(ctx)
+	db, blob, err := DownloadAndCompileWithClient(ctx, client)
 	if err != nil {
 		return nil, err
 	}

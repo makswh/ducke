@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"gamevault/pkg/community"
+	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/metadata"
 	"gamevault/pkg/remote"
@@ -494,15 +494,13 @@ func (a *App) ExportMetadataDatabase(targetPath string) (*database.MetadataExpor
 	}
 	if strings.TrimSpace(targetPath) == "" {
 		defaultFilename := fmt.Sprintf("ducke_metadata_%s.json.gz", time.Now().Format("20060102_150405"))
-		chosenPath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
-			DefaultFilename: defaultFilename,
-			Title:           "Экспорт базы метаданных",
-			Filters: []wailsRuntime.FileFilter{
-				{DisplayName: "Сжатая база Ducke (*.json.gz)", Pattern: "*.json.gz;*.gz"},
-				{DisplayName: "JSON файл (*.json)", Pattern: "*.json"},
-				{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
-			},
-		})
+		chosenPath, err := a.saveFileDialog(
+			"Экспорт базы метаданных",
+			defaultFilename,
+			fileFilter{DisplayName: "Сжатая база Ducke (*.json.gz)", Pattern: "*.json.gz;*.gz"},
+			fileFilter{DisplayName: "JSON файл (*.json)", Pattern: "*.json"},
+			fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -520,13 +518,12 @@ func (a *App) ImportMetadataDatabase(sourcePath string) (*database.MetadataImpor
 		return nil, fmt.Errorf("database not initialized")
 	}
 	if strings.TrimSpace(sourcePath) == "" {
-		chosenPath, err := wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
-			Title: "Импорт базы метаданных",
-			Filters: []wailsRuntime.FileFilter{
-				{DisplayName: "База метаданных Ducke (*.json.gz;*.json)", Pattern: "*.json.gz;*.gz;*.json"},
-				{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
-			},
-		})
+		chosenPath, err := a.openFileDialog(
+			"Импорт базы метаданных",
+			"",
+			fileFilter{DisplayName: "База метаданных Ducke (*.json.gz;*.json)", Pattern: "*.json.gz;*.gz;*.json"},
+			fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -548,4 +545,80 @@ func (a *App) ImportMetadataDatabase(sourcePath string) (*database.MetadataImpor
 	a.invalidateCatalogCache()
 	a.emitEvent("torrents:updated", nil)
 	return res, nil
+}
+
+// MetadataRoomOption describes a joined community room selectable in trust settings.
+type MetadataRoomOption struct {
+	RoomID   string `json:"roomId"`
+	Title    string `json:"title"`
+	IsPublic bool   `json:"isPublic"`
+}
+
+// MetadataP2PStatus aggregates P2P metadata settings, live counters, disk cache usage, and eligible peers.
+type MetadataP2PStatus struct {
+	Settings            config.MetadataP2PSettings `json:"settings"`
+	Stats               community.MetadataP2PStats `json:"stats"`
+	CacheStats          metadata.ImageCacheStats   `json:"cacheStats"`
+	OnlineEligiblePeers int                        `json:"onlineEligiblePeers"`
+	Rooms               []MetadataRoomOption       `json:"rooms"`
+}
+
+// GetMetadataP2PStatus returns current P2P metadata/cache settings, counters, and disk cache usage.
+func (a *App) GetMetadataP2PStatus() MetadataP2PStatus {
+	out := MetadataP2PStatus{
+		Rooms: make([]MetadataRoomOption, 0),
+	}
+	if a.cfgManager != nil {
+		out.Settings = a.cfgManager.GetSettings().MetadataP2P
+	}
+	if a.steamImageCache != nil {
+		out.CacheStats = a.steamImageCache.Stats()
+	}
+	if a.community != nil {
+		out.Stats = a.community.GetMetadataP2PStats()
+		out.OnlineEligiblePeers = a.community.OnlineEligibleMetadataPeers()
+		if rooms, err := a.community.GetRooms(); err == nil {
+			for _, r := range rooms {
+				out.Rooms = append(out.Rooms, MetadataRoomOption{
+					RoomID:   r.RoomID,
+					Title:    r.Title,
+					IsPublic: r.IsPublic,
+				})
+			}
+		}
+	}
+	return out
+}
+
+// UpdateMetadataP2PSettings persists P2P metadata/cache exchange settings and updates the disk cache quota live.
+func (a *App) UpdateMetadataP2PSettings(cfg config.MetadataP2PSettings) error {
+	if a.cfgManager == nil {
+		return fmt.Errorf("config manager not initialized")
+	}
+	if err := a.cfgManager.UpdateMetadataP2PSettings(cfg); err != nil {
+		return err
+	}
+	updated := a.cfgManager.GetSettings().MetadataP2P
+	if a.steamImageCache != nil {
+		a.steamImageCache.SetMaxSizeMB(updated.ImageCacheMaxMB)
+	}
+	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	return nil
+}
+
+// ClearSteamImageCache removes all locally cached Steam/SteamGridDB images from SQLite and disk.
+func (a *App) ClearSteamImageCache() error {
+	if a.steamImageCache == nil {
+		return fmt.Errorf("image cache not initialized")
+	}
+	return a.steamImageCache.ClearAll()
+}
+
+// TriggerCommunityMetadataSync triggers an immediate hybrid sync pass across eligible online community peers.
+func (a *App) TriggerCommunityMetadataSync() error {
+	if a.community == nil {
+		return fmt.Errorf("community service not initialized")
+	}
+	a.community.TriggerMetadataSync()
+	return nil
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { WarningOctagon, ArrowClockwise, Copy, Power } from 'phosphor-svelte';
-  import { LogMessage } from '../../../wailsjs/go/main/App';
+  import { LogMessage } from '../../../bindings/gamevault/app';
 
   let { children }: { children: Snippet } = $props();
 

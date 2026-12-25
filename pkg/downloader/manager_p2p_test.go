@@ -18,6 +18,15 @@ type stubP2PEngine struct {
 	pausedCh    chan struct{}
 }
 
+func (s *stubP2PEngine) DownloadChatFile(
+	ctx context.Context,
+	fileID, destFilePath string,
+	limiter *RateLimiter,
+	onProgress func(P2PProgressUpdate),
+) error {
+	return nil
+}
+
 func (s *stubP2PEngine) DownloadShare(
 	ctx context.Context,
 	roomID, shareID, manifestHash, localDir string,
@@ -398,4 +407,16 @@ func (s *scriptedP2PEngine) DownloadShare(
 	onProgress func(P2PProgressUpdate),
 ) error {
 	return s.run(ctx, onProgress)
+}
+
+func (s *scriptedP2PEngine) DownloadChatFile(
+	ctx context.Context,
+	fileID, destFilePath string,
+	limiter *RateLimiter,
+	onProgress func(P2PProgressUpdate),
+) error {
+	if s.run != nil {
+		return s.run(ctx, onProgress)
+	}
+	return nil
 }

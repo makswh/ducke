@@ -1,4 +1,5 @@
 import { sound } from './audio';
+import { TriggerSteamOSKeyboard } from '../../../bindings/gamevault/app';
 
 export type NavZone = 'sidebar' | 'list' | 'detail' | 'modal' | 'header' | 'grid';
 type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
@@ -247,10 +248,7 @@ export class GamepadEngine {
         this.currentFocusedEl.click();
 
         if (this.currentFocusedEl instanceof HTMLInputElement || this.currentFocusedEl instanceof HTMLTextAreaElement) {
-          const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
-          if (app && app.TriggerSteamOSKeyboard) {
-            app.TriggerSteamOSKeyboard().catch(() => {});
-          }
+          TriggerSteamOSKeyboard().catch(() => {});
         }
       }
     });
@@ -505,10 +503,7 @@ export class GamepadEngine {
     if (input) {
       this.setFocus(input);
       input.select();
-      const app = typeof window !== 'undefined' ? (window as any)?.go?.main?.App : null;
-      if (app && app.TriggerSteamOSKeyboard) {
-        app.TriggerSteamOSKeyboard().catch(() => {});
-      }
+      TriggerSteamOSKeyboard().catch(() => {});
     }
   }
 

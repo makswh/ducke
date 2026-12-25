@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { ChatCircleText, Copy, Shield, Prohibit } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import { ChatCircleText, Copy, Shield, Prohibit, Crown, SignOut } from 'phosphor-svelte';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
   import type { RoomMember, RoomSummary } from '../../types/community';
@@ -10,12 +10,16 @@
     members = [],
     onOpenDM = (_peerId: string) => {},
     onRefresh = () => {},
+    onOpenTransferModal = (_peerId: string) => {},
+    onOpenLeaveModal = () => {},
     onToast = (_msg: string) => {}
   }: {
     room: RoomSummary;
     members: RoomMember[];
     onOpenDM: (peerId: string) => void;
     onRefresh: () => void;
+    onOpenTransferModal?: (peerId: string) => void;
+    onOpenLeaveModal?: () => void;
     onToast?: (msg: string) => void;
   } = $props();
 
@@ -147,6 +151,15 @@
             {#if room.isOwner && member.role !== 'owner'}
               <button
                 type="button"
+                onclick={() => onOpenTransferModal(member.peerId)}
+                title="Передать права владельца"
+                aria-label="Передать права владельца"
+                class="p-1.5 rounded-[6px] text-white/40 hover:text-accent hover:bg-white/[0.07] transition-colors duration-150 cursor-pointer"
+              >
+                <Crown size={14} />
+              </button>
+              <button
+                type="button"
                 onclick={() => toggleMod(member)}
                 title={member.role === 'moderator' ? 'Снять модератора' : 'Назначить модератором'}
                 aria-label={member.role === 'moderator' ? 'Снять модератора' : 'Назначить модератором'}
@@ -176,4 +189,20 @@
       </div>
     {/each}
   </div>
+
+  {#if !room.isOwner && !room.isModerator}
+    <div class="pt-5 border-t border-white/[0.06] flex items-center justify-between gap-4">
+      <p class="text-xs text-white/40">
+        Выход удалит локальную историю и ключи только на вашем устройстве.
+      </p>
+      <button
+        type="button"
+        onclick={onOpenLeaveModal}
+        class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-rose-500/15 text-xs font-medium text-white/60 hover:text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer flex-shrink-0"
+      >
+        <SignOut size={13} />
+        <span>Покинуть комнату…</span>
+      </button>
+    </div>
+  {/if}
 </div>

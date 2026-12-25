@@ -7,12 +7,12 @@
     Users,
     ArrowsLeftRight,
     Copy,
-    SignOut,
     SidebarSimple,
     GearSix,
-    Shield
+    Shield,
+    Crown
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../wailsjs/go/main/App';
+  import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -25,6 +25,7 @@
   import CommunityActivityView from './CommunityActivityView.svelte';
   import CommunityRoomManagePanel from './CommunityRoomManagePanel.svelte';
   import RoomModals from './RoomModals.svelte';
+  import RoomLeaveOrDeleteModal from './RoomLeaveOrDeleteModal.svelte';
   import ShareFolderModal from './ShareFolderModal.svelte';
   import ShareDetailDrawer from './ShareDetailDrawer.svelte';
   import type { ShareDTO } from '../../types/community';
@@ -136,19 +137,53 @@
     }
   }
 
-  async function leaveActiveRoom() {
+  let roomActionModal = $state<{ mode: 'leave' | 'transfer' | 'delete'; peerId?: string } | null>(null);
+  let busyOwnership = $state(false);
+
+  async function handleAcceptOwnership() {
     if (!communityStore.activeRoomId) return;
-    const id = communityStore.activeRoomId;
+    busyOwnership = true;
     try {
-      await AppAPI.LeaveCommunityRoom(id);
+      await AppAPI.AcceptRoomOwnership(communityStore.activeRoomId);
+      await communityStore.refreshRooms();
+      await communityStore.refreshMembers(communityStore.activeRoomId);
+      onToast('Вы стали владельцем комнаты');
+    } catch (e: any) {
+      onToast(e?.message || String(e));
+    } finally {
+      busyOwnership = false;
+    }
+  }
+
+  async function handleDeclineOwnership() {
+    if (!communityStore.activeRoomId) return;
+    busyOwnership = true;
+    try {
+      await AppAPI.DeclineRoomOwnership(communityStore.activeRoomId);
+      await communityStore.refreshRooms();
+      onToast('Предложение отклонено');
+    } catch (e: any) {
+      onToast(e?.message || String(e));
+    } finally {
+      busyOwnership = false;
+    }
+  }
+
+  async function handleRoomModalCompleted(action: 'left' | 'deleted' | 'transferred' | 'cancelled') {
+    roomActionModal = null;
+    if (action === 'left' || action === 'deleted') {
       communityStore.activeRoomId = '';
       clearSubViews();
       await communityStore.refreshRooms();
       if (communityStore.rooms.length > 0) {
         await communityStore.selectRoom(communityStore.rooms[0].roomId);
       }
-      onToast('Вы вышли из комнаты');
-    } catch {}
+    } else {
+      await communityStore.refreshRooms();
+      if (communityStore.activeRoomId) {
+        await communityStore.refreshMembers(communityStore.activeRoomId);
+      }
+    }
   }
 
   function openShareById(shareId: string) {
@@ -385,19 +420,10 @@
           <button
             type="button"
             onclick={copyInvite}
-            class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+            class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.07] text-xs text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
           >
             <Copy size={13} />
             <span>Инвайт</span>
-          </button>
-          <button
-            type="button"
-            onclick={leaveActiveRoom}
-            title="Покинуть комнату"
-            aria-label="Покинуть комнату"
-            class="h-7 w-7 rounded-[6px] text-white/40 hover:text-rose-300 hover:bg-rose-500/15 flex items-center justify-center transition-colors duration-150 cursor-pointer"
-          >
-            <SignOut size={14} />
           </button>
           {#if !isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'chat'}
             <button
@@ -415,6 +441,35 @@
           {/if}
         </div>
       </header>
+
+      {#if room.pendingTransfer?.isForMe}
+        <div class="px-5 py-2.5 bg-accent/10 border-b border-accent/25 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+          <div class="flex items-center gap-2 text-xs text-white/90 min-w-0">
+            <Crown size={14} class="text-accent flex-shrink-0" />
+            <span class="truncate">
+              Владелец <span class="font-medium text-white">{room.pendingTransfer.fromNickname}</span> предлагает передать вам права владельца этой комнаты
+            </span>
+          </div>
+          <div class="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              disabled={busyOwnership}
+              onclick={handleDeclineOwnership}
+              class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-xs text-white/75 hover:text-white transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Отклонить
+            </button>
+            <button
+              type="button"
+              disabled={busyOwnership}
+              onclick={handleAcceptOwnership}
+              class="h-7 px-3 rounded-[6px] bg-accent text-accent-fg hover:opacity-90 text-xs font-medium transition-opacity cursor-pointer disabled:opacity-40"
+            >
+              Принять права
+            </button>
+          </div>
+        </div>
+      {/if}
 
       <div class="flex-1 min-h-0">
         {#if isShareFormOpen}
@@ -510,7 +565,9 @@
               void communityStore.refreshShares(room.roomId);
               void communityStore.refreshCrossRoomData();
             }}
-            onLeaveRoom={leaveActiveRoom}
+            onOpenTransferModal={() => (roomActionModal = { mode: 'transfer' })}
+            onOpenLeaveModal={() => (roomActionModal = { mode: 'leave' })}
+            onOpenDeleteModal={() => (roomActionModal = { mode: 'delete' })}
             {onToast}
           />
         {:else}
@@ -519,10 +576,22 @@
             members={communityStore.roomMembers}
             onOpenDM={(peerId) => selectDmItem(peerId)}
             onRefresh={() => communityStore.refreshMembers(room.roomId)}
+            onOpenTransferModal={(peerId) => (roomActionModal = { mode: 'transfer', peerId })}
+            onOpenLeaveModal={() => (roomActionModal = { mode: 'leave' })}
             {onToast}
           />
         {/if}
       </div>
+      {#if roomActionModal}
+        <RoomLeaveOrDeleteModal
+          {room}
+          mode={roomActionModal.mode}
+          preselectedPeerId={roomActionModal.peerId || ''}
+          onClose={() => (roomActionModal = null)}
+          onCompleted={handleRoomModalCompleted}
+          {onToast}
+        />
+      {/if}
     {:else}
       <div class="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-5">
         <UsersThree size={40} class="text-white/15" />
