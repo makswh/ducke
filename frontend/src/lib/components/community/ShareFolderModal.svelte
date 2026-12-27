@@ -155,7 +155,26 @@
     {/if}
 
     {#if editingShare}
-      <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={replaceFiles}/> Опубликовать обновлённые файлы этой раздачи</label>
+      <button
+        type="button"
+        data-nav-item
+        onclick={() => (replaceFiles = !replaceFiles)}
+        aria-pressed={replaceFiles}
+        class="flex items-center gap-2.5 text-xs text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+      >
+        <span
+          class="w-10 h-5 rounded-full transition-colors duration-150 relative flex-shrink-0 {replaceFiles
+            ? 'bg-accent'
+            : 'bg-white/[0.10]'}"
+        >
+          <span
+            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {replaceFiles
+              ? 'left-[22px]'
+              : 'left-[3px]'}"
+          ></span>
+        </span>
+        <span>Опубликовать обновлённые файлы этой раздачи</span>
+      </button>
     {/if}
     {#if !editingShare || replaceFiles}
       <div class="space-y-1.5">

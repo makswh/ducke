@@ -89,7 +89,7 @@
       currentPage = page;
       sortOption = sort;
 
-      const res: CompilationsResponse = await GetStopGameCompilations(sort, page);
+      const res: CompilationsResponse | null = await GetStopGameCompilations(sort, page);
       if (res && Array.isArray(res.items)) {
         compilations = res.items;
         totalPages = res.totalPages || 1;
@@ -114,7 +114,7 @@
       detailSearch = '';
       isDescriptionExpanded = false;
 
-      const res: CompilationDetail = await GetStopGameCompilationDetail(id, forceRefresh);
+      const res = (await GetStopGameCompilationDetail(id, forceRefresh)) as CompilationDetail | null;
       if (res && res.id) {
         detail = res;
       } else {

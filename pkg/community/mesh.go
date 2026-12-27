@@ -181,7 +181,7 @@ func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
 	se.SetPrflxAcceptanceMinWait(200 * time.Millisecond)
 	se.SetRelayAcceptanceMinWait(1 * time.Second)
 	se.SetDTLSReplayProtectionWindow(8192)
-	se.SetSCTPMaxReceiveBufferSize(32 * 1024 * 1024)
+	se.SetSCTPMaxReceiveBufferSize(8 * 1024 * 1024)
 	se.SetSCTPMaxMessageSize(256 * 1024)
 	se.SetSCTPRTOMin(150 * time.Millisecond)
 	se.SetSCTPRTOMax(2 * time.Second)
@@ -204,8 +204,8 @@ func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
 			se.SetICEUDPMux(udpMux)
 		}
 	} else if conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
-		_ = conn.SetReadBuffer(16 * 1024 * 1024)
-		_ = conn.SetWriteBuffer(16 * 1024 * 1024)
+		_ = conn.SetReadBuffer(4 * 1024 * 1024)
+		_ = conn.SetWriteBuffer(4 * 1024 * 1024)
 		udpConn = conn
 		if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
 			localPort = addr.Port

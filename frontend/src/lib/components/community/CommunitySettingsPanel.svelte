@@ -173,7 +173,10 @@
     try {
       const peerId = await AppAPI.ImportCommunityKey(backupPass);
       if (peerId) {
-        showNotice(peerId.startsWith('restart:')?'Перезапустите Ducke. Предыдущий профиль сохранён в '+peerId.slice(8):'Профиль восстановлен', 'success');
+        const message = peerId.startsWith('restart:')
+          ? `Перезапустите Ducke. Предыдущий профиль сохранён в ${peerId.slice(8)}`
+          : 'Профиль восстановлен';
+        showNotice(message, 'success');
         backupPass = '';
         await communityStore.refreshAll();
       }

@@ -133,10 +133,6 @@
   let logContainerEl = $state<HTMLDivElement | null>(null);
   let exportMessage = $state<string | null>(null);
 
-  function getAppAPI(): any {
-    return AppAPI;
-  }
-
   $effect(() => {
     if (settings) {
       const current = settings;
@@ -270,9 +266,9 @@
   async function loadStorageDrives() {
     isLoadingDrives = true;
     try {
-      const drives = await getAppAPI()?.GetStorageDrives?.();
+      const drives = await AppAPI.GetStorageDrives();
       if (Array.isArray(drives) && drives.length > 0) {
-        storageDrives = drives;
+        storageDrives = drives as StorageDrive[];
       }
     } catch (e) {
       console.warn('[BigPictureSettings] Failed to load drives:', e);
@@ -399,7 +395,7 @@
     updateCheckMessage = null;
     updateErrorMessage = null;
     try {
-      const res = await getAppAPI()?.CheckForUpdates?.();
+      const res = await AppAPI.CheckForUpdates();
       if (res) {
         updateCheckResult = res;
         if (res.hasUpdate && res.downloadUrl) updateCheckMessage = null;
@@ -422,12 +418,7 @@
     updateErrorMessage = null;
     updateProgress = { downloadedBytes: 0, totalBytes: updateCheckResult?.assetSize || 0, percent: 0, speedBytesPerSec: 0, done: false };
     try {
-      const api = getAppAPI();
-      if (typeof api?.StartAutoUpdate === 'function') {
-        await api.StartAutoUpdate();
-      } else {
-        await api?.StartUpdateDownload?.();
-      }
+      await AppAPI.StartAutoUpdate();
     } catch (e: any) {
       isDownloadingUpdate = false;
       isApplyingUpdate = false;
@@ -438,7 +429,7 @@
   async function handleApplyUpdate() {
     sound.playSelect();
     try {
-      await getAppAPI()?.ApplyUpdateAndRestart?.();
+      await AppAPI.ApplyUpdateAndRestart();
     } catch (e: any) {
       updateErrorMessage = e?.message || 'Ошибка применения обновления';
     }
@@ -510,9 +501,9 @@
   onMount(() => {
     (async () => {
       try {
-        const info = await getAppAPI()?.GetAppInfo?.();
+        const info = await AppAPI.GetAppInfo();
         if (info) appInfo = info;
-        const status = await getAppAPI()?.GetUpdateStatus?.();
+        const status = await AppAPI.GetUpdateStatus();
         if (status) {
           if (status.updateInfo) updateCheckResult = status.updateInfo;
           if (status.state === 'downloading') isDownloadingUpdate = true;
@@ -751,7 +742,7 @@
           onCheckUpdates={handleCheckUpdates}
           onStartDownloadUpdate={handleStartDownloadUpdate}
           onApplyUpdate={handleApplyUpdate}
-          onOpenReleaseUrl={(url: string) => getAppAPI()?.OpenURL?.(url)}
+          onOpenReleaseUrl={(url: string) => void AppAPI.OpenURL(url)}
           onToggleAutoCheckUpdates={() => {
             sound.playSelect();
             localSettings.autoCheckUpdates = !localSettings.autoCheckUpdates;

@@ -45,27 +45,28 @@ func InitDB(appDir string) (*Database, error) {
 	}
 
 	dbPath := filepath.Join(appDir, "gamevault.db")
-	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)&_pragma=foreign_keys(1)&_pragma=wal_autocheckpoint(1000)", filepath.ToSlash(dbPath))
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=foreign_keys(1)&_pragma=wal_autocheckpoint(1000)", filepath.ToSlash(dbPath))
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite database at %s: %w", dbPath, err)
 	}
 
-	// Configure pool for high-performance concurrent readers + serialized writer
-	maxConns := max(4, runtime.NumCPU())
+	// Configure bounded pool so per-connection page caches do not multiply across high-core CPUs
+	maxConns := min(4, max(2, runtime.NumCPU()/2))
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(max(2, maxConns/2))
-	db.SetConnMaxLifetime(1 * time.Hour)
+	db.SetMaxIdleConns(2)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetConnMaxLifetime(30 * time.Minute)
 
 	// Ensure pragmas are applied to primary connection as well
 	if _, err := db.Exec(`
 		PRAGMA journal_mode = WAL;
 		PRAGMA synchronous = NORMAL;
 		PRAGMA busy_timeout = 10000;
-		PRAGMA cache_size = -64000;
+		PRAGMA cache_size = -8000;
 		PRAGMA temp_store = MEMORY;
-		PRAGMA mmap_size = 268435456;
+		PRAGMA mmap_size = 33554432;
 		PRAGMA wal_autocheckpoint = 1000;
 	`); err != nil {
 		db.Close()

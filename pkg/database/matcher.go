@@ -37,18 +37,18 @@ func (d *Database) SetStopGameCache(key string, responseJSON string) error {
 	return err
 }
 
-// LibraryMatcher holds indexed maps for fast, accurate external game title matching
+// LibraryMatcher holds indexed pointers for fast, memory-efficient external game title matching
 type LibraryMatcher struct {
-	canonicalMap     map[string]GameEntity
-	baseCanonicalMap map[string]GameEntity
-	cleanTitleMap    map[string]GameEntity
-	steamTitleMap    map[string]GameEntity
-	firstTokenMap    map[string][]GameEntity
-	appIDMap         map[int]GameEntity
+	canonicalMap     map[string]*GameEntity
+	baseCanonicalMap map[string]*GameEntity
+	cleanTitleMap    map[string]*GameEntity
+	steamTitleMap    map[string]*GameEntity
+	firstTokenMap    map[string][]*GameEntity
+	appIDMap         map[int]*GameEntity
 	lastBuilt        time.Time
 }
 
-func matcherPriorityScore(g GameEntity) int {
+func matcherPriorityScore(g *GameEntity) int {
 	score := 0
 	if g.SteamAppID > 0 {
 		score += 100
@@ -62,7 +62,7 @@ func matcherPriorityScore(g GameEntity) int {
 	return score
 }
 
-func putBestMatch(m map[string]GameEntity, key string, g GameEntity) {
+func putBestMatch(m map[string]*GameEntity, key string, g *GameEntity) {
 	if key == "" {
 		return
 	}
@@ -95,12 +95,12 @@ func (d *Database) ensureMatcher() *LibraryMatcher {
 	}
 
 	newMatcher := &LibraryMatcher{
-		canonicalMap:     make(map[string]GameEntity),
-		baseCanonicalMap: make(map[string]GameEntity),
-		cleanTitleMap:    make(map[string]GameEntity),
-		steamTitleMap:    make(map[string]GameEntity),
-		firstTokenMap:    make(map[string][]GameEntity),
-		appIDMap:         make(map[int]GameEntity),
+		canonicalMap:     make(map[string]*GameEntity),
+		baseCanonicalMap: make(map[string]*GameEntity),
+		cleanTitleMap:    make(map[string]*GameEntity),
+		steamTitleMap:    make(map[string]*GameEntity),
+		firstTokenMap:    make(map[string][]*GameEntity),
+		appIDMap:         make(map[int]*GameEntity),
 		lastBuilt:        time.Now(),
 	}
 
@@ -115,58 +115,59 @@ func (d *Database) ensureMatcher() *LibraryMatcher {
 		defer rows.Close()
 		for rows.Next() {
 			if g, err := d.scanGameLite(rows); err == nil {
-				if g.SteamAppID > 0 {
-					if cur, exists := newMatcher.appIDMap[g.SteamAppID]; !exists || matcherPriorityScore(g) > matcherPriorityScore(cur) {
-						newMatcher.appIDMap[g.SteamAppID] = g
+				gp := &g
+				if gp.SteamAppID > 0 {
+					if cur, exists := newMatcher.appIDMap[gp.SteamAppID]; !exists || matcherPriorityScore(gp) > matcherPriorityScore(cur) {
+						newMatcher.appIDMap[gp.SteamAppID] = gp
 					}
 				}
 
-				cKey := title.CanonicalKey(g.CleanTitle)
+				cKey := title.CanonicalKey(gp.CleanTitle)
 				if cKey == "" {
-					cKey = g.CanonicalKey
+					cKey = gp.CanonicalKey
 				}
-				if g.CanonicalKey != "" && g.CanonicalKey != cKey {
-					putBestMatch(newMatcher.canonicalMap, g.CanonicalKey, g)
+				if gp.CanonicalKey != "" && gp.CanonicalKey != cKey {
+					putBestMatch(newMatcher.canonicalMap, gp.CanonicalKey, gp)
 				}
-				putBestMatch(newMatcher.canonicalMap, cKey, g)
+				putBestMatch(newMatcher.canonicalMap, cKey, gp)
 
 				if cKey != "" {
 					arabicKey := title.ConvertRomanNumerals(cKey, true)
 					if arabicKey != cKey {
-						putBestMatch(newMatcher.canonicalMap, arabicKey, g)
+						putBestMatch(newMatcher.canonicalMap, arabicKey, gp)
 					}
 					fields := strings.Fields(cKey)
 					if len(fields) > 0 {
 						tok := fields[0]
 						if len(newMatcher.firstTokenMap[tok]) < 40 {
-							newMatcher.firstTokenMap[tok] = append(newMatcher.firstTokenMap[tok], g)
+							newMatcher.firstTokenMap[tok] = append(newMatcher.firstTokenMap[tok], gp)
 						}
 					}
 				}
 
-				baseKey := title.CanonicalKey(title.SanitizeBaseTitle(g.CleanTitle))
+				baseKey := title.CanonicalKey(title.SanitizeBaseTitle(gp.CleanTitle))
 				if baseKey != "" {
-					putBestMatch(newMatcher.baseCanonicalMap, baseKey, g)
+					putBestMatch(newMatcher.baseCanonicalMap, baseKey, gp)
 				}
 
-				cleanLower := strings.ToLower(strings.TrimSpace(g.CleanTitle))
-				putBestMatch(newMatcher.cleanTitleMap, cleanLower, g)
+				cleanLower := strings.ToLower(strings.TrimSpace(gp.CleanTitle))
+				putBestMatch(newMatcher.cleanTitleMap, cleanLower, gp)
 
-				steamLower := strings.ToLower(strings.TrimSpace(g.SteamTitle))
+				steamLower := strings.ToLower(strings.TrimSpace(gp.SteamTitle))
 				if steamLower != "" {
-					putBestMatch(newMatcher.steamTitleMap, steamLower, g)
-					sKey := title.CanonicalKey(g.SteamTitle)
-					putBestMatch(newMatcher.canonicalMap, sKey, g)
+					putBestMatch(newMatcher.steamTitleMap, steamLower, gp)
+					sKey := title.CanonicalKey(gp.SteamTitle)
+					putBestMatch(newMatcher.canonicalMap, sKey, gp)
 					sArabic := title.ConvertRomanNumerals(sKey, true)
 					if sArabic != sKey {
-						putBestMatch(newMatcher.canonicalMap, sArabic, g)
+						putBestMatch(newMatcher.canonicalMap, sArabic, gp)
 					}
 				}
 
-				if g.SearchTitle != "" && g.SearchTitle != g.CleanTitle {
-					sKey := title.CanonicalKey(g.SearchTitle)
-					putBestMatch(newMatcher.canonicalMap, sKey, g)
-					putBestMatch(newMatcher.cleanTitleMap, strings.ToLower(strings.TrimSpace(g.SearchTitle)), g)
+				if gp.SearchTitle != "" && gp.SearchTitle != gp.CleanTitle {
+					sKey := title.CanonicalKey(gp.SearchTitle)
+					putBestMatch(newMatcher.canonicalMap, sKey, gp)
+					putBestMatch(newMatcher.cleanTitleMap, strings.ToLower(strings.TrimSpace(gp.SearchTitle)), gp)
 				}
 			}
 		}
@@ -191,7 +192,7 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	// 0. Direct AppID match if title is numeric
 	if appID, err := strconv.Atoi(trimmed); err == nil && appID > 0 {
 		if g, ok := m.appIDMap[appID]; ok {
-			res := g
+			res := *g
 			return &res
 		}
 	}
@@ -200,13 +201,13 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	cKey := title.CanonicalKey(trimmed)
 	if cKey != "" {
 		if g, ok := m.canonicalMap[cKey]; ok {
-			res := g
+			res := *g
 			return &res
 		}
 		arabicKey := title.ConvertRomanNumerals(cKey, true)
 		if arabicKey != cKey {
 			if g, ok := m.canonicalMap[arabicKey]; ok {
-				res := g
+				res := *g
 				return &res
 			}
 		}
@@ -215,11 +216,11 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	// 2. Exact lowercase cleanTitle / steamTitle match
 	lower := strings.ToLower(trimmed)
 	if g, ok := m.cleanTitleMap[lower]; ok {
-		res := g
+		res := *g
 		return &res
 	}
 	if g, ok := m.steamTitleMap[lower]; ok {
-		res := g
+		res := *g
 		return &res
 	}
 
@@ -227,13 +228,13 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	if cyr, lat := title.ExtractBilingualParts(trimmed); lat != "" || cyr != "" {
 		if latKey := title.CanonicalKey(lat); latKey != "" {
 			if g, ok := m.canonicalMap[latKey]; ok {
-				res := g
+				res := *g
 				return &res
 			}
 		}
 		if cyrKey := title.CanonicalKey(cyr); cyrKey != "" {
 			if g, ok := m.canonicalMap[cyrKey]; ok {
-				res := g
+				res := *g
 				return &res
 			}
 		}
@@ -241,7 +242,7 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	if tr := title.TransliterateCyrillicToLatin(trimmed); tr != "" {
 		trKey := title.CanonicalKey(tr)
 		if g, ok := m.canonicalMap[trKey]; ok {
-			res := g
+			res := *g
 			return &res
 		}
 	}
@@ -249,7 +250,7 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 	// 4. Base title fallback (without Remake / Remastered / Definitive modifiers)
 	if baseKey := title.CanonicalKey(title.SanitizeBaseTitle(trimmed)); baseKey != "" {
 		if g, ok := m.baseCanonicalMap[baseKey]; ok {
-			res := g
+			res := *g
 			return &res
 		}
 	}
@@ -277,7 +278,7 @@ func (d *Database) MatchLibraryGame(rawTitle string) *GameEntity {
 					}
 					sim := 1.0 - float64(title.LevenshteinRunes(qNorm, cNorm))/float64(maxRunes)
 					if sim >= 0.84 && (best == nil || sim > bestScore) {
-						cp := cand
+						cp := *cand
 						best = &cp
 						bestScore = sim
 					}

@@ -7,7 +7,7 @@ export function pickSources(
   sort: string,
   threshold: number,
   trait: string
-) {
+): ShareDTO[] {
   const grouped = new Map<string, ShareDTO>();
   for (const share of shares) {
     const score = scores[share.shareId];
@@ -22,9 +22,17 @@ export function pickSources(
 
   const result = [...grouped.values()];
   if (!sort) return result;
-  const value = (s?: Score) => s?.Count ? (sort === 'quality' ? s.Quality : s.Count) : -1;
+
+  const sortValue = (score?: Score) =>
+    score?.Count ? (sort === 'quality' ? score.Quality : score.Count) : -1;
+
   return result.sort((a, b) => {
-    const x = scores[a.shareId], y = scores[b.shareId];
-    return value(y) - value(x) || (y?.Count || 0) - (x?.Count || 0) || a.shareId.localeCompare(b.shareId);
+    const scoreA = scores[a.shareId];
+    const scoreB = scores[b.shareId];
+    return (
+      sortValue(scoreB) - sortValue(scoreA) ||
+      (scoreB?.Count || 0) - (scoreA?.Count || 0) ||
+      a.shareId.localeCompare(b.shareId)
+    );
   });
 }

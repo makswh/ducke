@@ -71,6 +71,7 @@
   import { parseDateToMs, getGameUpdatedTime } from '../utils/dateUtils';
   import { downloadsStore } from '../stores/downloads.svelte';
   import { themeStore } from '../stores/theme.svelte';
+  import { setBoundedMap, setBoundedRecord } from '../utils/lruCache';
   import { formatSteamReviewBBCode, formatReviewDate } from '../utils/steamReviewFormatter';
 
 
@@ -377,9 +378,9 @@
     }
 
     try {
-      let res: SteamReviewsResponse = await GetSteamReviews(appId, reset ? '*' : steamReviewsCursor, reviewLanguage);
+      let res: SteamReviewsResponse | null = await GetSteamReviews(appId, reset ? '*' : steamReviewsCursor, reviewLanguage);
       if (reset && autoFallbackAll && reviewLanguage === 'russian' && (!res?.reviews || res.reviews.length === 0)) {
-        const allRes: SteamReviewsResponse = await GetSteamReviews(appId, '*', 'all');
+        const allRes: SteamReviewsResponse | null = await GetSteamReviews(appId, '*', 'all');
         if (allRes?.reviews && allRes.reviews.length > 0) {
           reviewLanguage = 'all';
           res = allRes;
@@ -703,6 +704,7 @@
       const results = await GetTorrentSeedsBatch(queries as any);
       if (lastSeedsFetchedGameId === gid && results) {
         for (const [idStr, res] of Object.entries(results)) {
+          if (!res) continue;
           const id = Number(idStr);
           variantSeeds[id] = {
             seeders: res.seeders || 0,
@@ -901,7 +903,9 @@
 
       // 3. Populate immediate baseline data (from cache or game entity) to avoid showing stale data
       if (pageDetailsCache.has(curId)) {
-        pageDetails = pageDetailsCache.get(curId)!;
+        const cached = pageDetailsCache.get(curId)!;
+        setBoundedMap(pageDetailsCache, curId, cached, 25);
+        pageDetails = cached;
         isSwitching = false;
         isLoadingDetails = false;
       } else {
@@ -961,7 +965,7 @@
       if (!isMounted || seq !== switchSequence) return;
 
       if (res) {
-        pageDetailsCache.set(gameId, res);
+        setBoundedMap(pageDetailsCache, gameId, res, 25);
         pageDetails = res;
         if (res.game) {
           loadTorrentSeedsForGame(res.game);
@@ -1012,7 +1016,7 @@
     if (app && app.GetGameMovies) {
       app.GetGameMovies(g.steamAppId).then((freshMovies: SteamMovie[]) => {
         if (isMounted && seq === switchSequence && freshMovies && freshMovies.length > 0) {
-          movieOverrides[g.id] = freshMovies;
+          movieOverrides = setBoundedRecord(movieOverrides, g.id, freshMovies, 20);
         }
       }).catch(() => {});
     }
@@ -1607,7 +1611,7 @@
         isEnrichingCurrentGame = false;
         if (pageDetails) {
           pageDetails.game = { ...pageDetails.game, ...enrichedGame };
-          pageDetailsCache.set(targetId, pageDetails);
+          setBoundedMap(pageDetailsCache, targetId, pageDetails, 25);
         }
         if (game) {
           game = { ...game, ...enrichedGame };

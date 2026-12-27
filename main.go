@@ -2,8 +2,10 @@ package main
 
 import (
 	"embed"
+	"log"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -22,32 +24,18 @@ var icon []byte
 var trayIconICO []byte
 
 func main() {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(75)
+	}
+
 	// Create an instance of the app structure
 	app := NewApp()
 	app.trayIconICO = trayIconICO
 	app.appIconPNG = icon
 
-	// Enable WebView2 GPU hardware acceleration by default for smooth 60fps animations and hardware video decoding.
-	// Can be disabled via --disable-gpu flag or DUCKE_DISABLE_GPU=1 environment variable if troubleshooting virtual display drivers.
-	disableGPU := false
-	for _, arg := range os.Args {
-		if arg == "--disable-gpu" {
-			disableGPU = true
-			break
-		}
-		if arg == "--enable-gpu" {
-			disableGPU = false
-			break
-		}
-	}
-	if os.Getenv("DUCKE_DISABLE_GPU") == "1" {
-		disableGPU = true
-	}
-
-	var browserArgs []string
-	if disableGPU {
-		browserArgs = append(browserArgs, "--disable-gpu")
-	}
+	// Configure WebView2: disable unnecessary Edge/Chromium features while keeping
+	// GPU hardware acceleration on by default (opt-out via --disable-gpu or DUCKE_DISABLE_GPU=1).
+	webView2Cfg := buildWebView2Config(os.Args[1:], os.Getenv)
 
 	assetHandler := NewAssetHandler(app)
 	notifSvc := notifications.New()
@@ -81,8 +69,10 @@ func main() {
 			Middleware: assetHandler.Middleware(),
 		},
 		Windows: application.WindowsOptions{
-			DisableQuitOnLastWindowClosed: true,
-			AdditionalBrowserArgs:         browserArgs,
+			DisableQuitOnLastWindowClosed:          true,
+			AllowSingleSignOnUsingOSPrimaryAccount: false,
+			DisabledFeatures:                       webView2Cfg.DisabledFeatures,
+			AdditionalBrowserArgs:                  webView2Cfg.AdditionalBrowserArgs,
 		},
 		Linux: application.LinuxOptions{
 			DisableQuitOnLastWindowClosed: true,
@@ -102,11 +92,15 @@ func main() {
 		MinHeight:        640,
 		Frameless:        true,
 		Hidden:           true,
-		EnableFileDrop:   true,
-		BackgroundColour: application.NewRGBA(7, 8, 10, 255), // #07080a
+		EnableFileDrop:     true,
+		ZoomControlEnabled: false,
+		BackgroundColour:   application.NewRGBA(7, 8, 10, 255), // #07080a
 		Windows: application.WindowsWindow{
-			DisableIcon: false,
-			Theme:       application.Dark,
+			DisableIcon:             false,
+			Theme:                   application.Dark,
+			EnableSwipeGestures:     false,
+			GeneralAutofillEnabled:  false,
+			PasswordAutosaveEnabled: false,
 		},
 		Linux: application.LinuxWindow{
 			Icon:                icon,
@@ -141,7 +135,15 @@ func main() {
 			mainWin.Show()
 			app.onWindowReady()
 			go func() {
-				time.Sleep(100 * time.Millisecond)
+				if app.ctx != nil {
+					select {
+					case <-app.ctx.Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				} else {
+					time.Sleep(100 * time.Millisecond)
+				}
 				if app.cfgManager != nil {
 					app.emitEvent("settings:updated", app.cfgManager.GetSettings())
 				}
@@ -183,6 +185,7 @@ func main() {
 	app.trayStatusItem = statusItem
 
 	if err := wailsApp.Run(); err != nil {
-		println("Error:", err.Error())
+		log.Printf("[System] Wails runtime exited with error: %v", err)
+		os.Exit(1)
 	}
 }

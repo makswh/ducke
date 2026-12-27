@@ -79,29 +79,20 @@
   let isUpdatingDb = $state<boolean>(false);
   let updateFeedback = $state<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  function getAppAPI(): any {
-    return AppAPI;
-  }
-
   async function loadGeoData() {
-    const api = getAppAPI();
     try {
-      if (typeof api?.GetAvailableCountries === 'function') {
-        const list = await api.GetAvailableCountries();
-        if (Array.isArray(list)) {
-          countries = list;
-        }
+      const list = await AppAPI.GetAvailableCountries();
+      if (Array.isArray(list)) {
+        countries = list;
       }
     } catch (e) {
       console.warn('[TorrentCountryFilter] Failed to load countries:', e);
     }
 
     try {
-      if (typeof api?.GetGeoIPStatus === 'function') {
-        const status = await api.GetGeoIPStatus();
-        if (status) {
-          geoStatus = status;
-        }
+      const status = await AppAPI.GetGeoIPStatus();
+      if (status) {
+        geoStatus = status as GeoIPStatusInfo;
       }
     } catch (e) {
       console.warn('[TorrentCountryFilter] Failed to load GeoIP status:', e);
@@ -175,13 +166,9 @@
     isUpdatingDb = true;
     updateFeedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.UpdateGeoIPDatabase !== 'function') {
-        throw new Error('Функция обновления GeoIP недоступна');
-      }
-      const status = await api.UpdateGeoIPDatabase();
+      const status = await AppAPI.UpdateGeoIPDatabase();
       if (status) {
-        geoStatus = status;
+        geoStatus = status as GeoIPStatusInfo;
       }
       await loadGeoData();
       updateFeedback = {

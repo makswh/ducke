@@ -239,12 +239,13 @@
           </div>
         {/if}
 
-        {#key share.shareId + share.manifestHash}
-          <ShareQuality {share} {onSource}/>
-        {/key}
         {#if share.description}
           <p class="text-[13px] text-white/75 leading-relaxed whitespace-pre-wrap">{share.description}</p>
         {/if}
+
+        {#key share.shareId + share.manifestHash}
+          <ShareQuality {share} {onSource} />
+        {/key}
 
         <div class="space-y-2 pt-1">
           <div class="flex items-center justify-between gap-3">

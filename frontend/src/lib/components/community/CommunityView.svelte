@@ -69,7 +69,7 @@
     if (!selectedShareId) return null;
     return (
       communityStore.roomShares.find((s) => s.shareId === selectedShareId) ??
-      communityStore.publications.find(s=>s.shareId===selectedShareId) ??
+      communityStore.publications.find((s) => s.shareId === selectedShareId) ??
       communityStore.allShares.find((s) => s.shareId === selectedShareId) ??
       selectedShareFallback
     );
@@ -473,7 +473,7 @@
       <div class="flex-1 min-h-0">
         {#if isShareFormOpen}
           <ShareFolderModal
-            roomId={editingShare?.roomId??room.roomId}
+            roomId={editingShare?.roomId ?? room.roomId}
             {editingShare}
             onClose={() => {
               isShareFormOpen = false;
@@ -489,7 +489,7 @@
           <ShareDetailDrawer
             share={selectedShare}
             onSource={openShare}
-            canModerate={communityStore.rooms.find(r=>r.roomId===selectedShare?.roomId)?.isModerator}
+            canModerate={communityStore.rooms.find((r) => r.roomId === selectedShare?.roomId)?.isModerator}
             onClose={() => {
               selectedShareId = null;
               selectedShareFallback = null;

@@ -66,7 +66,7 @@
     ClearMetadataCache
   } from '../bindings/gamevault/app';
 
-  import { EventsOn, EventsOff, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from './lib/wails/runtime';
+  import { EventsOn, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from './lib/wails/runtime';
 
   // Application State (Svelte 5 Runes)
   let displayMode = $state<'desktop' | 'bigpicture'>('desktop');

@@ -15,13 +15,75 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	qKindVote    = "vote"
+	qKindReview  = "review"
+	qKindReply   = "reply"
+	qKindReport  = "report"
+	qKindAppeal  = "appeal"
+	qKindHide    = "hide"
+	qKindExclude = "exclude"
+	qKindRestore = "restore"
+	qKindAudit   = "audit"
+	qKindAck     = "ack"
+	qKindTaking  = "taking"
+	qKindResult  = "result"
+	qKindPolicy  = "policy"
+
+	qStoreSent     = "sent"
+	qStoreReceipt  = "receipt"
+	qStoreVerified = "verified"
+	qStoreArchive  = "archive"
+	qStorePrefs    = "prefs"
+	qPrefsMuteKey  = "mute"
+
+	qCmdSwitch    = "switch"
+	qActionAccept = "accept"
+	qActionReject = "reject"
+
+	ctrlTypeQualityV1   = "quality_v1"
+	eventQualityUpdated = "community:quality:updated"
+
+	authorStatusNone    = "Нет оценок"
+	authorStatusLow     = "Мало оценок"
+	authorStatusFormed  = "Сформированная репутация"
+	authorStatusTrusted = "Проверенный автор"
+
+	qualityMaxCommandBytes     = 32000
+	qualityMaxRev              = 1 << 60
+	qualityMaxTextLen          = 8000
+	qualityMaxNameLen          = 256
+	qualityMaxIDLen            = 64
+	qualityMaxTargetLen        = 1024
+	qualityMaxPeerLen          = 128
+	qualityMaxActionLen        = 64
+	qualityMaxTraits           = 50
+	qualityMaxTraitRunes       = 60
+	qualityMaxProofReceipts    = 1024
+	qualityMaxHistoryManifests = 64
+	qualityMaxTrustedThreshold = 1000000
+	qualityMaxShareBytes       = 1 << 50
+	qualityMaxPieceSize        = 1 << 24
+)
+
 type qualityPolicy struct {
 	Formed, Trusted int
 	Minimum         float64
 	Extra           []string
 }
 
-var standardTraits = []string{"Всё работает", "Не запускается", "Простая установка", "Ошибки установки", "Соответствует описанию", "Не соответствует описанию", "Все файлы на месте", "Отсутствуют файлы", "Понятная инструкция", "Непонятная инструкция"}
+var standardTraits = []string{
+	"Всё работает",
+	"Не запускается",
+	"Простая установка",
+	"Ошибки установки",
+	"Соответствует описанию",
+	"Не соответствует описанию",
+	"Все файлы на месте",
+	"Отсутствуют файлы",
+	"Понятная инструкция",
+	"Непонятная инструкция",
+}
 
 type qualityEvent struct {
 	Kind, Room, Share, Hash, Actor, Name, ID, Target, Text, Mention, Action, Subject, First string
@@ -35,34 +97,72 @@ type qualityEvent struct {
 	Pub, Sig                                                                                []byte
 }
 
-func (e qualityEvent) bytes() []byte { e.Sig = nil; return []byte("ducke/quality/1\n" + qJSON(e)) }
+func (e qualityEvent) bytes() []byte {
+	e.Sig = nil
+	return []byte("ducke/quality/1\n" + qJSON(e))
+}
+
 func (e qualityEvent) key() string {
 	switch e.Kind {
-	case "vote", "review":
+	case qKindVote, qKindReview:
 		return qKey(e.Kind, e.Share, e.Hash, e.Actor)
-	case "policy":
-		return "policy"
-	case "appeal":
-		return qKey("appeal", e.Target, e.Actor)
-	case "result", "ack", "taking":
+	case qKindPolicy:
+		return qKindPolicy
+	case qKindAppeal:
+		return qKey(qKindAppeal, e.Target, e.Actor)
+	case qKindResult, qKindAck, qKindTaking:
 		return qKey(e.Kind, e.Target)
 	}
 	return qKey(e.Kind, e.Actor, e.ID)
 }
+
 func (e qualityEvent) private() bool {
-	return slices.Contains([]string{"report", "appeal", "result", "ack", "taking", "audit"}, e.Kind)
+	switch e.Kind {
+	case qKindReport, qKindAppeal, qKindResult, qKindAck, qKindTaking, qKindAudit:
+		return true
+	}
+	return false
 }
+
 func (e qualityEvent) row() database.QualityRow {
-	return database.QualityRow{Room: e.Room, Kind: e.Kind, Key: e.key(), Revision: e.Rev, Payload: qJSON(e)}
+	return database.QualityRow{
+		Room:     e.Room,
+		Kind:     e.Kind,
+		Key:      e.key(),
+		Revision: e.Rev,
+		Payload:  qJSON(e),
+	}
 }
+
 func (e *qualityEvent) sign(id *crypto.Identity) {
 	e.Actor = id.PeerID
 	e.Pub = id.SignPub
 	e.Sig = ed25519.Sign(id.SignPriv, e.bytes())
 }
+
 func (e qualityEvent) signed() bool {
-	return len(e.Pub) == 32 && e.Actor == signalproto.DerivePeerID(e.Pub) && ed25519.Verify(e.Pub, e.bytes(), e.Sig)
+	return len(e.Pub) == 32 &&
+		e.Actor == signalproto.DerivePeerID(e.Pub) &&
+		ed25519.Verify(e.Pub, e.bytes(), e.Sig)
 }
+
+// resolveModerationSubjectEvent dereferences the underlying content event targeted
+// by a report, appeal, restore, or audit record.
+func resolveModerationSubjectEvent(e qualityEvent, events map[string]qualityEvent) qualityEvent {
+	obj := events[e.Target]
+	if e.Kind == qKindAppeal {
+		return events[obj.Target]
+	}
+	if e.Kind == qKindAudit {
+		obj = events[obj.Target]
+		if events[e.Target].Kind == qKindRestore {
+			obj = events[obj.Target]
+		}
+		return obj
+	}
+	return obj
+}
+
 func (s *CommunityService) qRoom(room string) (*database.CommunityRoomRecord, *crypto.RoomManifest, error) {
 	r, err := s.db.GetCommunityRoom(room)
 	var m crypto.RoomManifest
@@ -71,6 +171,7 @@ func (s *CommunityService) qRoom(room string) (*database.CommunityRoomRecord, *c
 	}
 	return r, &m, nil
 }
+
 func (s *CommunityService) qEvents(room string) map[string]qualityEvent {
 	rows, _ := s.db.QualityRows(s.id.PeerID, room, "")
 	out := make(map[string]qualityEvent, len(rows))
@@ -82,25 +183,40 @@ func (s *CommunityService) qEvents(room string) map[string]qualityEvent {
 	}
 	return out
 }
+
 func qShare(m *SharedFolderManifest, e qualityEvent, owner string) bool {
-	return m != nil && m.ShareID == e.Share && m.RoomID == e.Room && m.OwnerPeerID == owner && m.TotalBytes > 0 && m.TotalBytes <= 1<<50 && m.PieceSize > 0 && m.PieceSize <= 1<<24 && m.PieceCount > 0 && int64(m.PieceCount) == (m.TotalBytes-1)/m.PieceSize+1 && VerifyShareManifest(m, false) == nil
+	if m == nil || m.ShareID != e.Share || m.RoomID != e.Room || m.OwnerPeerID != owner {
+		return false
+	}
+	if m.TotalBytes <= 0 || m.TotalBytes > qualityMaxShareBytes {
+		return false
+	}
+	if m.PieceSize <= 0 || m.PieceSize > qualityMaxPieceSize || m.PieceCount <= 0 {
+		return false
+	}
+	if int64(m.PieceCount) != (m.TotalBytes-1)/m.PieceSize+1 {
+		return false
+	}
+	return VerifyShareManifest(m, false) == nil
 }
+
 func qValidTraits(t []string) bool {
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(t))
 	for _, v := range t {
 		v = strings.TrimSpace(v)
-		if v == "" || len([]rune(v)) > 60 || seen[v] {
+		if v == "" || len([]rune(v)) > qualityMaxTraitRunes || seen[v] {
 			return false
 		}
 		seen[v] = true
 	}
-	return len(t) <= 50
+	return len(t) <= qualityMaxTraits
 }
+
 func voteTraits(tags []string, events map[string]qualityEvent) bool {
 	if !qValidTraits(tags) {
 		return false
 	}
-	p := events["policy"].Policy
+	p := events[qKindPolicy].Policy
 	for _, tag := range tags {
 		n := slices.Index(standardTraits, tag)
 		if n < 0 {
@@ -113,17 +229,73 @@ func voteTraits(tags []string, events map[string]qualityEvent) bool {
 	}
 	return true
 }
+
+func (e qualityEvent) validEnvelope(m *crypto.RoomManifest) bool {
+	if e.Room != m.RoomID || m.IsBanned(e.Actor) {
+		return false
+	}
+	if e.Rev < 1 || e.Rev > qualityMaxRev || e.ID == "" {
+		return false
+	}
+	if len(e.Text) > qualityMaxTextLen ||
+		len(e.Name) > qualityMaxNameLen ||
+		len(e.ID) > qualityMaxIDLen ||
+		len(e.Target) > qualityMaxTargetLen ||
+		len(e.Mention) > qualityMaxPeerLen ||
+		len(e.Action) > qualityMaxActionLen ||
+		len(e.Subject) > qualityMaxPeerLen ||
+		len(e.First) > qualityMaxPeerLen ||
+		len(e.Hash) > qualityMaxPeerLen {
+		return false
+	}
+	if !e.signed() {
+		return false
+	}
+	if e.Kind != qKindVote && (len(e.Proof) != 0 || len(e.History) != 0) {
+		return false
+	}
+	return true
+}
+
+func (e qualityEvent) validPolicy(m *crypto.RoomManifest) bool {
+	own, _ := m.OwnerPeerID()
+	p := e.Policy
+	return e.Actor == own &&
+		p != nil &&
+		p.Formed > 0 &&
+		p.Trusted >= p.Formed &&
+		p.Trusted <= qualityMaxTrustedThreshold &&
+		p.Minimum >= 1 &&
+		p.Minimum <= 5 &&
+		qValidTraits(p.Extra)
+}
+
+func (e qualityEvent) validVote(owner string, events map[string]qualityEvent) bool {
+	if e.Actor == owner || e.Stars < 1 || e.Stars > 5 {
+		return false
+	}
+	if !voteTraits(e.Traits, events) || len(e.Proof) > qualityMaxProofReceipts || len(e.History) > qualityMaxHistoryManifests {
+		return false
+	}
+	history := make(map[string]*SharedFolderManifest, len(e.History))
+	for _, old := range e.History {
+		if !qShare(old, e, owner) || VerifyShareManifest(old, true) != nil {
+			return false
+		}
+		history[old.ManifestHash] = old
+	}
+	if len(history) > 0 && VerifyShareManifest(e.Version, true) != nil {
+		return false
+	}
+	return enough(proofCoverage(e.Version, e.Actor, e.Proof, history), e.Version.TotalBytes)
+}
+
 func (e qualityEvent) allowed(m *crypto.RoomManifest, owner string, events map[string]qualityEvent) bool {
-	if e.Room != m.RoomID || m.IsBanned(e.Actor) || e.Rev < 1 || e.Rev > 1<<60 || len(e.Text) > 8000 || len(e.Name) > 256 || len(e.ID) > 64 || len(e.Target) > 1024 || len(e.Mention) > 128 || len(e.Action) > 64 || len(e.Subject) > 128 || len(e.First) > 128 || len(e.Hash) > 128 || e.ID == "" || !e.signed() {
+	if !e.validEnvelope(m) {
 		return false
 	}
-	if e.Kind != "vote" && (len(e.Proof) != 0 || len(e.History) != 0) {
-		return false
-	}
-	if e.Kind == "policy" {
-		own, _ := m.OwnerPeerID()
-		p := e.Policy
-		return e.Actor == own && p != nil && p.Formed > 0 && p.Trusted >= p.Formed && p.Trusted <= 1000000 && p.Minimum >= 1 && p.Minimum <= 5 && qValidTraits(p.Extra)
+	if e.Kind == qKindPolicy {
+		return e.validPolicy(m)
 	}
 	if owner == "" || !qShare(e.Version, e, owner) || e.Hash != e.Version.ManifestHash {
 		return false
@@ -131,46 +303,47 @@ func (e qualityEvent) allowed(m *crypto.RoomManifest, owner string, events map[s
 	target, found := events[e.Target]
 	same := found && target.Share == e.Share && target.Hash == e.Hash
 	moderator := m.IsModerator(e.Actor) && owner != e.Actor
-	text := strings.TrimSpace(e.Text) != ""
+	hasText := strings.TrimSpace(e.Text) != ""
 	switch e.Kind {
-	case "vote":
-		if e.Actor == owner || e.Stars < 1 || e.Stars > 5 || !voteTraits(e.Traits, events) || len(e.Proof) > 1024 || len(e.History) > 64 {
-			return false
-		}
-		history := map[string]*SharedFolderManifest{}
-		for _, old := range e.History {
-			if !qShare(old, e, owner) || VerifyShareManifest(old, true) != nil {
-				return false
-			}
-			history[old.ManifestHash] = old
-		}
-		if len(history) > 0 && VerifyShareManifest(e.Version, true) != nil {
-			return false
-		}
-		return enough(proofCoverage(e.Version, e.Actor, e.Proof, history), e.Version.TotalBytes)
-	case "review":
-		return text
-	case "reply":
-		return text && same && target.Kind == "review"
-	case "report":
-		return text && (e.Target == "" && e.Subject == "" || same && e.Subject == target.Actor && slices.Contains([]string{"review", "reply", "vote"}, target.Kind))
-	case "hide", "exclude":
-		return moderator && same && target.Actor != e.Actor && ((e.Kind == "hide" && (target.Kind == "review" || target.Kind == "reply")) || (e.Kind == "exclude" && target.Kind == "vote")) && e.Text == ""
-	case "restore":
-		return moderator && same && target.Actor != e.Actor && (target.Kind == "hide" || target.Kind == "exclude") && e.Text == ""
-	case "appeal":
-		return same && text && (target.Kind == "hide" || target.Kind == "exclude") && events[target.Target].Actor == e.Actor && e.First == target.Actor
-	case "audit":
-		obj := events[target.Target]
-		if target.Kind == "restore" {
-			obj = events[obj.Target]
-		}
-		return same && moderator && text && target.Actor == e.Actor && target.Kind == e.Action && (target.Kind == "hide" || target.Kind == "exclude" || target.Kind == "restore") && obj.Actor == e.Subject
-	case "ack", "taking", "result":
-		return moderator && same && (target.Kind == "report" || target.Kind == "appeal") && target.Actor == e.Subject && target.First != e.Actor && target.Actor != e.Actor && (e.Kind != "result" || text)
+	case qKindVote:
+		return e.validVote(owner, events)
+	case qKindReview:
+		return hasText
+	case qKindReply:
+		return hasText && same && target.Kind == qKindReview
+	case qKindReport:
+		return hasText && (e.Target == "" && e.Subject == "" ||
+			same && e.Subject == target.Actor && slices.Contains([]string{qKindReview, qKindReply, qKindVote}, target.Kind))
+	case qKindHide, qKindExclude:
+		return moderator && same && target.Actor != e.Actor && e.Text == "" &&
+			((e.Kind == qKindHide && (target.Kind == qKindReview || target.Kind == qKindReply)) ||
+				(e.Kind == qKindExclude && target.Kind == qKindVote))
+	case qKindRestore:
+		return moderator && same && target.Actor != e.Actor && e.Text == "" &&
+			(target.Kind == qKindHide || target.Kind == qKindExclude)
+	case qKindAppeal:
+		return same && hasText &&
+			(target.Kind == qKindHide || target.Kind == qKindExclude) &&
+			events[target.Target].Actor == e.Actor &&
+			e.First == target.Actor
+	case qKindAudit:
+		obj := resolveModerationSubjectEvent(qualityEvent{Kind: qKindAudit, Target: e.Target}, events)
+		return same && moderator && hasText &&
+			target.Actor == e.Actor &&
+			target.Kind == e.Action &&
+			(target.Kind == qKindHide || target.Kind == qKindExclude || target.Kind == qKindRestore) &&
+			obj.Actor == e.Subject
+	case qKindAck, qKindTaking, qKindResult:
+		return moderator && same &&
+			(target.Kind == qKindReport || target.Kind == qKindAppeal) &&
+			target.Actor == e.Subject &&
+			target.First != e.Actor &&
+			target.Actor != e.Actor &&
+			(e.Kind != qKindResult || hasText)
 	}
 	return false
 }
+
 func (s *CommunityService) qCreate(e qualityEvent) (qualityEvent, error) {
 	return s.qBatch(e)
 }
@@ -178,12 +351,15 @@ func (s *CommunityService) qCreate(e qualityEvent) (qualityEvent, error) {
 // Commit a moderation decision, its public effect and restricted audit
 // together. No peer can see a local action that failed to persist.
 func (s *CommunityService) qBatch(batch ...qualityEvent) (qualityEvent, error) {
+	if len(batch) == 0 {
+		return qualityEvent{}, errors.New("пустой пакет событий")
+	}
 	s.qWrite.Lock()
 	defer s.qWrite.Unlock()
 	events := s.qEvents(batch[0].Room)
 	rows := make([]database.QualityRow, 0, len(batch))
 	for i, entry := range batch {
-		if entry.Kind == "audit" && i > 0 {
+		if entry.Kind == qKindAudit && i > 0 {
 			entry.Target = batch[i-1].key()
 		}
 		e, err := s.qPrepare(entry, events)
@@ -203,6 +379,39 @@ func (s *CommunityService) qBatch(batch ...qualityEvent) (qualityEvent, error) {
 	return batch[0], nil
 }
 
+func (s *CommunityService) resolveShareVersionManifest(room, share, hash string, rec *database.CommunityShareRecord, events map[string]qualityEvent) (SharedFolderManifest, error) {
+	var version SharedFolderManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &version)
+	if hash != version.ManifestHash {
+		raw := s.db.QualityItem(s.id.PeerID, room, qStoreArchive, qKey(share, hash))
+		if json.Unmarshal([]byte(raw), &version) != nil {
+			for _, prior := range events {
+				if prior.Share == share && prior.Hash == hash && prior.Version != nil {
+					version = *prior.Version
+					break
+				}
+			}
+		}
+	}
+	if version.ManifestHash != hash {
+		return SharedFolderManifest{}, errors.New("версия недоступна")
+	}
+	return version, nil
+}
+
+func (s *CommunityService) applyVoteRights(e *qualityEvent, version *SharedFolderManifest) error {
+	rights := s.qRights(version)
+	if !rights.OK {
+		return fmt.Errorf("нужна полная загрузка и подтверждение 80%%, сейчас %.1f%%", rights.Percent)
+	}
+	e.Proof = rights.proof
+	e.History = rights.history
+	if len(e.History) > 0 {
+		e.Version = rights.version
+	}
+	return nil
+}
+
 func (s *CommunityService) qPrepare(e qualityEvent, events map[string]qualityEvent) (qualityEvent, error) {
 	_, m, err := s.qRoom(e.Room)
 	if err != nil {
@@ -213,64 +422,42 @@ func (s *CommunityService) qPrepare(e qualityEvent, events map[string]qualityEve
 	e.Actor = s.id.PeerID
 	e.Time = time.Now().Unix()
 	e.Rev = 1
-	if e.Share != "" && e.Hash == "" {
-		if rec, _ := s.db.GetCommunityShare(e.Share); rec != nil {
+
+	var rec *database.CommunityShareRecord
+	if e.Share != "" {
+		rec, _ = s.db.GetCommunityShare(e.Share)
+		if e.Hash == "" && rec != nil {
 			e.Hash = rec.ManifestHash
 		}
 	}
 	if prev, ok := events[e.key()]; ok {
-		if e.Kind != "vote" && e.Kind != "review" && e.Kind != "policy" {
+		if e.Kind != qKindVote && e.Kind != qKindReview && e.Kind != qKindPolicy {
 			return e, errors.New("действие уже выполнено")
 		}
 		e.Rev = prev.Rev + 1
 	}
+
 	var owner string
-	if e.Kind != "policy" {
-		rec, _ := s.db.GetCommunityShare(e.Share)
+	if e.Kind != qKindPolicy {
 		if rec == nil || rec.RoomID != e.Room {
 			return e, errors.New("раздача не найдена")
 		}
 		owner = rec.OwnerPeerID
-		var v SharedFolderManifest
-		_ = json.Unmarshal([]byte(rec.ManifestJSON), &v)
-		if e.Hash == "" {
-			e.Hash = rec.ManifestHash
+		version, err := s.resolveShareVersionManifest(e.Room, e.Share, e.Hash, rec, events)
+		if err != nil {
+			return e, err
 		}
-		if e.Hash != v.ManifestHash {
-			raw := s.db.QualityItem(s.id.PeerID, e.Room, "archive", qKey(e.Share, e.Hash))
-			if json.Unmarshal([]byte(raw), &v) != nil {
-				for _, prior := range events {
-					if prior.Share == e.Share && prior.Hash == e.Hash && prior.Version != nil {
-						v = *prior.Version
-						break
-					}
-				}
-			}
-		}
-		if v.ManifestHash != e.Hash {
-			return e, errors.New("версия недоступна")
-		}
-		e.Version = v.CompactCopy()
+		e.Version = version.CompactCopy()
 		e.Version.Files = nil
-		if e.Kind == "vote" {
-			rights := s.qRights(&v)
-			if !rights.OK {
-				return e, fmt.Errorf("нужна полная загрузка и подтверждение 80%%, сейчас %.1f%%", rights.Percent)
+		switch e.Kind {
+		case qKindVote:
+			if err := s.applyVoteRights(&e, &version); err != nil {
+				return e, err
 			}
-			e.Proof = rights.proof
-			e.History = rights.history
-			if len(e.History) > 0 {
-				e.Version = rights.version
-			}
-		}
-		if e.Kind == "report" {
+		case qKindReport, qKindResult, qKindAck, qKindTaking:
 			e.Subject = events[e.Target].Actor
-		}
-		if e.Kind == "appeal" {
+		case qKindAppeal:
 			e.First = events[e.Target].Actor
-		}
-		if e.Kind == "result" || e.Kind == "ack" || e.Kind == "taking" {
-			e.Subject = events[e.Target].Actor
 		}
 	}
 	e.sign(s.id)
@@ -296,16 +483,17 @@ func (s *CommunityService) qRights(m *SharedFolderManifest) qualityRights {
 	if m == nil || m.TotalBytes <= 0 || s.id.PeerID == m.OwnerPeerID {
 		return rights
 	}
-	raw := s.db.QualityItem(s.id.PeerID, m.RoomID, "verified", qKey(m.ShareID, m.ManifestHash))
+	verifiedJSON := s.db.QualityItem(s.id.PeerID, m.RoomID, qStoreVerified, qKey(m.ShareID, m.ManifestHash))
 	var current SharedFolderManifest
-	if json.Unmarshal([]byte(raw), &current) != nil || current.ManifestHash != m.ManifestHash {
+	if json.Unmarshal([]byte(verifiedJSON), &current) != nil || current.ManifestHash != m.ManifestHash {
 		return rights
 	}
 	rights.Complete = true
 	rights.version = &current
-	rows, _ := s.db.QualityRows(s.id.PeerID, m.RoomID, "receipt")
-	old := map[string]*SharedFolderManifest{}
-	var previous []deliveryReceipt
+
+	rows, _ := s.db.QualityRows(s.id.PeerID, m.RoomID, qStoreReceipt)
+	priorManifests := map[string]*SharedFolderManifest{}
+	var priorReceipts []deliveryReceipt
 	for _, row := range rows {
 		var r deliveryReceipt
 		if json.Unmarshal([]byte(row.Payload), &r) != nil || r.Share != m.ShareID || r.To != s.id.PeerID {
@@ -314,25 +502,26 @@ func (s *CommunityService) qRights(m *SharedFolderManifest) qualityRights {
 		if r.Hash == m.ManifestHash {
 			rights.proof = append(rights.proof, r)
 		} else {
-			previous = append(previous, r)
+			priorReceipts = append(priorReceipts, r)
 		}
 	}
-	n := proofCoverage(&current, s.id.PeerID, rights.proof, nil)
-	if !enough(n, current.TotalBytes) && len(previous) > 0 {
-		for _, r := range previous {
-			if r.Hash != m.ManifestHash && old[r.Hash] == nil {
+	coveredBytes := proofCoverage(&current, s.id.PeerID, rights.proof, nil)
+	if !enough(coveredBytes, current.TotalBytes) && len(priorReceipts) > 0 {
+		for _, r := range priorReceipts {
+			if priorManifests[r.Hash] == nil {
 				var prev SharedFolderManifest
-				if json.Unmarshal([]byte(s.db.QualityItem(s.id.PeerID, m.RoomID, "verified", qKey(r.Share, r.Hash))), &prev) != nil || prev.UpdatedAt > current.UpdatedAt {
+				raw := s.db.QualityItem(s.id.PeerID, m.RoomID, qStoreVerified, qKey(r.Share, r.Hash))
+				if json.Unmarshal([]byte(raw), &prev) != nil || prev.UpdatedAt > current.UpdatedAt {
 					continue
 				}
-				old[r.Hash] = &prev
+				priorManifests[r.Hash] = &prev
 				rights.history = append(rights.history, &prev)
 			}
 			rights.proof = append(rights.proof, r)
 		}
-		n = proofCoverage(&current, s.id.PeerID, rights.proof, old)
+		coveredBytes = proofCoverage(&current, s.id.PeerID, rights.proof, priorManifests)
 	}
-	rights.OK = enough(n, current.TotalBytes)
-	rights.Percent = 100 * float64(n) / float64(current.TotalBytes)
+	rights.OK = enough(coveredBytes, current.TotalBytes)
+	rights.Percent = 100 * float64(coveredBytes) / float64(current.TotalBytes)
 	return rights
 }

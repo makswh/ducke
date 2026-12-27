@@ -8,14 +8,14 @@ import (
 )
 
 const (
-	maxMetaCacheEntries       = 2000
-	maxCandCacheEntries       = 2000
-	maxSearchCacheEntries     = 10000
-	maxIconCacheEntries       = 5000
-	maxReviewScoreEntries     = 5000
-	maxAppTagsEntries         = 5000
-	maxCDNCacheEntries        = 10000
-	maxReviewsPageEntries     = 1000
+	maxMetaCacheEntries   = 500
+	maxCandCacheEntries   = 400
+	maxSearchCacheEntries = 2000
+	maxIconCacheEntries   = 1500
+	maxReviewScoreEntries = 1500
+	maxAppTagsEntries     = 1500
+	maxCDNCacheEntries    = 2000
+	maxReviewsPageEntries = 150
 )
 
 type cacheEntry[T any] struct {

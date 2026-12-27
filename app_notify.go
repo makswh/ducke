@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -41,6 +42,68 @@ func truncateNotificationRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max-1]) + "…"
+}
+
+// stripNonBMPRunes removes Unicode characters outside the Basic Multilingual Plane (> U+FFFF).
+// go-ole@v1.3.0's NewHString passes utf8.RuneCountInString instead of UTF-16 code unit length
+// to WindowsCreateString, which truncates toast XML tails whenever surrogate pairs (emojis) appear.
+func stripNonBMPRunes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := false
+	for _, r := range s {
+		if r > 0xFFFF {
+			continue
+		}
+		if r == ' ' || r == '\t' {
+			if b.Len() > 0 && !lastSpace {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		lastSpace = false
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func sanitizeNotificationTextForPlatform(s string, maxRunes int, isWindows bool) string {
+	if isWindows {
+		s = stripNonBMPRunes(s)
+	}
+	return truncateNotificationRunes(s, maxRunes)
+}
+
+// notificationThreadIDForPlatform omits ThreadID on Windows because Wails v3.2.0 emits
+// <header id="..." title="..."></header> without the required `arguments` attribute
+// (and placed after <visual>), causing Windows to reject the toast and display "Новое уведомление".
+func notificationThreadIDForPlatform(threadID string, isWindows bool) string {
+	if isWindows {
+		return ""
+	}
+	return strings.TrimSpace(threadID)
+}
+
+func prepareNotificationOptionsForPlatform(opts notifications.NotificationOptions, isWindows bool) notifications.NotificationOptions {
+	hadBody := strings.TrimSpace(opts.Body) != ""
+	opts.Title = sanitizeNotificationTextForPlatform(opts.Title, notifyMaxTitleRunes, isWindows)
+	opts.Body = sanitizeNotificationTextForPlatform(opts.Body, notifyMaxBodyRunes, isWindows)
+	if opts.Body == "" && hadBody {
+		opts.Body = "[эмодзи]"
+	}
+	if opts.Title == "" {
+		opts.Title = "Ducke"
+	}
+	opts.ThreadID = notificationThreadIDForPlatform(opts.ThreadID, isWindows)
+	return opts
+}
+
+func (a *App) sendOSNotification(opts notifications.NotificationOptions) error {
+	if a.notifications == nil {
+		return nil
+	}
+	return a.notifications.SendNotification(prepareNotificationOptionsForPlatform(opts, runtime.GOOS == "windows"))
 }
 
 func formatNotifyBytesRu(bytes int64) string {
@@ -126,13 +189,19 @@ func (a *App) markNotifyMsgSent(msgID string) bool {
 	return true
 }
 
-func isSupportedNotifyImageExt(ext string) bool {
+func isSupportedNotifyImageExtForPlatform(ext string, isWindows bool) bool {
 	switch strings.ToLower(ext) {
-	case ".png", ".jpg", ".jpeg", ".webp":
+	case ".png", ".jpg", ".jpeg":
 		return true
+	case ".webp":
+		return !isWindows
 	default:
 		return false
 	}
+}
+
+func isSupportedNotifyImageExt(ext string) bool {
+	return isSupportedNotifyImageExtForPlatform(ext, runtime.GOOS == "windows")
 }
 
 func detectNotifyImageExt(data []byte) string {
@@ -143,6 +212,9 @@ func detectNotifyImageExt(data []byte) string {
 	case strings.HasPrefix(ct, "image/jpeg"):
 		return ".jpg"
 	case strings.HasPrefix(ct, "image/webp"):
+		if runtime.GOOS == "windows" {
+			return ""
+		}
 		return ".webp"
 	default:
 		return ""
@@ -200,6 +272,9 @@ func (a *App) resolveNotificationImagePath(rawSrc string) string {
 	hash := hex.EncodeToString(sum[:16])
 
 	for _, ext := range []string{".jpg", ".png", ".webp"} {
+		if !isSupportedNotifyImageExt(ext) {
+			continue
+		}
 		candidate := filepath.Join(cacheDir, hash+ext)
 		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() && fi.Size() > 0 {
 			return candidate
@@ -338,7 +413,7 @@ func (a *App) handleDownloadProgressForNotify(ev downloader.DownloadProgressEven
 				},
 			}
 		}
-		if err := a.notifications.SendNotification(opts); err != nil {
+		if err := a.sendOSNotification(opts); err != nil {
 			log.Printf("[Notify] Failed to send download complete notification: %v", err)
 		}
 	}(ev, cfg.Sound)
@@ -369,7 +444,7 @@ func (a *App) sendDesktopNotification(title, body string, immediate bool) error 
 	if !a.notificationSettings().Sound {
 		opts.Sound = &notifications.NotificationSound{Silent: true}
 	}
-	return a.notifications.SendNotification(opts)
+	return a.sendOSNotification(opts)
 }
 
 func (a *App) handleBackgroundCommunityNotify(evt community.CommunityNotifyEvent) {
@@ -455,7 +530,7 @@ func (a *App) ShowCommunityMessageNotification(msgID, kind, roomID, peerID, titl
 		opts.Sound = &notifications.NotificationSound{Silent: true}
 	}
 	go func() {
-		if err := a.notifications.SendNotification(opts); err != nil {
+		if err := a.sendOSNotification(opts); err != nil {
 			log.Printf("[Notify] Failed to send community notification: %v", err)
 		}
 	}()
@@ -472,7 +547,7 @@ func (a *App) TestNotification() error {
 	if a.notifications == nil {
 		return errors.New("уведомления не инициализированы")
 	}
-	return a.sendDesktopNotification("Ducke", "Системные уведомления работают.", true)
+	return a.sendDesktopNotification("Проверка уведомлений", "Системные уведомления Ducke работают.", true)
 }
 
 // TestCommunityNotification immediately triggers a native OS test notification.

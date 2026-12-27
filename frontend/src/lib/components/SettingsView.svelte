@@ -38,7 +38,7 @@
     type ThemeMode
   } from '../stores/theme.svelte';
   import * as AppAPI from '../../../bindings/gamevault/app';
-  import { EventsOn, EventsOff } from '../wails/runtime';
+  import { EventsOn } from '../wails/runtime';
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
   import TorrentCountryFilter from './TorrentCountryFilter.svelte';
   import MetadataSettingsView from './MetadataSettingsView.svelte';
@@ -282,10 +282,7 @@
     updateCheckMessage = null;
     updateErrorMessage = null;
     try {
-      let res: any = null;
-      if (typeof (AppAPI as any)?.CheckForUpdates === 'function') {
-        res = await (AppAPI as any).CheckForUpdates();
-      }
+      const res = await AppAPI.CheckForUpdates();
 
       if (res) {
         updateCheckResult = res;
@@ -320,11 +317,7 @@
     };
 
     try {
-      if (typeof (AppAPI as any)?.StartAutoUpdate === 'function') {
-        await (AppAPI as any).StartAutoUpdate();
-      } else if (typeof (AppAPI as any)?.StartUpdateDownload === 'function') {
-        await (AppAPI as any).StartUpdateDownload();
-      }
+      await AppAPI.StartAutoUpdate();
     } catch (e: any) {
       isDownloadingUpdate = false;
       isApplyingUpdate = false;
@@ -334,9 +327,7 @@
 
   async function handleApplyUpdate() {
     try {
-      if (typeof (AppAPI as any)?.ApplyUpdateAndRestart === 'function') {
-        await (AppAPI as any).ApplyUpdateAndRestart();
-      }
+      await AppAPI.ApplyUpdateAndRestart();
     } catch (e: any) {
       updateErrorMessage = e?.message || 'Ошибка применения обновления';
     }
@@ -528,10 +519,7 @@
   async function loadStorageDrives() {
     isLoadingDrives = true;
     try {
-      let drives: any = null;
-      if (typeof (AppAPI as any)?.GetStorageDrives === 'function') {
-        drives = await (AppAPI as any).GetStorageDrives();
-      }
+      const drives = await AppAPI.GetStorageDrives();
       if (Array.isArray(drives) && drives.length > 0) {
         storageDrives = drives;
       }
@@ -545,19 +533,14 @@
   onMount(() => {
     (async () => {
       try {
-        if (typeof (AppAPI as any)?.GetAppInfo === 'function') {
-          const info = await (AppAPI as any).GetAppInfo();
-          if (info) appInfo = info;
-        }
+        const info = await AppAPI.GetAppInfo();
+        if (info) appInfo = info;
       } catch (e) {
         console.warn('Failed to get app info:', e);
       }
 
       try {
-        let status: any = null;
-        if (typeof (AppAPI as any)?.GetUpdateStatus === 'function') {
-          status = await (AppAPI as any).GetUpdateStatus();
-        }
+        const status = await AppAPI.GetUpdateStatus();
         if (status) {
           if (status.updateInfo) {
             updateCheckResult = status.updateInfo;
@@ -584,7 +567,7 @@
 
     const unsubLogEntry = EventsOn('log:entry', (entry: any) => {
       if (entry && entry.id) {
-        logEntries = [...logEntries.slice(-1999), entry];
+        logEntries = [...logEntries.slice(-499), entry];
         if (autoScrollLogs && logContainerEl) {
           requestAnimationFrame(() => {
             logContainerEl?.scrollTo({ top: logContainerEl.scrollHeight });
@@ -2257,7 +2240,7 @@
                 <button
                   type="button"
                   class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
-                  onclick={() => (AppAPI as any)?.OpenURL?.(updateCheckResult?.releaseUrl)}
+                  onclick={() => updateCheckResult?.releaseUrl && void AppAPI.OpenURL(updateCheckResult.releaseUrl)}
                 >
                   <ExternalLink class="w-3.5 h-3.5 text-white/60" />
                   <span>Открыть релиз</span>

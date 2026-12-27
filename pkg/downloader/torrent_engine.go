@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/config"
@@ -140,24 +141,19 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 	})
 
 	// 1. Swarm Connection Limits & Peer Watermarks
-	cfg.EstablishedConnsPerTorrent = 120
-	cfg.HalfOpenConnsPerTorrent = 50
-	cfg.TotalHalfOpenConns = 150
-	cfg.TorrentPeersHighWater = 1000
-	cfg.TorrentPeersLowWater = 150
+	cfg.EstablishedConnsPerTorrent = 80
+	cfg.HalfOpenConnsPerTorrent = 32
+	cfg.TotalHalfOpenConns = 96
+	cfg.TorrentPeersHighWater = 400
+	cfg.TorrentPeersLowWater = 80
 	cfg.HandshakesTimeout = 4 * time.Second
 	cfg.NominalDialTimeout = 10 * time.Second
 	cfg.MinDialTimeout = 2 * time.Second
 
 	// 2. Multi-core Piece Verification & In-flight Data Buffering
-	numWorkers := runtime.NumCPU()
-	if numWorkers < 4 {
-		numWorkers = 4
-	} else if numWorkers > 8 {
-		numWorkers = 8
-	}
+	numWorkers := min(4, max(2, runtime.NumCPU()/2))
 	cfg.PieceHashersPerTorrent = numWorkers
-	cfg.MaxUnverifiedBytes = 64 * 1024 * 1024
+	cfg.MaxUnverifiedBytes = 24 * 1024 * 1024
 
 	// 3. DHT Continuous Discovery & Re-announcing
 	cfg.PeriodicallyAnnounceTorrentsToDht = true
@@ -314,11 +310,11 @@ type resumableFileStorage struct {
 
 type openingPieceStore struct {
 	storage.PieceCompletion
-	opening bool
+	opening atomic.Bool
 }
 
 func (s *openingPieceStore) Set(key metainfo.PieceKey, complete bool) error {
-	if s.opening && !complete {
+	if s.opening.Load() && !complete {
 		return nil
 	}
 	return s.PieceCompletion.Set(key, complete)
@@ -327,10 +323,11 @@ func (s *openingPieceStore) Set(key metainfo.PieceKey, complete bool) error {
 func (s resumableFileStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
 	// Each open has its own guard. Once the handle is published, failed
 	// verification and missing or truncated files must invalidate pieces.
-	store := &openingPieceStore{PieceCompletion: s.PieceCompletion, opening: true}
+	store := &openingPieceStore{PieceCompletion: s.PieceCompletion}
+	store.opening.Store(true)
 	s.PieceCompletion = store
 	handle, err := storage.NewFileOpts(s.NewFileClientOpts).OpenTorrent(ctx, info, hash)
-	store.opening = false
+	store.opening.Store(false)
 	return handle, err
 }
 

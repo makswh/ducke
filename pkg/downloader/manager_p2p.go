@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -284,8 +285,8 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
 		for {
 			err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
-			next, ok := err.(*ChangeSource)
-			if !ok || ctx.Err() != nil || task.execGen.Load() != myGen {
+			var next *ChangeSource
+			if !errors.As(err, &next) || ctx.Err() != nil || task.execGen.Load() != myGen {
 				break
 			}
 			roomID, shareID = next.Room, next.Share

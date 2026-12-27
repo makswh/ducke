@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"gamevault/pkg/config"
+
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
 func makeNotifyTestPNG(t *testing.T) []byte {
@@ -169,5 +171,85 @@ func TestNotificationSettingsDefaults(t *testing.T) {
 	legacy.Sanitize()
 	if legacy.Notifications.Enabled || legacy.Notifications.Sound {
 		t.Fatalf("expected legacy mute flags inherited: %+v", legacy.Notifications)
+	}
+}
+
+func TestPrepareNotificationOptionsThreadIDByPlatform(t *testing.T) {
+	opts := notifications.NotificationOptions{
+		ID:       "n1",
+		Title:    "Загрузка завершена",
+		Body:     "Game · 10 ГБ",
+		ThreadID: "Загрузки",
+	}
+
+	winOpts := prepareNotificationOptionsForPlatform(opts, true)
+	if winOpts.ThreadID != "" {
+		t.Fatalf("expected empty ThreadID on Windows, got %q", winOpts.ThreadID)
+	}
+
+	linuxOpts := prepareNotificationOptionsForPlatform(opts, false)
+	if linuxOpts.ThreadID != "Загрузки" {
+		t.Fatalf("expected ThreadID preserved on non-Windows, got %q", linuxOpts.ThreadID)
+	}
+}
+
+func TestPrepareNotificationOptionsWindowsSanitizesSurrogatePairs(t *testing.T) {
+	opts := notifications.NotificationOptions{
+		ID:    "n2",
+		Title: "Игрок 🎮 · Сообщество",
+		Body:  "Привет 🔥 мир…",
+	}
+
+	winOpts := prepareNotificationOptionsForPlatform(opts, true)
+	if winOpts.Title != "Игрок · Сообщество" {
+		t.Fatalf("unexpected sanitized Windows title: %q", winOpts.Title)
+	}
+	if winOpts.Body != "Привет мир…" {
+		t.Fatalf("unexpected sanitized Windows body: %q", winOpts.Body)
+	}
+
+	emojiOnly := prepareNotificationOptionsForPlatform(notifications.NotificationOptions{
+		ID:    "n3",
+		Title: "Чат",
+		Body:  "🔥🔥",
+	}, true)
+	if emojiOnly.Body != "[эмодзи]" {
+		t.Fatalf("expected emoji-only body fallback on Windows, got %q", emojiOnly.Body)
+	}
+
+	nonWinOpts := prepareNotificationOptionsForPlatform(opts, false)
+	if nonWinOpts.Title != "Игрок 🎮 · Сообщество" || nonWinOpts.Body != "Привет 🔥 мир…" {
+		t.Fatalf("expected non-Windows to preserve emojis, got title=%q body=%q", nonWinOpts.Title, nonWinOpts.Body)
+	}
+}
+
+func TestPrepareNotificationOptionsFallbackTitle(t *testing.T) {
+	opts := prepareNotificationOptionsForPlatform(notifications.NotificationOptions{
+		ID:    "n4",
+		Title: "   ",
+		Body:  "Сообщение",
+	}, true)
+	if opts.Title != "Ducke" {
+		t.Fatalf("expected fallback title %q, got %q", "Ducke", opts.Title)
+	}
+	if opts.Body != "Сообщение" {
+		t.Fatalf("expected body preserved, got %q", opts.Body)
+	}
+}
+
+func TestSupportedNotifyImageExtForPlatform(t *testing.T) {
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".PNG"} {
+		if !isSupportedNotifyImageExtForPlatform(ext, true) {
+			t.Fatalf("expected %s allowed on Windows", ext)
+		}
+		if !isSupportedNotifyImageExtForPlatform(ext, false) {
+			t.Fatalf("expected %s allowed on non-Windows", ext)
+		}
+	}
+	if isSupportedNotifyImageExtForPlatform(".webp", true) {
+		t.Fatal("expected .webp rejected on Windows")
+	}
+	if !isSupportedNotifyImageExtForPlatform(".webp", false) {
+		t.Fatal("expected .webp allowed on non-Windows")
 	}
 }

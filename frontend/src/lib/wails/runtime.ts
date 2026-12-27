@@ -9,6 +9,10 @@ import { SetWindowTheme } from '../../../bindings/gamevault/app';
 const eventUnsubs = new Map<string, Array<() => void>>();
 const fileDropUnsubs: Array<() => void> = [];
 
+function ignoreRejection(promise: Promise<unknown>): void {
+  void promise.catch(() => {});
+}
+
 /**
  * Subscribes to a Wails v3 event and unwraps `ev.data` to match the v2 callback signature.
  */
@@ -37,32 +41,43 @@ export function EventsOn(eventName: string, callback: (...data: any[]) => void):
   };
 }
 
+/**
+ * Removes only listeners registered through this module's `EventsOn` helper for the
+ * given event names, avoiding Wails v3 `Events.Off()` wiping unrelated listeners.
+ */
 export function EventsOff(...eventNames: string[]): void {
-  if (eventNames.length === 0) return;
-  Events.Off(...(eventNames as [string, ...string[]]));
   for (const name of eventNames) {
+    const list = eventUnsubs.get(name);
+    if (!list) continue;
     eventUnsubs.delete(name);
+    for (const unsub of list) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
 export function BrowserOpenURL(url: string): void {
-  void Browser.OpenURL(url);
+  ignoreRejection(Browser.OpenURL(url));
 }
 
 export function Quit(): void {
-  void Application.Quit();
+  ignoreRejection(Application.Quit());
 }
 
 export function WindowClose(): void {
-  void WailsWindow.Close();
+  ignoreRejection(WailsWindow.Close());
 }
 
 export function WindowMinimise(): void {
-  void WailsWindow.Minimise();
+  ignoreRejection(WailsWindow.Minimise());
 }
 
 export function WindowToggleMaximise(): void {
-  void WailsWindow.ToggleMaximise();
+  ignoreRejection(WailsWindow.ToggleMaximise());
 }
 
 export function WindowIsMaximised(): Promise<boolean> {
@@ -70,11 +85,11 @@ export function WindowIsMaximised(): Promise<boolean> {
 }
 
 export function WindowFullscreen(): void {
-  void WailsWindow.Fullscreen();
+  ignoreRejection(WailsWindow.Fullscreen());
 }
 
 export function WindowUnfullscreen(): void {
-  void WailsWindow.UnFullscreen();
+  ignoreRejection(WailsWindow.UnFullscreen());
 }
 
 export function WindowIsFullscreen(): Promise<boolean> {
@@ -87,35 +102,44 @@ export async function WindowGetSize(): Promise<{ w: number; h: number }> {
 }
 
 export function WindowSetSize(width: number, height: number): void {
-  void WailsWindow.SetSize(width, height);
+  ignoreRejection(WailsWindow.SetSize(width, height));
 }
 
 export function WindowSetBackgroundColour(r: number, g: number, b: number, a: number): void {
-  void WailsWindow.SetBackgroundColour(r, g, b, a);
+  ignoreRejection(WailsWindow.SetBackgroundColour(r, g, b, a));
 }
 
 export function WindowSetDarkTheme(): void {
-  void SetWindowTheme('dark');
+  ignoreRejection(SetWindowTheme('dark'));
 }
 
 export function WindowSetLightTheme(): void {
-  void SetWindowTheme('light');
+  ignoreRejection(SetWindowTheme('light'));
 }
 
 export function WindowSetSystemDefaultTheme(): void {
-  void SetWindowTheme('system');
+  ignoreRejection(SetWindowTheme('system'));
 }
 
 export function OnFileDrop(
   callback: (x: number, y: number, paths: string[]) => void,
   _useDropTarget = true
-): void {
+): () => void {
   const unsub = Events.On('wails:file-drop', (ev: any) => {
     const raw = ev?.data;
     const paths = Array.isArray(raw) ? raw : [];
     callback(0, 0, paths);
   });
   fileDropUnsubs.push(unsub);
+  return () => {
+    const idx = fileDropUnsubs.indexOf(unsub);
+    if (idx !== -1) fileDropUnsubs.splice(idx, 1);
+    try {
+      unsub();
+    } catch {
+      // ignore
+    }
+  };
 }
 
 export function OnFileDropOff(): void {

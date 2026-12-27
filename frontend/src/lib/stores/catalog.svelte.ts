@@ -194,6 +194,8 @@ class CatalogStore {
               }
 
               if (loadGen === this.torrentLoadGen) {
+                this.torrentGames = allGames;
+                seenIds.clear();
                 logApp('INFO', `Background chunk streaming completed: total ${allGames.length} games (took ${Date.now() - bgStart}ms)`);
               }
             })();

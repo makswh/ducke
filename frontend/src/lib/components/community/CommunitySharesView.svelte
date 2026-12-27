@@ -1,8 +1,26 @@
 <script lang="ts">
-  import RoomQuality from './RoomQuality.svelte';
-  import { quality, pickSources, type Snapshot, type Score } from '../../utils/quality';
   import { untrack } from 'svelte';
-  import { Plus, MagnifyingGlass, FolderSimple, Users } from 'phosphor-svelte';
+  import {
+    ArrowsDownUp,
+    CaretDown,
+    CaretRight,
+    FolderSimple,
+    FunnelSimple,
+    MagnifyingGlass,
+    Plus,
+    Star,
+    Users
+  } from 'phosphor-svelte';
+  import RoomQuality from './RoomQuality.svelte';
+  import {
+    formatRating,
+    formatTraitLabel,
+    formatVotesCount,
+    pickSources,
+    quality,
+    type Score,
+    type Snapshot
+  } from '../../utils/quality';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import type { ShareDTO } from '../../types/community';
@@ -22,24 +40,43 @@
   let sort = $state('');
   let threshold = $state(0);
   let trait = $state('');
-  let scores = $state<Record<string,Score>>({});
+  let showRoomQuality = $state(false);
+  let scores = $state<Record<string, Score>>({});
   let loadedRoom = $state('');
   let current = $state<Snapshot>();
   let room = $derived(communityStore.activeRoomId);
-  let list = $derived(combined && communityStore.publications.length ? communityStore.publications : shares);
-  $effect(()=>{
-    const active=room;
-    const ids=[...new Set([active,...list.map(s=>s.roomId)])].filter(Boolean);
+  let roomTitleById = $derived(new Map(communityStore.rooms.map((r) => [r.roomId, r.title])));
+  let casesCount = $derived(
+    current?.Items?.filter(
+      (i) => i.Kind === 'report' || i.Kind === 'appeal' || i.Kind === 'audit'
+    ).length ?? 0
+  );
+  let list = $derived(
+    combined && communityStore.publications.length ? communityStore.publications : shares
+  );
+
+  const SORT_LABELS: Record<string, string> = {
+    '': 'По умолчанию',
+    quality: 'По качеству',
+    count: 'По числу оценок'
+  };
+
+  $effect(() => {
+    const active = room;
+    const ids = [...new Set([active, ...list.map((s) => s.roomId)])].filter(Boolean);
     communityStore.qualityRevision;
-    let live=true;
-    Promise.all(ids.map(id=>quality(id).catch(()=>undefined))).then(results=>{
-      if(!live)return;
-      current=results[ids.indexOf(active)];
-      loadedRoom=active;
-      scores=Object.assign({},...results.map(v=>v?.Scores));
+    let live = true;
+    Promise.all(ids.map((id) => quality(id).catch(() => undefined))).then((results) => {
+      if (!live) return;
+      current = results[ids.indexOf(active)];
+      loadedRoom = active;
+      scores = Object.assign({}, ...results.map((v) => v?.Scores));
     });
-    return ()=>{live=false};
+    return () => {
+      live = false;
+    };
   });
+
   let selectedTag = $state('');
   let failedCovers = $state<Record<string, boolean>>({});
 
@@ -53,7 +90,7 @@
 
   let filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
-    const matches=list.filter((s) => {
+    const matches = list.filter((s) => {
       if (selectedTag && !(s.tags || []).includes(selectedTag)) return false;
       if (q) {
         const hay = `${s.title} ${s.description} ${s.version} ${(s.tags || []).join(' ')}`.toLowerCase();
@@ -61,7 +98,7 @@
       }
       return true;
     });
-    return pickSources(matches,scores,sort,threshold,trait);
+    return pickSources(matches, scores, sort, threshold, trait);
   });
 
   function formatBytes(bytes: number): string {
@@ -102,11 +139,12 @@
 </script>
 
 <div class="h-full flex flex-col">
-  <div class="px-6 pt-2 pb-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="px-6 pt-2 pb-2.5 flex flex-wrap items-center justify-between gap-3">
     <div class="relative flex-1 min-w-[200px] max-w-sm">
       <MagnifyingGlass size={14} class="absolute left-3 top-1/2 -translate-y-1/2 text-white/35" />
       <input
         type="text"
+        data-nav-item
         bind:value={search}
         placeholder="Поиск в каталоге..."
         class="w-full h-9 pl-9 pr-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
@@ -115,6 +153,7 @@
 
     <button
       type="button"
+      data-nav-item
       onclick={onAddShare}
       class="h-9 px-3.5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
     >
@@ -123,10 +162,113 @@
     </button>
   </div>
 
+  <!-- Compact Filter & Room Quality Controls Row -->
+  <div class="px-6 pb-3 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+      <!-- Sort dropdown -->
+      <div class="relative h-8 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer">
+        <ArrowsDownUp size={12} class="text-white/45 shrink-0 pointer-events-none" />
+        <span class="text-[11.5px] text-white/80 whitespace-nowrap">{SORT_LABELS[sort] ?? 'По умолчанию'}</span>
+        <CaretDown size={10} class="text-white/40 shrink-0 pointer-events-none" />
+        <select
+          data-nav-item
+          aria-label="Сортировка"
+          bind:value={sort}
+          class="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+        >
+          <option value="" class="bg-panel text-white">По умолчанию</option>
+          <option value="quality" class="bg-panel text-white">По качеству</option>
+          <option value="count" class="bg-panel text-white">По числу оценок</option>
+        </select>
+      </div>
+
+      <!-- Rating threshold dropdown -->
+      <div class="relative h-8 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer">
+        <Star size={12} weight={threshold > 0 ? 'fill' : 'regular'} class="{threshold > 0 ? 'text-amber-400' : 'text-white/45'} shrink-0 pointer-events-none" />
+        <span class="text-[11.5px] text-white/80 whitespace-nowrap tabular-nums">
+          {threshold > 0 ? `от ${threshold}` : 'Любая оценка'}
+        </span>
+        <CaretDown size={10} class="text-white/40 shrink-0 pointer-events-none" />
+        <select
+          data-nav-item
+          aria-label="Рейтинг"
+          bind:value={threshold}
+          class="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+        >
+          <option value={0} class="bg-panel text-white">Любая оценка</option>
+          {#each [3, 4, 4.5, 5] as n}
+            <option value={n} class="bg-panel text-white">от {n}</option>
+          {/each}
+        </select>
+      </div>
+
+      <!-- Trait dropdown -->
+      <div class="relative h-8 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer max-w-[200px]">
+        <FunnelSimple size={12} class="text-white/45 shrink-0 pointer-events-none" />
+        <span class="text-[11.5px] text-white/80 truncate">
+          {trait ? formatTraitLabel(trait) : 'Характеристики'}
+        </span>
+        <CaretDown size={10} class="text-white/40 shrink-0 pointer-events-none" />
+        <select
+          data-nav-item
+          aria-label="Характеристика"
+          bind:value={trait}
+          class="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+        >
+          <option value="" class="bg-panel text-white">Все характеристики</option>
+          {#each current?.Traits ?? [] as t}
+            <option value={t} class="bg-panel text-white">{formatTraitLabel(t)}</option>
+          {/each}
+        </select>
+      </div>
+
+      <!-- Cross-room toggle -->
+      <button
+        type="button"
+        data-nav-item
+        aria-pressed={combined}
+        onclick={() => {
+          combined = !combined;
+          void communityStore.refreshCrossRoomData();
+        }}
+        class="h-8 px-2.5 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {combined
+          ? 'bg-white text-canvas font-medium'
+          : 'bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-white/60 hover:text-white'}"
+      >
+        Все комнаты
+      </button>
+    </div>
+
+    {#if current && loadedRoom === room}
+      <button
+        type="button"
+        data-nav-item
+        aria-expanded={showRoomQuality}
+        onclick={() => (showRoomQuality = !showRoomQuality)}
+        class="h-8 px-2.5 rounded-[6px] text-[11.5px] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap {showRoomQuality
+          ? 'bg-white/[0.10] border border-white/15 text-white'
+          : 'bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-white/60 hover:text-white'}"
+      >
+        {#if showRoomQuality}
+          <CaretDown size={11} class="text-white/55 shrink-0" />
+        {:else}
+          <CaretRight size={11} class="text-white/45 shrink-0" />
+        {/if}
+        <span>Обращения и настройки</span>
+        {#if casesCount > 0}
+          <span class="px-1.5 py-0.2 rounded-[4px] bg-white/[0.08] text-[10.5px] font-mono tabular-nums text-white/75">
+            {casesCount}
+          </span>
+        {/if}
+      </button>
+    {/if}
+  </div>
+
   {#if allTags.length > 0}
     <div class="px-6 pb-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
       <button
         type="button"
+        data-nav-item
         onclick={() => (selectedTag = '')}
         class="px-2.5 py-1 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {selectedTag === ''
           ? 'bg-white text-canvas font-medium'
@@ -137,6 +279,7 @@
       {#each allTags as tag}
         <button
           type="button"
+          data-nav-item
           onclick={() => (selectedTag = selectedTag === tag ? '' : tag)}
           class="px-2.5 py-1 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer whitespace-nowrap {selectedTag === tag
             ? 'bg-white text-canvas font-medium'
@@ -149,15 +292,14 @@
   {/if}
 
   <div class="flex-1 overflow-y-auto custom-scrollbar px-6 pb-6">
-    <div class="quality mb-4">
-      <div class="line">
-        <select aria-label="Сортировка" bind:value={sort}><option value="">По умолчанию</option><option value="quality">По качеству</option><option value="count">По числу оценок</option></select>
-        <select aria-label="Рейтинг" bind:value={threshold}><option value={0}>Любая оценка</option>{#each [3,4,4.5,5] as n}<option value={n}>от {n} ★</option>{/each}</select>
-        <select aria-label="Характеристика" bind:value={trait}><option value="">Все характеристики</option>{#each current?.Traits??[] as t}<option>{t}</option>{/each}</select>
-        <label><input type="checkbox" bind:checked={combined} onchange={()=>void communityStore.refreshCrossRoomData()}/> Все комнаты</label>
+    {#if showRoomQuality && current && loadedRoom === room}
+      <div class="mb-4">
+        {#key room}
+          <RoomQuality data={current} {room} />
+        {/key}
       </div>
-      {#if current && loadedRoom===room}{#key room}<RoomQuality data={current} {room}/>{/key}{/if}
-    </div>
+    {/if}
+
     {#if filtered.length === 0}
       <div class="h-full flex flex-col items-center justify-center text-center py-12 text-white/40 gap-2">
         <FolderSimple size={34} class="text-white/15" />
@@ -172,8 +314,10 @@
           {@const showImg = img && !failedCovers[share.shareId]}
           {@const dl = downloadsStore.getDownloadForShare(share.shareId, share.manifestHash)}
           {@const dlPct = dl ? Math.min(100, Math.max(0, dl.progressPercent || 0)) : 0}
+          {@const showMetaLine = Boolean((sc && (sc.Count > 0 || sc.Reviews > 0)) || (combined && roomTitleById.get(share.roomId)))}
           <button
             type="button"
+            data-nav-item
             onclick={() => onSelectShare(share)}
             class="group w-full cursor-pointer select-none text-left"
           >
@@ -246,9 +390,23 @@
               <h4 class="text-[13.5px] font-medium text-white/90 group-hover:text-white truncate transition-colors">
                 {share.title}
               </h4>
-              <div class="text-xs text-white/60 truncate">{sc?.Count?'★ '+sc.Stars.toFixed(1)+' · '+sc.Count+' оценок':'Нет оценок'} · Отзывы {sc?.Reviews??0}
-                {#if combined} · {communityStore.rooms.find(r=>r.roomId===share.roomId)?.title}{/if}
-              </div>
+              {#if showMetaLine}
+                <div class="flex items-center gap-1.5 text-[11.5px] text-white/55 truncate tabular-nums">
+                  {#if sc?.Count}
+                    <span class="inline-flex items-center gap-1 shrink-0 text-white/80">
+                      <Star size={11} weight="fill" class="text-amber-400" />
+                      <span>{formatRating(sc.Stars, 1)}</span>
+                    </span>
+                    <span class="shrink-0">· {formatVotesCount(sc.Count)}</span>
+                  {/if}
+                  {#if sc?.Reviews}
+                    <span class="shrink-0">{sc?.Count ? '· ' : ''}Отзывы {sc.Reviews}</span>
+                  {/if}
+                  {#if combined && roomTitleById.get(share.roomId)}
+                    <span class="truncate">{sc?.Count || sc?.Reviews ? '· ' : ''}{roomTitleById.get(share.roomId)}</span>
+                  {/if}
+                </div>
+              {/if}
               <div class="flex items-center justify-between gap-2 text-[11.5px]">
                 <span class="text-white/45 truncate">{subtitleFor(share)}</span>
                 <span class="flex items-center gap-2 text-white/35 font-mono text-[11px] shrink-0 tabular-nums">

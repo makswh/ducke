@@ -13,7 +13,7 @@ import {
   ClearCompletedDownloads,
   DeleteDownloadRecord
 } from '../../../bindings/gamevault/app';
-import { EventsOn, EventsOff } from '../wails/runtime';
+import { EventsOn } from '../wails/runtime';
 import type { GameEntity } from '../types/game';
 
 export interface DownloadItem {

@@ -231,13 +231,18 @@ type encryptedBackupEnvelope struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
+const backupFormatV2 = 2
+
+type profileBackupPayload struct {
+	Identity json.RawMessage
+	Profile  json.RawMessage
+}
+
 // ExportEncryptedBackup encrypts an Identity into a portable .ducke-key envelope using Argon2id + XChaCha20-Poly1305.
 func ExportEncryptedBackup(id *Identity, passphrase string) ([]byte, error) {
-	if len(passphrase) < 6 {
-		return nil, errors.New("пароль должен быть не короче 6 символов")
-	}
 	return ExportProfile(id, passphrase, nil)
 }
+
 func ExportProfile(id *Identity, passphrase string, extra json.RawMessage) ([]byte, error) {
 	if len(passphrase) < 6 {
 		return nil, errors.New("пароль должен быть не короче 6 символов")
@@ -245,8 +250,8 @@ func ExportProfile(id *Identity, passphrase string, extra json.RawMessage) ([]by
 	plain, err := encodeStoredIdentity(id)
 	version := backupFormatV1
 	if len(extra) > 0 && err == nil {
-		version = 2
-		plain, err = json.Marshal(struct{ Identity, Profile json.RawMessage }{plain, extra})
+		version = backupFormatV2
+		plain, err = json.Marshal(profileBackupPayload{Identity: plain, Profile: extra})
 	}
 	if err != nil {
 		return nil, err
@@ -292,7 +297,7 @@ func ImportProfile(data []byte, passphrase string, extra *json.RawMessage) (*Ide
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, errors.New("некорректный формат файла ключа")
 	}
-	if (env.Version != backupFormatV1 && env.Version != 2) || env.KDF != "argon2id" {
+	if (env.Version != backupFormatV1 && env.Version != backupFormatV2) || env.KDF != "argon2id" {
 		return nil, errors.New("неподдерживаемая версия файла ключа")
 	}
 	salt, err := base64.StdEncoding.DecodeString(env.Salt)
@@ -319,14 +324,14 @@ func ImportProfile(data []byte, passphrase string, extra *json.RawMessage) (*Ide
 	if err != nil {
 		return nil, errors.New("неверный пароль или повреждённый файл ключа")
 	}
-	if env.Version == 2 {
-		var v struct{ Identity, Profile json.RawMessage }
-		if err = json.Unmarshal(plain, &v); err != nil {
+	if env.Version == backupFormatV2 {
+		var payload profileBackupPayload
+		if err = json.Unmarshal(plain, &payload); err != nil {
 			return nil, err
 		}
-		plain = v.Identity
+		plain = payload.Identity
 		if extra != nil {
-			*extra = v.Profile
+			*extra = payload.Profile
 		}
 	}
 	id, err := decodeStoredIdentity(plain)

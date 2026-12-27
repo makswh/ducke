@@ -113,8 +113,10 @@
     try {
       const src = await AppAPI.AddTorrentSource(targetUrl);
       newTorrentUrl = '';
-      torrentMessage = { type: 'success', text: `Источник "${src.name}" добавлен (${src.itemCount} записей)` };
-      setTimeout(() => { torrentMessage = null; }, 5000);
+      if (src) {
+        torrentMessage = { type: 'success', text: `Источник "${src.name}" добавлен (${src.itemCount} записей)` };
+        setTimeout(() => { torrentMessage = null; }, 5000);
+      }
       await refreshSettingsList();
     } catch (e: any) {
       torrentMessage = { type: 'error', text: `Ошибка добавления: ${e?.message || e}` };

@@ -180,12 +180,14 @@ func (l *Logger) AddEntry(level, source, message string) LogEntry {
 
 	l.mu.Lock()
 	if len(l.entries) >= l.maxEntries {
-		// Drop oldest 10% to prevent continuous reallocations
+		// Drop oldest 10% and shift in place so dropped strings are immediately eligible for GC
 		dropCount := l.maxEntries / 10
 		if dropCount < 1 {
 			dropCount = 1
 		}
-		l.entries = l.entries[dropCount:]
+		n := copy(l.entries, l.entries[dropCount:])
+		clear(l.entries[n:])
+		l.entries = l.entries[:n]
 	}
 	l.entries = append(l.entries, entry)
 	hook := l.onEntryHook
@@ -217,6 +219,7 @@ func (l *Logger) GetEntries() []LogEntry {
 func (l *Logger) Clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	clear(l.entries)
 	l.entries = l.entries[:0]
 }
 

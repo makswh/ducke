@@ -414,6 +414,13 @@ func (a *App) ExtractDominantColor(imageURL string) string {
 		result = fmt.Sprintf("rgb(%d, %d, %d)", rSum/count, gSum/count, bSum/count)
 	}
 
+	if a.dominantColorCount.Add(1) > 512 {
+		a.dominantColorCache.Range(func(key, _ any) bool {
+			a.dominantColorCache.Delete(key)
+			return true
+		})
+		a.dominantColorCount.Store(1)
+	}
 	a.dominantColorCache.Store(imageURL, result)
 	return result
 }

@@ -58,12 +58,9 @@
 
   async function loadP2PStatus() {
     try {
-      const api = getAppAPI();
-      if (typeof api?.GetMetadataP2PStatus === 'function') {
-        const res = await api.GetMetadataP2PStatus();
-        if (isMounted && res) {
-          p2pStatus = res;
-        }
+      const res = await AppAPI.GetMetadataP2PStatus();
+      if (isMounted && res) {
+        p2pStatus = res;
       }
     } catch (e) {
       console.warn('[MetadataSettingsView] Failed to load P2P status:', e);
@@ -80,10 +77,7 @@
     };
     p2pStatus = { ...p2pStatus, settings: next };
     try {
-      const api = getAppAPI();
-      if (typeof api?.UpdateMetadataP2PSettings === 'function') {
-        await api.UpdateMetadataP2PSettings(next);
-      }
+      await AppAPI.UpdateMetadataP2PSettings(next);
       await loadP2PStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось сохранить настройки обмена: ${e?.message || e}` };
@@ -106,10 +100,7 @@
     isClearingImgCache = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.ClearSteamImageCache === 'function') {
-        await api.ClearSteamImageCache();
-      }
+      await AppAPI.ClearSteamImageCache();
       feedback = { type: 'success', text: 'Дисковый кеш изображений Steam очищен' };
       await loadP2PStatus();
     } catch (e: any) {
@@ -123,10 +114,7 @@
     isTriggeringP2PSync = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.TriggerCommunityMetadataSync === 'function') {
-        await api.TriggerCommunityMetadataSync();
-      }
+      await AppAPI.TriggerCommunityMetadataSync();
       feedback = { type: 'success', text: 'Сверка метаданных с участниками сообщества запущена' };
       setTimeout(() => { if (isMounted) loadP2PStatus(); }, 800);
     } catch (e: any) {
@@ -150,18 +138,11 @@
   let refreshTimer: any = null;
   let isMounted = true;
 
-  function getAppAPI(): any {
-    return AppAPI;
-  }
-
   async function loadStatus() {
     try {
-      const api = getAppAPI();
-      if (typeof api?.GetMetadataStatus === 'function') {
-        const res = await api.GetMetadataStatus();
-        if (isMounted && res) {
-          status = res;
-        }
+      const res = await AppAPI.GetMetadataStatus();
+      if (isMounted && res) {
+        status = res;
       }
     } catch (e) {
       console.warn('[MetadataSettingsView] Failed to load metadata status:', e);
@@ -283,10 +264,7 @@
     isBusy = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.PauseMetadataSync === 'function') {
-        await api.PauseMetadataSync();
-      }
+      await AppAPI.PauseMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось поставить на паузу: ${e?.message || e}` };
@@ -299,10 +277,7 @@
     isBusy = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.ResumeMetadataSync === 'function') {
-        await api.ResumeMetadataSync();
-      }
+      await AppAPI.ResumeMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось продолжить: ${e?.message || e}` };
@@ -315,10 +290,7 @@
     isBusy = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.StartMetadataSync === 'function') {
-        await api.StartMetadataSync();
-      }
+      await AppAPI.StartMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось запустить: ${e?.message || e}` };
@@ -331,10 +303,7 @@
     isBusy = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.StopMetadataSync === 'function') {
-        await api.StopMetadataSync();
-      }
+      await AppAPI.StopMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось остановить: ${e?.message || e}` };
@@ -347,11 +316,7 @@
     isRetrying = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      let count = 0;
-      if (typeof api?.RetryFailedMetadata === 'function') {
-        count = await api.RetryFailedMetadata();
-      }
+      const count = await AppAPI.RetryFailedMetadata();
       feedback = {
         type: 'success',
         text: count > 0
@@ -387,11 +352,7 @@
     isExporting = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.ExportMetadataDatabase !== 'function') {
-        throw new Error('Функция экспорта недоступна');
-      }
-      const res = await api.ExportMetadataDatabase('');
+      const res = await AppAPI.ExportMetadataDatabase('');
       if (res && !res.cancelled) {
         feedback = {
           type: 'success',
@@ -409,11 +370,7 @@
     isImporting = true;
     feedback = null;
     try {
-      const api = getAppAPI();
-      if (typeof api?.ImportMetadataDatabase !== 'function') {
-        throw new Error('Функция импорта недоступна');
-      }
-      const res = await api.ImportMetadataDatabase('');
+      const res = await AppAPI.ImportMetadataDatabase('');
       if (res && !res.cancelled) {
         feedback = {
           type: 'success',

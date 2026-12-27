@@ -57,7 +57,8 @@
 Ducke/
 ├── app.go                  # Связующий слой Wails API между Go и Svelte
 ├── main.go                 # Точка входа в приложение и параметры окна
-├── wails.json              # Конфигурационный манифест Wails
+├── build/config.yml        # Конфигурационный манифест Wails v3
+├── Taskfile.yml            # Задачи сборки и разработки Wails v3
 ├── pkg/
 │   ├── config/             # Настройки приложения, профили серверов, парсер FileZilla XML
 │   ├── database/           # SQLite база данных, кэш игр, история загрузок
@@ -80,9 +81,9 @@ Ducke/
 
 1. **Go**: версия 1.22+ (рекомендуется 1.24 или 1.25)
 2. **Node.js**: версия 18+ и пакетный менеджер npm
-3. **Wails CLI**:
+3. **Wails v3 CLI**:
    ```bash
-   go install github.com/wailsapp/wails/v2/cmd/wails@latest
+   go install github.com/wailsapp/wails/v3/cmd/wails3@latest
    ```
 
 ### Запуск в режиме разработки (Live Dev)
@@ -93,7 +94,7 @@ git clone https://github.com/<ваш-логин>/ducke.git
 cd ducke
 
 # Запуск с горячей перезагрузкой (Vite HMR + пересборка Go)
-wails dev
+wails3 task dev
 ```
 
 ---
@@ -104,7 +105,7 @@ wails dev
 
 ```bash
 # Сборка оптимизированного исполняемого файла под Windows AMD64
-wails build -platform windows/amd64
+wails3 task build
 
 # Собранный файл будет находиться в:
 # build/bin/Ducke.exe

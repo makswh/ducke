@@ -64,3 +64,27 @@ func TestQualityThreePeers(t *testing.T) {
 		t.Fatal("accepted altered room")
 	}
 }
+
+func TestQualityBatchEmpty(t *testing.T) {
+	s := &CommunityService{}
+	if _, err := s.qBatch(); err == nil {
+		t.Fatal("expected error for empty batch")
+	}
+}
+
+func TestResolveModerationSubjectEvent(t *testing.T) {
+	events := map[string]qualityEvent{
+		"review": {Kind: qKindReview, Actor: "author", Text: "ok"},
+		"hide":   {Kind: qKindHide, Target: "review"},
+		"rest":   {Kind: qKindRestore, Target: "hide"},
+	}
+	if got := resolveModerationSubjectEvent(qualityEvent{Kind: qKindReport, Target: "review"}, events); got.Actor != "author" || got.Kind != qKindReview {
+		t.Fatalf("unexpected direct subject: %+v", got)
+	}
+	if got := resolveModerationSubjectEvent(qualityEvent{Kind: qKindAppeal, Target: "hide"}, events); got.Actor != "author" || got.Kind != qKindReview {
+		t.Fatalf("unexpected appeal subject: %+v", got)
+	}
+	if got := resolveModerationSubjectEvent(qualityEvent{Kind: qKindAudit, Target: "rest"}, events); got.Actor != "author" || got.Kind != qKindReview {
+		t.Fatalf("unexpected restore audit subject: %+v", got)
+	}
+}

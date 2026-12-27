@@ -11,10 +11,19 @@ import (
 	"gamevault/pkg/signalproto"
 )
 
+const (
+	qualityBackupMaxBytes   = 90 << 20
+	backupRoomKeySize       = 32
+	pendingProfileDirName   = "pending-profile"
+	pendingProfileReadyFile = "ready"
+	pendingProfileDataFile  = "data.json"
+)
+
 type backupRoom struct {
 	Record database.CommunityRoomRecord
 	Key    []byte
 }
+
 type qualityBackup struct {
 	Rooms  []backupRoom
 	Rights []database.QualityRow
@@ -29,7 +38,7 @@ func (s *CommunityService) ExportQualityProfile(pass string) ([]byte, error) {
 	for _, r := range rooms {
 		v.Rooms = append(v.Rooms, backupRoom{r, r.RoomKey})
 	}
-	for _, kind := range []string{"receipt", "verified"} {
+	for _, kind := range []string{qStoreReceipt, qStoreVerified} {
 		rows, err := s.db.QualityRows(s.id.PeerID, "", kind)
 		if err != nil {
 			return nil, err
@@ -40,51 +49,124 @@ func (s *CommunityService) ExportQualityProfile(pass string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > 90<<20 {
+	if len(data) > qualityBackupMaxBytes {
 		return nil, errors.New("слишком большой профиль для переноса")
 	}
 	return crypto.ExportProfile(s.id, pass, data)
 }
-func (v qualityBackup) validate(peer string) ([]database.CommunityRoomRecord, error) {
-	var rooms []database.CommunityRoomRecord
+
+func validateBackupRoom(br backupRoom, peer string) (database.CommunityRoomRecord, bool, error) {
+	r := br.Record
+	var m crypto.RoomManifest
+	if json.Unmarshal([]byte(r.ManifestJSON), &m) != nil ||
+		m.RoomID != r.RoomID ||
+		len(br.Key) != backupRoomKeySize ||
+		m.KeyEpoch != r.KeyEpoch ||
+		r.RendezvousID != signalproto.DeriveRendezvousID(r.RoomID) {
+		return r, false, errors.New("неверные данные комнаты")
+	}
+	if r.ManifestVersion == 0 {
+		if _, err := m.OwnerPeerID(); err != nil || len(m.Moderators) > 0 || len(m.BannedPeers) > 0 || m.Version != 1 {
+			return r, false, errors.New("недействительные данные профиля")
+		}
+	} else if m.VerifyStandalone() != nil || m.Version != r.ManifestVersion {
+		return r, false, errors.New("подпись комнаты не подтверждена")
+	}
+	if m.IsBanned(peer) {
+		return r, false, nil
+	}
+	r.RoomKey = br.Key
+	return r, true, nil
+}
+
+func validateBackupRight(row database.QualityRow, peer string) error {
 	bad := errors.New("недействительные данные профиля")
+	switch row.Kind {
+	case qStoreReceipt:
+		var r deliveryReceipt
+		if json.Unmarshal([]byte(row.Payload), &r) != nil ||
+			!r.valid() ||
+			r.To != peer ||
+			r.Room != row.Room ||
+			r.key() != row.Key ||
+			row.Revision != r.Revision {
+			return bad
+		}
+	case qStoreVerified:
+		var m SharedFolderManifest
+		if json.Unmarshal([]byte(row.Payload), &m) != nil ||
+			VerifyShareManifest(&m, true) != nil ||
+			m.RoomID != row.Room ||
+			row.Key != qKey(m.ShareID, m.ManifestHash) ||
+			row.Revision != 1 {
+			return bad
+		}
+	default:
+		return bad
+	}
+	return nil
+}
+
+func (v qualityBackup) validate(peer string) ([]database.CommunityRoomRecord, error) {
+	rooms := make([]database.CommunityRoomRecord, 0, len(v.Rooms))
 	for _, br := range v.Rooms {
-		r := br.Record
-		var m crypto.RoomManifest
-		if json.Unmarshal([]byte(r.ManifestJSON), &m) != nil || m.RoomID != r.RoomID || len(br.Key) != 32 || m.KeyEpoch != r.KeyEpoch || r.RendezvousID != signalproto.DeriveRendezvousID(r.RoomID) {
-			return nil, errors.New("неверные данные комнаты")
+		room, keep, err := validateBackupRoom(br, peer)
+		if err != nil {
+			return nil, err
 		}
-		if r.ManifestVersion == 0 {
-			if _, err := m.OwnerPeerID(); err != nil || len(m.Moderators) > 0 || len(m.BannedPeers) > 0 || m.Version != 1 {
-				return nil, bad
-			}
-		} else if m.VerifyStandalone() != nil || m.Version != r.ManifestVersion {
-			return nil, errors.New("подпись комнаты не подтверждена")
+		if keep {
+			rooms = append(rooms, room)
 		}
-		if m.IsBanned(peer) {
-			continue
-		}
-		r.RoomKey = br.Key
-		rooms = append(rooms, r)
 	}
 	for _, row := range v.Rights {
-		switch row.Kind {
-		case "receipt":
-			var r deliveryReceipt
-			if json.Unmarshal([]byte(row.Payload), &r) != nil || !r.valid() || r.To != peer || r.Room != row.Room || r.key() != row.Key || row.Revision != r.Revision {
-				return nil, bad
-			}
-		case "verified":
-			var m SharedFolderManifest
-			if json.Unmarshal([]byte(row.Payload), &m) != nil || VerifyShareManifest(&m, true) != nil || m.RoomID != row.Room || row.Key != qKey(m.ShareID, m.ManifestHash) || row.Revision != 1 {
-				return nil, bad
-			}
-		default:
-			return nil, bad
+		if err := validateBackupRight(row, peer); err != nil {
+			return nil, err
 		}
 	}
 	return rooms, nil
 }
+
+func (s *CommunityService) writePreviousProfileBackup(pass string) (string, error) {
+	backup, err := s.ExportQualityProfile(pass)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp(s.appDataDir, "previous-profile-*.ducke-key")
+	if err != nil {
+		return "", err
+	}
+	name := file.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err = file.Write(backup); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return "", err
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	cleanup = false
+	return name, nil
+}
+
+func (s *CommunityService) stagePendingProfile(id *crypto.Identity, v qualityBackup) error {
+	dir := filepath.Join(s.appDataDir, pendingProfileDirName)
+	if err := crypto.SaveIdentity(dir, id); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, pendingProfileDataFile), []byte(qJSON(v)), 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, pendingProfileReadyFile), []byte(s.id.PeerID), 0600)
+}
+
 func (s *CommunityService) ImportQualityProfile(data []byte, pass string) (string, error) {
 	var extra json.RawMessage
 	id, err := crypto.ImportProfile(data, pass, &extra)
@@ -106,44 +188,24 @@ func (s *CommunityService) ImportQualityProfile(data []byte, pass string) (strin
 	}
 	// Defer identity changes until restart so old connections never see the
 	// new profile. The marker is written last and removed only after commit.
-	dir := filepath.Join(s.appDataDir, "pending-profile")
-	if _, err = os.Stat(filepath.Join(dir, "ready")); err == nil {
+	readyPath := filepath.Join(s.appDataDir, pendingProfileDirName, pendingProfileReadyFile)
+	if _, err = os.Stat(readyPath); err == nil {
 		return "", errors.New("перезапустите Ducke для завершения импорта")
 	}
-	backup, err := s.ExportQualityProfile(pass)
+	backupPath, err := s.writePreviousProfileBackup(pass)
 	if err != nil {
 		return "", err
 	}
-	file, err := os.CreateTemp(s.appDataDir, "previous-profile-*.ducke-key")
-	if err != nil {
+	if err = s.stagePendingProfile(id, v); err != nil {
 		return "", err
 	}
-	_, err = file.Write(backup)
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err != nil {
-		return "", err
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	if err = crypto.SaveIdentity(dir, id); err != nil {
-		return "", err
-	}
-	if err = os.WriteFile(filepath.Join(dir, "data.json"), []byte(qJSON(v)), 0600); err != nil {
-		return "", err
-	}
-	if err = os.WriteFile(filepath.Join(dir, "ready"), []byte(s.id.PeerID), 0600); err != nil {
-		return "", err
-	}
-	return "restart:" + file.Name(), nil
+	return "restart:" + backupPath, nil
 }
+
 func ApplyPendingProfile(root string, db *database.Database) error {
-	dir := filepath.Join(root, "pending-profile")
-	path := filepath.Join(dir, "ready")
-	from, err := os.ReadFile(path)
+	dir := filepath.Join(root, pendingProfileDirName)
+	readyPath := filepath.Join(dir, pendingProfileReadyFile)
+	from, err := os.ReadFile(readyPath)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -157,7 +219,7 @@ func ApplyPendingProfile(root string, db *database.Database) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "data.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, pendingProfileDataFile))
 	if err != nil {
 		return err
 	}
@@ -175,10 +237,10 @@ func ApplyPendingProfile(root string, db *database.Database) error {
 	if err = crypto.SaveIdentity(root, id); err != nil {
 		return err
 	}
-	if err = os.Remove(path); err != nil {
+	if err = os.Remove(readyPath); err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(dir, "data.json"))
+	_ = os.Remove(filepath.Join(dir, pendingProfileDataFile))
 	_ = os.Remove(crypto.IdentityFilePath(dir))
 	return nil
 }

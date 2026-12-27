@@ -27,7 +27,7 @@
     Play
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
-  import { BrowserOpenURL, OnFileDrop, OnFileDropOff } from '../../wails/runtime';
+  import { BrowserOpenURL, OnFileDrop } from '../../wails/runtime';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -479,7 +479,7 @@
     emojiOpen = false;
     isInspectingFile = true;
     try {
-      const info: FileInspection = await (AppAPI as any).InspectChatFile(filePath);
+      const info = (await AppAPI.InspectChatFile(filePath)) as FileInspection;
       pendingFile = { path: filePath, info };
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -493,7 +493,7 @@
     errorMsg = '';
     emojiOpen = false;
     try {
-      const path = await (AppAPI as any).SelectChatFile();
+      const path = await AppAPI.SelectChatFile();
       if (!path) return;
       await inspectAndStageFile(path);
     } catch (e: any) {
@@ -541,7 +541,7 @@
     warningDownloadAtt = null;
     errorMsg = '';
     try {
-      const dlId = await (AppAPI as any).StartChatFileDownload(fileId);
+      const dlId = await AppAPI.StartChatFileDownload(fileId);
       if (dlId) {
         await downloadsStore.refresh();
       }
@@ -553,15 +553,17 @@
   async function revealSavedFile(filePath: string) {
     if (!filePath) return;
     try {
-      await (AppAPI as any).RevealChatFileInFolder(filePath);
+      await AppAPI.RevealChatFileInFolder(filePath);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     }
   }
 
+  let unsubFileDrop: (() => void) | null = null;
+
   onMount(() => {
     try {
-      OnFileDrop((_x, _y, paths) => {
+      unsubFileDrop = OnFileDrop((_x, _y, paths) => {
         isDragOver = false;
         dragDepth = 0;
         if (paths && paths.length > 0 && targetId) {
@@ -572,9 +574,10 @@
   });
 
   onDestroy(() => {
-    try {
-      OnFileDropOff();
-    } catch {}
+    if (unsubFileDrop) {
+      unsubFileDrop();
+      unsubFileDrop = null;
+    }
   });
 
   async function send() {
@@ -592,9 +595,9 @@
       const replyId = replyTo?.msgId || '';
       try {
         if (mode === 'room') {
-          await (AppAPI as any).SendRoomFile(targetId, filePath, caption, replyId);
+          await AppAPI.SendRoomFile(targetId, filePath, caption, replyId);
         } else {
-          await (AppAPI as any).SendDirectFile(targetId, filePath, caption, replyId);
+          await AppAPI.SendDirectFile(targetId, filePath, caption, replyId);
         }
         pendingFile = null;
         draft = '';
@@ -929,7 +932,6 @@
 <div
   class="h-full flex flex-col relative overflow-hidden"
   data-file-drop-target
-  style="--wails-drop-target: drop;"
   ondragenter={(e) => {
     e.preventDefault();
     dragDepth++;

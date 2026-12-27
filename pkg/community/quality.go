@@ -10,12 +10,27 @@ import (
 	"strings"
 	"time"
 
+	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
-	"gamevault/pkg/downloader"
+)
+
+const (
+	qualityDefaultMean      = 3.0
+	qualityPriorWeight      = 5.0
+	qualityWeightScore      = 0.6
+	qualityWeightReputation = 0.2
+	qualityWeightOnline     = 0.2
+	qualityOnlineCap        = 5.0
 )
 
 func (s *CommunityService) archiveQuality(rec *database.CommunityShareRecord) error {
-	_, err := s.db.SaveQuality(s.id.PeerID, database.QualityRow{Room: rec.RoomID, Kind: "archive", Key: qKey(rec.ShareID, rec.ManifestHash), Revision: rec.UpdatedAt, Payload: rec.ManifestJSON})
+	_, err := s.db.SaveQuality(s.id.PeerID, database.QualityRow{
+		Room:     rec.RoomID,
+		Kind:     qStoreArchive,
+		Key:      qKey(rec.ShareID, rec.ManifestHash),
+		Revision: rec.UpdatedAt,
+		Payload:  rec.ManifestJSON,
+	})
 	return err
 }
 
@@ -28,17 +43,20 @@ type qualityScore struct {
 	Updated       int64
 	Version, Hash string
 }
+
 type authorScore struct {
 	Stars         float64
 	Count, People int
 	Status        string
 }
+
 type qualitySummary struct {
 	qualityScore
 	Author        authorScore
 	Quality, Rank float64
 	Online        int
 }
+
 type qualityItem struct {
 	Evidence                                                                           string
 	Key, Kind, Target, Actor, Name, Text, Mention, Action, Subject, First, Share, Hash string
@@ -47,6 +65,7 @@ type qualityItem struct {
 	Time, Rev                                                                          int64
 	Hidden                                                                             bool
 }
+
 type qualityView struct {
 	Me               string
 	Owner, Moderator bool
@@ -60,12 +79,19 @@ type qualityView struct {
 	ActiveRoom       string
 }
 
+type qualityCommandRequest struct {
+	Kind, Room, Share, Hash, Text, Target, Mention, Action string
+	Stars                                                  int
+	Traits                                                 []string
+	Policy                                                 *qualityPolicy
+}
+
 func computedAuthor(versions [][]qualityScore, people int, p qualityPolicy) authorScore {
-	a := authorScore{People: people, Status: "Нет оценок"}
+	a := authorScore{People: people, Status: authorStatusNone}
 	var denominator float64
 	for _, vs := range versions {
 		var sum, n float64
-		factor := 1.
+		factor := 1.0
 		for _, v := range vs {
 			if v.Count == 0 {
 				continue
@@ -74,7 +100,7 @@ func computedAuthor(versions [][]qualityScore, people int, p qualityPolicy) auth
 			weight := factor * float64(v.Count)
 			n += weight
 			sum += weight * v.Stars
-			factor *= .5
+			factor *= 0.5
 		}
 		if n > 0 {
 			a.Stars += sum / math.Sqrt(n)
@@ -83,33 +109,234 @@ func computedAuthor(versions [][]qualityScore, people int, p qualityPolicy) auth
 	}
 	if denominator > 0 {
 		a.Stars /= denominator
-		a.Status = "Мало оценок"
+		a.Status = authorStatusLow
 		if people >= p.Formed {
-			a.Status = "Сформированная репутация"
+			a.Status = authorStatusFormed
 		}
 		if people >= p.Trusted && a.Stars >= p.Minimum {
-			a.Status = "Проверенный автор"
+			a.Status = authorStatusTrusted
 		}
 	}
 	return a
 }
+
 func qHidden(events map[string]qualityEvent) map[string]bool {
 	undo := map[string]bool{}
 	hidden := map[string]bool{}
 	for _, e := range events {
-		if e.Kind == "restore" {
+		if e.Kind == qKindRestore {
 			undo[e.Target] = true
 		}
 	}
 	for k, e := range events {
-		if (e.Kind == "hide" || e.Kind == "exclude") && !undo[k] {
+		if (e.Kind == qKindHide || e.Kind == qKindExclude) && !undo[k] {
 			hidden[e.Target] = true
 		}
 	}
 	return hidden
 }
+
+func initQualityVersions(share, hash string, recs []database.CommunityShareRecord) (
+	map[string]database.CommunityShareRecord,
+	map[string]map[string]*qualityScore,
+	map[string]map[string]bool,
+	string,
+) {
+	byID := make(map[string]database.CommunityShareRecord, len(recs))
+	versions := make(map[string]map[string]*qualityScore, len(recs))
+	voters := make(map[string]map[string]bool)
+	resolvedHash := hash
+	for _, rec := range recs {
+		byID[rec.ShareID] = rec
+		versions[rec.ShareID] = map[string]*qualityScore{
+			rec.ManifestHash: {
+				Version: rec.Version,
+				Hash:    rec.ManifestHash,
+				Updated: math.MaxInt64,
+				Traits:  map[string]int{},
+			},
+		}
+		voters[rec.OwnerPeerID] = map[string]bool{}
+		if rec.ShareID == share && resolvedHash == "" {
+			resolvedHash = rec.ManifestHash
+		}
+	}
+	return byID, versions, voters, resolvedHash
+}
+
+func (s *CommunityService) loadArchivedShareVersions(room, share string, shareVersions map[string]*qualityScore) {
+	if share == "" || shareVersions == nil {
+		return
+	}
+	rows, _ := s.db.QualityRows(s.id.PeerID, room, qStoreArchive)
+	for _, row := range rows {
+		var old SharedFolderManifest
+		if json.Unmarshal([]byte(row.Payload), &old) == nil && old.ShareID == share && shareVersions[old.ManifestHash] == nil {
+			shareVersions[old.ManifestHash] = &qualityScore{
+				Hash:    old.ManifestHash,
+				Version: old.Version,
+				Updated: old.UpdatedAt,
+				Traits:  map[string]int{},
+			}
+		}
+	}
+}
+
+func applyQualityEventToScores(
+	key string,
+	e qualityEvent,
+	rec database.CommunityShareRecord,
+	hidden map[string]bool,
+	versions map[string]map[string]*qualityScore,
+	voters map[string]map[string]bool,
+) {
+	score := versions[e.Share][e.Hash]
+	if score == nil {
+		score = &qualityScore{Hash: e.Hash, Traits: map[string]int{}}
+		versions[e.Share][e.Hash] = score
+	}
+	if e.Version.UpdatedAt > score.Updated {
+		score.Updated = e.Version.UpdatedAt
+		score.Version = e.Version.Version
+	}
+	if hidden[key] {
+		return
+	}
+	switch e.Kind {
+	case qKindVote:
+		score.Stars += float64(e.Stars)
+		score.Count++
+		score.Distribution[e.Stars-1]++
+		voters[rec.OwnerPeerID][e.Actor] = true
+		for _, tag := range e.Traits {
+			score.Traits[tag]++
+		}
+	case qKindReview:
+		score.Reviews++
+	}
+}
+
+func isQualityModerationAction(kind string) bool {
+	return kind == qKindHide || kind == qKindExclude || kind == qKindRestore
+}
+
+func isQualityItemVisible(
+	e qualityEvent,
+	rec database.CommunityShareRecord,
+	share, me string,
+	isModerator bool,
+	m *crypto.RoomManifest,
+	events map[string]qualityEvent,
+) bool {
+	if share == "" && e.Kind != qKindPolicy && !e.private() && !isQualityModerationAction(e.Kind) {
+		return false
+	}
+	if share != "" && e.Share != share {
+		return false
+	}
+	if e.private() && e.Actor != me && !qRecipient(e, me, m) {
+		return false
+	}
+	if isQualityModerationAction(e.Kind) && !isModerator && rec.OwnerPeerID != me && events[e.Target].Actor != me {
+		return false
+	}
+	return true
+}
+
+func formatModerationEvidence(e qualityEvent, events map[string]qualityEvent) string {
+	obj := resolveModerationSubjectEvent(e, events)
+	switch obj.Kind {
+	case qKindVote:
+		return obj.Name + " · ★ " + strconv.Itoa(obj.Stars) + " · " + strings.Join(obj.Traits, ", ")
+	case qKindReview, qKindReply:
+		return obj.Name + " · " + obj.Text
+	}
+	return ""
+}
+
+func buildQualityItem(key string, e qualityEvent, isModerator, isHidden bool, events map[string]qualityEvent) qualityItem {
+	item := qualityItem{
+		Key:     key,
+		Kind:    e.Kind,
+		Actor:   e.Actor,
+		Name:    e.Name,
+		Target:  e.Target,
+		Text:    e.Text,
+		Mention: e.Mention,
+		Action:  e.Action,
+		Subject: e.Subject,
+		First:   e.First,
+		Share:   e.Share,
+		Hash:    e.Hash,
+		Stars:   e.Stars,
+		Traits:  e.Traits,
+		Time:    e.Time,
+		Rev:     e.Rev,
+		Hidden:  isHidden,
+	}
+	if isModerator && (e.Kind == qKindReport || e.Kind == qKindAppeal) {
+		item.Evidence = formatModerationEvidence(e, events)
+	}
+	if item.Hidden {
+		item.Text = ""
+		item.Traits = nil
+	}
+	return item
+}
+
+func (s *CommunityService) resolveShareRights(room, hash string, rec database.CommunityShareRecord) qualityRights {
+	var data SharedFolderManifest
+	raw := rec.ManifestJSON
+	if hash != rec.ManifestHash {
+		raw = s.db.QualityItem(s.id.PeerID, room, qStoreVerified, qKey(rec.ShareID, hash))
+	}
+	if json.Unmarshal([]byte(raw), &data) == nil {
+		return s.qRights(&data)
+	}
+	return qualityRights{}
+}
+
+func (s *CommunityService) countDirectRoomSeeders(r *database.CommunityRoomRecord, m *crypto.RoomManifest, manifestHash string) int {
+	if s.transfer == nil || s.mesh == nil {
+		return 0
+	}
+	online := 0
+	for _, pid := range s.transfer.OnlineSeedersFor(manifestHash) {
+		if pid != s.id.PeerID && !m.IsBanned(pid) && s.mesh.IsPeerInRendezvous(pid, r.RendezvousID) && !s.mesh.IsRelayed(pid) {
+			online++
+		}
+	}
+	return online
+}
+
+func computeQualitySummary(score qualityScore, author authorScore, roomMean float64, online int) qualitySummary {
+	quality := (score.Stars*float64(score.Count) + qualityPriorWeight*roomMean) / (float64(score.Count) + qualityPriorWeight)
+	rep := author.Stars
+	if author.Count == 0 {
+		rep = qualityDefaultMean
+	}
+	rank := qualityWeightScore*(quality-1)/4 +
+		qualityWeightReputation*(rep-1)/4 +
+		qualityWeightOnline*min(1.0, float64(online)/qualityOnlineCap)
+	if online > 0 {
+		rank++
+	}
+	return qualitySummary{
+		qualityScore: score,
+		Author:       author,
+		Quality:      quality,
+		Rank:         rank,
+		Online:       online,
+	}
+}
+
 func (s *CommunityService) qualityView(room, share, hash string) (qualityView, error) {
-	v := qualityView{Me: s.id.PeerID, Policy: qualityPolicy{5, 15, 4.5, nil}, Scores: map[string]qualitySummary{}, Authors: map[string]authorScore{}}
+	v := qualityView{
+		Me:      s.id.PeerID,
+		Policy:  qualityPolicy{5, 15, 4.5, nil},
+		Scores:  map[string]qualitySummary{},
+		Authors: map[string]authorScore{},
+	}
 	r, m, err := s.qRoom(room)
 	if err != nil {
 		return v, err
@@ -117,10 +344,10 @@ func (s *CommunityService) qualityView(room, share, hash string) (qualityView, e
 	owner, _ := m.OwnerPeerID()
 	v.Owner = owner == v.Me
 	v.Moderator = m.IsModerator(v.Me)
-	_ = json.Unmarshal([]byte(s.db.QualityItem(v.Me, room, "prefs", "mute")), &v.Muted)
+	_ = json.Unmarshal([]byte(s.db.QualityItem(v.Me, room, qStorePrefs, qPrefsMuteKey)), &v.Muted)
 	events := s.qEvents(room)
 	hidden := qHidden(events)
-	if e := events["policy"]; e.Policy != nil && e.Actor == owner {
+	if e := events[qKindPolicy]; e.Policy != nil && e.Actor == owner {
 		v.Policy = *e.Policy
 	}
 	v.Traits = append(slices.Clone(standardTraits), v.Policy.Extra...)
@@ -128,90 +355,24 @@ func (s *CommunityService) qualityView(room, share, hash string) (qualityView, e
 	if err != nil {
 		return v, err
 	}
-	byID := map[string]database.CommunityShareRecord{}
-	versions := map[string]map[string]*qualityScore{}
-	voters := map[string]map[string]bool{}
-	for _, rec := range recs {
-		byID[rec.ShareID] = rec
-		versions[rec.ShareID] = map[string]*qualityScore{rec.ManifestHash: {Version: rec.Version, Hash: rec.ManifestHash, Updated: math.MaxInt64, Traits: map[string]int{}}}
-		voters[rec.OwnerPeerID] = map[string]bool{}
-		if rec.ShareID == share && hash == "" {
-			hash = rec.ManifestHash
-		}
-	}
-	if share != "" {
-		rows, _ := s.db.QualityRows(v.Me, room, "archive")
-		for _, row := range rows {
-			var old SharedFolderManifest
-			if json.Unmarshal([]byte(row.Payload), &old) == nil && old.ShareID == share && versions[share] != nil && versions[share][old.ManifestHash] == nil {
-				versions[share][old.ManifestHash] = &qualityScore{Hash: old.ManifestHash, Version: old.Version, Updated: old.UpdatedAt, Traits: map[string]int{}}
-			}
-		}
-	}
+	byID, versions, voters, resolvedHash := initQualityVersions(share, hash, recs)
+	s.loadArchivedShareVersions(room, share, versions[share])
 	for key, e := range events {
 		rec, ok := byID[e.Share]
 		if !ok || e.Version == nil {
 			continue
 		}
-		x := versions[e.Share][e.Hash]
-		if x == nil {
-			x = &qualityScore{Hash: e.Hash, Traits: map[string]int{}}
-			versions[e.Share][e.Hash] = x
+		applyQualityEventToScores(key, e, rec, hidden, versions, voters)
+		if isQualityItemVisible(e, rec, share, v.Me, v.Moderator, m, events) {
+			v.Items = append(v.Items, buildQualityItem(key, e, v.Moderator, hidden[key], events))
 		}
-		if e.Version.UpdatedAt > x.Updated {
-			x.Updated = e.Version.UpdatedAt
-			x.Version = e.Version.Version
-		}
-		if !hidden[key] {
-			switch e.Kind {
-			case "vote":
-				x.Stars += float64(e.Stars)
-				x.Count++
-				x.Distribution[e.Stars-1]++
-				voters[rec.OwnerPeerID][e.Actor] = true
-				for _, tag := range e.Traits {
-					x.Traits[tag]++
-				}
-			case "review":
-				x.Reviews++
-			}
-		}
-		if share == "" && e.Kind != "policy" && !e.private() && e.Kind != "hide" && e.Kind != "exclude" && e.Kind != "restore" {
-			continue
-		}
-		if share != "" && e.Share != share {
-			continue
-		}
-		if e.private() && e.Actor != v.Me && !qRecipient(e, v.Me, m) {
-			continue
-		}
-		if (e.Kind == "hide" || e.Kind == "exclude" || e.Kind == "restore") && !v.Moderator && rec.OwnerPeerID != v.Me && events[e.Target].Actor != v.Me {
-			continue
-		}
-		item := qualityItem{Key: key, Kind: e.Kind, Actor: e.Actor, Name: e.Name, Target: e.Target, Text: e.Text, Mention: e.Mention, Action: e.Action, Subject: e.Subject, First: e.First, Share: e.Share, Hash: e.Hash, Stars: e.Stars, Traits: e.Traits, Time: e.Time, Rev: e.Rev, Hidden: hidden[key]}
-		if v.Moderator && (e.Kind == "report" || e.Kind == "appeal") {
-			obj := events[e.Target]
-			if e.Kind == "appeal" {
-				obj = events[obj.Target]
-			}
-			switch obj.Kind {
-			case "vote":
-				item.Evidence = obj.Name + " · ★ " + strconv.Itoa(obj.Stars) + " · " + strings.Join(obj.Traits, ", ")
-			case "review", "reply":
-				item.Evidence = obj.Name + " · " + obj.Text
-			}
-		}
-		if item.Hidden {
-			item.Text = ""
-			item.Traits = nil
-		}
-		v.Items = append(v.Items, item)
 	}
 	sort.Slice(v.Items, func(i, j int) bool { return v.Items[i].Time > v.Items[j].Time })
+
 	totals := map[string][][]qualityScore{}
 	var sum, n float64
 	for _, rec := range recs {
-		var list []qualityScore
+		list := make([]qualityScore, 0, len(versions[rec.ShareID]))
 		for _, x := range versions[rec.ShareID] {
 			if x.Count > 0 {
 				x.Stars /= float64(x.Count)
@@ -227,54 +388,26 @@ func (s *CommunityService) qualityView(room, share, hash string) (qualityView, e
 		totals[rec.OwnerPeerID] = append(totals[rec.OwnerPeerID], list)
 		if rec.ShareID == share {
 			v.Versions = list
-			var data SharedFolderManifest
-			raw := rec.ManifestJSON
-			if hash != rec.ManifestHash {
-				raw = s.db.QualityItem(v.Me, room, "verified", qKey(share, hash))
-			}
-			if json.Unmarshal([]byte(raw), &data) == nil {
-				v.Rights = s.qRights(&data)
-			}
+			v.Rights = s.resolveShareRights(room, resolvedHash, rec)
 		}
 		cur := versions[rec.ShareID][rec.ManifestHash]
 		sum += cur.Stars * float64(cur.Count)
 		n += float64(cur.Count)
 	}
-	mean := 3.
+	roomMean := qualityDefaultMean
 	if n > 0 {
-		mean = sum / n
+		roomMean = sum / n
 	}
 	for peer, all := range totals {
 		v.Authors[peer] = computedAuthor(all, len(voters[peer]), v.Policy)
 	}
 	for _, rec := range recs {
-		x := *versions[rec.ShareID][rec.ManifestHash]
-		a := v.Authors[rec.OwnerPeerID]
-		online := 0
-		if s.transfer != nil && s.mesh != nil {
-			for _, pid := range s.transfer.OnlineSeedersFor(rec.ManifestHash) {
-				if pid != v.Me && !m.IsBanned(pid) && s.mesh.IsPeerInRendezvous(pid, r.RendezvousID) && !s.mesh.IsRelayed(pid) {
-					online++
-				}
-			}
-			if rec.ShareID == share {
-				s.transfer.mu.RLock()
-				if j := s.transfer.activeJobs[rec.ManifestHash]; j != nil {
-					v.ActiveRoom = j.room
-				}
-				s.transfer.mu.RUnlock()
-			}
+		score := *versions[rec.ShareID][rec.ManifestHash]
+		online := s.countDirectRoomSeeders(r, m, rec.ManifestHash)
+		if rec.ShareID == share && s.transfer != nil {
+			v.ActiveRoom = s.transfer.ActiveJobRoom(rec.ManifestHash)
 		}
-		quality := (x.Stars*float64(x.Count) + 5*mean) / (float64(x.Count) + 5)
-		rep := a.Stars
-		if a.Count == 0 {
-			rep = 3
-		}
-		rank := .6*(quality-1)/4 + .2*(rep-1)/4 + .2*min(1., float64(online)/5)
-		if online > 0 {
-			rank++
-		}
-		v.Scores[rec.ShareID] = qualitySummary{x, a, quality, rank, online}
+		v.Scores[rec.ShareID] = computeQualitySummary(score, v.Authors[rec.OwnerPeerID], roomMean, online)
 	}
 	return v, nil
 }
@@ -286,16 +419,75 @@ func (s *CommunityService) QualitySnapshot(room, share, hash string) (string, er
 	}
 	return qJSON(v), nil
 }
+
+func (s *CommunityService) handleQualityPrefs(room string, muted []string) error {
+	_, err := s.db.SaveQuality(s.id.PeerID, database.QualityRow{
+		Room:     room,
+		Kind:     qStorePrefs,
+		Key:      qPrefsMuteKey,
+		Revision: time.Now().UnixNano(),
+		Payload:  qJSON(muted),
+	})
+	return err
+}
+
+func (s *CommunityService) handleQualitySwitch(room, share, hash string) error {
+	rec, _ := s.db.GetCommunityShare(share)
+	if rec == nil || rec.RoomID != room || rec.ManifestHash != hash || s.transfer == nil {
+		return errors.New("источник недоступен")
+	}
+	return s.transfer.RequestSourceSwitch(hash, room, share)
+}
+
+func (s *CommunityService) handleQualityModerationResult(m *crypto.RoomManifest, e qualityEvent, action string, events map[string]qualityEvent) error {
+	t := events[e.Target]
+	if (t.Kind != qKindReport && t.Kind != qKindAppeal) ||
+		!m.IsModerator(s.id.PeerID) ||
+		t.Version == nil ||
+		t.Version.OwnerPeerID == s.id.PeerID ||
+		t.First == s.id.PeerID ||
+		t.Subject == s.id.PeerID ||
+		t.Actor == s.id.PeerID ||
+		e.Text == "" ||
+		e.Share != t.Share ||
+		e.Hash != t.Hash {
+		return errors.New("решение недоступно")
+	}
+	if _, ok := events[qKey(qKindResult, e.Target)]; ok {
+		return errors.New("уже рассмотрено")
+	}
+	e.Action = action
+	if action != qActionAccept && action != qActionReject {
+		return errors.New("укажите решение")
+	}
+	if action != qActionAccept || t.Target == "" {
+		_, err := s.qCreate(e)
+		return err
+	}
+	obj := events[t.Target]
+	if obj.Kind == "" {
+		return errors.New("нет объекта для принятия меры")
+	}
+	measure := qKindHide
+	if t.Kind == qKindAppeal {
+		measure = qKindRestore
+	} else if obj.Kind == qKindVote {
+		measure = qKindExclude
+	}
+	effect := qualityEvent{Kind: measure, Room: t.Room, Share: t.Share, Hash: t.Hash, Target: t.Target}
+	if measure == qKindRestore {
+		obj = events[obj.Target]
+	}
+	audit := qualityEvent{Kind: qKindAudit, Room: t.Room, Share: t.Share, Hash: t.Hash, Subject: obj.Actor, Text: e.Text, Action: measure}
+	_, err := s.qBatch(effect, audit, e)
+	return err
+}
+
 func (s *CommunityService) QualityCommand(raw string) error {
-	if len(raw) > 32000 {
+	if len(raw) > qualityMaxCommandBytes {
 		return errors.New("слишком большой запрос")
 	}
-	var cmd struct {
-		Kind, Room, Share, Hash, Text, Target, Mention, Action string
-		Stars                                                  int
-		Traits                                                 []string
-		Policy                                                 *qualityPolicy
-	}
+	var cmd qualityCommandRequest
 	if err := json.Unmarshal([]byte(raw), &cmd); err != nil {
 		return err
 	}
@@ -303,66 +495,28 @@ func (s *CommunityService) QualityCommand(raw string) error {
 	if err != nil {
 		return err
 	}
-	e := qualityEvent{Kind: cmd.Kind, Room: cmd.Room, Share: cmd.Share, Hash: cmd.Hash, Text: strings.TrimSpace(cmd.Text), Target: cmd.Target, Mention: cmd.Mention}
-	events := s.qEvents(cmd.Room)
+	e := qualityEvent{
+		Kind:    cmd.Kind,
+		Room:    cmd.Room,
+		Share:   cmd.Share,
+		Hash:    cmd.Hash,
+		Text:    strings.TrimSpace(cmd.Text),
+		Target:  cmd.Target,
+		Mention: cmd.Mention,
+	}
 	switch cmd.Kind {
-	case "prefs":
-		_, err = s.db.SaveQuality(s.id.PeerID, database.QualityRow{Room: cmd.Room, Kind: "prefs", Key: "mute", Revision: time.Now().UnixNano(), Payload: qJSON(cmd.Traits)})
-		return err
-	case "switch":
-		rec, _ := s.db.GetCommunityShare(e.Share)
-		if rec == nil || rec.RoomID != e.Room || rec.ManifestHash != e.Hash || s.transfer == nil {
-			return errors.New("источник недоступен")
-		}
-		s.transfer.mu.RLock()
-		job := s.transfer.activeJobs[e.Hash]
-		s.transfer.mu.RUnlock()
-		if job == nil || job.source == nil || job.share == e.Share {
-			return errors.New("нет активной загрузки")
-		}
-		select {
-		case job.source <- &downloader.ChangeSource{Room: e.Room, Share: e.Share}:
-			return nil
-		default:
-			return errors.New("смена источника уже выполняется")
-		}
-	case "policy":
+	case qStorePrefs:
+		return s.handleQualityPrefs(cmd.Room, cmd.Traits)
+	case qCmdSwitch:
+		return s.handleQualitySwitch(e.Room, e.Share, e.Hash)
+	case qKindPolicy:
 		e.Policy = cmd.Policy
-	case "vote":
+	case qKindVote:
 		e.Stars = cmd.Stars
 		e.Traits = cmd.Traits
-	case "review", "reply", "report", "appeal", "taking":
-	case "result":
-		t := events[e.Target]
-		if t.Kind != "report" && t.Kind != "appeal" || !m.IsModerator(s.id.PeerID) || t.Version == nil || t.Version.OwnerPeerID == s.id.PeerID || t.First == s.id.PeerID || t.Subject == s.id.PeerID || t.Actor == s.id.PeerID || e.Text == "" || e.Share != t.Share || e.Hash != t.Hash {
-			return errors.New("решение недоступно")
-		}
-		if _, ok := events[qKey("result", e.Target)]; ok {
-			return errors.New("уже рассмотрено")
-		}
-		e.Action = cmd.Action
-		if cmd.Action != "accept" && cmd.Action != "reject" {
-			return errors.New("укажите решение")
-		}
-		if cmd.Action == "accept" && t.Target != "" {
-			obj := events[t.Target]
-			if obj.Kind == "" {
-				return errors.New("нет объекта для принятия меры")
-			}
-			action := "hide"
-			if t.Kind == "appeal" {
-				action = "restore"
-			} else if obj.Kind == "vote" {
-				action = "exclude"
-			}
-			effect := qualityEvent{Kind: action, Room: t.Room, Share: t.Share, Hash: t.Hash, Target: t.Target}
-			if action == "restore" {
-				obj = events[obj.Target]
-			}
-			audit := qualityEvent{Kind: "audit", Room: t.Room, Share: t.Share, Hash: t.Hash, Subject: obj.Actor, Text: e.Text, Action: action}
-			_, err = s.qBatch(effect, audit, e)
-			return err
-		}
+	case qKindReview, qKindReply, qKindReport, qKindAppeal, qKindTaking:
+	case qKindResult:
+		return s.handleQualityModerationResult(m, e, cmd.Action, s.qEvents(cmd.Room))
 	default:
 		return errors.New("неизвестная операция")
 	}

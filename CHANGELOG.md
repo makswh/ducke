@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.3.6] - 2026-12-27
+
+### Сообщество: оценки раздач, квитанции и модерация
+- Поддержка криптографически подписанных квитанций доставки, оценок и отзывов раздач, профилей качества, синхронизации событий между пирами и резервного копирования (`pkg/community/quality*.go`, `pkg/database/quality*.go`).
+- Проведён рефакторинг подсистемы качества и UI-компонентов: исправлена логика модерационных аудит-событий при `restore`, выделен редактор `ShareQualityEditor.svelte` и модуль форматирования `qualityFormat.ts` с unit-тестами.
+- Компоненты оценок, рейтингов и модерации (`CommunitySharesView`, `RoomQuality`, `ShareQuality`, `ShareQualityEditor`, `ShareFolderModal`, `ShareDetailDrawer`) приведены к единому плоскому дизайн-коду приложения в стиле Steam/SteamOS; удалён отдельный `quality.css`.
+
+### Платформа Wails v3 и здоровье Svelte 5
+- Устранены остатки миграции с Wails v2: удалены legacy-файлы `frontend/wailsjs/*` и `wails.json`, обновлена документация в `README.md`.
+- Улучшен жизненный цикл приложения в `app.go`, `main.go` и `frontend/src/lib/wails/runtime.ts` (`shutdownOnce`/`shutdownDone`, контекст в фоновых горутинах, безопасный `EventsOff` и возврат функции отписки из `OnFileDrop`).
+- Убраны небезопасные `any`-приведения вокруг Wails API, исправлены все ошибки типизации (`svelte-check`: 0 errors, 0 warnings).
+
+### Оптимизация потребления ОЗУ (Go + фронтенд)
+- **Бэкенд**: настроены лимиты SQLite (`cache_size`, `mmap_size`, пул соединений), `LibraryMatcher` переведён на указатели `*GameEntity`, настроен GC (`GOGC=75` по умолчанию) и сброс неиспользуемой памяти при сворачивании в трей (`releaseIdleMemory`), ограничены кэши (`dominantColorCache`, метаданные, кольцевой буфер логгера), оптимизированы буферы BitTorrent и WebRTC/P2P-трансфера.
+- **Фронтенд**: добавлен `BoundedMediaCache` / `lruCache.ts` с unit-тестами, ограничены кэши карточек игр, трейлеров, сообщений чата и журнала в настройках.
+
+### Настройка WebView2 (Windows)
+- Вынесена конфигурация `webview2_config.go` с unit-тестами: через `WindowsOptions.DisabledFeatures` и `AdditionalBrowserArgs` отключены лишние функции Edge/Chromium (панели Edge, SmartScreen, MediaRouter/DIAL, переводчик, фоновые ML-модели, телеметрия, `BackForwardCache`, фоновые сетевые запросы и расширения) при сохранении аппаратного GPU-ускорения, видео/HLS, звука, Gamepad API, буфера обмена, контекстного меню и `CalculateNativeWinOcclusion`.
+- Явно отключены автозаполнение, автосохранение паролей, свайп-жесты, зум и OS SSO.
+
+### Исправление системных уведомлений Windows
+- Устранена проблема, из-за которой Windows отображала заглушку «Новое уведомление» вместо заголовка и текста: на Windows очищается `ThreadID` (обход бага Wails v3.2.0 с `<header>` без обязательного атрибута `arguments`), добавлена санитизация 4-байтовых эмодзи (`> U+FFFF`) для обхода бага `go-ole` `NewHString`, добавлен fallback заголовка и фильтрация неподдерживаемых `.webp`-обложек на Windows.
+
 ## [1.3.5] - 2026-12-25
 
 ### Архитектура и платформа (Wails v3.2.0)

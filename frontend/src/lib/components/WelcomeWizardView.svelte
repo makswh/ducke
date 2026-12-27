@@ -129,10 +129,12 @@
     try {
       const added = await AppAPI.AddTorrentSource(url);
       newTorrentUrl = '';
-      sourceMessage = {
-        type: 'success',
-        text: `«${added.name}» добавлен (${added.itemCount} игр)`
-      };
+      if (added) {
+        sourceMessage = {
+          type: 'success',
+          text: `«${added.name}» добавлен (${added.itemCount} игр)`
+        };
+      }
       const updated = await AppAPI.GetTorrentSources();
       if (Array.isArray(updated)) torrentSources = updated;
     } catch (e: any) {
@@ -244,7 +246,7 @@
         updated.activeServer = { ...serverConfig, isActive: true };
       }
 
-      await (AppAPI as any).SaveSettings(updated);
+      await AppAPI.SaveSettings(updated as any);
     } catch (e) {
       console.error('Failed to save settings:', e);
     }

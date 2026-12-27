@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -33,7 +34,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.5"
+const AppVersion = "1.3.6"
 
 // App struct
 type App struct {
@@ -63,6 +64,7 @@ type App struct {
 
 	enrichmentInFlight sync.Map
 	dominantColorCache sync.Map
+	dominantColorCount atomic.Int32
 	appDataDir         string
 
 	syncMu         sync.Mutex
@@ -74,10 +76,12 @@ type App struct {
 	syncCtx        context.Context
 	syncCancel     context.CancelFunc
 
-	trayIconICO []byte
-	appIconPNG  []byte
-	winShell    *winshell.Controller
-	forceQuit   atomic.Bool
+	trayIconICO  []byte
+	appIconPNG   []byte
+	winShell     *winshell.Controller
+	forceQuit    atomic.Bool
+	shutdownOnce sync.Once
+	shutdownDone atomic.Bool
 
 	notifications      *notifications.NotificationService
 	notifyMu           sync.Mutex
@@ -102,9 +106,10 @@ func NewApp() *App {
 }
 
 func (a *App) emitEvent(eventName string, optionalData ...any) {
-	if a.wailsApp != nil {
-		a.wailsApp.Event.Emit(eventName, optionalData...)
+	if a.wailsApp == nil || a.shutdownDone.Load() {
+		return
 	}
+	a.wailsApp.Event.Emit(eventName, optionalData...)
 }
 
 type fileFilter struct {
@@ -216,7 +221,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.appDataDir = appDataDir
 
-	appLogger := logger.InitLogger(3000)
+	appLogger := logger.InitLogger(1000)
 	appLogger.SetHook(func(entry logger.LogEntry) {
 		a.emitEvent("log:entry", entry)
 	})
@@ -359,15 +364,19 @@ func (a *App) startup(ctx context.Context) {
 				log.Printf("[Updater] Recovered from panic in updater goroutine: %v", r)
 			}
 		}()
-		time.Sleep(3 * time.Second)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
 		if a.cfgManager == nil || !a.cfgManager.GetSettings().AutoCheckUpdates {
 			log.Printf("[Updater] Startup update check disabled in settings")
 			return
 		}
 		if a.updater != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			info, err := a.updater.CheckForUpdates(ctx)
+			info, err := a.updater.CheckForUpdates(checkCtx)
 			if err == nil && info != nil && info.HasUpdate && info.DownloadURL != "" {
 				log.Printf("[Updater] New version available: %s (current: %s)", info.LatestVersion, info.CurrentVersion)
 				a.emitEvent("update:available", info)
@@ -399,7 +408,11 @@ func (a *App) startup(ctx context.Context) {
 				log.Printf("[System] Recovered from panic in background enrichment starter: %v", r)
 			}
 		}()
-		time.Sleep(6000 * time.Millisecond) // Give frontend quiet time to fetch initial catalog
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(6 * time.Second): // Give frontend quiet time to fetch initial catalog
+		}
 		log.Printf("[System] Starting background enrichment worker...")
 		a.triggerBackgroundEnrichment()
 	}()
@@ -441,6 +454,13 @@ func (a *App) onWindowReady() {
 	}
 }
 
+func (a *App) releaseIdleMemory() {
+	if a.db != nil {
+		a.db.InvalidateLibraryMatcher()
+	}
+	debug.FreeOSMemory()
+}
+
 func (a *App) beforeClose(e *application.WindowEvent) {
 	if a.forceQuit.Load() {
 		return
@@ -448,6 +468,7 @@ func (a *App) beforeClose(e *application.WindowEvent) {
 	if a.sysTray != nil && a.mainWin != nil {
 		a.mainWin.Hide()
 		e.Cancel()
+		go a.releaseIdleMemory()
 	}
 }
 
@@ -564,25 +585,28 @@ func (a *App) syncTaskbarProgress() {
 }
 
 func (a *App) shutdown(ctx context.Context) {
-	if a.winShell != nil {
-		a.winShell.Close()
-	}
-	if a.scraperManager != nil {
-		a.scraperManager.Shutdown()
-	}
-	if a.syncCancel != nil {
-		a.syncCancel()
-	}
-	if a.steamService != nil {
-		a.steamService.StopBackgroundEnrichment()
-	}
-	if a.community != nil {
-		a.community.Stop()
-	}
-	if a.downloader != nil {
-		a.downloader.Shutdown()
-	}
-	if a.db != nil {
-		_ = a.db.Close()
-	}
+	a.shutdownOnce.Do(func() {
+		a.shutdownDone.Store(true)
+		if a.winShell != nil {
+			a.winShell.Close()
+		}
+		if a.scraperManager != nil {
+			a.scraperManager.Shutdown()
+		}
+		if a.syncCancel != nil {
+			a.syncCancel()
+		}
+		if a.steamService != nil {
+			a.steamService.StopBackgroundEnrichment()
+		}
+		if a.community != nil {
+			a.community.Stop()
+		}
+		if a.downloader != nil {
+			a.downloader.Shutdown()
+		}
+		if a.db != nil {
+			_ = a.db.Close()
+		}
+	})
 }

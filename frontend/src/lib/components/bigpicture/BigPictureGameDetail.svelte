@@ -36,6 +36,7 @@
   } from '../../types/game';
   import { formatTorrentSourceName } from '../../utils/sourceFormatter';
   import { getDisplayTitle } from '../../utils/titleUtils';
+  import { setBoundedMap, setBoundedRecord } from '../../utils/lruCache';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import {
     getVerticalCoverUrl,
@@ -124,10 +125,6 @@
   let lastGameId: number | null = null;
   let switchSequence = 0;
 
-  function getAppAPI(): any {
-    return AppAPI;
-  }
-
   $effect(() => {
     if (downloadPath) customDownloadPath = downloadPath;
   });
@@ -196,6 +193,7 @@
       const results = await AppAPI.GetTorrentSeedsBatch(queries as any);
       if (lastSeedsFetchedGameId === gid && results) {
         for (const [idStr, res] of Object.entries(results)) {
+          if (!res) continue;
           variantSeeds[Number(idStr)] = {
             seeders: res.seeders || 0,
             leechers: res.leechers || 0,
@@ -222,20 +220,10 @@
   async function fetchGamePageDetails(gameId: number, seq: number) {
     if (!isMounted) return;
     try {
-      const app = getAppAPI();
-      if (!app) return;
-      let res: GamePageDetails | null = null;
-      if (typeof app.GetGamePageDetails === 'function') {
-        res = await app.GetGamePageDetails(gameId);
-      } else if (typeof app.GetGameDetails === 'function') {
-        const details = await app.GetGameDetails(gameId);
-        if (details) {
-          res = { game: details, downloadStatus: 'none', localPath: '', isInstalled: false };
-        }
-      }
+      const res = (await AppAPI.GetGamePageDetails(gameId)) as GamePageDetails | null;
       if (!isMounted || seq !== switchSequence) return;
       if (res) {
-        pageDetailsCache.set(gameId, res);
+        setBoundedMap(pageDetailsCache, gameId, res, 25);
         pageDetails = res;
         if (res.game) loadTorrentSeedsForGame(res.game);
       }
@@ -248,17 +236,13 @@
     if (!g.steamAppId || g.steamAppId <= 0) return;
     const cur = movieOverrides[g.id] || g.movies || [];
     if (Array.isArray(cur) && cur.length > 0) return;
-    const app = getAppAPI();
-    if (app && typeof app.GetGameMovies === 'function') {
-      app
-        .GetGameMovies(g.steamAppId)
-        .then((fresh: any) => {
-          if (isMounted && seq === switchSequence && fresh && fresh.length > 0) {
-            movieOverrides[g.id] = fresh;
-          }
-        })
-        .catch(() => {});
-    }
+    AppAPI.GetGameMovies(g.steamAppId)
+      .then((fresh) => {
+        if (isMounted && seq === switchSequence && fresh && fresh.length > 0) {
+          movieOverrides = setBoundedRecord(movieOverrides, g.id, fresh, 20);
+        }
+      })
+      .catch(() => {});
   }
 
   function triggerEnrichmentIfNeeded(g: GameEntity, curId: number, seq: number) {
@@ -279,24 +263,18 @@
     }
     enrichingGameIds.add(curId);
     isEnrichingCurrentGame = true;
-    const app = getAppAPI();
-    if (app && typeof app.EnrichGameNow === 'function') {
-      app
-        .EnrichGameNow(curId)
-        .then((enriched: any) => {
-          enrichingGameIds.delete(curId);
-          if (isMounted && seq === switchSequence) {
-            isEnrichingCurrentGame = false;
-            if (enriched) fetchGamePageDetails(curId, seq);
-          }
-        })
-        .catch(() => {
-          enrichingGameIds.delete(curId);
-          if (isMounted && seq === switchSequence) isEnrichingCurrentGame = false;
-        });
-    } else {
-      isEnrichingCurrentGame = false;
-    }
+    AppAPI.EnrichGameNow(curId)
+      .then((enriched) => {
+        enrichingGameIds.delete(curId);
+        if (isMounted && seq === switchSequence) {
+          isEnrichingCurrentGame = false;
+          if (enriched) fetchGamePageDetails(curId, seq);
+        }
+      })
+      .catch(() => {
+        enrichingGameIds.delete(curId);
+        if (isMounted && seq === switchSequence) isEnrichingCurrentGame = false;
+      });
   }
 
   $effect(() => {
@@ -313,7 +291,9 @@
       selectedVariantId = game?.variants?.length ? game.variants[0].id : curId;
 
       if (pageDetailsCache.has(curId)) {
-        pageDetails = pageDetailsCache.get(curId)!;
+        const cached = pageDetailsCache.get(curId)!;
+        setBoundedMap(pageDetailsCache, curId, cached, 25);
+        pageDetails = cached;
       } else {
         pageDetails = {
           game,
@@ -348,7 +328,7 @@
       isLoadingMoreReviews = true;
     }
     try {
-      const res: SteamReviewsResponse = await AppAPI.GetSteamReviews(
+      const res: SteamReviewsResponse | null = await AppAPI.GetSteamReviews(
         appId,
         reset ? '*' : steamReviewsCursor,
         reviewLanguage
@@ -393,9 +373,7 @@
     if (!activeGame) return;
     sound.playSelect();
     if (isCompleted) {
-      const app = getAppAPI();
-      if (app?.LaunchGameByGameID) await app.LaunchGameByGameID(activeGame.id);
-      else if (app?.LaunchGame) await app.LaunchGame(activeGame.folderName || '');
+      await AppAPI.LaunchGameByGameID(activeGame.id);
     } else if (!isDownloading) {
       if (activeVariantsList && activeVariantsList.length > 1) {
         openDownloadWizard();
@@ -408,8 +386,7 @@
   async function handleOpenGameFolder() {
     if (!activeGame) return;
     sound.playSelect();
-    const app = getAppAPI();
-    if (app?.OpenGameFolder) await app.OpenGameFolder(activeGame.id);
+    await AppAPI.OpenGameFolder(activeGame.id);
   }
 
   async function handleBrowseFolder() {
@@ -515,8 +492,7 @@
     if (!q) return;
     isSearchingSteam = true;
     try {
-      const app = getAppAPI();
-      steamCandidates = (await app?.SearchSteamCandidates?.(q)) || [];
+      steamCandidates = (await AppAPI.SearchSteamCandidates(q)) || [];
     } catch {
       steamCandidates = [];
     } finally {
@@ -528,8 +504,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      const app = getAppAPI();
-      await app?.UpdateSteamAppID?.(game.id, appId);
+      await AppAPI.UpdateSteamAppID(game.id, appId);
       game.steamAppId = appId;
       if (activeGame) activeGame.steamAppId = appId;
       closeSteamModal();
@@ -543,9 +518,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      const app = getAppAPI();
-      if (app?.ResetGameMetadata) await app.ResetGameMetadata(game.id);
-      else await app?.UpdateSteamAppID?.(game.id, 0);
+      await AppAPI.ResetGameMetadata(game.id);
       game.steamAppId = 0;
       if (activeGame) activeGame.steamAppId = 0;
       closeSteamModal();
