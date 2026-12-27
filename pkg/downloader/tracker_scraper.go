@@ -46,14 +46,16 @@ func NewTrackerScraper() *TrackerScraper {
 	}
 }
 
+const maxScrapeCacheEntries = 2048
+
 // DefaultScrapeTrackers are top reliable public trackers to supplement magnet trackers.
 // Derived from DefaultPublicTrackers to maintain a single source of truth.
-var DefaultScrapeTrackers = DefaultPublicTrackers[:30]
+var DefaultScrapeTrackers = DefaultPublicTrackers[:min(30, len(DefaultPublicTrackers))]
 
 // ScrapeMagnet performs a non-blocking tracker scrape for the given magnet URI
 func (ts *TrackerScraper) ScrapeMagnet(ctx context.Context, magnetURI string) TorrentSeedResult {
 	magnetURI = strings.TrimSpace(magnetURI)
-	if magnetURI == "" || !strings.HasPrefix(magnetURI, "magnet:") {
+	if magnetURI == "" || !strings.HasPrefix(strings.ToLower(magnetURI), "magnet:") {
 		return TorrentSeedResult{Seeders: 0, Leechers: 0, Success: false}
 	}
 
@@ -155,19 +157,43 @@ func (ts *TrackerScraper) ScrapeMagnet(ctx context.Context, magnetURI string) To
 
 	// Store in cache if succeeded, or even if 0 seeds reported by responsive trackers
 	if successResp {
-		ts.mu.Lock()
-		ts.cache[ihHex] = cachedScrape{
-			seeders:   maxSeeds,
-			leechers:  maxLeech,
-			fetchedAt: time.Now(),
-		}
-		ts.mu.Unlock()
+		ts.storeCache(ihHex, maxSeeds, maxLeech, time.Now())
 	}
 
 	return TorrentSeedResult{
 		Seeders:  maxSeeds,
 		Leechers: maxLeech,
 		Success:  successResp,
+	}
+}
+
+func (ts *TrackerScraper) storeCache(ihHex string, seeders, leechers int, now time.Time) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if _, exists := ts.cache[ihHex]; !exists && len(ts.cache) >= maxScrapeCacheEntries {
+		for k, v := range ts.cache {
+			if now.Sub(v.fetchedAt) >= ts.ttl {
+				delete(ts.cache, k)
+			}
+		}
+		for len(ts.cache) >= maxScrapeCacheEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			first := true
+			for k, v := range ts.cache {
+				if first || v.fetchedAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.fetchedAt
+					first = false
+				}
+			}
+			delete(ts.cache, oldestKey)
+		}
+	}
+	ts.cache[ihHex] = cachedScrape{
+		seeders:   seeders,
+		leechers:  leechers,
+		fetchedAt: now,
 	}
 }
 

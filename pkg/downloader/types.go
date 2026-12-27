@@ -14,11 +14,16 @@ const (
 	StatusQueued      DownloadStatus = "queued"
 	StatusScanning    DownloadStatus = "scanning"
 	StatusDownloading DownloadStatus = "downloading"
+	StatusExtracting  DownloadStatus = "extracting"
 	StatusPaused      DownloadStatus = "paused"
 	StatusCompleted   DownloadStatus = "completed"
 	StatusFailed      DownloadStatus = "failed"
 	StatusCancelled   DownloadStatus = "cancelled"
 )
+
+func isActiveDownloadStatus(s DownloadStatus) bool {
+	return s == StatusDownloading || s == StatusScanning || s == StatusExtracting
+}
 
 // DownloadProgressEvent is payload emitted to frontend
 type DownloadProgressEvent struct {
@@ -91,14 +96,17 @@ type DownloadTask struct {
 	p2pWireBytes          atomic.Int64
 
 	// Runtime metrics
-	speedBytesPerSec atomic.Int64
-	smoothedSpeed    float64
-	lastBytes        int64
-	lastWireBytes    int64
-	lastSampleTime   time.Time
-	currentFile      string
-	fileIndex        atomic.Int32
-	totalFiles       int
+	speedBytesPerSec  atomic.Int64
+	smoothedSpeed     float64
+	lastBytes         int64
+	lastWireBytes     int64
+	lastSampleTime    time.Time
+	currentFile       string
+	fileIndex         atomic.Int32
+	totalFiles        int
+	extractPercent    float64
+	extractBytes      atomic.Int64
+	extractTotalBytes int64
 
 	cancelCtx  context.Context
 	cancelFunc context.CancelFunc
@@ -118,6 +126,9 @@ func (t *DownloadTask) resetTransferTelemetryLocked() {
 	t.P2PSeeds = 0
 	t.P2PPeers = 0
 	t.p2pWireBytes.Store(0)
+	t.extractPercent = 0
+	t.extractTotalBytes = 0
+	t.extractBytes.Store(0)
 }
 
 // SetSpeedLimit dynamically updates speed limit for this task
@@ -137,24 +148,44 @@ func (t *DownloadTask) ToEvent() DownloadProgressEvent {
 	defer t.mu.RUnlock()
 
 	currentDownloaded := t.DownloadedBytes.Load()
+	totalBytes := t.TotalBytes
 	var pct float64 = 0
-	if t.TotalBytes > 0 {
-		pct = (float64(currentDownloaded) / float64(t.TotalBytes)) * 100
-		if pct > 100 {
+	if t.Status == StatusExtracting {
+		if t.extractTotalBytes > 0 {
+			totalBytes = t.extractTotalBytes
+			currentDownloaded = t.extractBytes.Load()
+			if currentDownloaded > totalBytes {
+				currentDownloaded = totalBytes
+			}
+		}
+		pct = t.extractPercent
+		if pct <= 0 && t.extractTotalBytes > 0 && currentDownloaded > 0 {
+			pct = (float64(currentDownloaded) / float64(t.extractTotalBytes)) * 100
+		}
+		if pct < 0 {
+			pct = 0
+		} else if pct > 100 {
 			pct = 100
 		}
-	}
-	if t.Status == StatusCompleted {
-		pct = 100.0
-		if t.TotalBytes > 0 {
-			currentDownloaded = t.TotalBytes
+	} else {
+		if totalBytes > 0 {
+			pct = (float64(currentDownloaded) / float64(totalBytes)) * 100
+			if pct > 100 {
+				pct = 100
+			}
+		}
+		if t.Status == StatusCompleted {
+			pct = 100.0
+			if totalBytes > 0 {
+				currentDownloaded = totalBytes
+			}
 		}
 	}
 
 	speed := t.speedBytesPerSec.Load()
 	var etaSec int64 = 0
-	if speed > 0 && t.TotalBytes > currentDownloaded {
-		etaSec = (t.TotalBytes - currentDownloaded) / speed
+	if speed > 0 && totalBytes > currentDownloaded {
+		etaSec = (totalBytes - currentDownloaded) / speed
 	}
 
 	return DownloadProgressEvent{
@@ -163,7 +194,7 @@ func (t *DownloadTask) ToEvent() DownloadProgressEvent {
 		GameTitle:        t.GameTitle,
 		CoverImage:       t.CoverImage,
 		DownloadedBytes:  currentDownloaded,
-		TotalBytes:       t.TotalBytes,
+		TotalBytes:       totalBytes,
 		ProgressPercent:  pct,
 		SpeedBytesPerSec: speed,
 		SpeedDisplay:     FormatSpeed(speed),

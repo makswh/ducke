@@ -47,25 +47,16 @@ func resolveTorrentDestDir(taskLocalPath string, settingsDownloadPath string) st
 func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 	log.Printf("[Downloader] [%s] Initializing BitTorrent download (Magnet: %s)...", task.GameTitle, task.MagnetURI)
 
-	task.mu.Lock()
-	if task.deleted.Load() {
-		task.mu.Unlock()
+	ctx, cancel, gen, ok := dm.beginTaskExecution(task, StatusScanning)
+	if !ok {
 		return
 	}
-	if task.cancelFunc != nil {
-		task.cancelFunc()
-	}
-	gen := task.execGen.Add(1)
-	ctx, cancel := context.WithCancel(context.Background())
-	task.Status = StatusScanning
-	task.ErrorMessage = ""
-	task.cancelCtx = ctx
-	task.cancelFunc = cancel
-	task.lastWireBytes = 0
-	task.lastSampleTime = time.Now()
+	defer cancel()
+
+	task.mu.RLock()
 	taskLocalPath := task.LocalPath
 	taskMagnetURI := task.MagnetURI
-	task.mu.Unlock()
+	task.mu.RUnlock()
 
 	dm.emitTaskEvent(task)
 
@@ -76,20 +67,13 @@ func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 			return
 		}
 
-		rec := task.ToRecord(func() DownloadStatus {
-			task.mu.RLock()
-			defer task.mu.RUnlock()
-			return task.Status
-		}())
 		task.mu.RLock()
-		rec.ErrorMessage = task.ErrorMessage
+		status := task.Status
 		task.mu.RUnlock()
 
-		if !task.deleted.Load() && task.execGen.Load() == gen {
-			_ = dm.db.SaveDownloadRecord(rec)
-			dm.emitTaskEvent(task)
-			dm.notifyListChanged()
-		}
+		dm.saveTaskRecord(task, status)
+		dm.emitTaskEvent(task)
+		dm.notifyListChanged()
 		dm.processQueue() // Auto-start next queued game
 	}()
 
@@ -272,8 +256,29 @@ func (dm *DownloadManager) monitorTorrentCompletion(
 		if task.deleted.Load() || task.execGen.Load() != gen {
 			return
 		}
+		if dm.cfgManager != nil && dm.cfgManager.GetSettings().AutoExtractArchives {
+			if archivePath, extractDest := findExtractableArchiveInPath(actualTorrentPath); archivePath != "" {
+				if eErr := dm.runTaskExtraction(ctx, task, archivePath, extractDest); eErr != nil {
+					if ctx.Err() != nil || task.deleted.Load() || task.execGen.Load() != gen {
+						return
+					}
+					task.mu.Lock()
+					if task.Status != StatusPaused && task.Status != StatusCancelled && !task.deleted.Load() {
+						task.Status = StatusFailed
+						task.ErrorMessage = fmt.Sprintf("Ошибка распаковки: %v", eErr)
+						task.resetTransferTelemetryLocked()
+					}
+					task.mu.Unlock()
+					log.Printf("[Downloader] ERROR: [%s] Torrent archive extraction failed: %v", task.GameTitle, eErr)
+					return
+				}
+			}
+		}
+		if task.deleted.Load() || task.execGen.Load() != gen {
+			return
+		}
 		task.mu.Lock()
-		if task.Status == StatusDownloading || task.Status == StatusScanning {
+		if task.Status == StatusDownloading || task.Status == StatusScanning || task.Status == StatusExtracting {
 			task.Status = StatusCompleted
 			task.LocalPath = actualTorrentPath
 			if task.TotalBytes > 0 {

@@ -8,9 +8,26 @@ import (
 const torrentProgressInterval = 5 * time.Second
 
 func (dm *DownloadManager) saveTorrentProgress(id string, downloaded int64, pause bool) {
+	if dm.db == nil {
+		return
+	}
 	if err := dm.db.SaveTorrentProgress(id, downloaded, pause); err != nil {
 		log.Printf("[Downloader] Failed to save torrent progress for %s: %v", id, err)
 	}
+}
+
+func computeWireDelta(prev, current int64, zeroOnFirst bool) int64 {
+	if prev == 0 {
+		if zeroOnFirst {
+			return 0
+		}
+		return current
+	}
+	if current >= prev {
+		return current - prev
+	}
+	// Counter reset (e.g. handle re-attached after pause/restart)
+	return current
 }
 
 // startMetricsLoop ticks every second to compute smooth speed and stream progress
@@ -51,12 +68,21 @@ func (dm *DownloadManager) collectMetrics(save bool) {
 
 	for _, task := range taskList {
 		task.mu.RLock()
-		isActive := task.Status == StatusDownloading || task.Status == StatusScanning
+		isActive := isActiveDownloadStatus(task.Status)
+		status := task.Status
 		task.mu.RUnlock()
 
 		if isActive {
 			var overrideDelta int64 = -1
-			if task.IsTorrent && dm.torrentEngine != nil {
+			if status == StatusExtracting {
+				extBytes := task.extractBytes.Load()
+				if extBytes > 0 {
+					task.mu.Lock()
+					overrideDelta = computeWireDelta(task.lastWireBytes, extBytes, false)
+					task.lastWireBytes = extBytes
+					task.mu.Unlock()
+				}
+			} else if task.IsTorrent && dm.torrentEngine != nil {
 				if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil {
 					stats := t.Stats()
 					task.mu.Lock()
@@ -78,14 +104,7 @@ func (dm *DownloadManager) collectMetrics(save bool) {
 					if wireBytes == 0 {
 						wireBytes = stats.BytesReadData.Int64()
 					}
-					if task.lastWireBytes == 0 {
-						overrideDelta = 0
-					} else if wireBytes >= task.lastWireBytes {
-						overrideDelta = wireBytes - task.lastWireBytes
-					} else {
-						// Counter reset (e.g. torrent handle re-attached after pause/restart)
-						overrideDelta = wireBytes
-					}
+					overrideDelta = computeWireDelta(task.lastWireBytes, wireBytes, true)
 					task.lastWireBytes = wireBytes
 					task.mu.Unlock()
 				}
@@ -93,13 +112,7 @@ func (dm *DownloadManager) collectMetrics(save bool) {
 				wireBytes := task.p2pWireBytes.Load()
 				if wireBytes > 0 {
 					task.mu.Lock()
-					if task.lastWireBytes == 0 {
-						overrideDelta = wireBytes
-					} else if wireBytes >= task.lastWireBytes {
-						overrideDelta = wireBytes - task.lastWireBytes
-					} else {
-						overrideDelta = wireBytes
-					}
+					overrideDelta = computeWireDelta(task.lastWireBytes, wireBytes, false)
 					task.lastWireBytes = wireBytes
 					task.mu.Unlock()
 				}

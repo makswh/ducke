@@ -110,7 +110,7 @@ func (r *GoFileResolver) getGuestToken(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("GoFile account endpoint returned HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDDLAPIResponseBytes))
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +223,7 @@ func (r *GoFileResolver) fetchContent(ctx context.Context, rawURL, contentID, to
 		return nil, resp.StatusCode, fmt.Errorf("GoFile API returned HTTP status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDDLAPIResponseBytes))
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}

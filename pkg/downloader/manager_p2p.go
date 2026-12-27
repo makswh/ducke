@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"gamevault/pkg/database"
 	"github.com/google/uuid"
 )
 
@@ -85,17 +84,20 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		return "", fmt.Errorf("некорректные параметры P2P загрузки")
 	}
 	settings := dm.cfgManager.GetSettings()
-	destRoot := req.DestDir
-	if destRoot == "" {
-		destRoot = settings.DownloadPath
+	destRoot := resolveSafeDestDir(req.DestDir, settings.DownloadPath)
+	if err := ensureSufficientDiskSpace(destRoot, req.TotalBytes); err != nil {
+		return "", err
 	}
-	localPath := filepath.Join(destRoot, sanitizeFolderName(req.Title))
+	localPath := filepath.Join(destRoot, SanitizeFilename(req.Title))
 
 	// Check if task for this share already exists
 	dm.tasksMu.Lock()
 	for id, existing := range dm.tasks {
-		if existing.IsP2P && existing.CommunityShareID == req.ShareID &&
-			existing.Status != StatusCancelled && existing.Status != StatusCompleted {
+		existing.mu.RLock()
+		isMatch := existing.IsP2P && existing.CommunityShareID == req.ShareID &&
+			existing.Status != StatusCancelled && existing.Status != StatusCompleted
+		existing.mu.RUnlock()
+		if isMatch {
 			dm.tasksMu.Unlock()
 			_ = dm.ResumeDownload(id)
 			return id, nil
@@ -141,8 +143,11 @@ func (dm *DownloadManager) StartP2PChatFileDownload(req P2PChatFileDownloadReque
 
 	dm.tasksMu.Lock()
 	for id, existing := range dm.tasks {
-		if existing.IsP2P && !existing.IsDirectory && existing.CommunityShareID == req.FileID &&
-			existing.Status != StatusCancelled && existing.Status != StatusCompleted {
+		existing.mu.RLock()
+		isMatch := existing.IsP2P && !existing.IsDirectory && existing.CommunityShareID == req.FileID &&
+			existing.Status != StatusCancelled && existing.Status != StatusCompleted
+		existing.mu.RUnlock()
+		if isMatch {
 			dm.tasksMu.Unlock()
 			_ = dm.ResumeDownload(id)
 			return id, nil
@@ -183,25 +188,28 @@ func (dm *DownloadManager) StartP2PChatFileDownload(req P2PChatFileDownloadReque
 	return taskID, nil
 }
 
-func sanitizeFolderName(name string) string {
-	out := make([]rune, 0, len(name))
-	for _, r := range name {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			out = append(out, '_')
-		default:
-			if r >= 32 {
-				out = append(out, r)
-			}
-		}
-	}
-	if len(out) == 0 {
-		return "ducke_share"
-	}
-	return string(out)
-}
-
 func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
+	ctx, cancel, myGen, ok := dm.beginTaskExecution(task, StatusDownloading)
+	if !ok {
+		return
+	}
+	defer cancel()
+
+	defer func() {
+		if task.deleted.Load() || task.execGen.Load() != myGen {
+			dm.processQueue()
+			return
+		}
+		task.mu.RLock()
+		status := task.Status
+		task.mu.RUnlock()
+
+		dm.saveTaskRecord(task, status)
+		dm.emitTaskEvent(task)
+		dm.notifyListChanged()
+		dm.processQueue()
+	}()
+
 	dm.tasksMu.RLock()
 	engine := dm.p2pEngine
 	dm.tasksMu.RUnlock()
@@ -210,23 +218,12 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 		task.mu.Lock()
 		task.Status = StatusFailed
 		task.ErrorMessage = "P2P движок сообщества не инициализирован"
+		task.resetTransferTelemetryLocked()
 		task.mu.Unlock()
-		if dm.db != nil {
-			_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusFailed))
-		}
-		dm.emitTaskEvent(task)
-		dm.notifyListChanged()
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	myGen := task.execGen.Add(1)
-
 	task.mu.Lock()
-	task.cancelCtx = ctx
-	task.cancelFunc = cancel
-	task.Status = StatusDownloading
-	task.ErrorMessage = ""
 	task.p2pWireBytes.Store(0)
 	task.lastWireBytes = 0
 	if task.limiter == nil {
@@ -244,9 +241,7 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	limiter := task.limiter
 	task.mu.Unlock()
 
-	if dm.db != nil {
-		_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusDownloading))
-	}
+	dm.saveTaskRecord(task, StatusDownloading)
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
 
@@ -294,9 +289,7 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 			task.CommunityRoomID = roomID
 			task.CommunityShareID = shareID
 			task.mu.Unlock()
-			if dm.db != nil {
-				_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusDownloading))
-			}
+			dm.saveTaskRecord(task, StatusDownloading)
 			dm.emitTaskEvent(task)
 		}
 	} else {
@@ -318,12 +311,6 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 		task.ErrorMessage = err.Error()
 		task.resetTransferTelemetryLocked()
 		task.mu.Unlock()
-		if dm.db != nil {
-			_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusFailed))
-		}
-		dm.emitTaskEvent(task)
-		dm.notifyListChanged()
-		dm.processQueue()
 		return
 	}
 
@@ -335,24 +322,5 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	task.ErrorMessage = ""
 	task.resetTransferTelemetryLocked()
 	task.mu.Unlock()
-	if dm.db != nil {
-		_ = dm.db.SaveDownloadRecord(database.DownloadRecord{
-			ID:                    task.ID,
-			GameID:                task.GameID,
-			GameTitle:             task.GameTitle,
-			RemotePath:            task.RemotePath,
-			LocalPath:             task.LocalPath,
-			TotalBytes:            task.TotalBytes,
-			DownloadedBytes:       task.TotalBytes,
-			Status:                string(StatusCompleted),
-			IsP2P:                 true,
-			CommunityRoomID:       task.CommunityRoomID,
-			CommunityShareID:      task.CommunityShareID,
-			CommunityManifestHash: task.CommunityManifestHash,
-		})
-	}
 	log.Printf("[Downloader/P2P] Completed P2P download \"%s\"", task.GameTitle)
-	dm.emitTaskEvent(task)
-	dm.notifyListChanged()
-	dm.processQueue()
 }

@@ -11,7 +11,7 @@ func UpdateTaskMetrics(task *DownloadTask, now time.Time, overrideDelta ...int64
 	task.mu.Lock()
 	defer task.mu.Unlock()
 
-	if task.Status != StatusDownloading && task.Status != StatusScanning {
+	if !isActiveDownloadStatus(task.Status) {
 		return
 	}
 

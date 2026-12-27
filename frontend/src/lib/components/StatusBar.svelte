@@ -88,9 +88,13 @@
   let totalSpeed = $derived(downloadsStore.totalSpeedBytes);
 
   let dlPercent = $derived(currentDl ? Math.min(100, Math.max(0, Math.round(currentDl.progressPercent || 0))) : 0);
+  let isDlExtracting = $derived(currentDl?.status === 'extracting');
   let isDlPaused = $derived(
     currentDl
-      ? currentDl.status === 'paused' || currentDl.status === 'failed' || (downloadingCount === 0 && pausedCount > 0)
+      ? !isDlExtracting &&
+          (currentDl.status === 'paused' ||
+            currentDl.status === 'failed' ||
+            (downloadingCount === 0 && pausedCount > 0))
       : false
   );
 
@@ -473,15 +477,17 @@
             </span>
             <div class="w-14 h-[3px] rounded-full bg-white/[0.08] overflow-hidden flex-shrink-0">
               <div
-                class="h-full transition-all duration-300 bg-accent/65"
-                style="width: {dlPercent}%"
+                class="h-full transition-all duration-300 {isDlExtracting ? 'bg-emerald-400' : 'bg-accent/65'} {isDlExtracting && dlPercent <= 0 ? 'animate-pulse w-full' : ''}"
+                style={isDlExtracting && dlPercent <= 0 ? undefined : `width: ${dlPercent}%`}
               ></div>
             </div>
-            <span class="font-mono tabular-nums text-[10px] text-white/45 flex-shrink-0">
+            <span class="font-mono tabular-nums text-[10px] {isDlExtracting ? 'text-emerald-400' : 'text-white/45'} flex-shrink-0">
               {dlPercent}%
             </span>
             <span class="font-mono tabular-nums text-[10px] text-white/35 flex-shrink-0">
-              {#if totalSpeed > 0 || currentDl.speedBytesPerSec > 0}
+              {#if isDlExtracting}
+                Распаковка
+              {:else if totalSpeed > 0 || currentDl.speedBytesPerSec > 0}
                 {formatSpeedRu(totalSpeed || currentDl.speedBytesPerSec)}
               {:else if currentDl.speedDisplay}
                 {currentDl.speedDisplay}

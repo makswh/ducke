@@ -8,6 +8,32 @@ import (
 	"gamevault/pkg/geoip"
 )
 
+// pauseTask transitions an active/queued task to paused, cancels its context,
+// suspends its torrent handle (if any), and persists the paused record.
+func (dm *DownloadManager) pauseTask(task *DownloadTask) (wasActive bool, title string, dlBytes, totalBytes int64) {
+	var isTorrent bool
+	task.mu.Lock()
+	if task.Status == StatusDownloading || task.Status == StatusScanning || task.Status == StatusQueued {
+		wasActive = true
+		task.Status = StatusPaused
+		task.resetTransferTelemetryLocked()
+		if task.cancelFunc != nil {
+			task.cancelFunc()
+		}
+		isTorrent = task.IsTorrent
+	}
+	dlBytes = task.DownloadedBytes.Load()
+	totalBytes = task.TotalBytes
+	title = task.GameTitle
+	task.mu.Unlock()
+
+	if isTorrent && dm.torrentEngine != nil {
+		dm.torrentEngine.PauseTorrent(task.ID)
+	}
+	dm.saveTaskRecord(task, StatusPaused)
+	return wasActive, title, dlBytes, totalBytes
+}
+
 // PauseDownload pauses an active download
 func (dm *DownloadManager) PauseDownload(downloadID string) error {
 	dm.tasksMu.RLock()
@@ -18,32 +44,9 @@ func (dm *DownloadManager) PauseDownload(downloadID string) error {
 		return fmt.Errorf("download task not found")
 	}
 
-	var isTorrent bool
-	var dlBytes, totalBytes int64
-	var gameTitle string
-
-	task.mu.Lock()
-	if task.Status == StatusDownloading || task.Status == StatusScanning || task.Status == StatusQueued {
-		task.Status = StatusPaused
-		task.resetTransferTelemetryLocked()
-		if task.cancelFunc != nil {
-			task.cancelFunc()
-		}
-		isTorrent = task.IsTorrent
-	}
-	dlBytes = task.DownloadedBytes.Load()
-	totalBytes = task.TotalBytes
-	gameTitle = task.GameTitle
-	task.mu.Unlock()
-
-	if isTorrent && dm.torrentEngine != nil {
-		dm.torrentEngine.PauseTorrent(downloadID)
-	}
-
+	_, gameTitle, dlBytes, totalBytes := dm.pauseTask(task)
 	log.Printf("[Downloader] [%s] Download paused (Progress: %s / %s)",
 		gameTitle, FormatBytes(dlBytes), FormatBytes(totalBytes))
-
-	_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusPaused))
 
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
@@ -84,9 +87,9 @@ func (dm *DownloadManager) ResumeDownload(downloadID string) error {
 		return fmt.Errorf("download task not found")
 	}
 
-	// 1. If this task is already active (downloading or scanning), nothing to do.
+	// 1. If this task is already active (downloading, scanning, or extracting), nothing to do.
 	task.mu.RLock()
-	alreadyActive := (task.Status == StatusDownloading || task.Status == StatusScanning)
+	alreadyActive := isActiveDownloadStatus(task.Status)
 	task.mu.RUnlock()
 	if alreadyActive {
 		dm.tasksMu.Unlock()
@@ -110,25 +113,9 @@ func (dm *DownloadManager) ResumeDownload(downloadID string) error {
 	dm.tasksMu.Unlock()
 
 	for _, other := range otherTasksToPause {
-		var otherIsTorrent bool
-		other.mu.Lock()
-		if other.Status == StatusDownloading || other.Status == StatusScanning {
-			other.Status = StatusPaused
-			other.resetTransferTelemetryLocked()
-			if other.cancelFunc != nil {
-				other.cancelFunc()
-			}
-			otherIsTorrent = other.IsTorrent
+		if wasActive, title, _, _ := dm.pauseTask(other); wasActive {
+			log.Printf("[Downloader] [%s] Paused to prioritize active download", title)
 		}
-		other.mu.Unlock()
-
-		if otherIsTorrent && dm.torrentEngine != nil {
-			dm.torrentEngine.PauseTorrent(other.ID)
-		}
-
-		log.Printf("[Downloader] [%s] Paused to prioritize active download", other.GameTitle)
-
-		_ = dm.db.SaveDownloadRecord(other.ToRecord(StatusPaused))
 		dm.emitTaskEvent(other)
 	}
 
@@ -143,33 +130,14 @@ func (dm *DownloadManager) ResumeDownload(downloadID string) error {
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
 
-	if task.IsTorrent {
-		if dm.torrentEngine != nil {
-			if hadError {
-				dm.torrentEngine.DropTorrent(task.ID)
-			} else {
-				dm.torrentEngine.ResumeTorrent(task.ID)
-			}
-		}
-		go dm.executeTorrentDownload(task)
-	} else if task.IsDDL {
-		go dm.executeDDLDownload(task)
-	} else if task.IsP2P {
-		go dm.executeP2PDownload(task)
-	} else {
-		settings := dm.cfgManager.GetSettings()
-		if settings.ActiveServer != nil {
-			go dm.executeDownload(task, *settings.ActiveServer)
+	if task.IsTorrent && dm.torrentEngine != nil {
+		if hadError {
+			dm.torrentEngine.DropTorrent(task.ID)
 		} else {
-			task.mu.Lock()
-			task.Status = StatusFailed
-			task.ErrorMessage = "No active FTP/SFTP server configured"
-			task.mu.Unlock()
-			log.Printf("[Downloader] ERROR: [%s] Cannot resume: no active FTP/SFTP server configured", task.GameTitle)
-			dm.emitTaskEvent(task)
-			dm.notifyListChanged()
+			dm.torrentEngine.ResumeTorrent(task.ID)
 		}
 	}
+	dm.dispatchTask(task, true)
 
 	return nil
 }
@@ -265,7 +233,7 @@ func (dm *DownloadManager) CancelAll() {
 	var ids []string
 	for id, task := range dm.tasks {
 		task.mu.RLock()
-		if task.Status == StatusDownloading || task.Status == StatusScanning || task.Status == StatusQueued || task.Status == StatusPaused {
+		if isActiveDownloadStatus(task.Status) || task.Status == StatusQueued || task.Status == StatusPaused {
 			ids = append(ids, id)
 		}
 		task.mu.RUnlock()
@@ -353,6 +321,9 @@ func (dm *DownloadManager) GetGeoIPStatus() geoip.StatusInfo {
 
 // GetAvailableCountries returns all countries supported by the active GeoIP database.
 func (dm *DownloadManager) GetAvailableCountries() []geoip.CountryInfo {
+	if dm == nil || dm.countryFilter == nil {
+		return nil
+	}
 	return dm.countryFilter.AvailableCountries()
 }
 

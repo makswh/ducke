@@ -92,21 +92,9 @@ func (r *RateLimiter) SetLimit(kbps int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if kbps == 0 {
-		r.limitKBps.Store(0)
-		r.limiter.SetLimit(rate.Inf)
-		r.limiter.SetBurst(unlimitedBurstBytes)
-		r.burst.Store(unlimitedBurstBytes)
-		return
-	}
-
-	rateBytes := kbps * 1024
-	burst := rateBytes * 2
-	if burst < 4*1024*1024 {
-		burst = 4 * 1024 * 1024
-	}
+	lim, burst := computeLimiterParams(kbps)
 	r.limitKBps.Store(int64(kbps))
-	r.limiter.SetLimit(rate.Limit(rateBytes))
+	r.limiter.SetLimit(lim)
 	r.limiter.SetBurst(burst)
 	r.burst.Store(int64(burst))
 }

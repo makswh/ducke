@@ -265,7 +265,12 @@
     const speedTimer = setInterval(() => {
       if (!isMounted) return;
       const curNet = totalSpeedBytes;
-      const curDisk = currentDownload?.status === 'downloading' ? Math.round(curNet * 0.95) : 0;
+      const curDisk =
+        currentDownload?.status === 'extracting'
+          ? currentDownload.speedBytesPerSec || 0
+          : currentDownload?.status === 'downloading'
+            ? Math.round(curNet * 0.95)
+            : 0;
       speedHistory = [...speedHistory.slice(1), curNet];
       diskHistory = [...diskHistory.slice(1), curDisk];
     }, 1000);
@@ -311,6 +316,7 @@
   <!-- Top Active Download Deck -->
   {#if currentDownload}
     {@const isDownloading = currentDownload.status === 'downloading'}
+    {@const isExtracting = currentDownload.status === 'extracting'}
     {@const isPaused = currentDownload.status === 'paused'}
     {@const isScanning = currentDownload.status === 'scanning'}
     {@const isFailed = currentDownload.status === 'failed'}
@@ -428,7 +434,15 @@
                 <span class="w-2.5 h-0.5 bg-emerald-400 inline-block"></span>
                 <span>Диск</span>
               </div>
-              <span class="text-sm font-mono font-bold text-white">{formatSpeedRu(isDownloading ? Math.round(totalSpeedBytes * 0.96) : 0)}</span>
+              <span class="text-sm font-mono font-bold {isExtracting ? 'text-emerald-400' : 'text-white'}">
+                {formatSpeedRu(
+                  isExtracting
+                    ? currentDownload.speedBytesPerSec || 0
+                    : isDownloading
+                      ? Math.round(totalSpeedBytes * 0.96)
+                      : 0
+                )}
+              </span>
             </div>
           </div>
 
@@ -449,7 +463,10 @@
             </div>
           </div>
           <div class="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
-            <div class="h-full bg-sky-400 transition-all duration-300" style="width: {percent}%"></div>
+            <div
+              class="h-full transition-all duration-300 {isExtracting ? 'bg-emerald-400' : 'bg-sky-400'} {isExtracting && (currentDownload.progressPercent || 0) <= 0 ? 'animate-pulse w-full' : ''}"
+              style={isExtracting && (currentDownload.progressPercent || 0) <= 0 ? undefined : `width: ${percent}%`}
+            ></div>
           </div>
           {#if currentDownload.currentFile || (currentDownload.totalFiles && currentDownload.totalFiles > 0)}
             <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[#64748b] truncate">
@@ -462,27 +479,36 @@
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-1 min-w-0">
-          <span class="text-xs font-mono text-muted truncate tabular-nums">
-            {#if isPaused}Пауза{:else if isDownloading}{currentDownload.etaSeconds > 0 ? `Осталось ${formatEta(currentDownload.etaSeconds)}` : 'Загрузка...'}{:else if isScanning}Проверка файлов...{:else if isFailed}<span class="text-rose-400">Ошибка: {currentDownload.errorMessage || 'Сбой'}</span>{:else}В очереди{/if}
+          <span class="text-xs font-mono truncate tabular-nums {isExtracting ? 'text-emerald-400' : 'text-muted'}">
+            {#if isPaused}Пауза{:else if isExtracting}{currentDownload.etaSeconds > 0 ? `Распаковка · ${formatEta(currentDownload.etaSeconds)}` : 'Распаковка архива...'}{:else if isDownloading}{currentDownload.etaSeconds > 0 ? `Осталось ${formatEta(currentDownload.etaSeconds)}` : 'Загрузка...'}{:else if isScanning}Проверка файлов...{:else if isFailed}<span class="text-rose-400">Ошибка: {currentDownload.errorMessage || 'Сбой'}</span>{:else}В очереди{/if}
           </span>
 
-          <button
-            data-nav-item
-            type="button"
-            class="w-11 h-11 bg-accent hover:bg-accent-hover focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center rounded-[12px] transition-all cursor-pointer shrink-0"
-            onclick={() => {
-              sound.playSelect();
-              if (isDownloading || isScanning) onPause(currentDownload.downloadId);
-              else onResume(currentDownload.downloadId);
-            }}
-            title={isDownloading || isScanning ? 'Пауза' : 'Продолжить'}
-          >
-            {#if isDownloading || isScanning}
-              <Pause class="w-5 h-5 fill-white text-white" />
-            {:else}
-              <Play class="w-5 h-5 fill-white text-white ml-0.5" />
-            {/if}
-          </button>
+          {#if isExtracting}
+            <div
+              class="w-11 h-11 bg-white/[0.06] text-emerald-400 flex items-center justify-center rounded-[12px] shrink-0"
+              title="Распаковка архива"
+            >
+              <RefreshCw class="w-5 h-5 animate-spin" />
+            </div>
+          {:else}
+            <button
+              data-nav-item
+              type="button"
+              class="w-11 h-11 bg-accent hover:bg-accent-hover focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center rounded-[12px] transition-all cursor-pointer shrink-0"
+              onclick={() => {
+                sound.playSelect();
+                if (isDownloading || isScanning) onPause(currentDownload.downloadId);
+                else onResume(currentDownload.downloadId);
+              }}
+              title={isDownloading || isScanning ? 'Пауза' : 'Продолжить'}
+            >
+              {#if isDownloading || isScanning}
+                <Pause class="w-5 h-5 fill-white text-white" />
+              {:else}
+                <Play class="w-5 h-5 fill-white text-white ml-0.5" />
+              {/if}
+            </button>
+          {/if}
         </div>
       </div>
     </div>

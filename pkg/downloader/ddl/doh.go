@@ -17,6 +17,8 @@ import (
 	"gamevault/pkg/geoip"
 )
 
+const maxDoHCacheEntries = 512
+
 var (
 	dohCache   = make(map[string]dohEntry)
 	dohCacheMu sync.RWMutex
@@ -27,7 +29,7 @@ var (
 	ddlCountryFilter atomic.Pointer[geoip.CountryFilter]
 
 	sharedResilientTransportOnce sync.Once
-	sharedResilientTransport     *http.Transport
+	sharedResilientTransport     atomic.Pointer[http.Transport]
 )
 
 // SetCountryFilter attaches the shared GeoIP filter to all DDL HTTP & DoH connections.
@@ -37,8 +39,8 @@ func SetCountryFilter(f *geoip.CountryFilter) {
 
 // CloseIdleConnections drops pooled DDL HTTP connections (call after changing country policy).
 func CloseIdleConnections() {
-	if sharedResilientTransport != nil {
-		sharedResilientTransport.CloseIdleConnections()
+	if tr := sharedResilientTransport.Load(); tr != nil {
+		tr.CloseIdleConnections()
 	}
 }
 
@@ -100,11 +102,32 @@ func ResolveHostDoH(ctx context.Context, host string) ([]string, error) {
 }
 
 func cacheIPs(host string, ips []string, ttl time.Duration) {
+	now := time.Now()
 	dohCacheMu.Lock()
 	defer dohCacheMu.Unlock()
+	if _, exists := dohCache[host]; !exists && len(dohCache) >= maxDoHCacheEntries {
+		for k, v := range dohCache {
+			if !now.Before(v.expires) {
+				delete(dohCache, k)
+			}
+		}
+		for len(dohCache) >= maxDoHCacheEntries {
+			var oldestKey string
+			var oldestExp time.Time
+			first := true
+			for k, v := range dohCache {
+				if first || v.expires.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expires
+					first = false
+				}
+			}
+			delete(dohCache, oldestKey)
+		}
+	}
 	dohCache[host] = dohEntry{
 		ips:     ips,
-		expires: time.Now().Add(ttl),
+		expires: now.Add(ttl),
 	}
 }
 
@@ -127,7 +150,7 @@ func queryDoHJSON(ctx context.Context, reqURL, acceptHeader, providerName string
 		return nil, fmt.Errorf("%s DoH returned HTTP %d", providerName, resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +186,7 @@ func getResilientTransport() *http.Transport {
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}
-		sharedResilientTransport = &http.Transport{
+		sharedResilientTransport.Store(&http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(addr)
@@ -224,9 +247,9 @@ func getResilientTransport() *http.Transport {
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-		}
+		})
 	})
-	return sharedResilientTransport
+	return sharedResilientTransport.Load()
 }
 
 // NewResilientHTTPClient creates an HTTP client backed by the shared DoH-enabled transport,

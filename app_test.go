@@ -222,6 +222,26 @@ func TestComputeDownloadShellProgress(t *testing.T) {
 			wantTotal:   10000,
 			wantTooltip: "Ducke — Загрузка 25%",
 		},
+		{
+			name: "extracting with determinate percent",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusExtracting, ProgressPercent: 42},
+			},
+			wantState:   winshell.ProgressNormal,
+			wantDone:    4200,
+			wantTotal:   10000,
+			wantTooltip: "Ducke — Распаковка 42%",
+		},
+		{
+			name: "extracting indeterminate",
+			tasks: []downloader.DownloadProgressEvent{
+				{Status: downloader.StatusExtracting, ProgressPercent: 0},
+			},
+			wantState:   winshell.ProgressIndeterminate,
+			wantDone:    0,
+			wantTotal:   0,
+			wantTooltip: "Ducke — Распаковка...",
+		},
 	}
 
 	for _, tc := range tests {

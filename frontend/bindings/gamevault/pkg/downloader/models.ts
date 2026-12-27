@@ -134,6 +134,7 @@ export enum DownloadStatus {
     StatusQueued = "queued",
     StatusScanning = "scanning",
     StatusDownloading = "downloading",
+    StatusExtracting = "extracting",
     StatusPaused = "paused",
     StatusCompleted = "completed",
     StatusFailed = "failed",

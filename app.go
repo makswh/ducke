@@ -34,7 +34,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.6"
+const AppVersion = "1.3.7"
 
 // App struct
 type App struct {
@@ -498,9 +498,9 @@ func (a *App) QuitApp() {
 }
 
 func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (winshell.ProgressState, uint64, uint64, string) {
-	var downloadingCount int
+	var downloadingCount, extractingCount int
 	var totalBytes, downloadedBytes int64
-	var maxPct float64
+	var maxPct, extractPct float64
 	var hasPending bool
 
 	for _, t := range tasks {
@@ -520,6 +520,11 @@ func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (win
 			}
 			if t.ProgressPercent > maxPct {
 				maxPct = t.ProgressPercent
+			}
+		case downloader.StatusExtracting:
+			extractingCount++
+			if t.ProgressPercent > extractPct {
+				extractPct = t.ProgressPercent
 			}
 		case downloader.StatusScanning, downloader.StatusQueued:
 			hasPending = true
@@ -546,6 +551,18 @@ func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (win
 			return winshell.ProgressNormal, completed, 10000, fmt.Sprintf("Ducke — Загрузка %.0f%%", pct)
 		}
 		return winshell.ProgressIndeterminate, 0, 0, "Ducke — Подготовка загрузки..."
+	}
+
+	if extractingCount > 0 {
+		if extractPct > 0 {
+			pct := extractPct
+			if pct > 100 {
+				pct = 100
+			}
+			completed := uint64(math.Round(pct * 100))
+			return winshell.ProgressNormal, completed, 10000, fmt.Sprintf("Ducke — Распаковка %.0f%%", pct)
+		}
+		return winshell.ProgressIndeterminate, 0, 0, "Ducke — Распаковка..."
 	}
 
 	if hasPending {

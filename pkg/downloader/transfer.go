@@ -22,6 +22,20 @@ type fileWorkItem struct {
 	offset int64
 }
 
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // ensureTargetDirectory guarantees that task.LocalPath can be created as a folder or parent folder
 func ensureTargetDirectory(task *DownloadTask) error {
 	targetDir := task.LocalPath
@@ -36,7 +50,7 @@ func ensureTargetDirectory(task *DownloadTask) error {
 	// If MkdirAll failed (e.g. ENOTDIR because /home/deck/Downloads/Ducke is a regular file)
 	log.Printf("[Downloader] WARN: [%s] Cannot create destination \"%s\". Redirecting to safe games path...", task.GameTitle, targetDir)
 	safeBase := config.GetDefaultDownloadPath()
-	newLocalPath := filepath.Join(safeBase, task.GameTitle)
+	newLocalPath := filepath.Join(safeBase, SanitizeFilename(task.GameTitle))
 	newDir := newLocalPath
 	if !task.IsDirectory {
 		newDir = filepath.Dir(newLocalPath)
@@ -91,8 +105,12 @@ func downloadDirectory(
 	var queue []fileWorkItem
 
 	for _, f := range files {
-		totalBytes += f.SizeBytes
 		localFilePath := filepath.Join(task.LocalPath, f.RelativePath)
+		if !isPathWithinDir(task.LocalPath, localFilePath) {
+			log.Printf("[Downloader] WARN: [%s] Skipping unsafe remote path escaping destination: %s", task.GameTitle, f.RelativePath)
+			continue
+		}
+		totalBytes += f.SizeBytes
 		if fi, err := os.Stat(localFilePath); err == nil {
 			localSize := fi.Size()
 			if f.SizeBytes > 0 && localSize == f.SizeBytes {
@@ -137,8 +155,7 @@ func downloadDirectory(
 		task.mu.Lock()
 		task.Status = StatusCompleted
 		task.DownloadedBytes.Store(task.TotalBytes)
-		task.speedBytesPerSec.Store(0)
-		task.smoothedSpeed = 0
+		task.resetTransferTelemetryLocked()
 		task.currentFile = ""
 		task.mu.Unlock()
 		return nil
@@ -164,9 +181,18 @@ func downloadDirectory(
 	}
 	close(workChan)
 
+	workCtx, workCancel := context.WithCancel(ctx)
+	defer workCancel()
+
 	var wg sync.WaitGroup
 	var workerErr error
 	var errOnce sync.Once
+	failWorker := func(err error) {
+		errOnce.Do(func() {
+			workerErr = err
+			workCancel()
+		})
+	}
 
 	for w := 0; w < concurrency; w++ {
 		wg.Add(1)
@@ -175,16 +201,14 @@ func downloadDirectory(
 			workerClient := remote.NewRemoteClient(srvCfg.Protocol)
 			if err := workerClient.Connect(srvCfg); err != nil {
 				log.Printf("[Downloader] ERROR: [%s] Worker #%d connection failed: %v", task.GameTitle, workerID+1, err)
-				errOnce.Do(func() {
-					workerErr = fmt.Errorf("worker connection failed: %w", err)
-				})
+				failWorker(fmt.Errorf("worker connection failed: %w", err))
 				return
 			}
 			defer workerClient.Close()
 
 			for item := range workChan {
 				select {
-				case <-ctx.Done():
+				case <-workCtx.Done():
 					return
 				default:
 				}
@@ -194,12 +218,12 @@ func downloadDirectory(
 				task.currentFile = item.remote.RelativePath
 				task.mu.Unlock()
 
-				err := downloadFileWithRetry(ctx, task, workerClient, srvCfg, item.remote.FullPath, localFilePath, item.remote.SizeBytes, item.offset, limiter)
+				err := downloadFileWithRetry(workCtx, task, workerClient, srvCfg, item.remote.FullPath, localFilePath, item.remote.SizeBytes, item.offset, limiter)
 				if err != nil {
-					log.Printf("[Downloader] ERROR: [%s] File transfer failed: %s: %v", task.GameTitle, item.remote.RelativePath, err)
-					errOnce.Do(func() {
-						workerErr = err
-					})
+					if workCtx.Err() == nil {
+						log.Printf("[Downloader] ERROR: [%s] File transfer failed: %s: %v", task.GameTitle, item.remote.RelativePath, err)
+					}
+					failWorker(err)
 					return
 				}
 
@@ -246,8 +270,7 @@ func downloadSingleFile(
 			task.DownloadedBytes.Store(task.TotalBytes)
 			task.mu.Lock()
 			task.Status = StatusCompleted
-			task.speedBytesPerSec.Store(0)
-			task.smoothedSpeed = 0
+			task.resetTransferTelemetryLocked()
 			task.currentFile = ""
 			task.mu.Unlock()
 			removeSegmentState(localFilePath)
@@ -370,10 +393,14 @@ func downloadFileWithRetry(
 
 		// Reconnect client for fresh socket on next retry attempt with exponential backoff
 		_ = client.Close()
-		time.Sleep(time.Duration(attempt) * time.Second)
+		if !sleepWithContext(ctx, time.Duration(attempt)*time.Second) {
+			return ctx.Err()
+		}
 		if cErr := client.Connect(srvCfg); cErr != nil {
 			log.Printf("[Downloader] WARN: [%s] Reconnect failed (attempt %d/%d): %v", task.GameTitle, attempt, maxRetries, cErr)
-			time.Sleep(1 * time.Second)
+			if !sleepWithContext(ctx, 1*time.Second) {
+				return ctx.Err()
+			}
 			_ = client.Connect(srvCfg)
 		}
 	}
@@ -464,7 +491,9 @@ func streamFileChunk(
 		n, rErr := src.Read(buf)
 		if n > 0 {
 			if limiter != nil {
-				_ = limiter.Wait(ctx, int64(n))
+				if wErr := limiter.Wait(ctx, int64(n)); wErr != nil {
+					return wErr
+				}
 			}
 
 			if _, wErr := bufWriter.Write(buf[:n]); wErr != nil {
@@ -481,5 +510,8 @@ func streamFileChunk(
 		}
 	}
 
+	if err := bufWriter.Flush(); err != nil {
+		return fmt.Errorf("failed to flush local file: %w", err)
+	}
 	return nil
 }

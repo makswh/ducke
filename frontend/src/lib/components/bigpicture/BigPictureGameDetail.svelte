@@ -135,14 +135,14 @@
   });
 
   let isDownloading = $derived(
-    (activeDownload && ['downloading', 'queued', 'scanning', 'paused'].includes(activeDownload.status)) ||
-      (pageDetails && ['downloading', 'queued', 'scanning', 'paused'].includes(pageDetails.downloadStatus))
+    (activeDownload && ['downloading', 'extracting', 'queued', 'scanning', 'paused'].includes(activeDownload.status)) ||
+      (pageDetails && ['downloading', 'extracting', 'queued', 'scanning', 'paused'].includes(pageDetails.downloadStatus))
   );
 
   let isCompleted = $derived(
     (activeDownload && activeDownload.status === 'completed') ||
       downloadsStore.isGameInstalled(pageDetails?.game || game) ||
-      (!!pageDetails?.isInstalled && !['cancelled', 'failed', 'downloading', 'queued', 'scanning', 'paused'].includes(pageDetails?.downloadStatus || '')) ||
+      (!!pageDetails?.isInstalled && !['cancelled', 'failed', 'downloading', 'extracting', 'queued', 'scanning', 'paused'].includes(pageDetails?.downloadStatus || '')) ||
       pageDetails?.downloadStatus === 'completed'
   );
 

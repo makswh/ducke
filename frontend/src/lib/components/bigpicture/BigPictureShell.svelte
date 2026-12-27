@@ -242,7 +242,7 @@
     <BigPictureHeader
       activeTab={currentBpTab}
       onTabChange={switchTab}
-      activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
+      activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued')).length}
       {isGamepadConnected}
       onToggleSearch={() => (isSearchOpen = !isSearchOpen)}
       {onSwitchToDesktop}

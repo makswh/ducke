@@ -72,7 +72,7 @@ func (r *OneFichierResolver) Resolve(ctx context.Context, rawURL string) (*Resol
 			return nil, fmt.Errorf("1fichier API returned HTTP %d", resp.StatusCode)
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxDDLAPIResponseBytes))
 		if err != nil {
 			return nil, err
 		}

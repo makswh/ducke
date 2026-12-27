@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -54,5 +55,25 @@ func TestTrackerScraper_CacheAndBatch(t *testing.T) {
 	}
 	if batchRes[103].Success {
 		t.Errorf("ID 103 expected success=false, got %+v", batchRes[103])
+	}
+}
+
+func TestTrackerScraperCacheCap(t *testing.T) {
+	scraper := NewTrackerScraper()
+	now := time.Now()
+
+	// Seed an expired entry that should be pruned first when hitting the cap
+	scraper.storeCache("expired", 1, 1, now.Add(-2*scraper.ttl))
+	for i := 0; i < maxScrapeCacheEntries+25; i++ {
+		scraper.storeCache(fmt.Sprintf("ih-%d", i), i, 0, now.Add(time.Duration(i)*time.Millisecond))
+	}
+
+	scraper.mu.RLock()
+	defer scraper.mu.RUnlock()
+	if len(scraper.cache) > maxScrapeCacheEntries {
+		t.Fatalf("cache exceeded cap: got %d, want <= %d", len(scraper.cache), maxScrapeCacheEntries)
+	}
+	if _, exists := scraper.cache["expired"]; exists {
+		t.Fatal("expected expired entry to be pruned first")
 	}
 }

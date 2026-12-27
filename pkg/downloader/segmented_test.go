@@ -296,6 +296,7 @@ func TestDownloadSegmentRange_FallbackOnNoREST(t *testing.T) {
 		seg,
 		nil,
 		&fallbackFlag,
+		nil,
 		&stateMu,
 	)
 

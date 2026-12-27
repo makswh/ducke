@@ -169,15 +169,24 @@ func downloadSegmentedFile(
 	defer destFile.Close()
 
 	// 3. Worker pool executing segments
+	segCtx, segCancel := context.WithCancel(ctx)
+	defer segCancel()
+
 	var wg sync.WaitGroup
 	var workerErr error
 	var errOnce sync.Once
 	var fallbackNeeded atomic.Bool
 	var stateMu sync.Mutex
 
+	failWorker := func(e error) {
+		errOnce.Do(func() {
+			workerErr = e
+			segCancel()
+		})
+	}
+
 	// Periodic state persistence loop
 	stopStateTicker := make(chan struct{})
-	defer close(stopStateTicker)
 	go func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
@@ -199,23 +208,28 @@ func downloadSegmentedFile(
 			defer wg.Done()
 
 			seg := &state.Segments[segIndex]
-			segRemaining := (seg.EndOffset - seg.StartOffset) - seg.CurrentBytes
+			stateMu.Lock()
+			segCur := seg.CurrentBytes
+			stateMu.Unlock()
+			segRemaining := (seg.EndOffset - seg.StartOffset) - segCur
 			if segRemaining <= 0 {
 				return
 			}
 
 			client := remote.NewRemoteClient(srvCfg.Protocol)
 			if cErr := client.Connect(srvCfg); cErr != nil {
-				log.Printf("[Downloader] ERROR: [%s] Segment stream #%d connection failed: %v",
-					task.GameTitle, segIndex+1, cErr)
-				errOnce.Do(func() { workerErr = cErr })
+				if segCtx.Err() == nil {
+					log.Printf("[Downloader] ERROR: [%s] Segment stream #%d connection failed: %v",
+						task.GameTitle, segIndex+1, cErr)
+				}
+				failWorker(cErr)
 				return
 			}
 			defer client.Close()
 
-			segOffset := seg.StartOffset + seg.CurrentBytes
+			segOffset := seg.StartOffset + segCur
 			err := downloadSegmentRange(
-				ctx,
+				segCtx,
 				task,
 				client,
 				srvCfg,
@@ -226,16 +240,23 @@ func downloadSegmentedFile(
 				seg,
 				limiter,
 				&fallbackNeeded,
+				segCancel,
 				&stateMu,
 			)
 
 			if err != nil && !fallbackNeeded.Load() {
-				errOnce.Do(func() { workerErr = err })
+				failWorker(err)
 			}
 		}(i)
 	}
 
 	wg.Wait()
+	close(stopStateTicker)
+
+	stateMu.Lock()
+	_ = saveSegmentState(localPath, state)
+	stateMu.Unlock()
+	_ = destFile.Sync()
 
 	if fallbackNeeded.Load() {
 		return errServerNoRest
@@ -268,6 +289,7 @@ func downloadSegmentRange(
 	seg *segmentInfo,
 	limiter *RateLimiter,
 	fallbackFlag *atomic.Bool,
+	cancelSiblings context.CancelFunc,
 	stateMu *sync.Mutex,
 ) error {
 	const maxSegmentRetries = 5
@@ -304,6 +326,9 @@ func downloadSegmentRange(
 			log.Printf("[Downloader] WARN: [%s] Server rejected offset transfer at byte %d. Flagging fallback...",
 				task.GameTitle, currentOffset)
 			fallbackFlag.Store(true)
+			if cancelSiblings != nil {
+				cancelSiblings()
+			}
 			return errServerNoRest
 		}
 
@@ -311,9 +336,13 @@ func downloadSegmentRange(
 			task.GameTitle, seg.Index+1, FormatBytes(currentOffset), attempt, maxSegmentRetries, err)
 
 		_ = client.Close()
-		time.Sleep(time.Duration(attempt) * time.Second)
+		if !sleepWithContext(ctx, time.Duration(attempt)*time.Second) {
+			return ctx.Err()
+		}
 		if cErr := client.Connect(srvCfg); cErr != nil {
-			time.Sleep(1 * time.Second)
+			if !sleepWithContext(ctx, 1*time.Second) {
+				return ctx.Err()
+			}
 			_ = client.Connect(srvCfg)
 		}
 
@@ -378,7 +407,9 @@ func streamSegmentChunk(
 		n, rErr := limitReader.Read(buf)
 		if n > 0 {
 			if limiter != nil {
-				_ = limiter.Wait(ctx, int64(n))
+				if wErr := limiter.Wait(ctx, int64(n)); wErr != nil {
+					return wErr
+				}
 			}
 
 			// Thread-safe random access write into pre-allocated file

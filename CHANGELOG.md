@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.7] - 2026-12-27
+
+### Исправление записи торрентов на Windows
+- Устранена ошибка `CreateFileMapping: The volume for a file has been externally altered...` (`ERROR_FILE_INVALID`) при загрузке торрентов на Windows: на этапе ранней инициализации (`pkg/downloader/classicfileio`, подключён в `main.go`) принудительно включён классический файловый ввод-вывод `anacrolix/torrent` без `mmap`, а также добавлены короткие ретраи при временных блокировках файлов (антивирус / индексатор) в `pkg/downloader/write_retry_windows.go`.
+
+### Отображение процесса распаковки на экране загрузок
+- Добавлен статус `extracting` (`StatusExtracting`) и поля прогресса распаковки (`extractProgress`, `extractSpeed`, `extractCurrentFile`, `extractFilesDone`, `extractFilesTotal`) в бэкенд загрузчика (`pkg/downloader/types.go`, `extractor.go`, `manager_queue.go`, `manager_telemetry.go`, `manager_ddl.go`, `manager_transfer.go`, `manager_torrent.go`) и сгенерированные Wails v3 привязки (`frontend/bindings/gamevault/pkg/downloader/models.ts`).
+- Реализован потоковый подсчёт прогресса и скорости распаковки для встроенного ZIP и внешних архиваторов (7-Zip / UnRAR / tar) с поддержкой отмены и отображением в панели задач Windows (`app.go`).
+- Обновлён интерфейс: Desktop `DownloadsView`, Big Picture `BigPictureDownloads` / `BigPictureGameDetail` / `BigPictureShell` / `BigPictureHomeShelves`, нижний `StatusBar`, `GameDetailView` и `App.svelte` теперь показывают фазу «Распаковка», процент, текущий файл, скорость записи и кнопку отмены.
+
+### Рефакторинг и укрепление загрузчика
+- Устранена уязвимость ZipSlip (включая обход по общему префиксу соседней директории) через `isPathWithinDir` в `extractor.go` и `transfer.go`; добавлена поддержка многотомных RAR `.part001.rar` и проверка ошибок `Close()`/`Flush()`/`Sync()`.
+- Устранены гонки данных и двойной диспатч очереди (`manager_queue.go`, `manager_p2p.go`, `segmented.go`), сделан идемпотентный `Shutdown` (`shutdownOnce`), ретраи переведены на отменяемые `sleepWithContext`, а при фатальной ошибке одного сегмента DDL немедленно отменяются соседние сегменты.
+- Ограничены кэши `tracker_scraper.go` (2048 записей) и `ddl/doh.go` (512 записей, lock-free `atomic.Pointer[http.Transport]`, лимит тела 1 МБ), введён лимит чтения JSON-ответов DDL API (4 МБ), дедуплицированы платформенные проверки дискового пространства (`disk_common.go`), расширено покрытие unit-тестами.
+
 ## [1.3.6] - 2026-12-27
 
 ### Сообщество: оценки раздач, квитанции и модерация

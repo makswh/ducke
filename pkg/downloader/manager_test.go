@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -509,5 +511,73 @@ func TestDDLStream_ResumeFailoverAndNoDoubleCounting(t *testing.T) {
 	gotNoRange, err := os.ReadFile(ignoreRangePath)
 	if err != nil || len(gotNoRange) != len(payload) {
 		t.Fatalf("expected truncated clean %d bytes when server ignores Range, got %d", len(payload), len(gotNoRange))
+	}
+}
+
+func TestDownloadTask_ToRecordPreservesFields(t *testing.T) {
+	task := &DownloadTask{
+		ID:           "rec-1",
+		GameID:       7,
+		GameTitle:    "Test Game",
+		TotalBytes:   1000,
+		ErrorMessage: "disk error",
+		IsDDL:        true,
+		MagnetURI:    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+	}
+	task.DownloadedBytes.Store(450)
+
+	failed := task.ToRecord(StatusFailed)
+	if failed.ErrorMessage != "disk error" || failed.MagnetURI != task.MagnetURI || failed.DownloadedBytes != 450 {
+		t.Fatalf("unexpected failed record: %+v", failed)
+	}
+
+	completed := task.ToRecord(StatusCompleted)
+	if completed.DownloadedBytes != 1000 {
+		t.Fatalf("expected completed DownloadedBytes=1000, got %d", completed.DownloadedBytes)
+	}
+}
+
+func TestDownloadManager_ShutdownIdempotent(t *testing.T) {
+	dm := &DownloadManager{
+		tasks: make(map[string]*DownloadTask),
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dm.Shutdown()
+		}()
+	}
+	wg.Wait()
+	dm.Shutdown()
+}
+
+func TestComputeWireDelta(t *testing.T) {
+	if got := computeWireDelta(0, 500, true); got != 0 {
+		t.Fatalf("zeroOnFirst=true: got %d, want 0", got)
+	}
+	if got := computeWireDelta(0, 500, false); got != 500 {
+		t.Fatalf("zeroOnFirst=false: got %d, want 500", got)
+	}
+	if got := computeWireDelta(500, 900, true); got != 400 {
+		t.Fatalf("normal delta: got %d, want 400", got)
+	}
+	if got := computeWireDelta(900, 120, true); got != 120 {
+		t.Fatalf("counter reset: got %d, want 120", got)
+	}
+}
+
+func TestFormatErrorPayloadSnippet(t *testing.T) {
+	long := []byte("<html>\n\t<body>\n" + strings.Repeat("err ", 120) + "</body></html>")
+	got := formatErrorPayloadSnippet(long)
+	if strings.ContainsAny(got, "\r\n\t") {
+		t.Fatalf("expected whitespace collapsed, got %q", got)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("expected ellipsis suffix for oversized snippet, got len=%d", len(got))
+	}
+	if short := formatErrorPayloadSnippet([]byte(`{"error":  "boom"}`)); short != `{"error": "boom"}` {
+		t.Fatalf("unexpected short snippet: %q", short)
 	}
 }

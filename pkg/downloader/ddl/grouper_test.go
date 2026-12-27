@@ -2,9 +2,11 @@ package ddl
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestGrouperWithUserExample(t *testing.T) {
@@ -193,5 +195,36 @@ func TestGrouper_DeduplicatesDuplicateURLs(t *testing.T) {
 	if len(plan.Parts) != 1 {
 		t.Fatalf("expected duplicate URL to collapse into 1 part, got %d", len(plan.Parts))
 	}
+}
+
+func TestDoHCacheCap(t *testing.T) {
+	dohCacheMu.Lock()
+	dohCache = make(map[string]dohEntry)
+	dohCacheMu.Unlock()
+	t.Cleanup(func() {
+		dohCacheMu.Lock()
+		dohCache = make(map[string]dohEntry)
+		dohCacheMu.Unlock()
+	})
+
+	cacheIPs("expired.example", []string{"1.1.1.1"}, -time.Minute)
+	for i := 0; i < maxDoHCacheEntries+15; i++ {
+		cacheIPs(fmt.Sprintf("host-%d.example", i), []string{"127.0.0.1"}, time.Duration(i+1)*time.Minute)
+	}
+
+	dohCacheMu.RLock()
+	defer dohCacheMu.RUnlock()
+	if len(dohCache) > maxDoHCacheEntries {
+		t.Fatalf("dohCache exceeded cap: got %d, want <= %d", len(dohCache), maxDoHCacheEntries)
+	}
+	if _, exists := dohCache["expired.example"]; exists {
+		t.Fatal("expected expired DoH entry to be pruned first")
+	}
+}
+
+func TestCloseIdleConnectionsSafeBeforeInit(t *testing.T) {
+	CloseIdleConnections()
+	_ = NewResilientHTTPClient(time.Second)
+	CloseIdleConnections()
 }
 

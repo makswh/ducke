@@ -13,7 +13,15 @@ const (
 	HosterFileditch  = "Fileditch"
 	Hoster1fichier   = "1fichier"
 	HosterDirect     = "Direct"
+
+	maxDDLAPIResponseBytes = 4 << 20 // 4 MB cap for hoster JSON responses
 )
+
+var windowsReservedNames = map[string]struct{}{
+	"CON": {}, "PRN": {}, "AUX": {}, "NUL": {},
+	"COM1": {}, "COM2": {}, "COM3": {}, "COM4": {}, "COM5": {}, "COM6": {}, "COM7": {}, "COM8": {}, "COM9": {},
+	"LPT1": {}, "LPT2": {}, "LPT3": {}, "LPT4": {}, "LPT5": {}, "LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
+}
 
 // SanitizeFilename sanitizes a remote filename to prevent path traversal and invalid Windows/Unix names.
 func SanitizeFilename(raw string) string {
@@ -39,16 +47,11 @@ func SanitizeFilename(raw string) string {
 	}
 
 	upper := strings.ToUpper(cleaned)
-	reserved := []string{
-		"CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+	if dot := strings.IndexByte(upper, '.'); dot >= 0 {
+		upper = upper[:dot]
 	}
-	for _, res := range reserved {
-		if upper == res || strings.HasPrefix(upper, res+".") {
-			cleaned = "_" + cleaned
-			break
-		}
+	if _, reserved := windowsReservedNames[upper]; reserved {
+		cleaned = "_" + cleaned
 	}
 	return cleaned
 }

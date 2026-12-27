@@ -46,7 +46,7 @@
     speedDisplay: string;
     etaSeconds: number;
     etaDisplay: string;
-    status: 'queued' | 'scanning' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
+    status: 'queued' | 'scanning' | 'downloading' | 'extracting' | 'paused' | 'completed' | 'failed' | 'cancelled';
     currentFile: string;
     fileIndex?: number;
     totalFiles?: number;
@@ -474,7 +474,7 @@
 
   function getDiskLine(w: number, height = 44): string {
     if (w <= 0 || !hasGraphActivity) return '';
-    const maxVal = Math.max(peakSpeedBytes, 1024 * 1024);
+    const maxVal = Math.max(peakSpeedBytes, ...diskHistory, 1024 * 1024);
     const count = Math.floor(w / STEP);
     if (count <= 0) return '';
     const recent = diskHistory.slice(-count);
@@ -500,7 +500,12 @@
     const speedTimer = setInterval(() => {
       if (!isMounted) return;
       const curNet = totalSpeedBytes;
-      const curDisk = (currentDownload && currentDownload.status === 'downloading') ? Math.round(curNet * 0.95) : 0;
+      const curDisk =
+        currentDownload?.status === 'extracting'
+          ? currentDownload.speedBytesPerSec || 0
+          : currentDownload && currentDownload.status === 'downloading'
+            ? Math.round(curNet * 0.95)
+            : 0;
       speedHistory = [...speedHistory.slice(1), curNet];
       diskHistory = [...diskHistory.slice(1), curDisk];
     }, 1000);
@@ -580,6 +585,7 @@
   <!-- ============================================================ -->
   {#if currentDownload}
     {@const isDownloading = currentDownload.status === 'downloading'}
+    {@const isExtracting = currentDownload.status === 'extracting'}
     {@const isPaused = currentDownload.status === 'paused'}
     {@const isScanning = currentDownload.status === 'scanning'}
     {@const isFailed = currentDownload.status === 'failed'}
@@ -591,7 +597,9 @@
       ? 'bg-rose-500'
       : isPaused
         ? 'bg-amber-400/80'
-        : 'bg-accent'}
+        : isExtracting
+          ? 'bg-emerald-400'
+          : 'bg-accent'}
 
     <div class="relative z-30 w-full bg-panel flex flex-col md:flex-row items-stretch">
 
@@ -763,7 +771,15 @@
               <X class="w-4 h-4" />
             </button>
 
-            {#if isDownloading || isScanning}
+            {#if isExtracting}
+              <div
+                class="ml-1 h-8 px-3.5 bg-white/[0.06] text-emerald-400 flex items-center gap-1.5 rounded-[6px] shrink-0 text-xs font-medium"
+                title="Идёт распаковка архива"
+              >
+                <RefreshCw class="w-3.5 h-3.5 animate-spin" />
+                <span>Распаковка</span>
+              </div>
+            {:else if isDownloading || isScanning}
               <button
                 type="button"
                 class="ml-1 h-8 px-3.5 bg-accent hover:bg-accent-hover text-accent-fg flex items-center gap-1.5 rounded-[6px] transition-colors duration-150 cursor-pointer shrink-0 text-xs font-semibold"
@@ -815,8 +831,14 @@
                 <span class="w-2.5 h-[2px] bg-emerald-400 inline-block"></span>
                 <span>Диск</span>
               </div>
-              <div class="text-sm font-semibold text-subtle mt-0.5">
-                {formatSpeedRu(isDownloading ? Math.round(totalSpeedBytes * 0.96) : 0)}
+              <div class="text-sm font-semibold mt-0.5 {isExtracting ? 'text-emerald-400' : 'text-subtle'}">
+                {formatSpeedRu(
+                  isExtracting
+                    ? currentDownload.speedBytesPerSec || 0
+                    : isDownloading
+                      ? Math.round(totalSpeedBytes * 0.96)
+                      : 0
+                )}
               </div>
             </div>
           </div>
@@ -847,6 +869,8 @@
                   <span class="text-rose-400">Ошибка: {currentDownload.errorMessage || 'Сбой'}</span>
                 {:else if isPaused}
                   <span class="text-amber-300/90">Пауза</span>{#if currentDownload.currentFile}&nbsp;·&nbsp;{currentDownload.currentFile}{/if}
+                {:else if isExtracting}
+                  <span class="text-emerald-400">Распаковка архива</span>{#if currentDownload.currentFile}&nbsp;·&nbsp;{currentDownload.currentFile}{/if}{#if currentDownload.totalFiles && currentDownload.totalFiles > 1}&nbsp;({currentDownload.fileIndex || 1}/{currentDownload.totalFiles}){/if}
                 {:else if isScanning}
                   {currentDownload.isTorrent ? 'Поиск пиров и метаданных...' : 'Проверка файлов...'}
                 {:else if isDownloading}
@@ -873,8 +897,12 @@
             </div>
 
             <div class="flex items-center gap-3 shrink-0 text-[11px] text-subtle">
-              <span>{formatBytesRu(currentDownload.downloadedBytes)} / {formatBytesRu(currentDownload.totalBytes)}</span>
-              {#if isDownloading && currentDownload.etaSeconds > 0}
+              {#if isExtracting && currentDownload.totalBytes <= 0}
+                <span>Обработка файлов...</span>
+              {:else}
+                <span>{formatBytesRu(currentDownload.downloadedBytes)} / {formatBytesRu(currentDownload.totalBytes)}</span>
+              {/if}
+              {#if (isDownloading || isExtracting) && currentDownload.etaSeconds > 0}
                 <span class="text-muted">Осталось {formatEta(currentDownload.etaSeconds)}</span>
               {/if}
             </div>
@@ -882,8 +910,8 @@
 
           <div class="h-1.5 w-full bg-white/[0.06] rounded-full overflow-hidden">
             <div
-              class="h-full rounded-full transition-all duration-300 {progressBarClass}"
-              style="width: {percent}%"
+              class="h-full rounded-full transition-all duration-300 {progressBarClass} {isExtracting && (currentDownload.progressPercent || 0) <= 0 ? 'animate-pulse w-full' : ''}"
+              style={isExtracting && (currentDownload.progressPercent || 0) <= 0 ? undefined : `width: ${percent}%`}
             ></div>
           </div>
         </div>
@@ -991,9 +1019,12 @@
                       {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : qItem.isP2p ? 'P2P' : 'FTP'}
                     </span>
                   </div>
-                  {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.localPath}
+                  {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.status === 'extracting' || qItem.localPath}
                     <div class="flex items-center gap-1.5 text-[11.5px] font-mono text-white/35 truncate mt-0.5" title={qItem.localPath}>
-                      {#if qItem.status === 'paused'}
+                      {#if qItem.status === 'extracting'}
+                        <span class="text-emerald-400/90 font-sans shrink-0">Распаковка</span>
+                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                      {:else if qItem.status === 'paused'}
                         <span class="text-amber-400/80 font-sans shrink-0">Пауза</span>
                         {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
                       {:else if qItem.status === 'failed'}

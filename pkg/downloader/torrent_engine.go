@@ -3,6 +3,7 @@ package downloader
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"gamevault/pkg/config"
+	_ "gamevault/pkg/downloader/classicfileio"
 	"gamevault/pkg/geoip"
 
 	"github.com/anacrolix/torrent"
@@ -89,10 +91,6 @@ type TorrentEngine struct {
 	torrents         map[string]*torrent.Torrent // downloadID -> Torrent
 	infoHashOwners   map[infohash.T]string     // infohash -> owning downloadID
 	completionStores sync.Map                    // downloadID -> storage.PieceCompletion
-}
-
-func getCompletionStore(te *TorrentEngine) *sync.Map {
-	return &te.completionStores
 }
 
 // NewTorrentEngine initializes a background BitTorrent client with dynamic speed limiter
@@ -218,6 +216,12 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 	}, nil
 }
 
+var windowsReservedNames = map[string]struct{}{
+	"CON": {}, "PRN": {}, "AUX": {}, "NUL": {},
+	"COM1": {}, "COM2": {}, "COM3": {}, "COM4": {}, "COM5": {}, "COM6": {}, "COM7": {}, "COM8": {}, "COM9": {},
+	"LPT1": {}, "LPT2": {}, "LPT3": {}, "LPT4": {}, "LPT5": {}, "LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
+}
+
 // SanitizeFilename strips or replaces characters illegal in Windows and cross-platform
 // filenames (< > : " / \ | ? * and ASCII control characters 0-31), trims trailing spaces and dots,
 // collapses multiple spaces, and guards against Windows reserved device names (CON, PRN, etc.).
@@ -242,21 +246,34 @@ func SanitizeFilename(name string) string {
 		return "unnamed"
 	}
 
-	// Check Windows reserved names
+	// Check Windows reserved names (both bare e.g. "CON" and with extension e.g. "CON.txt")
 	baseUpper := strings.ToUpper(cleaned)
-	reserved := []string{
-		"CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+	if dot := strings.IndexByte(baseUpper, '.'); dot >= 0 {
+		baseUpper = baseUpper[:dot]
 	}
-	for _, res := range reserved {
-		if baseUpper == res || strings.HasPrefix(baseUpper, res+".") {
-			cleaned = "_" + cleaned
-			break
-		}
+	if _, reserved := windowsReservedNames[baseUpper]; reserved {
+		cleaned = "_" + cleaned
 	}
 
 	return cleaned
+}
+
+func torrentFilePath(opts storage.FilePathMakerOpts) string {
+	var parts []string
+	if opts.Info != nil && opts.Info.BestName() != metainfo.NoName && strings.TrimSpace(opts.Info.BestName()) != "" {
+		parts = append(parts, TorrentRootName(opts.Info.BestName()))
+	} else if opts.File == nil || len(opts.File.BestPath()) == 0 {
+		parts = append(parts, "unnamed")
+	}
+	if opts.File != nil {
+		for _, comp := range opts.File.BestPath() {
+			parts = append(parts, SanitizeFilename(comp))
+		}
+	}
+	if len(parts) == 0 {
+		return "unnamed"
+	}
+	return filepath.Join(parts...)
 }
 
 // TorrentRootName resolves the sanitized root file or directory name used by both
@@ -320,6 +337,75 @@ func (s *openingPieceStore) Set(key metainfo.PieceKey, complete bool) error {
 	return s.PieceCompletion.Set(key, complete)
 }
 
+var storageRetryBackoffs = []time.Duration{
+	50 * time.Millisecond,
+	150 * time.Millisecond,
+	300 * time.Millisecond,
+}
+
+type retryWritePiece struct {
+	storage.PieceImpl
+	isTransient func(error) bool
+	backoffs    []time.Duration
+}
+
+type retryWritePieceWriterTo struct {
+	retryWritePiece
+	wt io.WriterTo
+}
+
+func (p retryWritePieceWriterTo) WriteTo(w io.Writer) (int64, error) {
+	return p.wt.WriteTo(w)
+}
+
+func wrapRetryWritePiece(p storage.PieceImpl, isTransient func(error) bool, backoffs []time.Duration) storage.PieceImpl {
+	if p == nil {
+		return nil
+	}
+	wrapped := retryWritePiece{
+		PieceImpl:   p,
+		isTransient: isTransient,
+		backoffs:    backoffs,
+	}
+	if wt, ok := p.(io.WriterTo); ok {
+		return retryWritePieceWriterTo{
+			retryWritePiece: wrapped,
+			wt:              wt,
+		}
+	}
+	return wrapped
+}
+
+func (p retryWritePiece) WriteAt(b []byte, off int64) (int, error) {
+	n, err := p.PieceImpl.WriteAt(b, off)
+	if err == nil || p.isTransient == nil || !p.isTransient(err) {
+		return n, err
+	}
+	for _, wait := range p.backoffs {
+		time.Sleep(wait)
+		n, err = p.PieceImpl.WriteAt(b, off)
+		if err == nil || !p.isTransient(err) {
+			return n, err
+		}
+	}
+	return n, err
+}
+
+func (p retryWritePiece) MarkComplete() error {
+	err := p.PieceImpl.MarkComplete()
+	if err == nil || p.isTransient == nil || !p.isTransient(err) {
+		return err
+	}
+	for _, wait := range p.backoffs {
+		time.Sleep(wait)
+		err = p.PieceImpl.MarkComplete()
+		if err == nil || !p.isTransient(err) {
+			return err
+		}
+	}
+	return err
+}
+
 func (s resumableFileStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
 	// Each open has its own guard. Once the handle is published, failed
 	// verification and missing or truncated files must invalidate pieces.
@@ -328,6 +414,12 @@ func (s resumableFileStorage) OpenTorrent(ctx context.Context, info *metainfo.In
 	s.PieceCompletion = store
 	handle, err := storage.NewFileOpts(s.NewFileClientOpts).OpenTorrent(ctx, info, hash)
 	store.opening.Store(false)
+	if err == nil && handle.Piece != nil {
+		origPiece := handle.Piece
+		handle.Piece = func(p metainfo.Piece) storage.PieceImpl {
+			return wrapRetryWritePiece(origPiece(p), isTransientStorageWriteErr, storageRetryBackoffs)
+		}
+	}
 	return handle, err
 }
 
@@ -407,40 +499,26 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 		log.Printf("[Torrent] [%s] Failed to open piece-completion DB, falling back to in-memory: %v", downloadID, err)
 		completion = storage.NewMapPieceCompletion()
 	}
-	getCompletionStore(te).Store(downloadID, completion)
+	te.completionStores.Store(downloadID, completion)
 
 	spec.Trackers = mergeTrackerTiers(spec.Trackers, PublicTier1Trackers)
 	spec.Storage = resumableFileStorage{storage.NewFileClientOpts{
 		ClientBaseDir:   destDir,
 		PieceCompletion: completion,
-		FilePathMaker: func(opts storage.FilePathMakerOpts) string {
-			var parts []string
-			if opts.Info.BestName() != metainfo.NoName && strings.TrimSpace(opts.Info.BestName()) != "" {
-				parts = append(parts, TorrentRootName(opts.Info.BestName()))
-			} else if len(opts.File.BestPath()) == 0 {
-				parts = append(parts, "unnamed")
-			}
-			for _, comp := range opts.File.BestPath() {
-				parts = append(parts, SanitizeFilename(comp))
-			}
-			if len(parts) == 0 {
-				return "unnamed"
-			}
-			return filepath.Join(parts...)
-		},
+		FilePathMaker:   torrentFilePath,
 	}}
 
 	t, isNew, err := te.client.AddTorrentSpec(spec)
 	if err != nil {
 		completion.Close()
-		getCompletionStore(te).Delete(downloadID)
+		te.completionStores.Delete(downloadID)
 		return nil, fmt.Errorf("failed to add torrent spec: %w", err)
 	}
 	if !isNew {
 		// Safety guard: another copy existed in client with different storage; close unused handle
 		// and re-register merged trackers.
 		completion.Close()
-		getCompletionStore(te).Delete(downloadID)
+		te.completionStores.Delete(downloadID)
 		t.AddTrackers(spec.Trackers)
 	}
 
@@ -567,17 +645,9 @@ func (te *TorrentEngine) SetSpeedLimit(kbps int) {
 	if te.dlShared != nil {
 		te.dlShared.SetLimit(kbps)
 	} else if te.rateLimiter != nil {
-		if kbps <= 0 {
-			te.rateLimiter.SetLimit(rate.Inf)
-			te.rateLimiter.SetBurst(16 * 1024 * 1024)
-		} else {
-			burst := kbps * 1024 * 2
-			if burst < 4*1024*1024 {
-				burst = 4 * 1024 * 1024
-			}
-			te.rateLimiter.SetLimit(rate.Limit(kbps * 1024))
-			te.rateLimiter.SetBurst(burst)
-		}
+		lim, burst := computeLimiterParams(kbps)
+		te.rateLimiter.SetLimit(lim)
+		te.rateLimiter.SetBurst(burst)
 	}
 	if kbps <= 0 {
 		log.Printf("[Torrent] Download speed limit set to unlimited (Burst: 16 MB)")
@@ -617,14 +687,13 @@ func (te *TorrentEngine) Close() error {
 		te.client = nil
 	}
 
-	cs := getCompletionStore(te)
-	cs.Range(func(key, val any) bool {
+	te.completionStores.Range(func(key, val any) bool {
 		if c, ok := val.(storage.PieceCompletion); ok {
 			if err := c.Close(); err != nil {
 				errs = append(errs, err)
 			}
 		}
-		cs.Delete(key)
+		te.completionStores.Delete(key)
 		return true
 	})
 
@@ -686,7 +755,7 @@ func (te *TorrentEngine) EnforceCountryFilterOnActivePeers() int {
 
 // closeCompletion closes the PieceCompletion handle for a single download ID.
 func (te *TorrentEngine) closeCompletion(downloadID string) {
-	if val, ok := getCompletionStore(te).LoadAndDelete(downloadID); ok {
+	if val, ok := te.completionStores.LoadAndDelete(downloadID); ok {
 		if c, ok := val.(storage.PieceCompletion); ok {
 			_ = c.Close()
 		}

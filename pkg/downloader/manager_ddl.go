@@ -1,15 +1,12 @@
 package downloader
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"gamevault/pkg/database"
 	"gamevault/pkg/downloader/ddl"
 )
 
@@ -18,21 +15,11 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 	log.Printf("[Downloader] [%s] Starting DDL file hoster transfer (Host: %s, URIs: %d)...",
 		task.GameTitle, task.DDLHost, len(task.URIs))
 
-	task.mu.Lock()
-	if task.deleted.Load() {
-		task.mu.Unlock()
+	ctx, cancel, gen, ok := dm.beginTaskExecution(task, StatusScanning)
+	if !ok {
 		return
 	}
-	if task.cancelFunc != nil {
-		task.cancelFunc()
-	}
-	gen := task.execGen.Add(1)
-	task.Status = StatusScanning
-	task.ErrorMessage = ""
-	ctx, cancel := context.WithCancel(context.Background())
-	task.cancelCtx = ctx
-	task.cancelFunc = cancel
-	task.mu.Unlock()
+	defer cancel()
 
 	dm.emitTaskEvent(task)
 
@@ -44,31 +31,9 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 
 		task.mu.RLock()
 		status := task.Status
-		errMsg := task.ErrorMessage
 		task.mu.RUnlock()
 
-		dlBytes := task.DownloadedBytes.Load()
-		if status == StatusCompleted && task.TotalBytes > 0 && dlBytes < task.TotalBytes {
-			dlBytes = task.TotalBytes
-		}
-
-		_ = dm.db.SaveDownloadRecord(database.DownloadRecord{
-			ID:              task.ID,
-			GameID:          task.GameID,
-			GameTitle:       task.GameTitle,
-			RemotePath:      task.RemotePath,
-			LocalPath:       task.LocalPath,
-			TotalBytes:      task.TotalBytes,
-			DownloadedBytes: dlBytes,
-			Status:          string(status),
-			ErrorMessage:    errMsg,
-			IsTorrent:       false,
-			IsDDL:           true,
-			DDLHost:         task.DDLHost,
-			CurrentPart:     int(task.CurrentPart.Load()),
-			TotalParts:      task.TotalParts,
-		})
-
+		dm.saveTaskRecord(task, status)
 		dm.emitTaskEvent(task)
 		dm.notifyListChanged()
 		dm.processQueue() // Auto-start next queued game
@@ -80,6 +45,7 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 	if err != nil {
 		task.mu.Lock()
 		task.Status = StatusFailed
+		task.resetTransferTelemetryLocked()
 		if task.MagnetURI != "" {
 			task.ErrorMessage = fmt.Sprintf("Не удалось запустить DDL (%v). Доступна альтернативная загрузка через торрент.", err)
 		} else {
@@ -107,6 +73,7 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 	if err := os.MkdirAll(task.LocalPath, 0755); err != nil {
 		task.mu.Lock()
 		task.Status = StatusFailed
+		task.resetTransferTelemetryLocked()
 		task.ErrorMessage = fmt.Sprintf("failed to create destination folder: %v", err)
 		task.mu.Unlock()
 		return
@@ -200,7 +167,25 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 		downloadedParts = append(downloadedParts, partSavedPath)
 	}
 
-	// 3. All parts completed successfully!
+	// 3. Automatic extraction before marking completed so progress is visible on Downloads screen
+	if settings.AutoExtractArchives && len(downloadedParts) > 0 {
+		if archivePath := selectPrimaryArchive(downloadedParts); archivePath != "" {
+			if eErr := dm.runTaskExtraction(ctx, task, archivePath, task.LocalPath); eErr != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				task.mu.Lock()
+				task.Status = StatusFailed
+				task.ErrorMessage = fmt.Sprintf("Ошибка распаковки: %v", eErr)
+				task.resetTransferTelemetryLocked()
+				task.mu.Unlock()
+				log.Printf("[Downloader] ERROR: [%s] Archive extraction failed: %v", task.GameTitle, eErr)
+				return
+			}
+		}
+	}
+
+	// 4. All parts downloaded (and extracted if applicable)
 	task.mu.Lock()
 	task.Status = StatusCompleted
 	if task.TotalBytes > 0 {
@@ -213,25 +198,6 @@ func (dm *DownloadManager) executeDDLDownload(task *DownloadTask) {
 	task.mu.Unlock()
 	log.Printf("[Downloader] [%s] All %d parts successfully downloaded to %s",
 		task.GameTitle, task.TotalParts, task.LocalPath)
-
-	// 4. Automatic extraction if configured
-	if settings.AutoExtractArchives && len(downloadedParts) > 0 {
-		firstPart := downloadedParts[0]
-		// Search for .part1.rar / .part01.rar / .part001.rar or fallback to first downloaded archive
-		for _, p := range downloadedParts {
-			lower := strings.ToLower(p)
-			if strings.Contains(lower, ".part1.rar") || strings.Contains(lower, ".part01.rar") || strings.Contains(lower, ".part001.rar") {
-				firstPart = p
-				break
-			}
-		}
-		go func(archivePath, destDir string) {
-			time.Sleep(500 * time.Millisecond)
-			if eErr := ExtractArchive(archivePath, destDir); eErr != nil {
-				log.Printf("[Downloader] [%s] Auto-extract notice: %v", task.GameTitle, eErr)
-			}
-		}(firstPart, task.LocalPath)
-	}
 }
 
 // orderPartMirrors places preferred hoster mirror first, followed by others ordered by rank

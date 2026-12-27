@@ -11,7 +11,7 @@ var chunkBufferPool = sync.Pool{
 	},
 }
 
-// GetChunkBuffer retrieves a 256KB buffer from the pool
+// GetChunkBuffer retrieves a 512KB buffer from the pool
 func GetChunkBuffer() *[]byte {
 	return chunkBufferPool.Get().(*[]byte)
 }

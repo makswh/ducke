@@ -31,6 +31,7 @@ type DownloadManager struct {
 	scraper                *TrackerScraper
 	ticker                 *time.Ticker
 	stopTicker             chan struct{}
+	shutdownOnce           sync.Once
 	torrentMetadataTimeout time.Duration
 }
 
@@ -186,17 +187,22 @@ func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, st
 func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	dlBytes := t.DownloadedBytes.Load()
+	if status == StatusCompleted && t.TotalBytes > 0 && dlBytes < t.TotalBytes {
+		dlBytes = t.TotalBytes
+	}
 	return database.DownloadRecord{
-		ID:              t.ID,
-		GameID:          t.GameID,
-		GameTitle:       t.GameTitle,
-		RemotePath:      t.RemotePath,
-		LocalPath:       t.LocalPath,
-		TotalBytes:      t.TotalBytes,
-		DownloadedBytes: t.DownloadedBytes.Load(),
-		Status:          string(status),
-		IsTorrent:       t.IsTorrent,
-		MagnetURI:       t.MagnetURI,
+		ID:                    t.ID,
+		GameID:                t.GameID,
+		GameTitle:             t.GameTitle,
+		RemotePath:            t.RemotePath,
+		LocalPath:             t.LocalPath,
+		TotalBytes:            t.TotalBytes,
+		DownloadedBytes:       dlBytes,
+		Status:                string(status),
+		ErrorMessage:          t.ErrorMessage,
+		IsTorrent:             t.IsTorrent,
+		MagnetURI:             t.MagnetURI,
 		IsDDL:                 t.IsDDL,
 		DDLHost:               t.DDLHost,
 		CurrentPart:           int(t.CurrentPart.Load()),
@@ -206,6 +212,13 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 		CommunityShareID:      t.CommunityShareID,
 		CommunityManifestHash: t.CommunityManifestHash,
 	}
+}
+
+func (dm *DownloadManager) saveTaskRecord(task *DownloadTask, status DownloadStatus) {
+	if dm.db == nil || task == nil {
+		return
+	}
+	_ = dm.db.SaveDownloadRecord(task.ToRecord(status))
 }
 
 // GetTasks returns point-in-time snapshots of all tasks for UI queries
@@ -285,66 +298,78 @@ func (dm *DownloadManager) DeleteTask(downloadID string, removeFiles bool) error
 
 // GetTorrentSeedsBatch queries live or cached seed counts for a batch of torrent variants
 func (dm *DownloadManager) GetTorrentSeedsBatch(ctx context.Context, queries []TorrentSeedQuery) map[int64]TorrentSeedResult {
-	if dm.scraper == nil {
-		dm.scraper = NewTrackerScraper()
+	dm.tasksMu.RLock()
+	scraper := dm.scraper
+	dm.tasksMu.RUnlock()
+	if scraper == nil {
+		dm.tasksMu.Lock()
+		if dm.scraper == nil {
+			dm.scraper = NewTrackerScraper()
+		}
+		scraper = dm.scraper
+		dm.tasksMu.Unlock()
 	}
-	return dm.scraper.ScrapeBatch(ctx, queries)
+	return scraper.ScrapeBatch(ctx, queries)
 }
 
 // Shutdown stops telemetry, cancels all active tasks to flush files, and cleanly closes the torrent engine
 func (dm *DownloadManager) Shutdown() {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[Downloader] Recovered from panic in Shutdown: %v", r)
-		}
-	}()
+	dm.shutdownOnce.Do(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[Downloader] Recovered from panic in Shutdown: %v", r)
+			}
+		}()
 
-	select {
-	case <-dm.stopTicker:
-	default:
-		close(dm.stopTicker)
-	}
-	if dm.ticker != nil {
-		dm.ticker.Stop()
-	}
-
-	dm.tasksMu.RLock()
-	cancels := make([]context.CancelFunc, 0, len(dm.tasks))
-	var activeTorrents []*DownloadTask
-	for _, task := range dm.tasks {
-		if task.deleted.Swap(true) {
-			continue
-		}
-		task.mu.RLock()
-		if task.IsTorrent && task.Status == StatusDownloading {
-			activeTorrents = append(activeTorrents, task)
-		}
-		if task.cancelFunc != nil {
-			cancels = append(cancels, task.cancelFunc)
-		}
-		task.mu.RUnlock()
-	}
-	dm.tasksMu.RUnlock()
-
-	for _, cancel := range cancels {
-		cancel()
-	}
-
-	// Shutdown suppresses the worker's deferred save. Capture the latest
-	// engine count before closing storage, even between telemetry ticks.
-	for _, task := range activeTorrents {
-		downloaded := task.DownloadedBytes.Load()
-		if dm.torrentEngine != nil {
-			if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil && t.Info() != nil {
-				downloaded = t.BytesCompleted()
+		if dm.stopTicker != nil {
+			select {
+			case <-dm.stopTicker:
+			default:
+				close(dm.stopTicker)
 			}
 		}
-		dm.saveTorrentProgress(task.ID, downloaded, true)
-	}
-
-	if dm.torrentEngine != nil {
-		if err := dm.torrentEngine.Close(); err != nil {
-			log.Printf("[Downloader] Torrent shutdown: %v", err)
+		if dm.ticker != nil {
+			dm.ticker.Stop()
 		}
-	}
+
+		dm.tasksMu.RLock()
+		cancels := make([]context.CancelFunc, 0, len(dm.tasks))
+		var activeTorrents []*DownloadTask
+		for _, task := range dm.tasks {
+			if task.deleted.Swap(true) {
+				continue
+			}
+			task.mu.RLock()
+			if task.IsTorrent && task.Status == StatusDownloading {
+				activeTorrents = append(activeTorrents, task)
+			}
+			if task.cancelFunc != nil {
+				cancels = append(cancels, task.cancelFunc)
+			}
+			task.mu.RUnlock()
+		}
+		dm.tasksMu.RUnlock()
+
+		for _, cancel := range cancels {
+			cancel()
+		}
+
+		// Shutdown suppresses the worker's deferred save. Capture the latest
+		// engine count before closing storage, even between telemetry ticks.
+		for _, task := range activeTorrents {
+			downloaded := task.DownloadedBytes.Load()
+			if dm.torrentEngine != nil {
+				if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil && t.Info() != nil {
+					downloaded = t.BytesCompleted()
+				}
+			}
+			dm.saveTorrentProgress(task.ID, downloaded, true)
+		}
+
+		if dm.torrentEngine != nil {
+			if err := dm.torrentEngine.Close(); err != nil {
+				log.Printf("[Downloader] Torrent shutdown: %v", err)
+			}
+		}
+	})
 }

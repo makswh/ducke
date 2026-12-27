@@ -28,7 +28,7 @@ export interface DownloadItem {
   speedDisplay: string;
   etaSeconds: number;
   etaDisplay: string;
-  status: 'queued' | 'scanning' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  status: 'queued' | 'scanning' | 'downloading' | 'extracting' | 'paused' | 'completed' | 'failed' | 'cancelled';
   currentFile: string;
   fileIndex?: number;
   totalFiles?: number;
@@ -98,7 +98,9 @@ class DownloadsStore {
   get currentDownload(): DownloadItem | null {
     const list = this.safeActiveDownloads;
     if (list.length === 0) return null;
-    const active = list.find((d) => d.status === 'downloading' || d.status === 'scanning');
+    const active = list.find(
+      (d) => d.status === 'downloading' || d.status === 'scanning' || d.status === 'extracting'
+    );
     return active || list[0];
   }
 
@@ -125,7 +127,11 @@ class DownloadsStore {
 
   get activeCount(): number {
     return this.safeActiveDownloads.filter(
-      (d) => d.status === 'downloading' || d.status === 'scanning' || d.status === 'queued'
+      (d) =>
+        d.status === 'downloading' ||
+        d.status === 'scanning' ||
+        d.status === 'extracting' ||
+        d.status === 'queued'
     ).length;
   }
 
@@ -293,7 +299,12 @@ class DownloadsStore {
   isGameDownloading(game: GameEntity | null): boolean {
     const dl = this.getDownloadForGame(game);
     if (!dl) return false;
-    return dl.status === 'downloading' || dl.status === 'scanning' || dl.status === 'queued';
+    return (
+      dl.status === 'downloading' ||
+      dl.status === 'scanning' ||
+      dl.status === 'extracting' ||
+      dl.status === 'queued'
+    );
   }
 
   isGameInstalled(game: GameEntity | null): boolean {

@@ -244,7 +244,9 @@
 
   let activeDownloadProgress = $derived.by(() => {
     const list = activeDownloads || [];
-    const downloading = list.find((d) => d && (d.status === 'downloading' || d.status === 'scanning'));
+    const downloading = list.find(
+      (d) => d && (d.status === 'downloading' || d.status === 'scanning' || d.status === 'extracting')
+    );
     if (downloading) {
       return {
         isDownloading: true,
@@ -1152,7 +1154,7 @@
       currentTheme={themeStore.resolvedTheme}
       onToggleTheme={handleQuickToggleTheme}
       downloadPath={settings?.downloadPath || 'C:\\Ducke'}
-      hasActiveDownloads={(activeDownloads || []).some((d) => d && (d.status === 'downloading' || d.status === 'queued'))}
+      hasActiveDownloads={(activeDownloads || []).some((d) => d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued'))}
       hasPausedDownloads={(activeDownloads || []).some((d) => d && d.status === 'paused')}
       onOpenSettingsSubTab={handleOpenSettingsSubTab}
       onOpenFavoritesFilter={handleOpenFavoritesFilter}
@@ -1183,7 +1185,7 @@
         {hasFtpServers}
         {hasTorrentSources}
         {hasFavorites}
-        activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'queued')).length}
+        activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued')).length}
         communityUnreadCount={communityStore.totalUnread}
         isCatalogLoading={isCatalogLoading || isTorrentsLoading}
         showAccentEdge={isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard) || (activeTab !== 'catalog' && activeTab !== 'torrents' && activeTab !== 'favorites' && activeTab !== 'community' && activeTab !== 'settings')}

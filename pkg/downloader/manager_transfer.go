@@ -1,11 +1,11 @@
 package downloader
 
 import (
-	"context"
+	"fmt"
 	"log"
+	"path/filepath"
 
 	"gamevault/pkg/config"
-	"gamevault/pkg/database"
 )
 
 // executeDownload coordinates single-file or directory download for a task via FTP or SFTP
@@ -13,21 +13,11 @@ func (dm *DownloadManager) executeDownload(task *DownloadTask, srvCfg config.Ser
 	log.Printf("[Downloader] [%s] Initializing transfer via %s (%s:%d)...",
 		task.GameTitle, srvCfg.Protocol, srvCfg.Host, srvCfg.Port)
 
-	task.mu.Lock()
-	if task.deleted.Load() {
-		task.mu.Unlock()
+	ctx, cancel, gen, ok := dm.beginTaskExecution(task, StatusScanning)
+	if !ok {
 		return
 	}
-	if task.cancelFunc != nil {
-		task.cancelFunc()
-	}
-	gen := task.execGen.Add(1)
-	task.Status = StatusScanning
-	task.ErrorMessage = ""
-	ctx, cancel := context.WithCancel(context.Background())
-	task.cancelCtx = ctx
-	task.cancelFunc = cancel
-	task.mu.Unlock()
+	defer cancel()
 
 	dm.emitTaskEvent(task)
 
@@ -39,21 +29,9 @@ func (dm *DownloadManager) executeDownload(task *DownloadTask, srvCfg config.Ser
 
 		task.mu.RLock()
 		status := task.Status
-		errMsg := task.ErrorMessage
 		task.mu.RUnlock()
 
-		_ = dm.db.SaveDownloadRecord(database.DownloadRecord{
-			ID:              task.ID,
-			GameID:          task.GameID,
-			GameTitle:       task.GameTitle,
-			RemotePath:      task.RemotePath,
-			LocalPath:       task.LocalPath,
-			TotalBytes:      task.TotalBytes,
-			DownloadedBytes: task.DownloadedBytes.Load(),
-			Status:          string(status),
-			ErrorMessage:    errMsg,
-		})
-
+		dm.saveTaskRecord(task, status)
 		dm.emitTaskEvent(task)
 		dm.notifyListChanged()
 		dm.processQueue() // Auto-start next queued game
@@ -77,26 +55,45 @@ func (dm *DownloadManager) executeDownload(task *DownloadTask, srvCfg config.Ser
 		err = downloadSingleFile(ctx, task, srvCfg, settings.MaxConcurrentFiles, limiter)
 	}
 
-	task.mu.Lock()
-	defer task.mu.Unlock()
-
 	if err != nil {
+		task.mu.Lock()
 		if task.Status != StatusPaused && task.Status != StatusCancelled {
 			task.Status = StatusFailed
 			task.ErrorMessage = err.Error()
+			task.resetTransferTelemetryLocked()
 			log.Printf("[Downloader] ERROR: [%s] Download failed: %v", task.GameTitle, err)
 		} else {
 			log.Printf("[Downloader] [%s] Download stopped with status: %s", task.GameTitle, task.Status)
 		}
+		task.mu.Unlock()
 		return
 	}
 
-	if task.Status == StatusDownloading || task.Status == StatusScanning {
+	if settings.AutoExtractArchives && !task.IsDirectory && isSupportedArchive(task.LocalPath) {
+		destDir := filepath.Dir(task.LocalPath)
+		if eErr := dm.runTaskExtraction(ctx, task, task.LocalPath, destDir); eErr != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			task.mu.Lock()
+			if task.Status != StatusPaused && task.Status != StatusCancelled {
+				task.Status = StatusFailed
+				task.ErrorMessage = fmt.Sprintf("Ошибка распаковки: %v", eErr)
+				task.resetTransferTelemetryLocked()
+			}
+			task.mu.Unlock()
+			log.Printf("[Downloader] ERROR: [%s] Archive extraction failed: %v", task.GameTitle, eErr)
+			return
+		}
+	}
+
+	task.mu.Lock()
+	if task.Status == StatusDownloading || task.Status == StatusScanning || task.Status == StatusExtracting {
 		task.Status = StatusCompleted
 		task.DownloadedBytes.Store(task.TotalBytes)
-		task.speedBytesPerSec.Store(0)
-		task.smoothedSpeed = 0
+		task.resetTransferTelemetryLocked()
 		task.currentFile = ""
 		log.Printf("[Downloader] [%s] Download completed successfully! Total downloaded: %s", task.GameTitle, FormatBytes(task.TotalBytes))
 	}
+	task.mu.Unlock()
 }

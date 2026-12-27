@@ -166,6 +166,14 @@ func (dm *DownloadManager) downloadDDLSegmented(
 	var workerErr error
 	var errOnce sync.Once
 	var stateMu sync.Mutex
+	segCtx, segCancel := context.WithCancel(ctx)
+	defer segCancel()
+	setWorkerErr := func(e error) {
+		errOnce.Do(func() {
+			workerErr = e
+			segCancel()
+		})
+	}
 
 	flushSegmentState := func() {
 		stateMu.Lock()
@@ -207,9 +215,9 @@ func (dm *DownloadManager) downloadDDLSegmented(
 			currentOffset := startOffset + segWritten
 			reqEnd := endOffset - 1
 
-			req, rErr := http.NewRequestWithContext(ctx, http.MethodGet, resolved.DirectURL, nil)
+			req, rErr := http.NewRequestWithContext(segCtx, http.MethodGet, resolved.DirectURL, nil)
 			if rErr != nil {
-				errOnce.Do(func() { workerErr = rErr })
+				setWorkerErr(rErr)
 				return
 			}
 			for k, v := range resolved.Headers {
@@ -219,8 +227,8 @@ func (dm *DownloadManager) downloadDDLSegmented(
 
 			resp, dErr := client.Do(req)
 			if dErr != nil {
-				if ctx.Err() == nil {
-					errOnce.Do(func() { workerErr = dErr })
+				if segCtx.Err() == nil {
+					setWorkerErr(dErr)
 				}
 				return
 			}
@@ -228,9 +236,7 @@ func (dm *DownloadManager) downloadDDLSegmented(
 
 			// Strict 206 Partial Content required so multi-stream workers never overwrite wrong offsets with 200 OK
 			if resp.StatusCode != http.StatusPartialContent {
-				errOnce.Do(func() {
-					workerErr = fmt.Errorf("server returned status %d for range %d-%d (expected 206)", resp.StatusCode, currentOffset, reqEnd)
-				})
+				setWorkerErr(fmt.Errorf("server returned status %d for range %d-%d (expected 206)", resp.StatusCode, currentOffset, reqEnd))
 				return
 			}
 
@@ -240,7 +246,7 @@ func (dm *DownloadManager) downloadDDLSegmented(
 
 			for {
 				select {
-				case <-ctx.Done():
+				case <-segCtx.Done():
 					return
 				default:
 				}
@@ -251,15 +257,13 @@ func (dm *DownloadManager) downloadDDLSegmented(
 					if idx == 0 && segWritten == 0 {
 						trimmed := bytes.TrimSpace(buf[:n])
 						if isErrorPayloadPrefix(trimmed) {
-							errOnce.Do(func() {
-								workerErr = fmt.Errorf("server error response: %s", string(trimmed))
-							})
+							setWorkerErr(fmt.Errorf("server error response: %s", formatErrorPayloadSnippet(trimmed)))
 							return
 						}
 					}
 
 					if task.limiter != nil {
-						if wErr := task.limiter.Wait(ctx, int64(n)); wErr != nil {
+						if wErr := task.limiter.Wait(segCtx, int64(n)); wErr != nil {
 							return
 						}
 					}
@@ -271,7 +275,7 @@ func (dm *DownloadManager) downloadDDLSegmented(
 					}
 					if n > 0 {
 						if _, wErr := destFile.WriteAt(buf[:n], currentOffset); wErr != nil {
-							errOnce.Do(func() { workerErr = wErr })
+							setWorkerErr(wErr)
 							return
 						}
 						currentOffset += int64(n)
@@ -289,15 +293,13 @@ func (dm *DownloadManager) downloadDDLSegmented(
 					if readErr == io.EOF {
 						expectedSegBytes := endOffset - startOffset
 						if segWritten < expectedSegBytes {
-							errOnce.Do(func() {
-								workerErr = fmt.Errorf("segment %d stream prematurely ended: received %d of %d bytes: %w",
-									idx, segWritten, expectedSegBytes, io.ErrUnexpectedEOF)
-							})
+							setWorkerErr(fmt.Errorf("segment %d stream prematurely ended: received %d of %d bytes: %w",
+								idx, segWritten, expectedSegBytes, io.ErrUnexpectedEOF))
 						}
 						break
 					}
-					if ctx.Err() == nil {
-						errOnce.Do(func() { workerErr = readErr })
+					if segCtx.Err() == nil {
+						setWorkerErr(readErr)
 					}
 					return
 				}
@@ -421,7 +423,7 @@ func (dm *DownloadManager) downloadDDLStream(
 				if isErrorPayloadPrefix(trimmed) {
 					_ = outFile.Close()
 					_ = os.Remove(localPath)
-					return fmt.Errorf("server error response: %s", string(trimmed))
+					return fmt.Errorf("server error response: %s", formatErrorPayloadSnippet(trimmed))
 				}
 			}
 
@@ -457,6 +459,15 @@ func (dm *DownloadManager) downloadDDLStream(
 	}
 
 	return nil
+}
+
+func formatErrorPayloadSnippet(trimmed []byte) string {
+	const maxLen = 256
+	collapsed := strings.Join(strings.Fields(string(trimmed)), " ")
+	if len(collapsed) <= maxLen {
+		return collapsed
+	}
+	return collapsed[:maxLen] + "…"
 }
 
 func isErrorPayloadPrefix(trimmed []byte) bool {

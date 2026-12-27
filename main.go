@@ -12,6 +12,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+
+	_ "gamevault/pkg/downloader/classicfileio"
 )
 
 //go:embed all:frontend/dist

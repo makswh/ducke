@@ -1667,8 +1667,9 @@
   });
 
   let isDownloading = $derived(
-    (activeGameDownload && (activeGameDownload.status === 'downloading' || activeGameDownload.status === 'queued' || activeGameDownload.status === 'scanning' || activeGameDownload.status === 'paused')) ||
+    (activeGameDownload && (activeGameDownload.status === 'downloading' || activeGameDownload.status === 'extracting' || activeGameDownload.status === 'queued' || activeGameDownload.status === 'scanning' || activeGameDownload.status === 'paused')) ||
     pageDetails?.downloadStatus === 'downloading' ||
+    pageDetails?.downloadStatus === 'extracting' ||
     pageDetails?.downloadStatus === 'queued' ||
     pageDetails?.downloadStatus === 'scanning' ||
     pageDetails?.downloadStatus === 'paused'
@@ -1677,7 +1678,7 @@
   let isDownloadCompleted = $derived(
     (activeGameDownload && activeGameDownload.status === 'completed') ||
     downloadsStore.isGameInstalled(pageDetails?.game || game) ||
-    (!!pageDetails?.isInstalled && pageDetails?.downloadStatus !== 'cancelled' && pageDetails?.downloadStatus !== 'failed' && pageDetails?.downloadStatus !== 'downloading' && pageDetails?.downloadStatus !== 'queued' && pageDetails?.downloadStatus !== 'scanning' && pageDetails?.downloadStatus !== 'paused') ||
+    (!!pageDetails?.isInstalled && pageDetails?.downloadStatus !== 'cancelled' && pageDetails?.downloadStatus !== 'failed' && pageDetails?.downloadStatus !== 'downloading' && pageDetails?.downloadStatus !== 'extracting' && pageDetails?.downloadStatus !== 'queued' && pageDetails?.downloadStatus !== 'scanning' && pageDetails?.downloadStatus !== 'paused') ||
     pageDetails?.downloadStatus === 'completed'
   );
 
@@ -2372,6 +2373,9 @@
                         {:else if dlStatus === 'queued'}
                           <Clock class="w-4 h-4 text-white/55" />
                           <span>В очереди</span>
+                        {:else if dlStatus === 'extracting'}
+                          <RefreshCw class="w-4 h-4 text-emerald-400 animate-spin" />
+                          <span>Распаковка...</span>
                         {:else if dlStatus === 'scanning'}
                           <RefreshCw class="w-4 h-4 text-accent animate-spin" />
                           <span>Метаданные...</span>

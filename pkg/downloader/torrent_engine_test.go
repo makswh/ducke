@@ -1,9 +1,14 @@
 package downloader
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -11,6 +16,7 @@ import (
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 )
 
 func TestTorrentEngine_LifecycleAndTrackers(t *testing.T) {
@@ -298,6 +304,166 @@ func TestTorrentEngine_CountryFilterBlocksDisallowedPeers(t *testing.T) {
 	}
 	if !filter.IsIPBlocked(net.ParseIP("77.88.55.80")) {
 		t.Fatal("expected RU IP to be blocked when only KZ is allowed")
+	}
+}
+
+func TestWindowsTorrentStorageUsesClassicFileIO(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific classicFileIo handle check")
+	}
+	if got := os.Getenv("TORRENT_STORAGE_DEFAULT_FILE_IO"); got != "classic" {
+		t.Fatalf("TORRENT_STORAGE_DEFAULT_FILE_IO = %q, want %q", got, "classic")
+	}
+
+	dir := t.TempDir()
+	const pieceSize = 16384
+	info := &metainfo.Info{
+		Name:        "sample.bin",
+		Length:      pieceSize,
+		PieceLength: pieceSize,
+		Pieces:      make([]byte, 20),
+	}
+	handle, err := resumableFileStorage{storage.NewFileClientOpts{
+		ClientBaseDir:   dir,
+		PieceCompletion: storage.NewMapPieceCompletion(),
+	}}.OpenTorrent(context.Background(), info, metainfo.Hash{1})
+	if err != nil {
+		t.Fatalf("OpenTorrent failed: %v", err)
+	}
+	defer func() { _ = handle.Close() }()
+
+	piece := handle.Piece(info.Piece(0))
+	payload := bytes.Repeat([]byte("a"), 128)
+	if n, err := piece.WriteAt(payload, 0); err != nil || n != len(payload) {
+		t.Fatalf("WriteAt = (%d, %v), want (%d, nil)", n, err, len(payload))
+	}
+
+	// Under classicFileIo, WriteAt closes the file handle immediately so os.Remove succeeds
+	// before handle.Close(). Under mmapFileIo, the open mapping causes a sharing violation.
+	partPath := filepath.Join(dir, "sample.bin.part")
+	if err := os.Remove(partPath); err != nil {
+		t.Fatalf("expected .part file to be unlocked after WriteAt (classicFileIo), remove failed: %v", err)
+	}
+}
+
+type stubPieceImpl struct {
+	writeFn func(p []byte, off int64) (int, error)
+	markFn  func() error
+}
+
+func (s *stubPieceImpl) ReadAt([]byte, int64) (int, error)  { return 0, io.EOF }
+func (s *stubPieceImpl) WriteAt(p []byte, off int64) (int, error) {
+	return s.writeFn(p, off)
+}
+func (s *stubPieceImpl) MarkComplete() error          { return s.markFn() }
+func (s *stubPieceImpl) MarkNotComplete() error       { return nil }
+func (s *stubPieceImpl) Completion() storage.Completion { return storage.Completion{} }
+
+type stubPieceImplWriterTo struct {
+	stubPieceImpl
+	writeToFn func(w io.Writer) (int64, error)
+}
+
+func (s *stubPieceImplWriterTo) WriteTo(w io.Writer) (int64, error) {
+	return s.writeToFn(w)
+}
+
+func TestRetryWritePieceTransientRecovery(t *testing.T) {
+	transientErr := errors.New("transient lock")
+	permanentErr := errors.New("disk full")
+	isTransient := func(err error) bool { return errors.Is(err, transientErr) }
+	backoffs := []time.Duration{time.Millisecond, time.Millisecond}
+
+	// 1. WriteAt retries transient errors and succeeds on attempt 3
+	attempts := 0
+	p := wrapRetryWritePiece(&stubPieceImpl{
+		writeFn: func(b []byte, off int64) (int, error) {
+			attempts++
+			if attempts < 3 {
+				return 0, transientErr
+			}
+			return len(b), nil
+		},
+		markFn: func() error { return nil },
+	}, isTransient, backoffs)
+	if _, ok := p.(io.WriterTo); ok {
+		t.Fatal("wrapped plain PieceImpl must not expose io.WriterTo")
+	}
+	if n, err := p.WriteAt([]byte("hello"), 0); err != nil || n != 5 || attempts != 3 {
+		t.Fatalf("WriteAt transient = (n=%d err=%v attempts=%d), want (5, nil, 3)", n, err, attempts)
+	}
+
+	// 2. WriteAt does NOT retry non-transient errors
+	permAttempts := 0
+	pPerm := wrapRetryWritePiece(&stubPieceImpl{
+		writeFn: func([]byte, int64) (int, error) {
+			permAttempts++
+			return 0, permanentErr
+		},
+		markFn: func() error { return nil },
+	}, isTransient, backoffs)
+	if _, err := pPerm.WriteAt([]byte("x"), 0); !errors.Is(err, permanentErr) || permAttempts != 1 {
+		t.Fatalf("WriteAt permanent = (err=%v attempts=%d), want (disk full, 1)", err, permAttempts)
+	}
+
+	// 3. MarkComplete retries transient errors and succeeds on attempt 2
+	markAttempts := 0
+	pWT := wrapRetryWritePiece(&stubPieceImplWriterTo{
+		stubPieceImpl: stubPieceImpl{
+			writeFn: func(b []byte, _ int64) (int, error) { return len(b), nil },
+			markFn: func() error {
+				markAttempts++
+				if markAttempts < 2 {
+					return transientErr
+				}
+				return nil
+			},
+		},
+		writeToFn: func(w io.Writer) (int64, error) {
+			n, err := w.Write([]byte("ok"))
+			return int64(n), err
+		},
+	}, isTransient, backoffs)
+	if err := pWT.MarkComplete(); err != nil || markAttempts != 2 {
+		t.Fatalf("MarkComplete = (err=%v attempts=%d), want (nil, 2)", err, markAttempts)
+	}
+	wt, ok := pWT.(io.WriterTo)
+	if !ok {
+		t.Fatal("wrapped io.WriterTo PieceImpl must preserve io.WriterTo")
+	}
+	var buf bytes.Buffer
+	if n, err := wt.WriteTo(&buf); err != nil || n != 2 || buf.String() != "ok" {
+		t.Fatalf("WriteTo = (%d, %v, %q), want (2, nil, %q)", n, err, buf.String(), "ok")
+	}
+}
+
+func TestTorrentFilePath(t *testing.T) {
+	// Single-file torrent with illegal Windows characters in name
+	single := torrentFilePath(storage.FilePathMakerOpts{
+		Info: &metainfo.Info{Name: `Game: "Deluxe" / Edition?`},
+		File: &metainfo.FileInfo{},
+	})
+	if single != `Game Deluxe Edition` {
+		t.Fatalf("single file path = %q, want %q", single, `Game Deluxe Edition`)
+	}
+
+	// Multi-file nested torrent
+	nested := torrentFilePath(storage.FilePathMakerOpts{
+		Info: &metainfo.Info{Name: "MyGame"},
+		File: &metainfo.FileInfo{Path: []string{"bin", "CON.exe"}},
+	})
+	wantNested := filepath.Join("MyGame", "bin", "_CON.exe")
+	if nested != wantNested {
+		t.Fatalf("nested file path = %q, want %q", nested, wantNested)
+	}
+
+	// Empty / NoName fallback
+	empty := torrentFilePath(storage.FilePathMakerOpts{
+		Info: &metainfo.Info{Name: metainfo.NoName},
+		File: &metainfo.FileInfo{},
+	})
+	if empty != "unnamed" {
+		t.Fatalf("empty file path = %q, want %q", empty, "unnamed")
 	}
 }
 

@@ -147,7 +147,7 @@
   let activeDownloadingMap = $derived.by(() => {
     const map = new Map<number, any>();
     for (const d of activeDownloads || []) {
-      if (d && (d.status === 'downloading' || d.status === 'queued') && d.gameId) {
+      if (d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued') && d.gameId) {
         map.set(Number(d.gameId), d);
       }
     }

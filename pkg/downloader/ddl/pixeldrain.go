@@ -68,7 +68,7 @@ func (r *PixelDrainResolver) fetchJSON(ctx context.Context, apiURL string, out a
 		return fmt.Errorf("PixelDrain API returned HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDDLAPIResponseBytes))
 	if err != nil {
 		return err
 	}
