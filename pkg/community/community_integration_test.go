@@ -16,12 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/signalproto"
+	"github.com/gorilla/websocket"
+	"github.com/pion/logging"
+	"github.com/pion/transport/v5/vnet"
+	"github.com/zeebo/blake3"
 )
 
 // Minimal in-test signaling hub reusing signalproto directly (avoids importing package main).
@@ -199,6 +201,27 @@ func makeTestService(t *testing.T, name, signalURL string) *CommunityService {
 	return makeTestServiceAtDir(t, t.TempDir(), name, signalURL)
 }
 
+// Opt in to a local virtual LAN on hosts where Windows adapter discovery
+// takes longer than ICE negotiation. The default still exercises native UDP.
+var testLANs sync.Map
+
+func testLAN(t *testing.T) *vnet.Router {
+	t.Helper()
+	if r, ok := testLANs.Load(t); ok {
+		return r.(*vnet.Router)
+	}
+	r, err := vnet.NewRouter(&vnet.RouterConfig{CIDR: "10.42.0.0/24", QueueSize: 16384, LoggerFactory: logging.NewDefaultLoggerFactory()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(); err != nil {
+		t.Fatal(err)
+	}
+	testLANs.Store(t, r)
+	t.Cleanup(func() { testLANs.Delete(t); _ = r.Stop() })
+	return r
+}
+
 func makeTestServiceAtDir(t *testing.T, dir, name, signalURL string) *CommunityService {
 	t.Helper()
 	db, err := database.InitDB(dir)
@@ -220,11 +243,32 @@ func makeTestServiceAtDir(t *testing.T, dir, name, signalURL string) *CommunityS
 	s.Community.CustomSTUNServers = []string{}
 	_ = cfgMgr.SaveSettings(s)
 
-	svc, err := NewCommunityService(dir, db, cfgMgr, nil, nil)
+	svc, err := newCommunityService(dir, db, cfgMgr, nil, nil, testMeshFactory(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return svc
+}
+
+func testMeshFactory(t *testing.T) func(string, meshCallbacks) *MeshManager {
+	t.Helper()
+	factory := NewMeshManager
+	_, useLAN := testLANs.Load(t)
+	if useLAN || os.Getenv("DUCKE_TEST_VNET") == "1" {
+		router := testLAN(t)
+		factory = func(id string, cb meshCallbacks) *MeshManager {
+			n, err := vnet.NewNet(&vnet.NetConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = router.AddNet(n); err != nil {
+				t.Fatal(err)
+			}
+			cb.customNet = n
+			return NewMeshManager(id, cb)
+		}
+	}
+	return factory
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
@@ -1117,6 +1161,19 @@ func TestCommunityE2E_ModerationUnbanKeyRotateAndMessageDelete(t *testing.T) {
 	if err != nil || len(banned) != 1 || banned[0].PeerID != carol.id.PeerID {
 		t.Fatalf("expected carol in banned list, got %+v (err=%v)", banned, err)
 	}
+	// The initial ban list is also empty. Wait for the actual key and
+	// signed revision before allowing the next moderation operation.
+	waitForRevision := func() {
+		want, err := bob.db.GetCommunityRoom(room.RoomID)
+		if err != nil || want == nil {
+			t.Fatal("missing moderator room")
+		}
+		waitUntil(t, 10*time.Second, "owner receives moderator revision", func() bool {
+			got, _ := alice.db.GetCommunityRoom(room.RoomID)
+			return got != nil && got.ManifestVersion == want.ManifestVersion && got.KeyEpoch == want.KeyEpoch && bytes.Equal(got.RoomKey, want.RoomKey)
+		})
+	}
+	waitForRevision()
 	if err := bob.UnbanRoomPeer(room.RoomID, carol.id.PeerID); err != nil {
 		t.Fatalf("bob UnbanRoomPeer failed: %v", err)
 	}
@@ -1124,6 +1181,7 @@ func TestCommunityE2E_ModerationUnbanKeyRotateAndMessageDelete(t *testing.T) {
 	if err != nil || len(bannedAfter) != 0 {
 		t.Fatalf("expected empty banned list after unban, got %+v (err=%v)", bannedAfter, err)
 	}
+	waitForRevision()
 	waitUntil(t, 10*time.Second, "alice receives unban manifest sync", func() bool {
 		b, _ := alice.GetBannedPeers(room.RoomID)
 		return len(b) == 0

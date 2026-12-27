@@ -197,6 +197,7 @@ export class CreateRoomRequest {
  * CreateShareRequest defines parameters to index and publish a local game folder.
  */
 export class CreateShareRequest {
+    "replaceShareId"?: string;
     "roomId": string;
     "localPath": string;
     "title": string;
@@ -241,10 +242,10 @@ export class CreateShareRequest {
      * Creates a new CreateShareRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): CreateShareRequest {
-        const $$createField5_0 = $$createType0;
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
-            $$parsedSource["tags"] = $$createField5_0($$parsedSource["tags"]);
+            $$parsedSource["tags"] = $$createField6_0($$parsedSource["tags"]);
         }
         return new CreateShareRequest($$parsedSource as Partial<CreateShareRequest>);
     }

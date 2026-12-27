@@ -38,17 +38,17 @@ const MediaChunkBytes = 16 * 1024
 
 // CommunityStatus is returned to the UI for the header/settings status indicator.
 type CommunityStatus struct {
-	Enabled         bool   `json:"enabled"`
-	State           string `json:"state"`
-	SignalURL       string `json:"signalUrl"`
-	PeerID          string `json:"peerId"`
-	Nickname        string `json:"nickname"`
-	AvatarHash      string `json:"avatarHash"`
-	TurnEnabled     bool   `json:"turnEnabled"`
-	PublicDir       bool   `json:"publicDir"`
-	ConnectedPeers  int    `json:"connectedPeers"`
-	TotalUnread     int    `json:"totalUnread"`
-	LastError       string `json:"lastError,omitempty"`
+	Enabled        bool   `json:"enabled"`
+	State          string `json:"state"`
+	SignalURL      string `json:"signalUrl"`
+	PeerID         string `json:"peerId"`
+	Nickname       string `json:"nickname"`
+	AvatarHash     string `json:"avatarHash"`
+	TurnEnabled    bool   `json:"turnEnabled"`
+	PublicDir      bool   `json:"publicDir"`
+	ConnectedPeers int    `json:"connectedPeers"`
+	TotalUnread    int    `json:"totalUnread"`
+	LastError      string `json:"lastError,omitempty"`
 }
 
 // PendingTransferDTO describes an active two-step ownership transfer offer for a room.
@@ -185,16 +185,16 @@ type CtrlMessage struct {
 	KnownIDs  []string `json:"knownIds,omitempty"`
 	Envelopes [][]byte `json:"envelopes,omitempty"`
 	// shared folders & chat files
-	ShareID      string          `json:"shareId,omitempty"`
-	FileID       string          `json:"fileId,omitempty"`
-	ManifestHash string          `json:"manifestHash,omitempty"`
-	ShareJSON    []byte          `json:"shareJson,omitempty"`
+	ShareID      string            `json:"shareId,omitempty"`
+	FileID       string            `json:"fileId,omitempty"`
+	ManifestHash string            `json:"manifestHash,omitempty"`
+	ShareJSON    []byte            `json:"shareJson,omitempty"`
 	IsSeeding    bool              `json:"isSeeding,omitempty"`
 	Tombstone    *ShareTombstone   `json:"tombstone,omitempty"`
 	MsgTombstone *MessageTombstone `json:"msgTombstone,omitempty"`
 	ChunkIndex   int               `json:"chunkIndex,omitempty"`
-	TotalChunks  int             `json:"totalChunks,omitempty"`
-	Compressed   bool            `json:"compressed,omitempty"`
+	TotalChunks  int               `json:"totalChunks,omitempty"`
+	Compressed   bool              `json:"compressed,omitempty"`
 	// media requests
 	MediaHash string `json:"mediaHash,omitempty"`
 	// metadata & reviews P2P sync
@@ -306,6 +306,7 @@ type ShareDTO struct {
 
 // CreateShareRequest defines parameters to index and publish a local game folder.
 type CreateShareRequest struct {
+	ReplaceShareID  string   `json:"replaceShareId,omitempty"`
 	RoomID          string   `json:"roomId"`
 	LocalPath       string   `json:"localPath"`
 	Title           string   `json:"title"`

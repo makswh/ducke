@@ -54,7 +54,7 @@ func TestMetadataSyncTrustQuorumAndBanRollback(t *testing.T) {
 	steamSvc := metadata.NewSteamService(db)
 	imgCache := metadata.NewSteamImageCache(dir, db, 128)
 
-	svc, err := NewCommunityService(dir, db, cfgMgr, steamSvc, nil)
+	svc, err := newCommunityService(dir, db, cfgMgr, steamSvc, nil, testMeshFactory(t))
 	if err != nil {
 		t.Fatal(err)
 	}

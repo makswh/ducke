@@ -7,9 +7,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/google/uuid"
 	"gamevault/pkg/database"
+	"github.com/google/uuid"
 )
+
+// ChangeSource hands the same verified file set to another publication after user consent.
+type ChangeSource struct{ Room, Share string }
+
+func (*ChangeSource) Error() string { return "смена источника" }
 
 // P2PProgressUpdate carries live transfer metrics from pkg/community into DownloadManager.
 type P2PProgressUpdate struct {
@@ -277,7 +282,22 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	var err error
 	if isDir {
 		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
-		err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+		for {
+			err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+			next, ok := err.(*ChangeSource)
+			if !ok || ctx.Err() != nil || task.execGen.Load() != myGen {
+				break
+			}
+			roomID, shareID = next.Room, next.Share
+			task.mu.Lock()
+			task.CommunityRoomID = roomID
+			task.CommunityShareID = shareID
+			task.mu.Unlock()
+			if dm.db != nil {
+				_ = dm.db.SaveDownloadRecord(task.ToRecord(StatusDownloading))
+			}
+			dm.emitTaskEvent(task)
+		}
 	} else {
 		log.Printf("[Downloader/P2P] Starting P2P chat file download \"%s\" (file=%s)", task.GameTitle, shareID)
 		err = engine.DownloadChatFile(ctx, shareID, localPath, limiter, progressCb)

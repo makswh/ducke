@@ -1,19 +1,33 @@
 package downloader
 
 import (
+	"log"
 	"time"
 )
+
+const torrentProgressInterval = 5 * time.Second
+
+func (dm *DownloadManager) saveTorrentProgress(id string, downloaded int64, pause bool) {
+	if err := dm.db.SaveTorrentProgress(id, downloaded, pause); err != nil {
+		log.Printf("[Downloader] Failed to save torrent progress for %s: %v", id, err)
+	}
+}
 
 // startMetricsLoop ticks every second to compute smooth speed and stream progress
 func (dm *DownloadManager) startMetricsLoop() {
 	dm.ticker = time.NewTicker(1 * time.Second)
 	go func() {
+		nextSave := time.Now().Add(torrentProgressInterval)
 		for {
 			select {
 			case <-dm.stopTicker:
 				return
-			case <-dm.ticker.C:
-				dm.calculateSpeedAndEmit()
+			case now := <-dm.ticker.C:
+				save := !now.Before(nextSave)
+				if save {
+					nextSave = now.Add(torrentProgressInterval)
+				}
+				dm.collectMetrics(save)
 			}
 		}
 	}()
@@ -21,6 +35,10 @@ func (dm *DownloadManager) startMetricsLoop() {
 
 // calculateSpeedAndEmit snapshots active tasks and invokes external callbacks outside locks
 func (dm *DownloadManager) calculateSpeedAndEmit() {
+	dm.collectMetrics(false)
+}
+
+func (dm *DownloadManager) collectMetrics(save bool) {
 	dm.tasksMu.RLock()
 	taskList := make([]*DownloadTask, 0, len(dm.tasks))
 	for _, task := range dm.tasks {
@@ -91,7 +109,11 @@ func (dm *DownloadManager) calculateSpeedAndEmit() {
 			} else {
 				UpdateTaskMetrics(task, now)
 			}
-			eventsToEmit = append(eventsToEmit, task.ToEvent())
+			event := task.ToEvent()
+			if save && task.IsTorrent && event.Status == StatusDownloading && !task.deleted.Load() {
+				dm.saveTorrentProgress(task.ID, event.DownloadedBytes, false)
+			}
+			eventsToEmit = append(eventsToEmit, event)
 		}
 	}
 

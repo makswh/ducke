@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/pion/webrtc/v4"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
@@ -22,6 +20,8 @@ import (
 	"gamevault/pkg/geoip"
 	"gamevault/pkg/metadata"
 	"gamevault/pkg/signalproto"
+	"github.com/google/uuid"
+	"github.com/pion/webrtc/v4"
 )
 
 // CommunityService coordinates identity, signaling, WebRTC mesh, chat, DMs, shared folders, and P2P transfers.
@@ -41,6 +41,7 @@ type CommunityService struct {
 
 	lamport atomic.Uint64
 	mediaState
+	qualityState
 	metaSync metadataSyncState
 
 	indexMu    sync.Mutex
@@ -94,6 +95,10 @@ func NewCommunityService(
 	steamService *metadata.SteamService,
 	emit func(eventName string, data ...any),
 ) (*CommunityService, error) {
+	return newCommunityService(appDataDir, db, cfg, steamService, emit, NewMeshManager)
+}
+
+func newCommunityService(appDataDir string, db *database.Database, cfg *config.ConfigManager, steamService *metadata.SteamService, emit func(string, ...any), newMesh func(string, meshCallbacks) *MeshManager) (*CommunityService, error) {
 	id, err := crypto.LoadOrCreateIdentity(appDataDir)
 	if err != nil {
 		return nil, err
@@ -135,7 +140,7 @@ func NewCommunityService(
 	}
 	svc.lastNick = settings.Community.Nickname
 
-	svc.mesh = NewMeshManager(id.PeerID, meshCallbacks{
+	svc.mesh = newMesh(id.PeerID, meshCallbacks{
 		getICEServers:     svc.buildICEServers,
 		getLocalBundle:    svc.localBundle,
 		getJoinedRooms:    svc.joinedRendezvousIDs,
@@ -176,7 +181,9 @@ func (s *CommunityService) Start(parentCtx context.Context) {
 		return
 	}
 	s.connectSignal(settings.ActiveSignalingURL)
-	if s.mesh != nil && s.mesh.LocalUDPPort() > 0 {
+	// A virtual socket is not bound to the host. Never request a mapping
+	// on the physical gateway for a port allocated by a test network.
+	if s.mesh != nil && s.mesh.cb.customNet == nil && s.mesh.LocalUDPPort() > 0 {
 		s.natMapper = startUPnPMapper(s.ctx, s.mesh.LocalUDPPort())
 	}
 	_ = s.db.PruneOldShareTombstones(time.Now().Add(-60 * 24 * time.Hour).Unix())
@@ -656,6 +663,7 @@ func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle
 			_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "manifest_sync", RoomID: r.RoomID, Manifest: &m})
 		}
 		go s.requestCatchupSync(peerID, r.RoomID)
+		go s.qualityHello(peerID, r.RoomID)
 		_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "share_list_req", RoomID: r.RoomID})
 	}
 	s.scheduleBackgroundMetadataSync(peerID)
@@ -671,6 +679,8 @@ func (s *CommunityService) onPeerClosed(peerID string) {
 
 func (s *CommunityService) handleCtrl(peerID string, msg CtrlMessage) {
 	switch msg.Type {
+	case "quality_v1":
+		s.qualityReceive(peerID, msg)
 	case "profile_update":
 		s.handleProfileUpdate(peerID, msg.Bundle)
 	case "manifest_sync":
@@ -754,6 +764,9 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 		}
 		signerPub = ed25519.PublicKey(signer.SignPubKey)
 	}
+	// Invitations carry an unsigned placeholder. Its display version must
+	// not suppress the first authenticated version from the room owner.
+	prev.Version = roomRec.ManifestVersion
 	if err := incoming.Verify(&prev, signerPub); err != nil {
 		return
 	}
@@ -766,6 +779,14 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	roomRec.IsPublic = incoming.IsPublic
 	roomRec.UpdatedAt = time.Now().Unix()
 	_ = s.db.UpsertCommunityRoom(*roomRec)
+	for _, peer := range s.mesh.ConnectedRoomPeers(roomRec.RendezvousID) {
+		if incoming.IsModerator(peer) && !prev.IsModerator(peer) {
+			go s.qCatchup(peer, incoming.RoomID)
+		}
+		if incoming.IsModerator(s.id.PeerID) && !prev.IsModerator(s.id.PeerID) {
+			go s.qualityHello(peer, incoming.RoomID)
+		}
+	}
 	for _, banned := range incoming.BannedPeers {
 		s.mesh.DisconnectPeer(banned)
 		if !slices.Contains(prev.BannedPeers, banned) {
@@ -839,12 +860,12 @@ func (s *CommunityService) CreateRoom(req CreateRoomRequest) (*RoomSummaryDTO, e
 		OwnerPubKey:        ownerPubB64,
 		InitialOwnerPubKey: ownerPubB64,
 		Title:              req.Title,
-		Description: req.Description,
-		Tags:        cleanTags(req.Tags),
-		IsPublic:    req.IsPublic,
-		Moderators:  []string{},
-		BannedPeers: []string{},
-		UpdatedAt:   now,
+		Description:        req.Description,
+		Tags:               cleanTags(req.Tags),
+		IsPublic:           req.IsPublic,
+		Moderators:         []string{},
+		BannedPeers:        []string{},
+		UpdatedAt:          now,
 	}
 	manifest.Sign(s.id)
 	mJSON, _ := json.Marshal(manifest)
@@ -959,12 +980,12 @@ func (s *CommunityService) JoinPublicRoom(card signalproto.PublicRoomCard, passw
 		OwnerPubKey:        card.OwnerPubKey,
 		InitialOwnerPubKey: keySeed,
 		Title:              card.Title,
-		Description: card.Description,
-		Tags:        cleanTags(card.Tags),
-		IsPublic:    true,
-		Moderators:  []string{},
-		BannedPeers: []string{},
-		UpdatedAt:   card.UpdatedAt,
+		Description:        card.Description,
+		Tags:               cleanTags(card.Tags),
+		IsPublic:           true,
+		Moderators:         []string{},
+		BannedPeers:        []string{},
+		UpdatedAt:          card.UpdatedAt,
 	}
 	mJSON, _ := json.Marshal(manifest)
 	sigURL := s.cfg.GetSettings().Community.ActiveSignalingURL
@@ -1068,21 +1089,21 @@ func (s *CommunityService) roomRecordToDTO(r database.CommunityRoomRecord) RoomS
 		m.BannedPeers = []string{}
 	}
 	return RoomSummaryDTO{
-		RoomID:       r.RoomID,
-		RendezvousID: r.RendezvousID,
-		SignalURL:    r.SignalURL,
-		Title:        m.Title,
-		Description:  m.Description,
-		Tags:         m.Tags,
-		IsPublic:     r.IsPublic,
-		KeyEpoch:     r.KeyEpoch,
-		OwnerPeerID:  ownerID,
-		Moderators:   m.Moderators,
-		BannedPeers:  m.BannedPeers,
-		OnlineCount:  online,
-		UnreadCount:  r.UnreadCount,
-		IsOwner:      ownerID == s.id.PeerID,
-		IsModerator:  m.IsModerator(s.id.PeerID),
+		RoomID:          r.RoomID,
+		RendezvousID:    r.RendezvousID,
+		SignalURL:       r.SignalURL,
+		Title:           m.Title,
+		Description:     m.Description,
+		Tags:            m.Tags,
+		IsPublic:        r.IsPublic,
+		KeyEpoch:        r.KeyEpoch,
+		OwnerPeerID:     ownerID,
+		Moderators:      m.Moderators,
+		BannedPeers:     m.BannedPeers,
+		OnlineCount:     online,
+		UnreadCount:     r.UnreadCount,
+		IsOwner:         ownerID == s.id.PeerID,
+		IsModerator:     m.IsModerator(s.id.PeerID),
 		IsMeshLarge:     isLarge,
 		UpdatedAt:       r.UpdatedAt,
 		PendingTransfer: s.buildPendingTransferDTO(&m, time.Now().Unix()),

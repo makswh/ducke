@@ -78,6 +78,10 @@ func InitDB(appDir string) (*Database, error) {
 		return nil, fmt.Errorf("database migration failed: %w", err)
 	}
 
+	if err := database.migrateQuality(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return database, nil
 }
 

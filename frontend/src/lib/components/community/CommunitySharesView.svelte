@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RoomQuality from './RoomQuality.svelte';
+  import { quality, pickSources, type Snapshot, type Score } from '../../utils/quality';
   import { untrack } from 'svelte';
   import { Plus, MagnifyingGlass, FolderSimple, Users } from 'phosphor-svelte';
   import { communityStore } from '../../stores/community.svelte';
@@ -16,12 +18,34 @@
   } = $props();
 
   let search = $state('');
+  let combined = $state(false);
+  let sort = $state('');
+  let threshold = $state(0);
+  let trait = $state('');
+  let scores = $state<Record<string,Score>>({});
+  let loadedRoom = $state('');
+  let current = $state<Snapshot>();
+  let room = $derived(communityStore.activeRoomId);
+  let list = $derived(combined && communityStore.publications.length ? communityStore.publications : shares);
+  $effect(()=>{
+    const active=room;
+    const ids=[...new Set([active,...list.map(s=>s.roomId)])].filter(Boolean);
+    communityStore.qualityRevision;
+    let live=true;
+    Promise.all(ids.map(id=>quality(id).catch(()=>undefined))).then(results=>{
+      if(!live)return;
+      current=results[ids.indexOf(active)];
+      loadedRoom=active;
+      scores=Object.assign({},...results.map(v=>v?.Scores));
+    });
+    return ()=>{live=false};
+  });
   let selectedTag = $state('');
   let failedCovers = $state<Record<string, boolean>>({});
 
   let allTags = $derived.by(() => {
     const set = new Set<string>();
-    for (const s of shares) {
+    for (const s of list) {
       for (const t of s.tags || []) set.add(t);
     }
     return Array.from(set).sort();
@@ -29,7 +53,7 @@
 
   let filtered = $derived.by(() => {
     const q = search.trim().toLowerCase();
-    return shares.filter((s) => {
+    const matches=list.filter((s) => {
       if (selectedTag && !(s.tags || []).includes(selectedTag)) return false;
       if (q) {
         const hay = `${s.title} ${s.description} ${s.version} ${(s.tags || []).join(' ')}`.toLowerCase();
@@ -37,6 +61,7 @@
       }
       return true;
     });
+    return pickSources(matches,scores,sort,threshold,trait);
   });
 
   function formatBytes(bytes: number): string {
@@ -65,9 +90,9 @@
   }
 
   $effect(() => {
-    const list = shares;
+    const visible = list;
     untrack(() => {
-      for (const s of list) {
+      for (const s of visible) {
         if (s.customCoverHash && !communityStore.mediaCache[s.customCoverHash]) {
           communityStore.loadMedia(s.customCoverHash);
         }
@@ -124,6 +149,15 @@
   {/if}
 
   <div class="flex-1 overflow-y-auto custom-scrollbar px-6 pb-6">
+    <div class="quality mb-4">
+      <div class="line">
+        <select aria-label="Сортировка" bind:value={sort}><option value="">По умолчанию</option><option value="quality">По качеству</option><option value="count">По числу оценок</option></select>
+        <select aria-label="Рейтинг" bind:value={threshold}><option value={0}>Любая оценка</option>{#each [3,4,4.5,5] as n}<option value={n}>от {n} ★</option>{/each}</select>
+        <select aria-label="Характеристика" bind:value={trait}><option value="">Все характеристики</option>{#each current?.Traits??[] as t}<option>{t}</option>{/each}</select>
+        <label><input type="checkbox" bind:checked={combined} onchange={()=>void communityStore.refreshCrossRoomData()}/> Все комнаты</label>
+      </div>
+      {#if current && loadedRoom===room}{#key room}<RoomQuality data={current} {room}/>{/key}{/if}
+    </div>
     {#if filtered.length === 0}
       <div class="h-full flex flex-col items-center justify-center text-center py-12 text-white/40 gap-2">
         <FolderSimple size={34} class="text-white/15" />
@@ -134,6 +168,7 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-6">
         {#each filtered as share (share.shareId)}
           {@const img = coverFor(share)}
+          {@const sc = scores[share.shareId]}
           {@const showImg = img && !failedCovers[share.shareId]}
           {@const dl = downloadsStore.getDownloadForShare(share.shareId, share.manifestHash)}
           {@const dlPct = dl ? Math.min(100, Math.max(0, dl.progressPercent || 0)) : 0}
@@ -211,6 +246,9 @@
               <h4 class="text-[13.5px] font-medium text-white/90 group-hover:text-white truncate transition-colors">
                 {share.title}
               </h4>
+              <div class="text-xs text-white/60 truncate">{sc?.Count?'★ '+sc.Stars.toFixed(1)+' · '+sc.Count+' оценок':'Нет оценок'} · Отзывы {sc?.Reviews??0}
+                {#if combined} · {communityStore.rooms.find(r=>r.roomId===share.roomId)?.title}{/if}
+              </div>
               <div class="flex items-center justify-between gap-2 text-[11.5px]">
                 <span class="text-white/45 truncate">{subtitleFor(share)}</span>
                 <span class="flex items-center gap-2 text-white/35 font-mono text-[11px] shrink-0 tabular-nums">

@@ -173,7 +173,7 @@
     try {
       const peerId = await AppAPI.ImportCommunityKey(backupPass);
       if (peerId) {
-        showNotice(`Ключ восстановлен (${peerId.slice(0, 12)}…)`, 'success');
+        showNotice(peerId.startsWith('restart:')?'Перезапустите Ducke. Предыдущий профиль сохранён в '+peerId.slice(8):'Профиль восстановлен', 'success');
         backupPass = '';
         await communityStore.refreshAll();
       }
@@ -284,10 +284,10 @@
         <div>
           <span class="text-[13px] text-white/85 font-medium flex items-center gap-1.5">
             <Key size={13} class="text-white/45" />
-            Резервная копия ключа (.ducke-key)
+            Зашифрованная копия профиля, комнат и подтверждений скачивания (.ducke-key)
           </span>
           <span class="text-[11.5px] text-white/40 block mt-0.5">
-            Экспорт или восстановление крипто-идентичности с шифрованием по паролю
+            При импорте другого профиля текущий сохранится с введённым паролем. Замена произойдёт при перезапуске.
           </span>
         </div>
         <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">

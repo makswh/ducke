@@ -1,3 +1,4 @@
+import { compareMessages, mergeMembers, mergeShares, MESSAGE_PAGE_SIZE, prependHistory } from '../utils/communityData';
 import { EventsOn } from '../wails/runtime';
 import * as AppAPI from '../../../bindings/gamevault/app';
 import { playMessageSound, formatNotificationBody } from '../utils/notifySound';
@@ -41,6 +42,8 @@ class CommunityStore {
   roomMembers = $state<RoomMember[]>([]);
   roomShares = $state<ShareDTO[]>([]);
   allShares = $state<ShareDTO[]>([]);
+  publications = $state<ShareDTO[]>([]);
+  qualityRevision = $state(0);
   allMembers = $state<RoomMember[]>([]);
   indexTasks = $state<IndexTaskDTO[]>([]);
   roomUploads = $state<UploadSessionDTO[]>([]);
@@ -167,23 +170,16 @@ class CommunityStore {
       })
       .catch(() => {});
 
+    sub('community:quality:updated', () => { this.qualityRevision++; });
     sub('community:ready', () => {
-      this.retryAttempts = 0;
-      if (this.retryTimer) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-      }
+      this.resetRetry();
       void this.refreshAll();
     });
     sub('community:state', (st: CommunityStatus) => {
       const wasEmpty = !this.status.peerId;
       if (st) this.status = st;
       if (wasEmpty && st?.peerId) {
-        this.retryAttempts = 0;
-        if (this.retryTimer) {
-          clearTimeout(this.retryTimer);
-          this.retryTimer = null;
-        }
+        this.resetRetry();
         void this.refreshRooms();
         void this.refreshDMConversations();
       }
@@ -208,9 +204,7 @@ class CommunityStore {
     sub('community:message', (msg: CommunityMessage) => {
       if (this.activeMode === 'room' && msg.roomId === this.activeRoomId) {
         if (!this.roomMessages.some((m) => m.msgId === msg.msgId)) {
-          this.roomMessages = [...this.roomMessages, msg].sort(
-            (a, b) => a.timestamp - b.timestamp || a.lamportClock - b.lamportClock
-          );
+          this.roomMessages = [...this.roomMessages, msg].sort(compareMessages);
         }
         AppAPI.MarkRoomRead(msg.roomId).catch(() => {});
       } else {
@@ -323,12 +317,16 @@ class CommunityStore {
     await this.refreshAll();
   }
 
-  destroy() {
+  private resetRetry() {
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
     this.retryAttempts = 0;
+  }
+
+  destroy() {
+    this.resetRetry();
     for (const u of this.unsubs) u();
     this.unsubs = [];
     this.initialized = false;
@@ -364,11 +362,7 @@ class CommunityStore {
     }
 
     if (this.status.peerId) {
-      this.retryAttempts = 0;
-      if (this.retryTimer) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-      }
+      this.resetRetry();
     } else if (this.initialized && this.retryAttempts < 15 && !this.retryTimer) {
       this.retryAttempts += 1;
       this.retryTimer = setTimeout(() => {
@@ -424,104 +418,21 @@ class CommunityStore {
     const roomsSnapshot = this.rooms;
     if (roomsSnapshot.length === 0) {
       this.allShares = [];
+      this.publications = [];
       this.allMembers = [];
       return;
     }
     try {
-      const sharePromises = roomsSnapshot.map((r) => (AppAPI as any).GetRoomShares?.(r.roomId));
-      const memberPromises = roomsSnapshot.map((r) => (AppAPI as any).GetRoomMembers?.(r.roomId));
+      const sharePromises = roomsSnapshot.map((r) => AppAPI.GetRoomShares(r.roomId) as Promise<ShareDTO[]>);
+      const memberPromises = roomsSnapshot.map((r) => AppAPI.GetRoomMembers(r.roomId) as Promise<RoomMember[]>);
       const [shareResults, memberResults] = await Promise.all([
         Promise.allSettled(sharePromises),
         Promise.allSettled(memberPromises)
       ]);
 
-      const shareMap = new Map<string, ShareDTO>();
-      for (const res of shareResults) {
-        if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
-        for (const s of res.value as ShareDTO[]) {
-          const key = s.manifestHash || s.shareId;
-          const existing = shareMap.get(key);
-          if (!existing) {
-            shareMap.set(key, {
-              ...s,
-              seederPeerIds: [...(s.seederPeerIds || [])],
-              tags: [...(s.tags || [])]
-            });
-            continue;
-          }
-
-          const seederSet = new Set([...(existing.seederPeerIds || []), ...(s.seederPeerIds || [])]);
-          const tagMap = new Map<string, string>();
-          for (const raw of [...(existing.tags || []), ...(s.tags || [])]) {
-            const trimmed = (raw || '').trim();
-            if (!trimmed) continue;
-            const tKey = trimmed.toLowerCase();
-            if (!tagMap.has(tKey)) tagMap.set(tKey, trimmed);
-          }
-
-          const preferNew =
-            (!existing.localPath && Boolean(s.localPath)) ||
-            ((s.files?.length || 0) > (existing.files?.length || 0) &&
-              Boolean(existing.localPath) === Boolean(s.localPath));
-          const base = preferNew ? s : existing;
-          const other = preferNew ? existing : s;
-
-          const createdA = existing.createdAt > 0 ? existing.createdAt : Infinity;
-          const createdB = s.createdAt > 0 ? s.createdAt : Infinity;
-          const minCreated = Math.min(createdA, createdB);
-
-          shareMap.set(key, {
-            ...base,
-            description: base.description || other.description,
-            version: base.version || other.version,
-            customCoverHash: base.customCoverHash || other.customCoverHash,
-            steamCapsuleUrl: base.steamCapsuleUrl || other.steamCapsuleUrl,
-            steamHeaderUrl: base.steamHeaderUrl || other.steamHeaderUrl,
-            seederPeerIds: Array.from(seederSet),
-            tags: Array.from(tagMap.values()),
-            onlineSeeders: Math.max(existing.onlineSeeders || 0, s.onlineSeeders || 0),
-            createdAt: Number.isFinite(minCreated) ? minCreated : 0,
-            updatedAt: Math.max(existing.updatedAt || 0, s.updatedAt || 0)
-          });
-        }
-      }
-
-      const CONN_RANK: Record<string, number> = {
-        'direct-lan': 5,
-        'direct-stun': 4,
-        'relay-turn': 3,
-        self: 2,
-        connecting: 1,
-        offline: 0
-      };
-      const memberMap = new Map<string, RoomMember>();
-      for (const res of memberResults) {
-        if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
-        for (const m of res.value as RoomMember[]) {
-          const existing = memberMap.get(m.peerId);
-          if (!existing) {
-            memberMap.set(m.peerId, { ...m });
-            continue;
-          }
-          const existingOnline = existing.online !== false;
-          const nextOnline = m.online !== false;
-          const preferNew =
-            (!existingOnline && nextOnline) ||
-            (existingOnline === nextOnline &&
-              (CONN_RANK[m.connType] ?? 0) > (CONN_RANK[existing.connType] ?? 0));
-          const base = preferNew ? m : existing;
-          const other = preferNew ? existing : m;
-          memberMap.set(m.peerId, {
-            ...base,
-            nickname: base.nickname || other.nickname,
-            avatarHash: base.avatarHash || other.avatarHash,
-            online: existingOnline || nextOnline
-          });
-        }
-      }
-
-      this.allShares = Array.from(shareMap.values());
-      this.allMembers = Array.from(memberMap.values());
+      this.publications = shareResults.flatMap(r=>r.status==='fulfilled' && Array.isArray(r.value)?r.value:[]);
+      this.allShares = mergeShares(shareResults);
+      this.allMembers = mergeMembers(memberResults);
     } catch (e) {
       console.warn('[CommunityStore] refreshCrossRoomData error:', e);
     }
@@ -532,7 +443,7 @@ class CommunityStore {
     this.activeRoomId = roomId;
     try {
       const [msgs, members, shares, tasks, uploads] = await Promise.all([
-        (AppAPI as any).GetRoomMessages?.(roomId, 0, 80),
+        (AppAPI as any).GetRoomMessages?.(roomId, 0, MESSAGE_PAGE_SIZE),
         (AppAPI as any).GetRoomMembers?.(roomId),
         (AppAPI as any).GetRoomShares?.(roomId),
         (AppAPI as any).GetCommunityIndexTasks?.(roomId),
@@ -555,7 +466,7 @@ class CommunityStore {
     this.activeDmPeerId = peerId;
     try {
       const [dms] = await Promise.all([
-        (AppAPI as any).GetDMMessages?.(peerId, 0, 80),
+        (AppAPI as any).GetDMMessages?.(peerId, 0, MESSAGE_PAGE_SIZE),
         this.refreshDMConversations(),
         this.refreshCrossRoomData()
       ]);
@@ -570,16 +481,13 @@ class CommunityStore {
     const oldest = this.roomMessages[0];
     if (!oldest?.timestamp) return false;
     try {
-      const older = await (AppAPI as any).GetRoomMessages?.(roomId, oldest.timestamp, 80);
+      const older = await (AppAPI as any).GetRoomMessages?.(roomId, oldest.timestamp, MESSAGE_PAGE_SIZE);
       if (!Array.isArray(older) || older.length === 0) return false;
       if (this.activeRoomId !== roomId) return false;
-      const existing = new Set(this.roomMessages.map((m) => m.msgId));
-      const unique = older.filter((m: CommunityMessage) => !existing.has(m.msgId));
-      if (unique.length === 0) return false;
-      this.roomMessages = [...unique, ...this.roomMessages].sort(
-        (a, b) => a.timestamp - b.timestamp || a.lamportClock - b.lamportClock
-      );
-      return older.length >= 80;
+      const merged = prependHistory(this.roomMessages, older as CommunityMessage[]);
+      if (merged === this.roomMessages) return false;
+      this.roomMessages = merged;
+      return older.length >= MESSAGE_PAGE_SIZE;
     } catch {
       return false;
     }
@@ -590,16 +498,13 @@ class CommunityStore {
     const oldest = this.dmMessages[0];
     if (!oldest?.timestamp) return false;
     try {
-      const older = await (AppAPI as any).GetDMMessages?.(peerId, oldest.timestamp, 80);
+      const older = await (AppAPI as any).GetDMMessages?.(peerId, oldest.timestamp, MESSAGE_PAGE_SIZE);
       if (!Array.isArray(older) || older.length === 0) return false;
       if (this.activeDmPeerId !== peerId) return false;
-      const existing = new Set(this.dmMessages.map((m) => m.msgId));
-      const unique = older.filter((m: CommunityDM) => !existing.has(m.msgId));
-      if (unique.length === 0) return false;
-      this.dmMessages = [...unique, ...this.dmMessages].sort(
-        (a, b) => a.timestamp - b.timestamp
-      );
-      return older.length >= 80;
+      const merged = prependHistory(this.dmMessages, older as CommunityDM[]);
+      if (merged === this.dmMessages) return false;
+      this.dmMessages = merged;
+      return older.length >= MESSAGE_PAGE_SIZE;
     } catch {
       return false;
     }

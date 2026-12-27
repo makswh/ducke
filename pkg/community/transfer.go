@@ -19,11 +19,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/signalproto"
+	"github.com/zeebo/blake3"
 )
 
 // Binary swarm message types on the "swarm" DataChannel.
@@ -35,13 +35,13 @@ const (
 	swarmMsgPieceData byte = 4
 	swarmMsgPieceErr  byte = 5
 
-	swarmHeaderLen       = 1 + 64
-	swarmSubChunk        = 16384 // 16 KiB slices for low loss amplification on WAN
-	swarmSubChunkLarge   = 32768 // 32 KiB slices for pieces > 2 MiB (129 chunks for 4 MiB)
-	swarmSubChunkXLarge  = 49152 // 48 KiB slices for pieces > 4 MiB (176 chunks for 8 MiB)
-	fileHandleCacheCap   = 32
-	roomAuthCacheTTL     = 2 * time.Second
-	stateFileName        = ".ducke.p2p.state"
+	swarmHeaderLen      = 1 + 64
+	swarmSubChunk       = 16384 // 16 KiB slices for low loss amplification on WAN
+	swarmSubChunkLarge  = 32768 // 32 KiB slices for pieces > 2 MiB (129 chunks for 4 MiB)
+	swarmSubChunkXLarge = 49152 // 48 KiB slices for pieces > 4 MiB (176 chunks for 8 MiB)
+	fileHandleCacheCap  = 32
+	roomAuthCacheTTL    = 2 * time.Second
+	stateFileName       = ".ducke.p2p.state"
 )
 
 type cachedRoomAuth struct {
@@ -224,6 +224,8 @@ type pieceAssembler struct {
 }
 
 type activeSwarmJob struct {
+	source       chan *downloader.ChangeSource
+	room, share  string
 	manifestHash string
 	roomKey      []byte
 	pieceCh      chan pieceDelivery
@@ -265,12 +267,14 @@ func (u *uploadTracker) effectiveUploadedBytes(includeInFlight bool) int64 {
 }
 
 type pieceServeReq struct {
+	scope        [2]string
 	manifestHash string
 	pieceIdx     uint32
 	reqID        uint32
 }
 
 type preparedPiece struct {
+	confirm      bool
 	entry        *localSeedEntry
 	manifestHash string
 	pieceIdx     uint32
@@ -309,7 +313,7 @@ type TransferEngine struct {
 	svc *CommunityService
 
 	mu            sync.RWMutex
-	localSeeders  map[string]*localSeedEntry // manifestHash -> local folder
+	localSeeders  map[string]*localSeedEntry      // manifestHash -> local folder
 	remoteSeeders map[string]map[string]time.Time // manifestHash -> peerId -> lastSeen
 	activeJobs    map[string]*activeSwarmJob
 
@@ -886,7 +890,11 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		if len(payload) >= 8 {
 			reqID = binary.BigEndian.Uint32(payload[4:8])
 		}
-		te.enqueuePieceServe(fromPeerID, manifestHash, pieceIdx, reqID)
+		var scope [2]string
+		if len(payload) > 8 && (len(payload) > 512 || json.Unmarshal(payload[8:], &scope) != nil) {
+			return
+		}
+		te.enqueuePieceServe(fromPeerID, manifestHash, pieceIdx, reqID, scope)
 	case swarmMsgPieceData:
 		if len(payload) < 12 {
 			return
@@ -1000,7 +1008,7 @@ func (te *TransferEngine) removeUploadPipe(pipe *peerUploadPipe) {
 	pipe.stop()
 }
 
-func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, pieceIdx, reqID uint32) {
+func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, pieceIdx, reqID uint32, scope ...[2]string) {
 	te.sendMu.Lock()
 	if te.peerSenders == nil {
 		te.peerSenders = make(map[string]*peerUploadPipe)
@@ -1035,6 +1043,9 @@ func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, piece
 	pipe.dedupMu.Unlock()
 
 	req := pieceServeReq{manifestHash: manifestHash, pieceIdx: pieceIdx, reqID: reqID}
+	if len(scope) > 0 {
+		req.scope = scope[0]
+	}
 	select {
 	case pipe.reqCh <- req:
 	default:
@@ -1120,6 +1131,23 @@ func (te *TransferEngine) preparePiece(toPeerID string, req pieceServeReq, cache
 	if entry == nil {
 		out.errMsg = "not_seeding"
 		return out
+	}
+	if req.scope[0] != "" {
+		rec, _ := te.svc.db.GetCommunityShare(req.scope[1])
+		room, _ := te.svc.db.GetCommunityRoom(req.scope[0])
+		if room == nil || rec == nil || entry.isSingleFile || rec.RoomID != room.RoomID || !rec.IsSeeding || rec.ManifestHash != req.manifestHash || !te.svc.mesh.IsPeerInRendezvous(toPeerID, room.RendezvousID) {
+			out.errMsg = "invalid_source"
+			return out
+		}
+		if entry.manifest.ShareID != rec.ShareID {
+			var alt SharedFolderManifest
+			if json.Unmarshal([]byte(rec.ManifestJSON), &alt) != nil || VerifyShareManifest(&alt, true) != nil || rec.LocalPath == "" {
+				out.errMsg = "invalid_source"
+				return out
+			}
+			entry = &localSeedEntry{manifest: &alt, roomID: rec.RoomID, offsets: computeFileOffsets(alt.Files), localDir: rec.LocalPath}
+		}
+		out.confirm = true
 	}
 	if entry.allowedPeerID != "" && entry.allowedPeerID != toPeerID {
 		out.errMsg = "unauthorized"
@@ -1241,6 +1269,9 @@ func (te *TransferEngine) runUploadSendStage(pipe *peerUploadPipe) {
 					break
 				}
 				te.recordUploadChunk(prep.entry, pipe.peerID, prep.pieceIdx, int64(len(chunk)), subIdx == subTotal-1)
+				if prep.confirm && subIdx == subTotal-1 {
+					te.svc.delivered(pipe.peerID, prep.entry.manifest, int(prep.pieceIdx))
+				}
 			}
 		}
 	}
@@ -1427,14 +1458,11 @@ func (te *TransferEngine) DownloadShare(
 	if err != nil {
 		return err
 	}
-	if manifest.ManifestHash != manifestHash {
+	if manifest.ManifestHash != manifestHash || manifest.RoomID != roomID || manifest.ShareID != shareID || VerifyShareManifest(manifest, true) != nil {
 		return errors.New("хэш манифеста изменился")
 	}
 
-	// Free disk space check.
-	if free, _, err := downloader.GetDiskSpace(localDir); err == nil && free > 0 && free < manifest.TotalBytes {
-		return fmt.Errorf("недостаточно места на диске (требуется %s)", downloader.FormatBytes(manifest.TotalBytes))
-	}
+	hasExisting := false
 
 	// Pre-create empty zero-byte files so folder structure is complete.
 	for _, fe := range manifest.Files {
@@ -1443,6 +1471,11 @@ func (te *TransferEngine) DownloadShare(
 			return err
 		}
 		fp := filepath.Join(localDir, filepath.FromSlash(safe))
+		if !hasExisting && fe.Size > 0 {
+			if info, err := os.Stat(fp); err == nil && info.Size() > 0 {
+				hasExisting = true
+			}
+		}
 		if err := os.MkdirAll(filepath.Dir(fp), 0755); err != nil {
 			return err
 		}
@@ -1478,6 +1511,22 @@ func (te *TransferEngine) DownloadShare(
 	}
 
 	offsets := computeFileOffsets(manifest.Files)
+	// Recheck local ranges before trusting a resume bitmap or reusing an old version.
+	for i := range state.Completed {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		state.Completed[i] = 0
+		if !hasExisting {
+			continue
+		}
+		if data, e := readLogicalPieceWithCache(localDir, manifest, offsets, nil, i); e == nil {
+			h := blake3.Sum256(data)
+			if hex.EncodeToString(h[:]) == manifest.PieceHashes[i] {
+				state.Completed[i] = 1
+			}
+		}
+	}
 	var downloadedBytes int64
 	remaining := make([]int, 0, manifest.PieceCount)
 	for i := 0; i < manifest.PieceCount; i++ {
@@ -1488,7 +1537,12 @@ func (te *TransferEngine) DownloadShare(
 		}
 	}
 
+	required := manifest.TotalBytes - downloadedBytes
+	if free, _, err := downloader.GetDiskSpace(localDir); err == nil && free > 0 && free < required {
+		return fmt.Errorf("недостаточно места на диске (требуется %s)", downloader.FormatBytes(required))
+	}
 	job := &activeSwarmJob{
+		source: make(chan *downloader.ChangeSource, 1), room: roomID, share: shareID,
 		manifestHash: manifestHash,
 		roomKey:      roomRec.RoomKey,
 		pieceCh:      make(chan pieceDelivery, 256),
@@ -1625,6 +1679,9 @@ func (te *TransferEngine) DownloadShare(
 			if pid == te.svc.id.PeerID {
 				continue
 			}
+			if !te.svc.mesh.IsPeerInRendezvous(pid, roomRec.RendezvousID) {
+				continue
+			}
 			// Files are strictly direct P2P only — never transfer through TURN relays.
 			if te.svc.mesh.IsRelayed(pid) {
 				continue
@@ -1727,7 +1784,7 @@ func (te *TransferEngine) DownloadShare(
 			var reqBuf [8]byte
 			binary.BigEndian.PutUint32(reqBuf[0:4], uint32(idx))
 			binary.BigEndian.PutUint32(reqBuf[4:8], thisReq)
-			if err := te.svc.mesh.SendSwarm(peerID, encodeSwarmFrame(swarmMsgReqPiece, manifestHash, reqBuf[:])); err == nil {
+			if err := te.svc.mesh.SendSwarm(peerID, encodeSwarmFrame(swarmMsgReqPiece, manifestHash, append(reqBuf[:], []byte(qJSON([2]string{roomID, shareID}))...))); err == nil {
 				inFlight[idx] = inFlightEntry{peerID: peerID, reqID: thisReq, sentAt: time.Now()}
 			} else {
 				clearPieceAsm(idx, thisReq)
@@ -1794,6 +1851,8 @@ func (te *TransferEngine) DownloadShare(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case change := <-job.source:
+			return change
 		case outWriteCh <- nextWrite:
 			pendingWriteBuf = pendingWriteBuf[1:]
 			pendingWrites++
@@ -1947,17 +2006,23 @@ func (te *TransferEngine) DownloadShare(
 	log.Printf("[Community/Transfer] share=%s complete conn=%s done=%d/%d wire=%d retries=%d timeouts=%d",
 		shareID, connType, completedPieces, manifest.PieceCount, job.wireBytes.Load(), retryCount, timeoutCount)
 
+	if err := VerifyFolderMatchesManifest(localDir, manifest); err != nil {
+		return err
+	}
+	if err := te.svc.verifiedDownload(manifest); err != nil {
+		return err
+	}
 	// Complete! Mark completed so defer does not recreate state file, then remove it.
 	completed = true
 	_ = os.Remove(statePath)
 	autoSeed := te.svc.cfg.GetSettings().Community.AutoSeedDownloads
-	if existing, _ := te.svc.db.GetCommunityShare(shareID); existing != nil {
-		existing.LocalPath = localDir
-		existing.IsSeeding = autoSeed
-		existing.UpdatedAt = time.Now().Unix()
-		_ = te.svc.db.UpsertCommunityShare(*existing)
-	} else {
-		_ = te.svc.db.SetShareSeeding(shareID, autoSeed, localDir)
+	// A new version may have appeared while this download was in flight.
+	current, err := te.svc.db.AttachVerifiedShare(shareID, manifestHash, localDir, autoSeed)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return nil
 	}
 	if autoSeed {
 		te.RegisterLocalSeeder(manifest, localDir)

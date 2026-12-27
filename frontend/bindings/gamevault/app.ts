@@ -180,6 +180,14 @@ export function ClearSteamImageCache(): $CancellablePromise<void> {
     return $Call.ByID(543430475);
 }
 
+export function CommunityQuality(room: string, share: string, hash: string): $CancellablePromise<string> {
+    return $Call.ByID(1005670755, room, share, hash);
+}
+
+export function CommunityQualityAction(request: string): $CancellablePromise<void> {
+    return $Call.ByID(3407211825, request);
+}
+
 /**
  * CreateCommunityRoom creates a new room owned by this identity.
  */

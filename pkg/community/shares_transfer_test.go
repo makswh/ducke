@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/logging"
-	"github.com/pion/transport/v5/vnet"
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/metadata"
+	"github.com/pion/logging"
+	"github.com/pion/transport/v5/vnet"
+	"github.com/zeebo/blake3"
 )
 
 func TestShareIndexing_EdgeCasesAndMetadata(t *testing.T) {
@@ -40,7 +40,7 @@ func TestShareIndexing_EdgeCasesAndMetadata(t *testing.T) {
 
 	var mu sync.Mutex
 	var sawDone bool
-	svc, err := NewCommunityService(dir, db, cfgMgr, metadata.NewSteamService(db), func(name string, data ...any) {
+	svc, err := newCommunityService(dir, db, cfgMgr, metadata.NewSteamService(db), func(name string, data ...any) {
 		if name == "community:index:progress" && len(data) > 0 {
 			if ev, ok := data[0].(IndexProgressEvent); ok && ev.Done && ev.ProgressPercent == 100 {
 				mu.Lock()
@@ -48,7 +48,7 @@ func TestShareIndexing_EdgeCasesAndMetadata(t *testing.T) {
 				mu.Unlock()
 			}
 		}
-	})
+	}, testMeshFactory(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestShareUpdateSearchAndSteamMetadata(t *testing.T) {
 	s.Community.SignalingServers = []string{wsURL}
 	s.Community.AllowTurnFallback = false
 	_ = aliceCfg.SaveSettings(s)
-	alice, err := NewCommunityService(aliceDir, aliceDB, aliceCfg, metadata.NewSteamService(aliceDB), nil)
+	alice, err := newCommunityService(aliceDir, aliceDB, aliceCfg, metadata.NewSteamService(aliceDB), nil, testMeshFactory(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"gamevault/pkg/community"
-	"gamevault/pkg/community/crypto"
+
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 	"gamevault/pkg/signalproto"
@@ -56,7 +56,7 @@ func (a *App) ExportCommunityKey(passphrase string) (string, error) {
 	if err != nil || target == "" {
 		return "", err
 	}
-	data, err := crypto.ExportEncryptedBackup(c.Identity(), passphrase)
+	data, err := c.ExportQualityProfile(passphrase)
 	if err != nil {
 		return "", err
 	}
@@ -80,18 +80,11 @@ func (a *App) ImportCommunityKey(passphrase string) (string, error) {
 	if err != nil || src == "" {
 		return "", err
 	}
-	data, err := os.ReadFile(src)
+	data, err := community.ReadFileBounded(src, 128<<20)
 	if err != nil {
 		return "", err
 	}
-	id, err := crypto.ImportEncryptedBackup(data, passphrase)
-	if err != nil {
-		return "", err
-	}
-	if err := c.ReplaceIdentity(id); err != nil {
-		return "", err
-	}
-	return id.PeerID, nil
+	return c.ImportQualityProfile(data, passphrase)
 }
 
 // TestSignalingServer verifies connectivity, Ed25519 auth, and latency of a signaling server URL.
@@ -616,7 +609,7 @@ func (a *App) FetchShareManifestDetails(roomID, shareID string) (*community.Shar
 // StartCommunityShareDownload enqueues a community shared folder inside DownloadManager.
 func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (string, error) {
 	rec, err := a.db.GetCommunityShare(shareID)
-	if err != nil || rec == nil {
+	if err != nil || rec == nil || rec.RoomID != roomID {
 		return "", errors.New("раздача не найдена")
 	}
 	cover := ""

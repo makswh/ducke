@@ -107,7 +107,27 @@ func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
 		records = append(records, r)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return records, nil
+}
+
+// SaveTorrentProgress updates only an existing active torrent. A delayed tick
+// must never recreate a deleted task or overwrite a pause or cancellation.
+func (d *Database) SaveTorrentProgress(id string, downloaded int64, pause bool) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+
+		_, err := d.db.Exec(`
+			UPDATE downloads SET downloaded_bytes = ?, updated_at = ?,
+				status = CASE WHEN ? THEN 'paused' ELSE status END
+			WHERE id = ? AND is_torrent = 1 AND status = 'downloading'
+				AND (downloaded_bytes <> ? OR ?)
+		`, downloaded, time.Now().Unix(), pause, id, downloaded, pause)
+		return err
+	}, 3)
 }
 
 func (d *Database) DeleteDownloadRecord(id string) error {

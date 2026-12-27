@@ -69,11 +69,8 @@
     if (!selectedShareId) return null;
     return (
       communityStore.roomShares.find((s) => s.shareId === selectedShareId) ??
+      communityStore.publications.find(s=>s.shareId===selectedShareId) ??
       communityStore.allShares.find((s) => s.shareId === selectedShareId) ??
-      (selectedShareFallback?.manifestHash
-        ? communityStore.allShares.find((s) => s.manifestHash === selectedShareFallback?.manifestHash) ??
-          communityStore.roomShares.find((s) => s.manifestHash === selectedShareFallback?.manifestHash)
-        : null) ??
       selectedShareFallback
     );
   });
@@ -208,6 +205,7 @@
     isShareFormOpen = false;
     editingShare = null;
     selectedShareId = share.shareId;
+    void communityStore.refreshCrossRoomData();
     selectedShareFallback = share;
   }
 </script>
@@ -295,6 +293,7 @@
           {:else if selectedShare}
             <ShareDetailDrawer
               share={selectedShare}
+              onSource={openShare}
               onClose={() => {
                 selectedShareId = null;
                 selectedShareFallback = null;
@@ -474,7 +473,7 @@
       <div class="flex-1 min-h-0">
         {#if isShareFormOpen}
           <ShareFolderModal
-            roomId={room.roomId}
+            roomId={editingShare?.roomId??room.roomId}
             {editingShare}
             onClose={() => {
               isShareFormOpen = false;
@@ -489,7 +488,8 @@
         {:else if selectedShare}
           <ShareDetailDrawer
             share={selectedShare}
-            canModerate={room.isModerator}
+            onSource={openShare}
+            canModerate={communityStore.rooms.find(r=>r.roomId===selectedShare?.roomId)?.isModerator}
             onClose={() => {
               selectedShareId = null;
               selectedShareFallback = null;

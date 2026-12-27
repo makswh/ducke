@@ -8,6 +8,11 @@ import (
 func (dm *DownloadManager) processQueue() {
 	dm.tasksMu.Lock()
 	defer dm.tasksMu.Unlock()
+	select {
+	case <-dm.stopTicker:
+		return
+	default:
+	}
 
 	activeCount := 0
 	var queuedTask *DownloadTask

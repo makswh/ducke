@@ -24,7 +24,7 @@ func setupTestCommunityPeer(t *testing.T, dir string) (*CommunityService, *datab
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewCommunityService(dir, db, cfgMgr, nil, nil)
+	svc, err := newCommunityService(dir, db, cfgMgr, nil, nil, testMeshFactory(t))
 	if err != nil {
 		t.Fatal(err)
 	}

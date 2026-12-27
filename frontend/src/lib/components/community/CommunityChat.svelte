@@ -820,7 +820,7 @@
           {#if isActiveDl && dl}
             <button
               type="button"
-              onclick={() => (dl.status === 'paused' ? downloadsStore.resume(dl.id) : downloadsStore.pause(dl.id))}
+              onclick={() => (dl.status === 'paused' ? downloadsStore.resume(dl.downloadId) : downloadsStore.pause(dl.downloadId))}
               title={dl.status === 'paused' ? 'Продолжить' : 'Пауза'}
               class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
@@ -832,7 +832,7 @@
             </button>
             <button
               type="button"
-              onclick={() => downloadsStore.cancel(dl.id)}
+              onclick={() => downloadsStore.cancel(dl.downloadId)}
               title="Отменить"
               class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
             >
@@ -1418,11 +1418,12 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-fade-in"
-    onclick={() => (warningDownloadAtt = null)}
+    onclick={(event) => {
+      if (event.target === event.currentTarget) warningDownloadAtt = null;
+    }}
   >
     <div
       class="w-full max-w-[440px] rounded-[10px] bg-elevated border border-white/[0.10] p-5 space-y-4"
-      onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
       aria-label="Подтверждение безопасности файла"

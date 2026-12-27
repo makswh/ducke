@@ -18,10 +18,12 @@
   import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
   import { buildShareFileTree, collectAllDirIds, defaultExpandedDirs } from '../../utils/shareFileTree';
   import ShareFileTree from './ShareFileTree.svelte';
+  import ShareQuality from './ShareQuality.svelte';
   import type { ShareDTO, ShareFileEntry } from '../../types/community';
 
   let {
     share,
+    onSource,
     canModerate = false,
     onClose = () => {},
     onEdit = (_s: ShareDTO) => {},
@@ -31,6 +33,7 @@
   }: {
     share: ShareDTO;
     canModerate?: boolean;
+    onSource?: (s:ShareDTO)=>void;
     onClose: () => void;
     onEdit: (s: ShareDTO) => void;
     onRefresh: () => void;
@@ -236,6 +239,9 @@
           </div>
         {/if}
 
+        {#key share.shareId + share.manifestHash}
+          <ShareQuality {share} {onSource}/>
+        {/key}
         {#if share.description}
           <p class="text-[13px] text-white/75 leading-relaxed whitespace-pre-wrap">{share.description}</p>
         {/if}

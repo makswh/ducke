@@ -236,7 +236,18 @@ func ExportEncryptedBackup(id *Identity, passphrase string) ([]byte, error) {
 	if len(passphrase) < 6 {
 		return nil, errors.New("пароль должен быть не короче 6 символов")
 	}
+	return ExportProfile(id, passphrase, nil)
+}
+func ExportProfile(id *Identity, passphrase string, extra json.RawMessage) ([]byte, error) {
+	if len(passphrase) < 6 {
+		return nil, errors.New("пароль должен быть не короче 6 символов")
+	}
 	plain, err := encodeStoredIdentity(id)
+	version := backupFormatV1
+	if len(extra) > 0 && err == nil {
+		version = 2
+		plain, err = json.Marshal(struct{ Identity, Profile json.RawMessage }{plain, extra})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -258,9 +269,9 @@ func ExportEncryptedBackup(id *Identity, passphrase string) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	ct := aead.Seal(nil, nonce, plain, []byte("ducke-key-backup-v1"))
+	ct := aead.Seal(nil, nonce, plain, []byte(fmt.Sprintf("ducke-key-backup-v%d", version)))
 	env := encryptedBackupEnvelope{
-		Version:    backupFormatV1,
+		Version:    version,
 		KDF:        "argon2id",
 		Time:       argonTime,
 		MemoryKiB:  argonMemKiB,
@@ -274,11 +285,14 @@ func ExportEncryptedBackup(id *Identity, passphrase string) ([]byte, error) {
 
 // ImportEncryptedBackup decrypts a .ducke-key envelope back into an Identity.
 func ImportEncryptedBackup(data []byte, passphrase string) (*Identity, error) {
+	return ImportProfile(data, passphrase, nil)
+}
+func ImportProfile(data []byte, passphrase string, extra *json.RawMessage) (*Identity, error) {
 	var env encryptedBackupEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, errors.New("некорректный формат файла ключа")
 	}
-	if env.Version != backupFormatV1 || env.KDF != "argon2id" {
+	if (env.Version != backupFormatV1 && env.Version != 2) || env.KDF != "argon2id" {
 		return nil, errors.New("неподдерживаемая версия файла ключа")
 	}
 	salt, err := base64.StdEncoding.DecodeString(env.Salt)
@@ -301,9 +315,26 @@ func ImportEncryptedBackup(data []byte, passphrase string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	plain, err := aead.Open(nil, nonce, ct, []byte("ducke-key-backup-v1"))
+	plain, err := aead.Open(nil, nonce, ct, []byte(fmt.Sprintf("ducke-key-backup-v%d", env.Version)))
 	if err != nil {
 		return nil, errors.New("неверный пароль или повреждённый файл ключа")
 	}
-	return decodeStoredIdentity(plain)
+	if env.Version == 2 {
+		var v struct{ Identity, Profile json.RawMessage }
+		if err = json.Unmarshal(plain, &v); err != nil {
+			return nil, err
+		}
+		plain = v.Identity
+		if extra != nil {
+			*extra = v.Profile
+		}
+	}
+	id, err := decodeStoredIdentity(plain)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err = id.ToPublicBundle("", "").Verify(); err != nil {
+		return nil, err
+	}
+	return id, nil
 }

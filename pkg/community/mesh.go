@@ -195,6 +195,14 @@ func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
 	var localPort int
 	if cb.customNet != nil {
 		se.SetNet(cb.customNet)
+		// Exercise the same shared ICE socket on a virtual test network.
+		if conn, err := cb.customNet.ListenPacket("udp4", "0.0.0.0:0"); err == nil {
+			if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+				localPort = addr.Port
+			}
+			udpMux = ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: conn, Net: cb.customNet})
+			se.SetICEUDPMux(udpMux)
+		}
 	} else if conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
 		_ = conn.SetReadBuffer(16 * 1024 * 1024)
 		_ = conn.SetWriteBuffer(16 * 1024 * 1024)

@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -304,6 +305,35 @@ func mergeTrackerTiers(existing [][]string, extra [][]string) [][]string {
 	return merged
 }
 
+// In anacrolix v1.61 OpenTorrent infers completion from final filenames.
+// A .part file can contain many verified pieces even though the final name
+// is absent. Keep those records until the normal piece size/hash checks run.
+type resumableFileStorage struct {
+	storage.NewFileClientOpts
+}
+
+type openingPieceStore struct {
+	storage.PieceCompletion
+	opening bool
+}
+
+func (s *openingPieceStore) Set(key metainfo.PieceKey, complete bool) error {
+	if s.opening && !complete {
+		return nil
+	}
+	return s.PieceCompletion.Set(key, complete)
+}
+
+func (s resumableFileStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
+	// Each open has its own guard. Once the handle is published, failed
+	// verification and missing or truncated files must invalidate pieces.
+	store := &openingPieceStore{PieceCompletion: s.PieceCompletion, opening: true}
+	s.PieceCompletion = store
+	handle, err := storage.NewFileOpts(s.NewFileClientOpts).OpenTorrent(ctx, info, hash)
+	store.opening = false
+	return handle, err
+}
+
 // AddMagnet creates or re-attaches a magnet torrent with custom target storage directory.
 // Uses a persistent PieceCompletion store so downloads can resume across app restarts.
 func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir string) (*torrent.Torrent, error) {
@@ -383,7 +413,7 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 	getCompletionStore(te).Store(downloadID, completion)
 
 	spec.Trackers = mergeTrackerTiers(spec.Trackers, PublicTier1Trackers)
-	spec.Storage = storage.NewFileOpts(storage.NewFileClientOpts{
+	spec.Storage = resumableFileStorage{storage.NewFileClientOpts{
 		ClientBaseDir:   destDir,
 		PieceCompletion: completion,
 		FilePathMaker: func(opts storage.FilePathMakerOpts) string {
@@ -401,7 +431,7 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 			}
 			return filepath.Join(parts...)
 		},
-	})
+	}}
 
 	t, isNew, err := te.client.AddTorrentSpec(spec)
 	if err != nil {
@@ -583,22 +613,26 @@ func (te *TorrentEngine) Close() error {
 		delete(te.infoHashOwners, ih)
 	}
 
-	// Close all piece-completion DB handles before closing the client
+	// Let pending piece checks and writes finish while their stores are open.
+	var errs []error
+	if te.client != nil {
+		errs = te.client.Close()
+		te.client = nil
+	}
+
 	cs := getCompletionStore(te)
 	cs.Range(func(key, val any) bool {
 		if c, ok := val.(storage.PieceCompletion); ok {
-			_ = c.Close()
+			if err := c.Close(); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		cs.Delete(key)
 		return true
 	})
 
-	if te.client != nil {
-		errs := te.client.Close()
-		te.client = nil
-		if len(errs) > 0 {
-			return fmt.Errorf("errors closing torrent client: %v", errs)
-		}
+	if len(errs) > 0 {
+		return fmt.Errorf("errors closing torrent client: %v", errs)
 	}
 	return nil
 }

@@ -252,6 +252,9 @@ func (a *App) startup(ctx context.Context) {
 	if err != nil {
 		log.Fatalf("failed to init database: %v", err)
 	}
+	if err := community.ApplyPendingProfile(appDataDir, db); err != nil {
+		log.Fatalf("Cannot restore community profile: %v", err)
+	}
 	a.db = db
 	log.Printf("[System] SQLite database ready (took %v)", time.Since(dbStart))
 

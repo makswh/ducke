@@ -3,6 +3,7 @@
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import type { ShareDTO } from '../../types/community';
 
+  let replaceFiles = $state(false);
   let {
     roomId,
     editingShare = null as ShareDTO | null,
@@ -70,7 +71,7 @@
   }
 
   async function handleSave() {
-    if (!editingShare && !localPath) {
+    if ((!editingShare || replaceFiles) && !localPath) {
       errorMsg = 'Выберите локальную папку';
       return;
     }
@@ -86,7 +87,7 @@
       .filter(Boolean);
 
     try {
-      if (editingShare) {
+      if (editingShare && !replaceFiles) {
         await AppAPI.UpdateSharedFolder({
           shareId: editingShare.shareId,
           roomId,
@@ -101,6 +102,7 @@
         onClose();
       } else {
         const task = await AppAPI.StartSharedFolderIndex({
+          replaceShareId: editingShare?.shareId,
           roomId,
           localPath,
           title: title.trim(),
@@ -152,7 +154,10 @@
       </div>
     {/if}
 
-    {#if !editingShare}
+    {#if editingShare}
+      <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={replaceFiles}/> Опубликовать обновлённые файлы этой раздачи</label>
+    {/if}
+    {#if !editingShare || replaceFiles}
       <div class="space-y-1.5">
         <span class="text-[11px] font-medium uppercase tracking-wider text-white/45">Локальная папка</span>
         <div class="flex gap-2">

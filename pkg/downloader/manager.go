@@ -118,10 +118,11 @@ func NewDownloadManagerWithFilter(
 				}
 			}
 		}
-	}
-
-	if te != nil {
-		te.CleanupOrphanStates(restoredTorrentIDs)
+		if te != nil {
+			te.CleanupOrphanStates(restoredTorrentIDs)
+		}
+	} else {
+		log.Printf("[Downloader] Cannot restore downloads, preserving torrent state: %v", err)
 	}
 
 	if restoredCount > 0 {
@@ -309,9 +310,15 @@ func (dm *DownloadManager) Shutdown() {
 
 	dm.tasksMu.RLock()
 	cancels := make([]context.CancelFunc, 0, len(dm.tasks))
+	var activeTorrents []*DownloadTask
 	for _, task := range dm.tasks {
-		task.deleted.Store(true)
+		if task.deleted.Swap(true) {
+			continue
+		}
 		task.mu.RLock()
+		if task.IsTorrent && task.Status == StatusDownloading {
+			activeTorrents = append(activeTorrents, task)
+		}
 		if task.cancelFunc != nil {
 			cancels = append(cancels, task.cancelFunc)
 		}
@@ -323,7 +330,21 @@ func (dm *DownloadManager) Shutdown() {
 		cancel()
 	}
 
+	// Shutdown suppresses the worker's deferred save. Capture the latest
+	// engine count before closing storage, even between telemetry ticks.
+	for _, task := range activeTorrents {
+		downloaded := task.DownloadedBytes.Load()
+		if dm.torrentEngine != nil {
+			if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil && t.Info() != nil {
+				downloaded = t.BytesCompleted()
+			}
+		}
+		dm.saveTorrentProgress(task.ID, downloaded, true)
+	}
+
 	if dm.torrentEngine != nil {
-		_ = dm.torrentEngine.Close()
+		if err := dm.torrentEngine.Close(); err != nil {
+			log.Printf("[Downloader] Torrent shutdown: %v", err)
+		}
 	}
 }

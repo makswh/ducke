@@ -584,8 +584,8 @@ func (d *Database) UpsertCommunityShare(s CommunityShareRecord) error {
 				total_bytes = excluded.total_bytes,
 				file_count = excluded.file_count,
 				manifest_json = excluded.manifest_json,
-				local_path = CASE WHEN excluded.local_path != '' THEN excluded.local_path ELSE community_shares.local_path END,
-				is_seeding = CASE WHEN excluded.local_path != '' THEN excluded.is_seeding ELSE community_shares.is_seeding END,
+                local_path = CASE WHEN excluded.local_path != '' OR excluded.manifest_hash != community_shares.manifest_hash THEN excluded.local_path ELSE community_shares.local_path END,
+                is_seeding = CASE WHEN excluded.local_path != '' OR excluded.manifest_hash != community_shares.manifest_hash THEN excluded.is_seeding ELSE community_shares.is_seeding END,
 				updated_at = excluded.updated_at
 		`, s.ShareID, s.RoomID, s.OwnerPeerID, s.ManifestHash, s.Title, s.Description, s.Version,
 			string(tagsBytes), s.SteamAppID, s.CustomCoverHash, s.TotalBytes, s.FileCount,
@@ -676,6 +676,18 @@ func (d *Database) DeleteCommunityShare(shareID string) error {
 	defer d.writeMu.Unlock()
 	_, err := d.db.Exec(`DELETE FROM community_shares WHERE share_id = ?`, shareID)
 	return err
+}
+
+// AttachVerifiedShare never points a newer publication at an older download.
+func (d *Database) AttachVerifiedShare(id, hash, path string, seed bool) (bool, error) {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	result, err := d.db.Exec("UPDATE community_shares SET local_path=?, is_seeding=? WHERE share_id=? AND manifest_hash=?", path, seed, id, hash)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
 }
 
 func (d *Database) SetShareSeeding(shareID string, seeding bool, localPath string) error {

@@ -23,11 +23,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
 	"gamevault/pkg/signalproto"
+	"github.com/google/uuid"
+	"github.com/zeebo/blake3"
 )
 
 var windowsReservedNames = map[string]bool{
@@ -740,6 +740,25 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
+	var previousHash string
+	if req.ReplaceShareID != "" {
+		prev, _ := s.db.GetCommunityShare(req.ReplaceShareID)
+		if prev == nil || prev.RoomID != req.RoomID || prev.OwnerPeerID != s.id.PeerID {
+			return nil, errors.New("нет прав на обновление")
+		}
+		if err := s.archiveQuality(prev); err != nil {
+			return nil, err
+		}
+		previousHash = prev.ManifestHash
+		manifest.ShareID = prev.ShareID
+		manifest.CreatedAt = prev.CreatedAt
+		now = max(now, prev.UpdatedAt+1)
+		manifest.UpdatedAt = now
+		if req.CustomCoverPath == "" {
+			manifest.CustomCoverHash = prev.CustomCoverHash
+			customCoverHash = prev.CustomCoverHash
+		}
+	}
 	manifest.OwnerSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareManifestSignBytes(manifest)))
 	mJSON, _ := json.Marshal(manifest)
 
@@ -759,13 +778,17 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		ManifestJSON:    string(mJSON),
 		LocalPath:       cleanRoot,
 		IsSeeding:       true,
-		CreatedAt:       now,
+		CreatedAt:       manifest.CreatedAt,
 		UpdatedAt:       now,
 	}
 	if err := s.db.UpsertCommunityShare(rec); err != nil {
 		return nil, err
 	}
 
+	if previousHash != "" && previousHash != manifest.ManifestHash {
+		s.unregisterLocalSeederIfUnused(previousHash, manifest.ShareID)
+		s.clearRemoteSeedersIfUnused(previousHash)
+	}
 	if s.transfer != nil {
 		s.transfer.RegisterLocalSeeder(manifest, cleanRoot)
 	}
@@ -847,7 +870,7 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 		s.recordMediaScope(h, false, rec.RoomID, "")
 		manifest.CustomCoverHash = h
 	}
-	manifest.UpdatedAt = time.Now().Unix()
+	manifest.UpdatedAt = max(time.Now().Unix(), manifest.UpdatedAt+1)
 	manifest.OwnerSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareManifestSignBytes(&manifest)))
 	mJSON, _ := json.Marshal(&manifest)
 
@@ -915,7 +938,18 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 		}
 	}
 	existing, _ := s.db.GetCommunityShare(m.ShareID)
-	skipDBUpsert := existing != nil && existing.UpdatedAt > m.UpdatedAt
+	if existing != nil && (existing.RoomID != m.RoomID || existing.OwnerPeerID != m.OwnerPeerID) {
+		return
+	}
+	// Local changes to seeding state also touch the SQLite timestamp. Only
+	// the owner's signed manifest can establish the order of publications.
+	var prev SharedFolderManifest
+	skipDBUpsert := existing != nil && json.Unmarshal([]byte(existing.ManifestJSON), &prev) == nil && prev.UpdatedAt > m.UpdatedAt
+	if !skipDBUpsert && existing != nil && existing.ManifestHash != m.ManifestHash {
+		if s.archiveQuality(existing) != nil {
+			return
+		}
+	}
 	if !skipDBUpsert {
 		// Preserve existing full manifest if we already downloaded it and hash didn't change
 		manifestJSON := string(msg.ShareJSON)
@@ -953,7 +987,14 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 			UpdatedAt:       m.UpdatedAt,
 		})
 	}
-	if s.transfer != nil && (existing == nil || existing.ManifestHash == m.ManifestHash) {
+	if !skipDBUpsert && (existing == nil || existing.ManifestHash != m.ManifestHash) {
+		if existing != nil {
+			s.unregisterLocalSeederIfUnused(existing.ManifestHash, m.ShareID)
+			s.clearRemoteSeedersIfUnused(existing.ManifestHash)
+		}
+		s.qRefreshAfterShare(fromPeerID, m.RoomID)
+	}
+	if s.transfer != nil && !skipDBUpsert {
 		if msg.IsSeeding {
 			s.transfer.NoteRemoteSeeder(m.ManifestHash, fromPeerID)
 		} else {
