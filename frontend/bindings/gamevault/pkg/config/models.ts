@@ -49,6 +49,12 @@ export class AppSettings {
     "autoExtractArchives": boolean;
 
     /**
+     * Enable uTP transport (defaults false on !cgo/Windows)
+     */
+    "enableTorrentUtp": boolean;
+    "torrentUtpConfigured"?: boolean;
+
+    /**
      * Auto check for updates on startup
      */
     "autoCheckUpdates": boolean;
@@ -95,6 +101,9 @@ export class AppSettings {
         if (!("autoExtractArchives" in $$source)) {
             this["autoExtractArchives"] = false;
         }
+        if (!("enableTorrentUtp" in $$source)) {
+            this["enableTorrentUtp"] = false;
+        }
         if (!("autoCheckUpdates" in $$source)) {
             this["autoCheckUpdates"] = false;
         }
@@ -130,34 +139,34 @@ export class AppSettings {
      * Creates a new AppSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): AppSettings {
-        const $$createField11_0 = $$createType1;
-        const $$createField12_0 = $$createType2;
-        const $$createField13_0 = $$createType4;
-        const $$createField14_0 = $$createType5;
-        const $$createField18_0 = $$createType6;
-        const $$createField19_0 = $$createType7;
-        const $$createField20_0 = $$createType8;
+        const $$createField13_0 = $$createType1;
+        const $$createField14_0 = $$createType2;
+        const $$createField15_0 = $$createType4;
+        const $$createField16_0 = $$createType5;
+        const $$createField20_0 = $$createType6;
+        const $$createField21_0 = $$createType7;
+        const $$createField22_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("activeServer" in $$parsedSource) {
-            $$parsedSource["activeServer"] = $$createField11_0($$parsedSource["activeServer"]);
+            $$parsedSource["activeServer"] = $$createField13_0($$parsedSource["activeServer"]);
         }
         if ("savedServers" in $$parsedSource) {
-            $$parsedSource["savedServers"] = $$createField12_0($$parsedSource["savedServers"]);
+            $$parsedSource["savedServers"] = $$createField14_0($$parsedSource["savedServers"]);
         }
         if ("torrentSources" in $$parsedSource) {
-            $$parsedSource["torrentSources"] = $$createField13_0($$parsedSource["torrentSources"]);
+            $$parsedSource["torrentSources"] = $$createField15_0($$parsedSource["torrentSources"]);
         }
         if ("torrentAllowedCountries" in $$parsedSource) {
-            $$parsedSource["torrentAllowedCountries"] = $$createField14_0($$parsedSource["torrentAllowedCountries"]);
+            $$parsedSource["torrentAllowedCountries"] = $$createField16_0($$parsedSource["torrentAllowedCountries"]);
         }
         if ("community" in $$parsedSource) {
-            $$parsedSource["community"] = $$createField18_0($$parsedSource["community"]);
+            $$parsedSource["community"] = $$createField20_0($$parsedSource["community"]);
         }
         if ("notifications" in $$parsedSource) {
-            $$parsedSource["notifications"] = $$createField19_0($$parsedSource["notifications"]);
+            $$parsedSource["notifications"] = $$createField21_0($$parsedSource["notifications"]);
         }
         if ("metadataP2p" in $$parsedSource) {
-            $$parsedSource["metadataP2p"] = $$createField20_0($$parsedSource["metadataP2p"]);
+            $$parsedSource["metadataP2p"] = $$createField22_0($$parsedSource["metadataP2p"]);
         }
         return new AppSettings($$parsedSource as Partial<AppSettings>);
     }

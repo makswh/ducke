@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/config"
@@ -23,7 +24,9 @@ type DownloadManager struct {
 	queue                  *QueueController
 	onEvent                func(event DownloadProgressEvent)
 	onListChanged          func()
+	engineMu               sync.RWMutex
 	torrentEngine          *TorrentEngine
+	pendingUTPReload       atomic.Bool
 	p2pEngine              P2PTransferEngine
 	countryFilter          *geoip.CountryFilter
 	downloadLimiter        *RateLimiter
@@ -73,7 +76,10 @@ func NewDownloadManagerWithFilter(
 	downloadLimiter := NewSharedRateLimiter(settings.MaxSpeedKBps)
 	uploadLimiter := NewSharedRateLimiter(settings.MaxUploadSpeedKBps)
 
-	te, err := NewTorrentEngineWithLimiters(settings.DownloadPath, downloadLimiter, uploadLimiter, countryFilter)
+	te, err := NewTorrentEngineWithOptions(settings.DownloadPath, downloadLimiter, uploadLimiter, countryFilter, TorrentEngineOptions{
+		EnableUTP:    settings.EnableTorrentUTP,
+		MaxOpenFiles: defaultTorrentMaxOpenFiles,
+	})
 	if err != nil {
 		log.Printf("[Downloader] Warning: failed to init torrent engine: %v", err)
 	}
@@ -272,9 +278,9 @@ func (dm *DownloadManager) DeleteTask(downloadID string, removeFiles bool) error
 	}
 	dm.tasksMu.Unlock()
 
-	if dm.torrentEngine != nil && (isTorrent || !exists) {
+	if te := dm.getTorrentEngine(); te != nil && (isTorrent || !exists) {
 		// Perform handle drop, BoltDB close and .torrent_state removal outside locks
-		dm.torrentEngine.PurgeState(downloadID)
+		te.PurgeState(downloadID)
 	}
 
 	if removeFiles {
@@ -356,18 +362,19 @@ func (dm *DownloadManager) Shutdown() {
 
 		// Shutdown suppresses the worker's deferred save. Capture the latest
 		// engine count before closing storage, even between telemetry ticks.
+		te := dm.getTorrentEngine()
 		for _, task := range activeTorrents {
 			downloaded := task.DownloadedBytes.Load()
-			if dm.torrentEngine != nil {
-				if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil && t.Info() != nil {
+			if te != nil {
+				if t, ok := te.GetTorrent(task.ID); ok && t != nil && t.Info() != nil {
 					downloaded = t.BytesCompleted()
 				}
 			}
 			dm.saveTorrentProgress(task.ID, downloaded, true)
 		}
 
-		if dm.torrentEngine != nil {
-			if err := dm.torrentEngine.Close(); err != nil {
+		if te != nil {
+			if err := te.Close(); err != nil {
 				log.Printf("[Downloader] Torrent shutdown: %v", err)
 			}
 		}

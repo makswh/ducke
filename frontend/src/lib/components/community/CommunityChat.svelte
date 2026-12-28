@@ -527,7 +527,7 @@
     errorMsg = '';
     const risk = fileEffectiveRisk(att);
     if (risk.level === 'blocked') {
-      errorMsg = risk.reason || 'Скачивание этого типа файла заблокировано политикой безопасности';
+      errorMsg = risk.reason || 'Этот тип файла заблокирован';
       return;
     }
     if (risk.level === 'warning') {
@@ -584,7 +584,7 @@
     if (!targetId || isSending) return;
     if (pendingFile) {
       if (!pendingFile.info.canSend || pendingFile.info.riskLevel === 'blocked') {
-        errorMsg = pendingFile.info.riskReason || 'Этот файл заблокирован политикой безопасности';
+        errorMsg = pendingFile.info.riskReason || 'Файл заблокирован';
         return;
       }
       isSending = true;
@@ -751,7 +751,7 @@
     <button
       type="button"
       onclick={() => onOpenShareById(att.shareId)}
-      class="group/embed mt-1 w-full max-w-[390px] rounded-[6px] overflow-hidden border-l-2 border-accent/60 bg-panel/85 hover:bg-elevated transition-colors duration-150 text-left cursor-pointer block"
+      class="group/embed mt-1 w-full max-w-[390px] rounded-[6px] overflow-hidden bg-panel hover:bg-elevated transition-colors duration-150 text-left cursor-pointer block"
     >
       <div class="px-3 py-2 flex items-center gap-3">
         {#if hasCover}
@@ -787,9 +787,9 @@
     {#if item.body}
       {@render richText(item.body)}
     {/if}
-    <div class="mt-1.5 w-full max-w-[400px] rounded-[8px] border border-white/[0.08] bg-panel/90 px-3 py-2.5 space-y-2">
+    <div class="mt-1.5 w-full max-w-[400px] rounded-[6px] bg-panel px-3 py-2 space-y-2">
       <div class="flex items-center gap-3 min-w-0">
-        <div class="w-9 h-9 rounded-[6px] bg-white/[0.05] border border-white/[0.06] flex items-center justify-center flex-shrink-0 {fRisk.level === 'blocked' ? 'text-rose-400' : fRisk.level === 'warning' ? 'text-amber-400' : 'text-accent'}">
+        <div class="flex-shrink-0 {fRisk.level === 'blocked' ? 'text-rose-400' : fRisk.level === 'warning' ? 'text-amber-400' : 'text-accent'}">
           {#if fRisk.level === 'blocked'}
             <Prohibit size={18} />
           {:else if isArchiveExt(fAtt.name)}
@@ -845,16 +845,12 @@
             <button
               type="button"
               onclick={() => revealSavedFile(fStatus.localPath!)}
-              class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11.5px] font-medium text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <FolderOpen size={13} />
               <span>Показать в папке</span>
             </button>
-          {:else if fRisk.level === 'blocked'}
-            <span class="h-7 px-2.5 rounded-[6px] bg-rose-500/10 text-[11px] font-medium text-rose-400 flex items-center">
-              Заблокировано
-            </span>
-          {:else}
+          {:else if fRisk.level !== 'blocked'}
             <button
               type="button"
               onclick={() => initiateFileDownload(fAtt)}
@@ -869,9 +865,9 @@
 
       {#if isActiveDl && dl}
         <div class="space-y-1">
-          <div class="h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+          <div class="h-[3px] w-full rounded-[2px] bg-white/[0.08] overflow-hidden">
             <div
-              class="h-full transition-all duration-150 {dl.status === 'paused' ? 'bg-amber-400' : 'bg-accent'}"
+              class="h-full transition-all duration-150 {dl.status === 'paused' ? 'bg-white/35' : 'bg-accent'}"
               style="width: {dlPct}%"
             ></div>
           </div>
@@ -952,10 +948,9 @@
   }}
 >
   {#if isDragOver}
-    <div class="absolute inset-3 z-40 rounded-[10px] border-2 border-dashed border-accent/60 bg-canvas/90 flex flex-col items-center justify-center gap-2 pointer-events-none select-none">
-      <Paperclip size={28} class="text-accent" />
-      <span class="text-[13.5px] font-medium text-white">Отпустите файл для отправки</span>
-      <span class="text-[11.5px] text-white/45">Перед отправкой файл будет проверен</span>
+    <div class="absolute inset-2 z-40 rounded-[6px] border border-dashed border-accent/55 bg-canvas/95 flex flex-col items-center justify-center gap-1.5 pointer-events-none select-none">
+      <Paperclip size={24} class="text-accent" />
+      <span class="text-[13px] font-medium text-white">Отпустите файл, чтобы прикрепить</span>
     </div>
   {/if}
   <div class="chat-pattern-bg" aria-hidden="true"></div>
@@ -1201,7 +1196,7 @@
       type="button"
       onclick={scrollToBottom}
       aria-label="Вниз к последним сообщениям"
-      class="absolute right-5 bottom-[72px] z-20 h-8 px-2.5 rounded-full bg-elevated text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+      class="absolute right-5 bottom-[72px] z-20 h-8 px-2.5 rounded-[6px] bg-elevated text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
     >
       <ArrowDown size={13} weight="bold" />
       {#if unseenCount > 0}
@@ -1225,11 +1220,11 @@
   <div bind:this={emojiWrapEl} class="relative z-10 bg-canvas flex-shrink-0 border-t border-white/[0.06]">
     {#if emojiOpen}
       <div
-        class="absolute left-5 bottom-full mb-2 z-30 w-[356px] rounded-[10px] bg-elevated p-2.5 select-none"
+        class="absolute left-5 bottom-full mb-2 z-30 w-[356px] rounded-[6px] bg-elevated p-2 select-none"
         role="dialog"
         aria-label="Стикеры и эмодзи"
       >
-        <div class="flex items-center gap-1 pb-2 overflow-x-auto no-scrollbar">
+        <div class="flex items-center gap-1 pb-2 mb-2 border-b border-white/[0.06] overflow-x-auto no-scrollbar">
           {#each EMOJI_TABS as tab (tab.id)}
             <button
               type="button"
@@ -1305,12 +1300,12 @@
     {#if pendingFile || isInspectingFile}
       <div class="px-5 pt-2.5 pb-1">
         {#if isInspectingFile}
-          <div class="px-3 py-2 rounded-[8px] bg-white/[0.04] border border-white/[0.07] text-[12px] text-white/55">
-            Проверка безопасности файла…
+          <div class="py-0.5 text-[12px] text-white/55">
+            Проверка файла…
           </div>
         {:else if pendingFile}
           {@const p = pendingFile.info}
-          <div class="px-3 py-2 rounded-[8px] border {p.riskLevel === 'blocked' ? 'border-rose-500/40 bg-rose-500/10' : p.riskLevel === 'warning' ? 'border-amber-500/40 bg-amber-500/10' : 'border-white/[0.08] bg-white/[0.04]'} space-y-1.5">
+          <div class="py-0.5 space-y-1">
             <div class="flex items-center justify-between gap-2.5 min-w-0">
               <div class="flex items-center gap-2 min-w-0">
                 {#if p.riskLevel === 'blocked'}
@@ -1340,7 +1335,7 @@
             {#if isSending && communityStore.chatFileIndexing}
               {@const idx = communityStore.chatFileIndexing}
               <div class="space-y-1 pt-0.5">
-                <div class="h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden">
+                <div class="h-[3px] w-full rounded-[2px] bg-white/[0.08] overflow-hidden">
                   <div class="h-full bg-accent transition-all duration-150" style="width: {Math.min(100, idx.percent)}%"></div>
                 </div>
                 <div class="text-[10.5px] font-mono text-white/45 tabular-nums">
@@ -1419,30 +1414,28 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 animate-fade-in"
+    class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 animate-fade-in"
     onclick={(event) => {
       if (event.target === event.currentTarget) warningDownloadAtt = null;
     }}
   >
     <div
-      class="w-full max-w-[440px] rounded-[10px] bg-elevated border border-white/[0.10] p-5 space-y-4"
+      class="w-full max-w-[420px] rounded-[8px] bg-elevated p-5 space-y-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Подтверждение безопасности файла"
+      aria-label="Проверка файла"
     >
-      <div class="flex items-start gap-3">
-        <div class="w-9 h-9 rounded-[8px] bg-amber-500/15 text-amber-400 flex items-center justify-center flex-shrink-0">
-          <Warning size={19} weight="fill" />
-        </div>
-        <div class="space-y-1 min-w-0">
+      <div class="space-y-1.5 min-w-0">
+        <div class="flex items-center gap-2">
+          <Warning size={16} weight="bold" class="text-amber-400 flex-shrink-0" />
           <h3 class="text-[14.5px] font-semibold text-white">Проверьте файл перед скачиванием</h3>
-          <p class="text-[12px] text-white/55 leading-relaxed">
-            {warningDownloadAtt.reason || 'Этот тип файла может представлять риск при открытии или запуске.'}
-          </p>
         </div>
+        <p class="text-[12px] text-white/55 leading-relaxed">
+          {warningDownloadAtt.reason || 'Этот тип файла может представлять риск при открытии или запуске.'}
+        </p>
       </div>
 
-      <div class="rounded-[8px] bg-white/[0.04] border border-white/[0.07] p-3 space-y-1.5 text-[11.5px]">
+      <div class="border-y border-white/[0.06] py-2.5 space-y-1.5 text-[11.5px]">
         <div class="flex justify-between gap-3">
           <span class="text-white/45 flex-shrink-0">Файл</span>
           <span class="text-white font-medium truncate" title={wAtt.name}>{wAtt.name}</span>
@@ -1460,14 +1453,14 @@
       </div>
 
       <p class="text-[11px] text-white/45 leading-relaxed">
-        Файл будет сохранён через «Сохранить как…» с меткой безопасности Windows (Mark-of-the-Web) и никогда не запускается автоматически.
+        Файл сохраняется с меткой безопасности Windows и не запускается автоматически.
       </p>
 
       <div class="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
           onclick={() => (warningDownloadAtt = null)}
-          class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
+          class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
         >
           Отмена
         </button>
@@ -1476,7 +1469,7 @@
           onclick={() => confirmFileDownload(wAtt.fileId)}
           class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer"
         >
-          Всё равно скачать
+          Скачать
         </button>
       </div>
     </div>
@@ -1488,17 +1481,17 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     data-surface="dark"
-    class="fixed inset-0 z-50 bg-black/88 backdrop-blur-md flex items-center justify-center p-6 animate-fade-in"
+    class="fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-6 animate-fade-in"
     onclick={() => (lightboxUrl = '')}
   >
     <button
       type="button"
       onclick={() => (lightboxUrl = '')}
       aria-label="Закрыть просмотр"
-      class="absolute top-5 right-5 p-2 rounded-[8px] bg-white/[0.10] text-white/80 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
+      class="absolute top-5 right-5 p-2 rounded-[6px] bg-white/[0.10] text-white/80 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
     >
       <X size={20} />
     </button>
-    <img src={lightboxUrl} alt="Просмотр" class="max-h-full max-w-full object-contain rounded-[8px]" />
+    <img src={lightboxUrl} alt="Просмотр" class="max-h-full max-w-full object-contain rounded-[6px]" />
   </div>
 {/if}

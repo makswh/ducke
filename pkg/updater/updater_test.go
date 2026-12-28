@@ -131,3 +131,63 @@ func TestCheckForUpdates_AssetSelectionAndMissingFallback(t *testing.T) {
 		t.Errorf("expected state ready_to_install, got %q", st.State)
 	}
 }
+
+func TestCleanReleaseNotes(t *testing.T) {
+	boilerplate := "**Full Changelog**: https://github.com/makswh/ducke/compare/v1.3.6...v1.3.7\n\n**Full Changelog**: https://github.com/makswh/ducke/compare/v1.3.6...v1.3.7\n"
+	if got := cleanReleaseNotes(boilerplate); got != "" {
+		t.Fatalf("expected empty string for boilerplate notes, got %q", got)
+	}
+
+	mixed := "### Исправления\r\n- Фикс #1\r\n\r\n\r\n- Фикс #2\r\n\r\n**Full Changelog**: https://github.com/makswh/ducke/compare/v1.3.7...v1.3.8\r\n"
+	want := "### Исправления\n- Фикс #1\n\n- Фикс #2"
+	if got := cleanReleaseNotes(mixed); got != want {
+		t.Fatalf("cleanReleaseNotes mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+func TestExtractChangelogSection(t *testing.T) {
+	md := "# Changelog\n\n## [1.3.8] - 2026-12-28\n\n### Новое\n- Пункт A\n\n## [1.3.7] - 2026-12-27\n- Старый пункт\n"
+	got := extractChangelogSection(md, "v1.3.8")
+	want := "### Новое\n- Пункт A"
+	if got != want {
+		t.Fatalf("extractChangelogSection mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+	if empty := extractChangelogSection(md, "v9.9.9"); empty != "" {
+		t.Fatalf("expected empty for missing version, got %q", empty)
+	}
+}
+
+func TestCheckForUpdates_FallsBackToChangelogWhenBodyIsBoilerplate(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/makswh/ducke/releases", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]GitHubRelease{
+			{
+				TagName: "v1.3.8",
+				Name:    "Ducke v1.3.8",
+				Body:    "**Full Changelog**: https://github.com/makswh/ducke/compare/v1.3.7...v1.3.8\n\n**Full Changelog**: https://github.com/makswh/ducke/compare/v1.3.7...v1.3.8",
+				Assets: []GitHubAsset{
+					{Name: "Ducke-windows-amd64.zip", Size: 100, BrowserDownloadURL: "https://example.com/win.zip"},
+					{Name: "Ducke-linux-amd64.tar.gz", Size: 100, BrowserDownloadURL: "https://example.com/linux.tar.gz"},
+				},
+			},
+		})
+	})
+	mux.HandleFunc("/makswh/ducke/v1.3.8/CHANGELOG.md", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("# Changelog\n\n## [1.3.8] - 2026-12-28\n\n### Исправления\n- Реальный список изменений\n\n## [1.3.7] - 2026-12-27\n- Старое\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	u := NewUpdater("makswh/ducke", "1.3.7", t.TempDir())
+	u.APIBaseURL = srv.URL
+	u.RawBaseURL = srv.URL
+	info, err := u.CheckForUpdates(context.Background())
+	if err != nil {
+		t.Fatalf("CheckForUpdates error: %v", err)
+	}
+	want := "### Исправления\n- Реальный список изменений"
+	if info.ReleaseNotes != want {
+		t.Fatalf("unexpected ReleaseNotes:\ngot:  %q\nwant: %q", info.ReleaseNotes, want)
+	}
+}

@@ -173,7 +173,9 @@ type AppSettings struct {
 	SteamApiKey             string                `json:"steamApiKey"`         // Optional Steam Web API key
 	EnableLogs              bool                  `json:"enableLogs"`          // Toggle system diagnostics logging
 	AutoExtractArchives     bool                  `json:"autoExtractArchives"` // Auto extract archives after download
-	AutoCheckUpdates        bool                  `json:"autoCheckUpdates"`    // Auto check for updates on startup
+	EnableTorrentUTP        bool                  `json:"enableTorrentUtp"`    // Enable uTP transport (defaults false on !cgo/Windows)
+	TorrentUTPConfigured    bool                  `json:"torrentUtpConfigured,omitempty"`
+	AutoCheckUpdates        bool                  `json:"autoCheckUpdates"` // Auto check for updates on startup
 	ActiveServer            *ServerConfig         `json:"activeServer,omitempty"`
 	SavedServers            []ServerConfig        `json:"savedServers"`
 	TorrentSources          []TorrentSourceConfig `json:"torrentSources"`
@@ -249,6 +251,10 @@ func (s *AppSettings) Sanitize() {
 	}
 	if s.MaxUploadSpeedKBps < 0 {
 		s.MaxUploadSpeedKBps = 0
+	}
+	if !s.TorrentUTPConfigured {
+		s.EnableTorrentUTP = DefaultEnableTorrentUTP()
+		s.TorrentUTPConfigured = true
 	}
 
 	s.Theme = strings.ToLower(strings.TrimSpace(s.Theme))
@@ -655,6 +661,8 @@ func NewConfigManager(appDir string) (*ConfigManager, error) {
 			AccentColor:             "steam",
 			SteamDeckMode:           IsSteamDeckEnvironment(),
 			AutoExtractArchives:     true,
+			EnableTorrentUTP:        DefaultEnableTorrentUTP(),
+			TorrentUTPConfigured:    true,
 			AutoCheckUpdates:        true,
 			SavedServers:            make([]ServerConfig, 0),
 			TorrentAllowedCountries: make([]string, 0),

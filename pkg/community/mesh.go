@@ -202,6 +202,7 @@ func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
 			}
 			udpMux = ice.NewUDPMuxDefault(ice.UDPMuxParams{UDPConn: conn, Net: cb.customNet})
 			se.SetICEUDPMux(udpMux)
+			se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		}
 	} else if conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0}); err == nil {
 		_ = conn.SetReadBuffer(4 * 1024 * 1024)
@@ -212,6 +213,7 @@ func NewMeshManager(localPeerID string, cb meshCallbacks) *MeshManager {
 		}
 		udpMux = webrtc.NewICEUDPMux(nil, conn)
 		se.SetICEUDPMux(udpMux)
+		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	} else {
 		log.Printf("[Community/Mesh] failed to bind shared UDP mux socket: %v", err)
 	}
@@ -329,21 +331,38 @@ func (m *MeshManager) Reconcile() {
 				toConnect = append(toConnect, target{rid: rid, pid: pid})
 				continue
 			}
-			if !isLinkHealthy(pl) && time.Since(pl.createdAt) >= 8*time.Second {
-				delete(m.peers, pid)
-				wasReady := pl.ready.Swap(false)
-				toClose = append(toClose, pl)
-				if wasReady {
-					closedIDs = append(closedIDs, pid)
+			if !isLinkHealthy(pl) {
+				st := pl.pc.ConnectionState()
+				age := time.Since(pl.createdAt)
+				var resetAfter time.Duration
+				switch st {
+				case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+					resetAfter = 4 * time.Second
+				case webrtc.PeerConnectionStateDisconnected:
+					resetAfter = 12 * time.Second
+				default:
+					// Give slow STUN/ICE/answer round-trips (e.g. >10s over VPN) time to complete
+					// instead of thrashing the PeerConnection every 8s.
+					resetAfter = 30 * time.Second
 				}
-				toConnect = append(toConnect, target{rid: rid, pid: pid})
+				if age >= resetAfter {
+					delete(m.peers, pid)
+					wasReady := pl.ready.Swap(false)
+					log.Printf("[Community/Mesh] Reconcile resetting unhealthy peer %s (conn=%s ice=%s ready=%v handshaked=%v age=%s threshold=%s)",
+						pid, st, pl.pc.ICEConnectionState(), wasReady, pl.handshaked.Load(), age.Round(time.Millisecond), resetAfter)
+					toClose = append(toClose, pl)
+					if wasReady {
+						closedIDs = append(closedIDs, pid)
+					}
+					toConnect = append(toConnect, target{rid: rid, pid: pid})
+				}
 			}
 		}
 	}
 	m.mu.Unlock()
 
 	for _, pl := range toClose {
-		_ = pl.pc.Close()
+		go func(pc *webrtc.PeerConnection) { _ = pc.Close() }(pl.pc)
 	}
 	if m.cb.onPeerClosed != nil {
 		for _, pid := range closedIDs {
@@ -386,7 +405,7 @@ func (m *MeshManager) HandleRoomPeers(p signalproto.RoomPeersPayload) {
 	m.mu.Unlock()
 
 	for _, stale := range staleLinks {
-		_ = stale.pc.Close()
+		go func(pc *webrtc.PeerConnection) { _ = pc.Close() }(stale.pc)
 	}
 
 	for _, pid := range p.Peers {
@@ -429,7 +448,7 @@ func (m *MeshManager) HandlePeerJoined(p signalproto.PeerPresencePayload) {
 	}
 	m.mu.Unlock()
 	if stale != nil {
-		_ = stale.pc.Close()
+		go func(pc *webrtc.PeerConnection) { _ = pc.Close() }(stale.pc)
 	}
 
 	m.ensurePeerConnection(p.PeerID, p.RendezvousID, signalproto.PurposeMesh)
@@ -456,7 +475,7 @@ func (m *MeshManager) HandlePeerLeft(p signalproto.PeerPresencePayload) {
 	m.mu.Unlock()
 
 	if !stillNeeded && pl != nil {
-		_ = pl.pc.Close()
+		go func(pc *webrtc.PeerConnection) { _ = pc.Close() }(pl.pc)
 		if m.cb.onPeerClosed != nil {
 			m.cb.onPeerClosed(p.PeerID)
 		}
@@ -580,6 +599,7 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
+			log.Printf("[Community/Mesh] peer %s connection state: connected (ice=%s)", remotePeerID, pc.ICEConnectionState())
 			m.updateConnectionType(pl)
 			if pl.handshaked.Load() {
 				pl.mu.Lock()
@@ -599,6 +619,7 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 				}
 			}()
 		case webrtc.PeerConnectionStateDisconnected:
+			log.Printf("[Community/Mesh] peer %s connection state: disconnected (ice=%s)", remotePeerID, pc.ICEConnectionState())
 			if pl.ready.Swap(false) && m.cb.onPeerClosed != nil {
 				m.cb.onPeerClosed(remotePeerID)
 			}
@@ -620,6 +641,9 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 				}
 			}()
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			if state == webrtc.PeerConnectionStateFailed {
+				log.Printf("[Community/Mesh] peer %s connection failed (ice=%s)", remotePeerID, pc.ICEConnectionState())
+			}
 			m.mu.Lock()
 			if m.peers[remotePeerID] == pl {
 				delete(m.peers, remotePeerID)
@@ -666,13 +690,17 @@ func (m *MeshManager) getOrCreateLink(remotePeerID, rendezvousID, purpose string
 			return pl
 		}
 		b, _ := json.Marshal(offer)
-		_ = m.cb.sendSignal(signalproto.SignalPayload{
+		if err := m.cb.sendSignal(signalproto.SignalPayload{
 			TargetPeerID: remotePeerID,
 			RendezvousID: rendezvousID,
 			Purpose:      purpose,
 			Kind:         signalproto.SignalOffer,
 			Data:         string(b),
-		})
+		}); err != nil {
+			log.Printf("[Community/Mesh] sendSignal(offer) failed for %s: %v", remotePeerID, err)
+		} else {
+			log.Printf("[Community/Mesh] sent offer to %s (purpose=%s, bytes=%d)", remotePeerID, purpose, len(b))
+		}
 	}
 
 	return pl
@@ -758,6 +786,7 @@ func (m *MeshManager) attachDataChannel(pl *peerLink, dc *webrtc.DataChannel) {
 				pl.mu.Unlock()
 				pl.handshaked.Store(true)
 				pl.ready.Store(true)
+				log.Printf("[Community/Mesh] peer %s handshake complete (rooms=%d)", pl.peerID, len(cm.Rooms))
 				m.updateConnectionType(pl)
 				if m.cb.onPeerReady != nil {
 					m.cb.onPeerReady(pl.peerID, *cm.Bundle, cm.Rooms)
@@ -827,7 +856,7 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 		}
 		m.mu.Unlock()
 		if toClose != nil {
-			_ = toClose.pc.Close()
+			go func(pc *webrtc.PeerConnection) { _ = pc.Close() }(toClose.pc)
 		}
 	}
 
@@ -838,6 +867,7 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 
 	switch p.Kind {
 	case signalproto.SignalOffer:
+		log.Printf("[Community/Mesh] received %s from %s (purpose=%s, bytes=%d)", p.Kind, p.FromPeerID, p.Purpose, len(p.Data))
 		var offer webrtc.SessionDescription
 		if json.Unmarshal([]byte(p.Data), &offer) != nil {
 			return
@@ -846,26 +876,39 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 			offer.SDP = filterSDPByGeoIP(cf, offer.SDP)
 		}
 		if err := pl.pc.SetRemoteDescription(offer); err != nil {
+			log.Printf("[Community/Mesh] SetRemoteDescription(offer) failed for %s: %v", p.FromPeerID, err)
 			return
 		}
+		m.mu.Lock()
+		if m.peers[p.FromPeerID] == pl {
+			pl.createdAt = time.Now()
+		}
+		m.mu.Unlock()
 		pl.iceSet.Store(true)
 		m.flushPendingICE(pl)
 		answer, err := pl.pc.CreateAnswer(nil)
 		if err != nil {
+			log.Printf("[Community/Mesh] CreateAnswer failed for %s: %v", p.FromPeerID, err)
 			return
 		}
 		if err := pl.pc.SetLocalDescription(answer); err != nil {
+			log.Printf("[Community/Mesh] SetLocalDescription(answer) failed for %s: %v", p.FromPeerID, err)
 			return
 		}
 		b, _ := json.Marshal(answer)
-		_ = m.cb.sendSignal(signalproto.SignalPayload{
+		if err := m.cb.sendSignal(signalproto.SignalPayload{
 			TargetPeerID: p.FromPeerID,
 			RendezvousID: p.RendezvousID,
 			Purpose:      p.Purpose,
 			Kind:         signalproto.SignalAnswer,
 			Data:         string(b),
-		})
+		}); err != nil {
+			log.Printf("[Community/Mesh] sendSignal(answer) failed for %s: %v", p.FromPeerID, err)
+		} else {
+			log.Printf("[Community/Mesh] sent answer to %s (purpose=%s, bytes=%d)", p.FromPeerID, p.Purpose, len(b))
+		}
 	case signalproto.SignalAnswer:
+		log.Printf("[Community/Mesh] received %s from %s (purpose=%s, bytes=%d)", p.Kind, p.FromPeerID, p.Purpose, len(p.Data))
 		var answer webrtc.SessionDescription
 		if json.Unmarshal([]byte(p.Data), &answer) != nil {
 			return
@@ -874,8 +917,14 @@ func (m *MeshManager) HandleSignal(p signalproto.SignalPayload) {
 			answer.SDP = filterSDPByGeoIP(cf, answer.SDP)
 		}
 		if err := pl.pc.SetRemoteDescription(answer); err != nil {
+			log.Printf("[Community/Mesh] SetRemoteDescription(answer) failed for %s: %v", p.FromPeerID, err)
 			return
 		}
+		m.mu.Lock()
+		if m.peers[p.FromPeerID] == pl {
+			pl.createdAt = time.Now()
+		}
+		m.mu.Unlock()
 		pl.iceSet.Store(true)
 		m.flushPendingICE(pl)
 	case signalproto.SignalICE:

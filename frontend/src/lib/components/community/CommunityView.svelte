@@ -419,7 +419,7 @@
           <button
             type="button"
             onclick={copyInvite}
-            class="h-7 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.07] text-xs text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+            class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.10] text-xs text-white/80 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
           >
             <Copy size={13} />
             <span>Инвайт</span>

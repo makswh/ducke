@@ -1,7 +1,6 @@
 package downloader
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log"
@@ -11,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"gamevault/pkg/config"
@@ -78,6 +76,30 @@ func buildTrackerTiers(urls []string) [][]string {
 	return tiers
 }
 
+const (
+	defaultTorrentMaxUnverifiedBytes = 96 * 1024 * 1024
+	defaultTorrentDialRate           = 30
+)
+
+// TorrentEngineOptions configures runtime transport and storage parameters for TorrentEngine.
+type TorrentEngineOptions struct {
+	EnableUTP    bool
+	MaxOpenFiles int
+}
+
+// TorrentDiagSnapshot holds point-in-time diagnostic counters for a single active torrent.
+type TorrentDiagSnapshot struct {
+	TCPPeers            int
+	UTPPeers            int
+	ActiveTransferPeers int
+	ConnectedSeeders    int
+	ActivePeers         int
+	HalfOpenPeers       int
+	WastedChunks        int64
+	OpenHandles         int
+	UTPEnabled          bool
+}
+
 // TorrentEngine encapsulates anacrolix/torrent client lifecycle, storage and rate limiting
 type TorrentEngine struct {
 	client           *torrent.Client
@@ -87,10 +109,13 @@ type TorrentEngine struct {
 	ulShared         *RateLimiter
 	countryFilter    *geoip.CountryFilter
 	dataDir          string
+	enableUTP        bool
+	maxOpenFiles     int
 	mu               sync.RWMutex
-	torrents         map[string]*torrent.Torrent // downloadID -> Torrent
-	infoHashOwners   map[infohash.T]string     // infohash -> owning downloadID
-	completionStores sync.Map                    // downloadID -> storage.PieceCompletion
+	torrents         map[string]*torrent.Torrent     // downloadID -> Torrent
+	infoHashOwners   map[infohash.T]string         // infohash -> owning downloadID
+	storages         map[infohash.T]*pooledTorrentStorage
+	completionStores sync.Map // downloadID -> storage.PieceCompletion
 }
 
 // NewTorrentEngine initializes a background BitTorrent client with dynamic speed limiter
@@ -108,8 +133,16 @@ func NewTorrentEngine(dataDir string, initialSpeedLimitKBps int, filters ...*geo
 }
 
 // NewTorrentEngineWithLimiters initializes a BitTorrent client sharing global download/upload RateLimiters
-// and a unified CountryFilter with the rest of the application.
+// and a unified CountryFilter with the rest of the application using default engine options.
 func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimiter, filter *geoip.CountryFilter) (*TorrentEngine, error) {
+	return NewTorrentEngineWithOptions(dataDir, dlLimiter, ulLimiter, filter, TorrentEngineOptions{
+		EnableUTP:    config.DefaultEnableTorrentUTP(),
+		MaxOpenFiles: defaultTorrentMaxOpenFiles,
+	})
+}
+
+// NewTorrentEngineWithOptions initializes a BitTorrent client with explicit transport and storage options.
+func NewTorrentEngineWithOptions(dataDir string, dlLimiter, ulLimiter *RateLimiter, filter *geoip.CountryFilter, opts TorrentEngineOptions) (*TorrentEngine, error) {
 	if filter == nil {
 		filter = geoip.NewCountryFilter(nil, nil, false)
 	}
@@ -118,6 +151,9 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 	}
 	if ulLimiter == nil {
 		ulLimiter = NewSharedRateLimiter(0)
+	}
+	if opts.MaxOpenFiles <= 0 {
+		opts.MaxOpenFiles = defaultTorrentMaxOpenFiles
 	}
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -132,37 +168,35 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = engineDir
 	// Avoid opening a global .torrent.bolt.db lock file in engineDir; each task configures
-	// its own isolated per-download PieceCompletion store in AddMagnet.
-	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{
-		ClientBaseDir:   dataDir,
-		PieceCompletion: storage.NewMapPieceCompletion(),
-	})
+	// its own isolated per-download PieceCompletion store and pooled file storage in AddMagnet.
+	cfg.DefaultStorage = newPooledFileStorage(dataDir, storage.NewMapPieceCompletion(), opts.MaxOpenFiles, nil, nil)
 
 	// 1. Swarm Connection Limits & Peer Watermarks
-	cfg.EstablishedConnsPerTorrent = 80
-	cfg.HalfOpenConnsPerTorrent = 32
-	cfg.TotalHalfOpenConns = 96
+	cfg.EstablishedConnsPerTorrent = 120
+	cfg.HalfOpenConnsPerTorrent = 40
+	cfg.TotalHalfOpenConns = 120
 	cfg.TorrentPeersHighWater = 400
 	cfg.TorrentPeersLowWater = 80
 	cfg.HandshakesTimeout = 4 * time.Second
 	cfg.NominalDialTimeout = 10 * time.Second
 	cfg.MinDialTimeout = 2 * time.Second
+	cfg.DialRateLimiter = rate.NewLimiter(defaultTorrentDialRate, defaultTorrentDialRate)
 
 	// 2. Multi-core Piece Verification & In-flight Data Buffering
 	numWorkers := min(4, max(2, runtime.NumCPU()/2))
 	cfg.PieceHashersPerTorrent = numWorkers
-	cfg.MaxUnverifiedBytes = 24 * 1024 * 1024
+	cfg.MaxUnverifiedBytes = defaultTorrentMaxUnverifiedBytes
 
 	// 3. DHT Continuous Discovery & Re-announcing
 	cfg.PeriodicallyAnnounceTorrentsToDht = true
 
-	// 4. Shared global Download & Upload Rate Limiters
+	// 4. Shared global Download & Upload Rate Limiters & Transport Policy
 	limiter := dlLimiter.Raw()
 	cfg.DownloadRateLimiter = limiter
 	cfg.UploadRateLimiter = ulLimiter.Raw()
 	cfg.NoUpload = false
 	cfg.DisableTCP = false
-	cfg.DisableUTP = false
+	cfg.DisableUTP = !opts.EnableUTP
 	cfg.DropDuplicatePeerIds = true
 
 	// 5. Strict GeoIP Country Filtering across Peer IPs, DHT, WebSeeds & WebTorrent
@@ -200,8 +234,9 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 		return nil, fmt.Errorf("failed to init torrent client: %w", err)
 	}
 
-	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, UploadLimit: %d KB/s, Hashers: %d, MaxConns: %d, GeoFilterActive: %v)",
-		dataDir, dlLimiter.LimitKBps(), ulLimiter.LimitKBps(), cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent, filter.IsActive())
+	log.Printf("[Torrent] BitTorrent engine online (DataDir: %s, SpeedLimit: %d KB/s, UploadLimit: %d KB/s, Hashers: %d, MaxConns: %d, MaxUnverified: %d MB, MaxOpenFiles: %d, DialRate: %d/s, uTP: %v, GeoFilterActive: %v)",
+		dataDir, dlLimiter.LimitKBps(), ulLimiter.LimitKBps(), cfg.PieceHashersPerTorrent, cfg.EstablishedConnsPerTorrent,
+		cfg.MaxUnverifiedBytes/(1024*1024), opts.MaxOpenFiles, defaultTorrentDialRate, opts.EnableUTP, filter.IsActive())
 
 	return &TorrentEngine{
 		client:         client,
@@ -211,8 +246,11 @@ func NewTorrentEngineWithLimiters(dataDir string, dlLimiter, ulLimiter *RateLimi
 		ulShared:       ulLimiter,
 		countryFilter:  filter,
 		dataDir:        dataDir,
+		enableUTP:      opts.EnableUTP,
+		maxOpenFiles:   opts.MaxOpenFiles,
 		torrents:       make(map[string]*torrent.Torrent),
 		infoHashOwners: make(map[infohash.T]string),
+		storages:       make(map[infohash.T]*pooledTorrentStorage),
 	}, nil
 }
 
@@ -318,25 +356,6 @@ func mergeTrackerTiers(existing [][]string, extra [][]string) [][]string {
 	return merged
 }
 
-// In anacrolix v1.61 OpenTorrent infers completion from final filenames.
-// A .part file can contain many verified pieces even though the final name
-// is absent. Keep those records until the normal piece size/hash checks run.
-type resumableFileStorage struct {
-	storage.NewFileClientOpts
-}
-
-type openingPieceStore struct {
-	storage.PieceCompletion
-	opening atomic.Bool
-}
-
-func (s *openingPieceStore) Set(key metainfo.PieceKey, complete bool) error {
-	if s.opening.Load() && !complete {
-		return nil
-	}
-	return s.PieceCompletion.Set(key, complete)
-}
-
 var storageRetryBackoffs = []time.Duration{
 	50 * time.Millisecond,
 	150 * time.Millisecond,
@@ -404,23 +423,6 @@ func (p retryWritePiece) MarkComplete() error {
 		}
 	}
 	return err
-}
-
-func (s resumableFileStorage) OpenTorrent(ctx context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
-	// Each open has its own guard. Once the handle is published, failed
-	// verification and missing or truncated files must invalidate pieces.
-	store := &openingPieceStore{PieceCompletion: s.PieceCompletion}
-	store.opening.Store(true)
-	s.PieceCompletion = store
-	handle, err := storage.NewFileOpts(s.NewFileClientOpts).OpenTorrent(ctx, info, hash)
-	store.opening.Store(false)
-	if err == nil && handle.Piece != nil {
-		origPiece := handle.Piece
-		handle.Piece = func(p metainfo.Piece) storage.PieceImpl {
-			return wrapRetryWritePiece(origPiece(p), isTransientStorageWriteErr, storageRetryBackoffs)
-		}
-	}
-	return handle, err
 }
 
 // AddMagnet creates or re-attaches a magnet torrent with custom target storage directory.
@@ -502,11 +504,26 @@ func (te *TorrentEngine) AddMagnet(downloadID string, magnetURI string, destDir 
 	te.completionStores.Store(downloadID, completion)
 
 	spec.Trackers = mergeTrackerTiers(spec.Trackers, PublicTier1Trackers)
-	spec.Storage = resumableFileStorage{storage.NewFileClientOpts{
-		ClientBaseDir:   destDir,
-		PieceCompletion: completion,
-		FilePathMaker:   torrentFilePath,
-	}}
+	spec.Storage = newPooledFileStorage(
+		destDir,
+		completion,
+		te.maxOpenFiles,
+		func(ih metainfo.Hash, ts *pooledTorrentStorage) {
+			te.mu.Lock()
+			if te.storages == nil {
+				te.storages = make(map[infohash.T]*pooledTorrentStorage)
+			}
+			te.storages[ih] = ts
+			te.mu.Unlock()
+		},
+		func(ih metainfo.Hash, ts *pooledTorrentStorage) {
+			te.mu.Lock()
+			if cur, ok := te.storages[ih]; ok && cur == ts {
+				delete(te.storages, ih)
+			}
+			te.mu.Unlock()
+		},
+	)
 
 	t, isNew, err := te.client.AddTorrentSpec(spec)
 	if err != nil {
@@ -548,14 +565,23 @@ func (te *TorrentEngine) GetTorrent(downloadID string) (*torrent.Torrent, bool) 
 	return t, ok
 }
 
-// PauseTorrent suspends peer chunk downloads and uploads
+// PauseTorrent suspends peer chunk downloads and uploads and flushes dirty pooled handles to disk.
 func (te *TorrentEngine) PauseTorrent(downloadID string) {
 	te.mu.RLock()
 	t, ok := te.torrents[downloadID]
+	var st *pooledTorrentStorage
+	if ok && t != nil {
+		st = te.storages[t.InfoHash()]
+	}
 	te.mu.RUnlock()
 	if ok && t != nil {
 		t.DisallowDataDownload()
 		t.DisallowDataUpload()
+	}
+	if st != nil {
+		if err := st.Sync(); err != nil {
+			log.Printf("[Torrent] [%s] Warning syncing pooled handles on pause: %v", downloadID, err)
+		}
 	}
 }
 
@@ -571,6 +597,9 @@ func (te *TorrentEngine) ResumeTorrent(downloadID string) {
 		// executeTorrentDownload calls DownloadAll once GotInfo completes.
 		if t.Info() != nil {
 			t.DownloadAll()
+			if t.Stats().ConnectedSeeders == 0 {
+				t.AddTrackers(PublicTier1Trackers)
+			}
 		}
 	}
 }
@@ -580,9 +609,13 @@ func (te *TorrentEngine) ResumeTorrent(downloadID string) {
 func (te *TorrentEngine) DropTorrent(downloadID string) {
 	te.mu.Lock()
 	t, ok := te.torrents[downloadID]
+	var st *pooledTorrentStorage
+	var toDrop *torrent.Torrent
 	if ok && t != nil {
 		ih := t.InfoHash()
-		t.Drop()
+		st = te.storages[ih]
+		delete(te.storages, ih)
+		toDrop = t
 		delete(te.torrents, downloadID)
 		if te.infoHashOwners[ih] == downloadID {
 			delete(te.infoHashOwners, ih)
@@ -591,10 +624,21 @@ func (te *TorrentEngine) DropTorrent(downloadID string) {
 	// Clear any remaining infoHash ownership entries for this downloadID
 	for ih, owner := range te.infoHashOwners {
 		if owner == downloadID {
+			if st == nil {
+				st = te.storages[ih]
+			}
+			delete(te.storages, ih)
 			delete(te.infoHashOwners, ih)
 		}
 	}
 	te.mu.Unlock()
+
+	if toDrop != nil {
+		toDrop.Drop()
+	}
+	if st != nil {
+		_ = st.Close()
+	}
 
 	// Close the completion DB handle (state files stay on disk for resume)
 	te.closeCompletion(downloadID)
@@ -671,20 +715,33 @@ func (te *TorrentEngine) SetUploadSpeedLimit(kbps int) {
 // Close gracefully terminates all active torrents and closes the engine
 func (te *TorrentEngine) Close() error {
 	te.mu.Lock()
-	defer te.mu.Unlock()
-
 	for id := range te.torrents {
 		delete(te.torrents, id)
 	}
 	for ih := range te.infoHashOwners {
 		delete(te.infoHashOwners, ih)
 	}
+	storagesToClose := make([]*pooledTorrentStorage, 0, len(te.storages))
+	for ih, st := range te.storages {
+		delete(te.storages, ih)
+		if st != nil {
+			storagesToClose = append(storagesToClose, st)
+		}
+	}
+	client := te.client
+	te.client = nil
+	te.mu.Unlock()
 
 	// Let pending piece checks and writes finish while their stores are open.
 	var errs []error
-	if te.client != nil {
-		errs = te.client.Close()
-		te.client = nil
+	if client != nil {
+		errs = client.Close()
+	}
+
+	for _, st := range storagesToClose {
+		if err := st.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	te.completionStores.Range(func(key, val any) bool {
@@ -751,6 +808,83 @@ func (te *TorrentEngine) EnforceCountryFilterOnActivePeers() int {
 		}
 	}
 	return closed
+}
+
+// UTPEnabled reports whether uTP transport is enabled on this engine instance.
+func (te *TorrentEngine) UTPEnabled() bool {
+	if te == nil {
+		return false
+	}
+	return te.enableUTP
+}
+
+// ActiveTorrentCount returns the number of torrents currently attached to this engine.
+func (te *TorrentEngine) ActiveTorrentCount() int {
+	if te == nil {
+		return 0
+	}
+	te.mu.RLock()
+	defer te.mu.RUnlock()
+	return len(te.torrents)
+}
+
+// OpenHandleCount returns the number of open pooled file handles for a given download ID.
+func (te *TorrentEngine) OpenHandleCount(downloadID string) int {
+	if te == nil {
+		return 0
+	}
+	te.mu.RLock()
+	t, ok := te.torrents[downloadID]
+	var st *pooledTorrentStorage
+	if ok && t != nil {
+		st = te.storages[t.InfoHash()]
+	}
+	te.mu.RUnlock()
+	if st == nil {
+		return 0
+	}
+	return st.OpenHandleCount()
+}
+
+// CollectTorrentDiagnostics gathers a compact runtime snapshot for periodic diagnostics logging.
+func (te *TorrentEngine) CollectTorrentDiagnostics(downloadID string) (TorrentDiagSnapshot, bool) {
+	if te == nil {
+		return TorrentDiagSnapshot{}, false
+	}
+	te.mu.RLock()
+	t, ok := te.torrents[downloadID]
+	var st *pooledTorrentStorage
+	if ok && t != nil {
+		st = te.storages[t.InfoHash()]
+	}
+	te.mu.RUnlock()
+	if !ok || t == nil {
+		return TorrentDiagSnapshot{}, false
+	}
+
+	stats := t.Stats()
+	snap := TorrentDiagSnapshot{
+		ConnectedSeeders: stats.ConnectedSeeders,
+		ActivePeers:      stats.ActivePeers,
+		HalfOpenPeers:    stats.HalfOpenPeers,
+		WastedChunks:     stats.ChunksReadWasted.Int64(),
+		UTPEnabled:       te.enableUTP,
+	}
+	if st != nil {
+		snap.OpenHandles = st.OpenHandleCount()
+	}
+	for _, pc := range t.PeerConns() {
+		netName := strings.ToLower(pc.Network)
+		if strings.Contains(netName, "udp") || strings.Contains(netName, "utp") {
+			snap.UTPPeers++
+		} else {
+			snap.TCPPeers++
+		}
+		if pc.Stats().DownloadRate > 0 {
+			snap.ActiveTransferPeers++
+		}
+	}
+	return snap, true
 }
 
 // closeCompletion closes the PieceCompletion handle for a single download ID.

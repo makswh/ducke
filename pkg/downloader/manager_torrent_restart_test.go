@@ -99,7 +99,7 @@ func TestTorrentProgressAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	task.DownloadedBytes.Store(230)
-	dm.collectMetrics(true)
+	dm.collectMetrics(true, false)
 	rec, err := db.GetDownloadRecord(task.ID)
 	if err != nil || rec == nil || rec.DownloadedBytes != 230 || rec.Status != "downloading" {
 		t.Fatalf("periodic save: %+v, %v", rec, err)

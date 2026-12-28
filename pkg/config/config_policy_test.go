@@ -36,3 +36,21 @@ func TestCountryPolicyDefaultsAndMigration(t *testing.T) {
 		t.Fatalf("unexpected normalized countries: %v", got.TorrentAllowedCountries)
 	}
 }
+
+func TestTorrentUTPDefaultAndMigration(t *testing.T) {
+	var s AppSettings
+	s.Sanitize()
+	if !s.TorrentUTPConfigured {
+		t.Fatal("expected TorrentUTPConfigured=true after Sanitize")
+	}
+	if s.EnableTorrentUTP != DefaultEnableTorrentUTP() {
+		t.Fatalf("expected EnableTorrentUTP=%v, got %v", DefaultEnableTorrentUTP(), s.EnableTorrentUTP)
+	}
+
+	// Explicit user override must be preserved once configured.
+	s.EnableTorrentUTP = !DefaultEnableTorrentUTP()
+	s.Sanitize()
+	if s.EnableTorrentUTP != !DefaultEnableTorrentUTP() {
+		t.Fatal("Sanitize must preserve explicit EnableTorrentUTP when TorrentUTPConfigured=true")
+	}
+}

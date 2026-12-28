@@ -27,8 +27,12 @@ func (dm *DownloadManager) pauseTask(task *DownloadTask) (wasActive bool, title 
 	title = task.GameTitle
 	task.mu.Unlock()
 
-	if isTorrent && dm.torrentEngine != nil {
-		dm.torrentEngine.PauseTorrent(task.ID)
+	if isTorrent {
+		if te := dm.getTorrentEngine(); te != nil {
+			// DropTorrent syncs and closes pooled file handles, frees sockets/RAM,
+			// and preserves .torrent_state (BoltDB) + .part files for a clean re-attach on resume.
+			te.DropTorrent(task.ID)
+		}
 	}
 	dm.saveTaskRecord(task, StatusPaused)
 	return wasActive, title, dlBytes, totalBytes
@@ -50,6 +54,7 @@ func (dm *DownloadManager) PauseDownload(downloadID string) error {
 
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
+	dm.maybeReloadTorrentEngineIfIdle()
 	dm.processQueue()
 	return nil
 }
@@ -130,11 +135,13 @@ func (dm *DownloadManager) ResumeDownload(downloadID string) error {
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
 
-	if task.IsTorrent && dm.torrentEngine != nil {
-		if hadError {
-			dm.torrentEngine.DropTorrent(task.ID)
-		} else {
-			dm.torrentEngine.ResumeTorrent(task.ID)
+	if task.IsTorrent {
+		if te := dm.getTorrentEngine(); te != nil {
+			if hadError {
+				te.DropTorrent(task.ID)
+			} else {
+				te.ResumeTorrent(task.ID)
+			}
 		}
 	}
 	dm.dispatchTask(task, true)
@@ -165,8 +172,10 @@ func (dm *DownloadManager) CancelDownload(downloadID string) error {
 	gameTitle = task.GameTitle
 	task.mu.Unlock()
 
-	if isTorrent && dm.torrentEngine != nil {
-		dm.torrentEngine.PurgeState(downloadID)
+	if isTorrent {
+		if te := dm.getTorrentEngine(); te != nil {
+			te.PurgeState(downloadID)
+		}
 	}
 
 	log.Printf("[Downloader] [%s] Download cancelled by user", gameTitle)
@@ -175,6 +184,7 @@ func (dm *DownloadManager) CancelDownload(downloadID string) error {
 
 	dm.emitTaskEvent(task)
 	dm.notifyListChanged()
+	dm.maybeReloadTorrentEngineIfIdle()
 	dm.processQueue()
 	return nil
 }
@@ -274,8 +284,8 @@ func (dm *DownloadManager) UpdateSpeedLimit(kbps int) {
 	}
 	if dm.downloadLimiter != nil {
 		dm.downloadLimiter.SetLimit(kbps)
-	} else if dm.torrentEngine != nil {
-		dm.torrentEngine.SetSpeedLimit(kbps)
+	} else if te := dm.getTorrentEngine(); te != nil {
+		te.SetSpeedLimit(kbps)
 	}
 }
 
@@ -288,27 +298,127 @@ func (dm *DownloadManager) UpdateUploadSpeedLimit(kbps int) {
 	}
 	if dm.uploadLimiter != nil {
 		dm.uploadLimiter.SetLimit(kbps)
-	} else if dm.torrentEngine != nil {
-		dm.torrentEngine.SetUploadSpeedLimit(kbps)
+	} else if te := dm.getTorrentEngine(); te != nil {
+		te.SetUploadSpeedLimit(kbps)
 	}
 }
 
 // ApplyCountryPolicy enforces the active CountryFilter across existing torrent peer connections.
 func (dm *DownloadManager) ApplyCountryPolicy() int {
-	if dm == nil || dm.torrentEngine == nil {
+	if dm == nil {
 		return 0
 	}
-	return dm.torrentEngine.EnforceCountryFilterOnActivePeers()
+	te := dm.getTorrentEngine()
+	if te == nil {
+		return 0
+	}
+	return te.EnforceCountryFilterOnActivePeers()
 }
 
 // UpdateTorrentCountries updates the allowed country whitelist for torrent peers and
 // immediately disconnects any existing peers that do not match the whitelist.
 func (dm *DownloadManager) UpdateTorrentCountries(codes []string) {
-	if dm.torrentEngine != nil {
-		dm.torrentEngine.ApplyCountryFilter(codes)
+	if te := dm.getTorrentEngine(); te != nil {
+		te.ApplyCountryFilter(codes)
 	} else if dm.countryFilter != nil {
 		dm.countryFilter.SetAllowedCountries(codes)
 	}
+}
+
+func (dm *DownloadManager) getTorrentEngine() *TorrentEngine {
+	if dm == nil {
+		return nil
+	}
+	dm.engineMu.RLock()
+	defer dm.engineMu.RUnlock()
+	return dm.torrentEngine
+}
+
+func (dm *DownloadManager) hasActiveTorrentTasks() bool {
+	dm.tasksMu.RLock()
+	defer dm.tasksMu.RUnlock()
+	for _, t := range dm.tasks {
+		if !t.IsTorrent {
+			continue
+		}
+		t.mu.RLock()
+		active := isActiveDownloadStatus(t.Status)
+		t.mu.RUnlock()
+		if active {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyTorrentUTPSetting updates the torrent engine's uTP setting immediately when idle,
+// or defers the reload until active torrent tasks finish/pause.
+// Returns true if the engine was reloaded immediately.
+func (dm *DownloadManager) ApplyTorrentUTPSetting(enableUTP bool) bool {
+	if dm == nil {
+		return false
+	}
+	te := dm.getTorrentEngine()
+	if te != nil && te.UTPEnabled() == enableUTP {
+		dm.pendingUTPReload.Store(false)
+		return true
+	}
+	if dm.hasActiveTorrentTasks() || (te != nil && te.ActiveTorrentCount() > 0) {
+		dm.pendingUTPReload.Store(true)
+		log.Printf("[Downloader] Torrent uTP setting changed to %v; will apply when active torrent(s) stop or on restart", enableUTP)
+		return false
+	}
+	return dm.reloadTorrentEngine(enableUTP)
+}
+
+func (dm *DownloadManager) maybeReloadTorrentEngineIfIdle() {
+	if dm == nil || !dm.pendingUTPReload.Load() {
+		return
+	}
+	if dm.hasActiveTorrentTasks() {
+		return
+	}
+	if te := dm.getTorrentEngine(); te != nil && te.ActiveTorrentCount() > 0 {
+		return
+	}
+	enableUTP := false
+	if dm.cfgManager != nil {
+		enableUTP = dm.cfgManager.GetSettings().EnableTorrentUTP
+	}
+	dm.reloadTorrentEngine(enableUTP)
+}
+
+func (dm *DownloadManager) reloadTorrentEngine(enableUTP bool) bool {
+	dm.engineMu.Lock()
+	defer dm.engineMu.Unlock()
+
+	if dm.torrentEngine != nil && dm.torrentEngine.UTPEnabled() == enableUTP {
+		dm.pendingUTPReload.Store(false)
+		return true
+	}
+	dataDir := ""
+	if dm.cfgManager != nil {
+		dataDir = dm.cfgManager.GetSettings().DownloadPath
+	}
+	old := dm.torrentEngine
+	newTE, err := NewTorrentEngineWithOptions(dataDir, dm.downloadLimiter, dm.uploadLimiter, dm.countryFilter, TorrentEngineOptions{
+		EnableUTP:    enableUTP,
+		MaxOpenFiles: defaultTorrentMaxOpenFiles,
+	})
+	if err != nil {
+		log.Printf("[Downloader] Failed to reload torrent engine (uTP=%v): %v", enableUTP, err)
+		dm.pendingUTPReload.Store(true)
+		return false
+	}
+	dm.torrentEngine = newTE
+	dm.pendingUTPReload.Store(false)
+	if old != nil {
+		if err := old.Close(); err != nil {
+			log.Printf("[Downloader] Warning closing previous torrent engine during reload: %v", err)
+		}
+	}
+	log.Printf("[Downloader] Torrent engine reloaded cleanly (uTP: %v)", enableUTP)
+	return true
 }
 
 // GetGeoIPStatus returns current GeoIP database statistics and filter status.

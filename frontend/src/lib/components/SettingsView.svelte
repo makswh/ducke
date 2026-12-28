@@ -84,6 +84,8 @@
     steamApiKey: string;
     enableLogs?: boolean;
     autoExtractArchives?: boolean;
+    enableTorrentUtp?: boolean;
+    torrentUtpConfigured?: boolean;
     autoCheckUpdates?: boolean;
     activeServer?: ServerConfig;
     savedServers: ServerConfig[];
@@ -163,6 +165,8 @@
     steamApiKey: '',
     enableLogs: false,
     autoExtractArchives: true,
+    enableTorrentUtp: false,
+    torrentUtpConfigured: true,
     autoCheckUpdates: true,
     savedServers: [],
     torrentSources: [],
@@ -463,6 +467,8 @@
           steamApiKey: current.steamApiKey || '',
           enableLogs: !!current.enableLogs,
           autoExtractArchives: current.autoExtractArchives !== undefined ? !!current.autoExtractArchives : true,
+          enableTorrentUtp: current.enableTorrentUtp !== undefined ? !!current.enableTorrentUtp : false,
+          torrentUtpConfigured: current.torrentUtpConfigured !== undefined ? !!current.torrentUtpConfigured : true,
           autoCheckUpdates: current.autoCheckUpdates !== undefined ? !!current.autoCheckUpdates : true,
           savedServers,
           activeServer,
@@ -1794,6 +1800,27 @@
                 }}
               >
                 <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.autoExtractArchives ? 'left-[22px]' : 'left-[3px]'}"></span>
+              </button>
+            </div>
+
+            <!-- Torrent uTP Transport toggle -->
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div>
+                <span class="text-[13px] text-white/85 font-medium block">Протокол uTP для торрентов</span>
+                <span class="text-[11.5px] text-white/40">Отключён по умолчанию на Windows ради стабильной скорости (TCP). Если идёт загрузка, применится после её завершения или перезапуска.</span>
+              </div>
+              <button
+                data-nav-item
+                type="button"
+                aria-label="Протокол uTP для торрентов"
+                class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {localSettings.enableTorrentUtp ? 'bg-accent' : 'bg-white/[0.10]'}"
+                onclick={() => {
+                  localSettings.enableTorrentUtp = !localSettings.enableTorrentUtp;
+                  localSettings.torrentUtpConfigured = true;
+                  handleSave();
+                }}
+              >
+                <span class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {localSettings.enableTorrentUtp ? 'left-[22px]' : 'left-[3px]'}"></span>
               </button>
             </div>
 

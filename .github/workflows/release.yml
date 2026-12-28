@@ -9,7 +9,74 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          python3 - << 'PY'
+          import os, re, subprocess
+
+          tag = os.environ.get("GITHUB_REF_NAME", "").strip()
+          ver = tag.lstrip("vV")
+          notes = ""
+
+          if ver and os.path.exists("CHANGELOG.md"):
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  text = f.read().replace("\r\n", "\n")
+              pat = re.compile(rf"^##\s+\[?v?{re.escape(ver)}\]?(?:\s|[-—]|$).*$", re.IGNORECASE)
+              lines = text.splitlines()
+              collecting = False
+              buf = []
+              for line in lines:
+                  if not collecting:
+                      if pat.match(line.strip()):
+                          collecting = True
+                      continue
+                  if re.match(r"^##\s+", line.strip()):
+                      break
+                  buf.append(line)
+              notes = "\n".join(buf).strip()
+
+          if not notes:
+              try:
+                  prev = subprocess.check_output(
+                      ["git", "describe", "--tags", "--abbrev=0", "HEAD^"],
+                      stderr=subprocess.DEVNULL,
+                      text=True,
+                  ).strip()
+                  rng = f"{prev}..HEAD"
+              except Exception:
+                  rng = "-n 20"
+              log_cmd = ["git", "log", "--pretty=format:- %s"]
+              if rng.startswith("-n"):
+                  log_cmd.extend(["-n", "20"])
+              else:
+                  log_cmd.append(rng)
+              notes = subprocess.check_output(log_cmd, text=True).strip()
+
+          with open("release_notes.md", "w", encoding="utf-8") as out:
+              out.write(notes + "\n")
+          print(f"Prepared release_notes.md for {tag} ({len(notes)} chars)")
+          PY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Ducke ${{ github.ref_name }}
+          body_path: release_notes.md
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build-and-release:
+    needs: [create-release]
     strategy:
       matrix:
         include:
@@ -101,7 +168,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact_name }}
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -184,7 +250,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact_name }}
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -193,6 +258,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: Ducke-linux-amd64.AppImage
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

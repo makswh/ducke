@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.3.8] - 2026-12-28
+
+### Оптимизация и стабилизация торрент-загрузчика
+- Добавлено собственное хранилище `pooledFileStorage` (`pkg/downloader/torrent_storage.go`) с LRU-пулом до `64` открытых дескрипторов без `mmap` и без вызова `FlushFileBuffers` на каждый кусок; исправлена гонка двойного закрытия дескриптора при `DropTorrent`/`Close()`.
+- Добавлена настройка протокола `uTP` (`pkg/config/utp_cgo.go`, `utp_nocgo.go`, `EnableTorrentUTP` с миграцией в `Sanitize()` и переключателем в `SettingsView.svelte`).
+- Исправлено зависание после паузы/возобновления: `pauseTask` теперь корректно вызывает `DropTorrent` (с сохранением `.torrent_state` и `.part`), а `ResumeTorrent` повторно подключает трекеры при 0 сидах.
+- Устранён дедлок в `TorrentEngine.Close()`/`DropTorrent()`, настроены параметры клиента (`MaxUnverifiedBytes=96 МБ`, `DialRateLimiter=30/с`, `EstablishedConnsPerTorrent=120`, `HalfOpenConnsPerTorrent=40`, `TotalHalfOpenConns=120`) и 15-секундная диагностика `[Downloader] [Diag]`.
+
+### Стабильность WebRTC Mesh сообщества
+- В `pkg/community/mesh.go` порог сброса `Reconcile()` разделён по состоянию соединения (`4s` для `Failed`/`Closed`, `12s` для `Disconnected`, `30s` для `New`/`Connecting`), чтобы медленные ответы (`~8–11s`) не обрывали рукопожатие; вызовы `pc.Close()` вынесены в горутины; `pl.createdAt` обновляется после успешного `SetRemoteDescription`.
+- Для общего `udp4`-сокета `SetICEUDPMux` включён `NetworkTypeUDP4`, чтобы исключить лишние таймауты IPv6 STUN; в `pkg/community/service.go` добавлена проверка `hasSTUNServer`, чтобы не подмешивать резервные STUN при уже полученных от сервера.
+- Подтверждено реальными E2E-тестами: торрент (`TCP`/`uTP`), раздача сообщества `YouTube Downloader` (`561.84 МБ`, `1134/1134` файлов, `BLAKE3` совпал) и файл из чата `ABBYY FineReader` (`716.39 МБ`, `BLAKE3` и `ZoneId=3` совпали).
+
+### Исправление списка изменений в автообновлении
+- Обновлён CI-воркфлоу `.github/workflows/release.yml`: отдельный шаг `create-release` извлекает актуальную секцию из `CHANGELOG.md` и создаёт GitHub Release без дублирования `**Full Changelog**`.
+- В `pkg/updater/updater.go` добавлены очистка шаблонного текста GitHub и fallback-загрузка секции из `CHANGELOG.md` по тегу релиза; добавлены unit-тесты.
+- В `UpdateModal.svelte` добавлен безопасный структурированный рендер Markdown (`###`, списки, `**жирный**`, `` `код` ``) без `{@html}`.
+
+### Чистка окна чата сообщества
+- В `CommunityChat.svelte` и `CommunityView.svelte` убраны левые цветные полосы (`border-l-2`), лишние рамки карточек/кнопок/поповеров, вложенные квадраты вокруг иконок, дублирующая плашка «Заблокировано», `backdrop-blur-md` в лайтбоксе и лишний текст в модальном окне проверки файла.
+
 ## [1.3.7] - 2026-12-27
 
 ### Исправление записи торрентов на Windows

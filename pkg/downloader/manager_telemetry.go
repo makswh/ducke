@@ -5,7 +5,10 @@ import (
 	"time"
 )
 
-const torrentProgressInterval = 5 * time.Second
+const (
+	torrentProgressInterval = 5 * time.Second
+	torrentDiagInterval     = 15 * time.Second
+)
 
 func (dm *DownloadManager) saveTorrentProgress(id string, downloaded int64, pause bool) {
 	if dm.db == nil {
@@ -35,6 +38,7 @@ func (dm *DownloadManager) startMetricsLoop() {
 	dm.ticker = time.NewTicker(1 * time.Second)
 	go func() {
 		nextSave := time.Now().Add(torrentProgressInterval)
+		nextDiag := time.Now().Add(torrentDiagInterval)
 		for {
 			select {
 			case <-dm.stopTicker:
@@ -44,7 +48,11 @@ func (dm *DownloadManager) startMetricsLoop() {
 				if save {
 					nextSave = now.Add(torrentProgressInterval)
 				}
-				dm.collectMetrics(save)
+				logDiag := !now.Before(nextDiag)
+				if logDiag {
+					nextDiag = now.Add(torrentDiagInterval)
+				}
+				dm.collectMetrics(save, logDiag)
 			}
 		}
 	}()
@@ -52,10 +60,10 @@ func (dm *DownloadManager) startMetricsLoop() {
 
 // calculateSpeedAndEmit snapshots active tasks and invokes external callbacks outside locks
 func (dm *DownloadManager) calculateSpeedAndEmit() {
-	dm.collectMetrics(false)
+	dm.collectMetrics(false, false)
 }
 
-func (dm *DownloadManager) collectMetrics(save bool) {
+func (dm *DownloadManager) collectMetrics(save, logDiag bool) {
 	dm.tasksMu.RLock()
 	taskList := make([]*DownloadTask, 0, len(dm.tasks))
 	for _, task := range dm.tasks {
@@ -82,31 +90,33 @@ func (dm *DownloadManager) collectMetrics(save bool) {
 					task.lastWireBytes = extBytes
 					task.mu.Unlock()
 				}
-			} else if task.IsTorrent && dm.torrentEngine != nil {
-				if t, ok := dm.torrentEngine.GetTorrent(task.ID); ok && t != nil {
-					stats := t.Stats()
-					task.mu.Lock()
-					task.TorrentSeeds = stats.ConnectedSeeders
-					task.TorrentPeers = stats.ActivePeers
-					if task.TorrentPeers == 0 && stats.TotalPeers > 0 {
-						task.TorrentPeers = stats.TotalPeers
-					}
-					if task.Status == StatusDownloading {
-						bytes := t.BytesCompleted()
-						task.DownloadedBytes.Store(bytes)
-						if t.Length() > 0 && task.TotalBytes != t.Length() {
-							task.TotalBytes = t.Length()
+			} else if task.IsTorrent {
+				if te := dm.getTorrentEngine(); te != nil {
+					if t, ok := te.GetTorrent(task.ID); ok && t != nil {
+						stats := t.Stats()
+						task.mu.Lock()
+						task.TorrentSeeds = stats.ConnectedSeeders
+						task.TorrentPeers = stats.ActivePeers
+						if task.TorrentPeers == 0 && stats.TotalPeers > 0 {
+							task.TorrentPeers = stats.TotalPeers
 						}
-					}
+						if task.Status == StatusDownloading {
+							bytes := t.BytesCompleted()
+							task.DownloadedBytes.Store(bytes)
+							if t.Length() > 0 && task.TotalBytes != t.Length() {
+								task.TotalBytes = t.Length()
+							}
+						}
 
-					// Use continuous wire read metrics for silky smooth, stable speed measurement
-					wireBytes := stats.BytesReadUsefulData.Int64()
-					if wireBytes == 0 {
-						wireBytes = stats.BytesReadData.Int64()
+						// Use continuous wire read metrics for silky smooth, stable speed measurement
+						wireBytes := stats.BytesReadUsefulData.Int64()
+						if wireBytes == 0 {
+							wireBytes = stats.BytesReadData.Int64()
+						}
+						overrideDelta = computeWireDelta(task.lastWireBytes, wireBytes, true)
+						task.lastWireBytes = wireBytes
+						task.mu.Unlock()
 					}
-					overrideDelta = computeWireDelta(task.lastWireBytes, wireBytes, true)
-					task.lastWireBytes = wireBytes
-					task.mu.Unlock()
 				}
 			} else if task.IsP2P {
 				wireBytes := task.p2pWireBytes.Load()
@@ -125,6 +135,16 @@ func (dm *DownloadManager) collectMetrics(save bool) {
 			event := task.ToEvent()
 			if save && task.IsTorrent && event.Status == StatusDownloading && !task.deleted.Load() {
 				dm.saveTorrentProgress(task.ID, event.DownloadedBytes, false)
+			}
+			if logDiag && task.IsTorrent && event.Status == StatusDownloading && !task.deleted.Load() {
+				if te := dm.getTorrentEngine(); te != nil {
+					if d, ok := te.CollectTorrentDiagnostics(task.ID); ok {
+						log.Printf("[Downloader] [Diag] [%s] speed=%s progress=%.1f%% peers=%d (tcp=%d utp=%d transferring=%d seeds=%d halfOpen=%d) wastedChunks=%d openHandles=%d uTP=%v",
+							event.GameTitle, FormatSpeed(event.SpeedBytesPerSec), event.ProgressPercent,
+							d.ActivePeers, d.TCPPeers, d.UTPPeers, d.ActiveTransferPeers,
+							d.ConnectedSeeders, d.HalfOpenPeers, d.WastedChunks, d.OpenHandles, d.UTPEnabled)
+					}
+				}
 			}
 			eventsToEmit = append(eventsToEmit, event)
 		}

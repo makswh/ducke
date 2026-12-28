@@ -49,6 +49,7 @@ type Updater struct {
 	CurrentVersion string
 	AppDataDir     string
 	APIBaseURL     string
+	RawBaseURL     string
 	HTTPClient     *http.Client
 	DownloadClient *http.Client
 	BeforeExit     func()
@@ -84,6 +85,7 @@ func NewUpdater(repo, currentVersion, appDataDir string) *Updater {
 		CurrentVersion: currentVersion,
 		AppDataDir:     appDataDir,
 		APIBaseURL:     "https://api.github.com",
+		RawBaseURL:     "https://raw.githubusercontent.com",
 		HTTPClient: &http.Client{
 			Timeout: DefaultTimeout,
 		},
@@ -248,7 +250,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 			HasUpdate:      true,
 			AssetMissing:   false,
 			ReleaseName:    bestInstallable.Name,
-			ReleaseNotes:   bestInstallable.Body,
+			ReleaseNotes:   u.resolveReleaseNotes(ctx, bestInstallable),
 			ReleaseDate:    bestInstallable.PublishedAt,
 			ReleaseURL:     bestInstallable.HTMLURL,
 			DownloadURL:    bestInstallableAsset.BrowserDownloadURL,
@@ -271,7 +273,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 			HasUpdate:      false,
 			AssetMissing:   true,
 			ReleaseName:    newestOverall.Name,
-			ReleaseNotes:   newestOverall.Body,
+			ReleaseNotes:   u.resolveReleaseNotes(ctx, newestOverall),
 			ReleaseDate:    newestOverall.PublishedAt,
 			ReleaseURL:     newestOverall.HTMLURL,
 		}
@@ -294,6 +296,117 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 	u.mu.Unlock()
 
 	return info, nil
+}
+
+// cleanReleaseNotes removes auto-generated GitHub "Full Changelog" boilerplate lines
+// and normalizes line endings and consecutive blank lines.
+func cleanReleaseNotes(body string) string {
+	normalized := strings.ReplaceAll(body, "\r\n", "\n")
+	rawLines := strings.Split(normalized, "\n")
+	out := make([]string, 0, len(rawLines))
+	prevBlank := true
+	for _, line := range rawLines {
+		trimmed := strings.TrimSpace(line)
+		low := strings.ToLower(trimmed)
+		if strings.HasPrefix(low, "**full changelog**: http") || strings.HasPrefix(low, "full changelog: http") {
+			continue
+		}
+		if trimmed == "" {
+			if prevBlank {
+				continue
+			}
+			out = append(out, "")
+			prevBlank = true
+			continue
+		}
+		out = append(out, line)
+		prevBlank = false
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// extractChangelogSection returns the body of the "## [version]" or "## version" section in CHANGELOG.md.
+func extractChangelogSection(markdown, versionTag string) string {
+	ver := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(versionTag), "v"), "V")
+	if ver == "" {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
+	verLower := strings.ToLower(ver)
+	var out []string
+	collecting := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !collecting {
+			if !strings.HasPrefix(trimmed, "## ") {
+				continue
+			}
+			heading := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
+			heading = strings.TrimPrefix(heading, "[")
+			heading = strings.TrimPrefix(heading, "v")
+			heading = strings.TrimPrefix(heading, "V")
+			hLower := strings.ToLower(heading)
+			if strings.HasPrefix(hLower, verLower) {
+				rest := hLower[len(verLower):]
+				if rest == "" || strings.HasPrefix(rest, "]") || strings.HasPrefix(rest, " ") ||
+					strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, "—") {
+					collecting = true
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "## ") {
+			break
+		}
+		out = append(out, line)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func (u *Updater) resolveReleaseNotes(ctx context.Context, rel *GitHubRelease) string {
+	if rel == nil {
+		return ""
+	}
+	if cleaned := cleanReleaseNotes(rel.Body); cleaned != "" {
+		return cleaned
+	}
+	// Avoid hitting raw.githubusercontent.com when APIBaseURL was overridden to a mock test server.
+	if u.APIBaseURL != "" && u.APIBaseURL != "https://api.github.com" &&
+		(u.RawBaseURL == "" || u.RawBaseURL == "https://raw.githubusercontent.com") {
+		return strings.TrimSpace(rel.Body)
+	}
+	rawBase := strings.TrimRight(u.RawBaseURL, "/")
+	if rawBase == "" || u.Repo == "" || strings.TrimSpace(rel.TagName) == "" {
+		return strings.TrimSpace(rel.Body)
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	url := fmt.Sprintf("%s/%s/%s/CHANGELOG.md", rawBase, u.Repo, rel.TagName)
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return strings.TrimSpace(rel.Body)
+	}
+	req.Header.Set("User-Agent", fmt.Sprintf("Ducke-App/%s (%s; %s)", u.CurrentVersion, runtime.GOOS, runtime.GOARCH))
+	client := u.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return strings.TrimSpace(rel.Body)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return strings.TrimSpace(rel.Body)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return strings.TrimSpace(rel.Body)
+	}
+	if section := extractChangelogSection(string(data), rel.TagName); section != "" {
+		return section
+	}
+	return strings.TrimSpace(rel.Body)
 }
 
 // findMatchingAsset selects binary/archive suited for this operating system

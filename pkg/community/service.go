@@ -617,20 +617,24 @@ func (s *CommunityService) buildICEServers() []webrtc.ICEServer {
 	}
 	if len(cs.CustomSTUNServers) > 0 {
 		out = append(out, webrtc.ICEServer{URLs: cs.CustomSTUNServers})
-	} else {
-		seenURL := make(map[string]struct{})
-		for _, srv := range out {
-			for _, u := range srv.URLs {
-				seenURL[u] = struct{}{}
-			}
-		}
+	} else if !hasSTUNServer(out) {
 		for _, fallback := range []string{"stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"} {
-			if _, ok := seenURL[fallback]; !ok {
-				out = append(out, webrtc.ICEServer{URLs: []string{fallback}})
-			}
+			out = append(out, webrtc.ICEServer{URLs: []string{fallback}})
 		}
 	}
 	return out
+}
+
+func hasSTUNServer(servers []webrtc.ICEServer) bool {
+	for _, srv := range servers {
+		for _, u := range srv.URLs {
+			low := strings.ToLower(strings.TrimSpace(u))
+			if strings.HasPrefix(low, "stun:") || strings.HasPrefix(low, "stuns:") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle, remoteRooms []string) {

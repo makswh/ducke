@@ -57,6 +57,10 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 	if !settings.MetadataP2P.Configured && oldSettings.MetadataP2P.Configured {
 		settings.MetadataP2P = oldSettings.MetadataP2P
 	}
+	if !settings.TorrentUTPConfigured && oldSettings.TorrentUTPConfigured {
+		settings.EnableTorrentUTP = oldSettings.EnableTorrentUTP
+		settings.TorrentUTPConfigured = true
+	}
 
 	if err := a.cfgManager.SaveSettings(settings); err != nil {
 		return err
@@ -72,6 +76,9 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 	}
 	if oldSettings.MetadataP2P.ImageCacheMaxMB != newSettings.MetadataP2P.ImageCacheMaxMB && a.steamImageCache != nil {
 		a.steamImageCache.SetMaxSizeMB(newSettings.MetadataP2P.ImageCacheMaxMB)
+	}
+	if oldSettings.EnableTorrentUTP != newSettings.EnableTorrentUTP && a.downloader != nil {
+		a.downloader.ApplyTorrentUTPSetting(newSettings.EnableTorrentUTP)
 	}
 
 	// Apply app-wide GeoIP country policy live across all subsystems (except Steam)

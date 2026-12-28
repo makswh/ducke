@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gamevault/pkg/config"
 	"gamevault/pkg/geoip"
 
 	"github.com/anacrolix/torrent"
@@ -323,26 +324,26 @@ func TestWindowsTorrentStorageUsesClassicFileIO(t *testing.T) {
 		PieceLength: pieceSize,
 		Pieces:      make([]byte, 20),
 	}
-	handle, err := resumableFileStorage{storage.NewFileClientOpts{
-		ClientBaseDir:   dir,
-		PieceCompletion: storage.NewMapPieceCompletion(),
-	}}.OpenTorrent(context.Background(), info, metainfo.Hash{1})
+	handle, err := newPooledFileStorage(dir, storage.NewMapPieceCompletion(), 4, nil, nil).OpenTorrent(context.Background(), info, metainfo.Hash{1})
 	if err != nil {
 		t.Fatalf("OpenTorrent failed: %v", err)
 	}
-	defer func() { _ = handle.Close() }()
 
 	piece := handle.Piece(info.Piece(0))
 	payload := bytes.Repeat([]byte("a"), 128)
 	if n, err := piece.WriteAt(payload, 0); err != nil || n != len(payload) {
+		_ = handle.Close()
 		t.Fatalf("WriteAt = (%d, %v), want (%d, nil)", n, err, len(payload))
 	}
 
-	// Under classicFileIo, WriteAt closes the file handle immediately so os.Remove succeeds
-	// before handle.Close(). Under mmapFileIo, the open mapping causes a sharing violation.
+	// Pooled file storage keeps handles open during active transfer and releases all
+	// handles on Close() without mmap mappings so os.Remove succeeds immediately.
+	if err := handle.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
 	partPath := filepath.Join(dir, "sample.bin.part")
 	if err := os.Remove(partPath); err != nil {
-		t.Fatalf("expected .part file to be unlocked after WriteAt (classicFileIo), remove failed: %v", err)
+		t.Fatalf("expected .part file to be unlocked after Close(), remove failed: %v", err)
 	}
 }
 
@@ -464,6 +465,81 @@ func TestTorrentFilePath(t *testing.T) {
 	})
 	if empty != "unnamed" {
 		t.Fatalf("empty file path = %q, want %q", empty, "unnamed")
+	}
+}
+
+func TestTorrentEngineOptions_UTPFlag(t *testing.T) {
+	tempDir := t.TempDir()
+	engOff, err := NewTorrentEngineWithOptions(tempDir, nil, nil, nil, TorrentEngineOptions{
+		EnableUTP:    false,
+		MaxOpenFiles: 32,
+	})
+	if err != nil {
+		t.Fatalf("NewTorrentEngineWithOptions(false): %v", err)
+	}
+	defer engOff.Close()
+	if engOff.UTPEnabled() {
+		t.Fatal("expected UTPEnabled() == false")
+	}
+
+	engOn, err := NewTorrentEngineWithOptions(tempDir, nil, nil, nil, TorrentEngineOptions{
+		EnableUTP:    true,
+		MaxOpenFiles: 32,
+	})
+	if err != nil {
+		t.Fatalf("NewTorrentEngineWithOptions(true): %v", err)
+	}
+	defer engOn.Close()
+	if !engOn.UTPEnabled() {
+		t.Fatal("expected UTPEnabled() == true")
+	}
+}
+
+func TestDownloadManager_ApplyTorrentUTPSetting(t *testing.T) {
+	tempDir := t.TempDir()
+	cfgMgr, err := config.NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("NewConfigManager: %v", err)
+	}
+	initialUTP := cfgMgr.GetSettings().EnableTorrentUTP
+	eng, err := NewTorrentEngineWithOptions(tempDir, nil, nil, nil, TorrentEngineOptions{
+		EnableUTP:    initialUTP,
+		MaxOpenFiles: 16,
+	})
+	if err != nil {
+		t.Fatalf("NewTorrentEngineWithOptions: %v", err)
+	}
+	dm := &DownloadManager{
+		cfgManager:    cfgMgr,
+		tasks:         make(map[string]*DownloadTask),
+		torrentEngine: eng,
+		stopTicker:    make(chan struct{}),
+	}
+	defer dm.Shutdown()
+
+	// Idle reload succeeds immediately.
+	toggled := !initialUTP
+	if !dm.ApplyTorrentUTPSetting(toggled) {
+		t.Fatal("expected immediate reload when idle")
+	}
+	if dm.getTorrentEngine().UTPEnabled() != toggled {
+		t.Fatalf("expected engine uTP=%v after idle reload", toggled)
+	}
+
+	// Active torrent task defers reload.
+	dm.tasks["t1"] = &DownloadTask{
+		ID:        "t1",
+		IsTorrent: true,
+		Status:    StatusDownloading,
+	}
+	if dm.ApplyTorrentUTPSetting(initialUTP) {
+		t.Fatal("expected deferred reload when torrent task is active")
+	}
+	if !dm.pendingUTPReload.Load() {
+		t.Fatal("expected pendingUTPReload flag to be set")
+	}
+	if dm.getTorrentEngine().UTPEnabled() != toggled {
+		t.Fatal("engine must not reload while torrent task is active")
 	}
 }
 

@@ -63,6 +63,7 @@ func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 	defer func() {
 		// Prevent superseded or deleted task goroutines from writing zombie DB records or stale events
 		if task.deleted.Load() || task.execGen.Load() != gen {
+			dm.maybeReloadTorrentEngineIfIdle()
 			dm.processQueue()
 			return
 		}
@@ -74,10 +75,13 @@ func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 		dm.saveTaskRecord(task, status)
 		dm.emitTaskEvent(task)
 		dm.notifyListChanged()
+		dm.maybeReloadTorrentEngineIfIdle()
 		dm.processQueue() // Auto-start next queued game
 	}()
 
-	if dm.torrentEngine == nil {
+	dm.maybeReloadTorrentEngineIfIdle()
+	te := dm.getTorrentEngine()
+	if te == nil {
 		task.mu.Lock()
 		task.Status = StatusFailed
 		task.ErrorMessage = "BitTorrent engine not initialized"
@@ -97,7 +101,7 @@ func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 		return
 	}
 
-	t, err := dm.torrentEngine.AddMagnet(task.ID, taskMagnetURI, destDir)
+	t, err := te.AddMagnet(task.ID, taskMagnetURI, destDir)
 	if err != nil {
 		task.mu.Lock()
 		task.Status = StatusFailed
@@ -122,7 +126,7 @@ func (dm *DownloadManager) executeTorrentDownload(task *DownloadTask) {
 		if ctx.Err() != nil || task.deleted.Load() || task.execGen.Load() != gen {
 			return
 		}
-		dm.torrentEngine.DropTorrent(task.ID)
+		te.DropTorrent(task.ID)
 		task.mu.Lock()
 		if task.Status != StatusPaused && task.Status != StatusCancelled && !task.deleted.Load() {
 			task.Status = StatusFailed
@@ -249,9 +253,9 @@ func (dm *DownloadManager) monitorTorrentCompletion(
 	writeErrCh <-chan error,
 ) {
 	markCompleted := func() {
-		// Release file handles, mmap locks, peer sockets and temporary piece-completion DB upon completion
-		if dm.torrentEngine != nil {
-			dm.torrentEngine.PurgeState(task.ID)
+		// Release file handles, peer sockets and temporary piece-completion DB upon completion
+		if te := dm.getTorrentEngine(); te != nil {
+			te.PurgeState(task.ID)
 		}
 		if task.deleted.Load() || task.execGen.Load() != gen {
 			return
@@ -317,8 +321,8 @@ func (dm *DownloadManager) monitorTorrentCompletion(
 			log.Printf("[Downloader] [%s] Torrent download context stopped", task.GameTitle)
 			return
 		case wErr := <-writeErrCh:
-			if dm.torrentEngine != nil {
-				dm.torrentEngine.PauseTorrent(task.ID)
+			if te := dm.getTorrentEngine(); te != nil {
+				te.PauseTorrent(task.ID)
 			}
 			task.mu.Lock()
 			if task.Status != StatusPaused && task.Status != StatusCancelled && !task.deleted.Load() {
