@@ -5,6 +5,7 @@
     ArrowsOut,
     ClosedCaptioning,
     Copy,
+    DownloadSimple,
     List,
     MonitorPlay,
     Pause,
@@ -128,6 +129,18 @@
     } finally {
       isLoading = false;
       bumpControls();
+    }
+  }
+
+  async function saveToDisk() {
+    try {
+      await AppAPI.StartCommunityShareDownload(roomId, share.shareId, '');
+      onToast('Загрузка сохраняется на диск');
+      if (session) {
+        session = { ...session, streamOnly: false };
+      }
+    } catch (e: any) {
+      onToast(e?.message || 'Не удалось начать загрузку на диск');
     }
   }
 
@@ -484,6 +497,24 @@
         <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] text-white/75 items-center">
           Локальный файл
         </span>
+      {:else if session?.streamOnly}
+        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
+          <span>Поток · ОЗУ</span>
+          <span class="inline-flex items-center gap-0.5 text-white/60">
+            <Users size={11} class="text-accent" />
+            <span>{share.onlineSeeders || 0}</span>
+          </span>
+        </span>
+        <button
+          type="button"
+          onclick={saveToDisk}
+          title="Сохранить видео на диск"
+          aria-label="Сохранить на диск"
+          class="h-8 px-2.5 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.14] text-white/85 inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
+        >
+          <DownloadSimple size={15} />
+          <span class="hidden md:inline">Скачать</span>
+        </button>
       {:else if activeDownload}
         <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
           <span class="text-accent">{Math.round(activeDownload.progressPercent || 0)}%</span>

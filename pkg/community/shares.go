@@ -88,6 +88,27 @@ func choosePieceSize(totalBytes int64) int64 {
 	}
 }
 
+func choosePieceSizeForShare(totalBytes int64, isVideo bool) int64 {
+	if !isVideo {
+		return choosePieceSize(totalBytes)
+	}
+	const (
+		kib512 = 512 * 1024
+		mib1   = 1024 * 1024
+		mib2   = 2 * 1024 * 1024
+		gib1   = 1 * 1024 * 1024 * 1024
+		gib4   = 4 * 1024 * 1024 * 1024
+	)
+	switch {
+	case totalBytes < gib1:
+		return kib512
+	case totalBytes < gib4:
+		return mib1
+	default:
+		return mib2
+	}
+}
+
 type rawShareFile struct {
 	absPath string
 	relPath string
@@ -675,7 +696,16 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		return nil, err
 	}
 
-	pieceSize := choosePieceSize(totalBytes)
+	isVideoShare := NormalizeShareCategory(req.Category) == ShareCategoryVideo
+	if !isVideoShare {
+		for _, rf := range rawFiles {
+			if IsStreamableVideoPath(rf.relPath) {
+				isVideoShare = true
+				break
+			}
+		}
+	}
+	pieceSize := choosePieceSizeForShare(totalBytes, isVideoShare)
 	if taskID != "" {
 		s.indexMu.Lock()
 		if t := s.indexTasks[taskID]; t != nil && t.dto.Status == "indexing" {

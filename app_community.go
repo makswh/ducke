@@ -638,12 +638,9 @@ func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*commu
 		}
 	}
 	if !localReady {
-		dlID, dlErr := a.StartCommunityShareDownload(roomID, shareID, "")
-		if dlErr != nil {
-			return nil, dlErr
-		}
-		downloadID = dlID
-		if a.cfgManager != nil {
+		existingJob := c.TransferEngine().ActiveJob(rec.ManifestHash)
+		hasDiskJob := existingJob != nil && !existingJob.IsStreamOnly()
+		if hasDiskJob && a.cfgManager != nil {
 			dlRoot := a.cfgManager.GetSettings().DownloadPath
 			if dlRoot != "" {
 				fallbackLocalDir = filepath.Join(dlRoot, downloader.SanitizeFilename(rec.Title))

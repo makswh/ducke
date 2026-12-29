@@ -147,9 +147,12 @@ func TestMarkFileSparse_AndNonSparseMemPieceStreaming(t *testing.T) {
 	}
 	_ = f.Close()
 
-	// Test bounded in-memory piece buffer, FIFO eviction, and p2pFileReader read-from-memory.
+	// Test byte-bounded in-memory piece buffer, LRU eviction, and p2pFileReader read-from-memory.
 	pieceSize := int64(64)
-	totalPieces := maxMemBufferedPieces + 2
+	const capPieces = 4
+	memBufferCapBytesOverride.Store(pieceSize * capPieces)
+	t.Cleanup(func() { memBufferCapBytesOverride.Store(0) })
+	totalPieces := capPieces + 2
 	manifest := &SharedFolderManifest{
 		ShareID:      "sh-mem",
 		RoomID:       "r-mem",
@@ -169,17 +172,17 @@ func TestMarkFileSparse_AndNonSparseMemPieceStreaming(t *testing.T) {
 		pieceWaiters:  make(map[int][]chan struct{}),
 	}
 
-	// Store maxMemBufferedPieces + 1 pieces; piece 0 must be evicted and marked incomplete.
-	for i := 0; i <= maxMemBufferedPieces; i++ {
+	// Store capPieces + 1 pieces; piece 0 must be evicted and marked incomplete.
+	for i := 0; i <= capPieces; i++ {
 		data := bytes.Repeat([]byte{byte('A' + (i % 26))}, int(pieceSize))
-		evIdx, evicted := job.storeMemPiece(i, data)
+		evicted := job.storeMemPiece(i, data)
 		job.markPieceReady(i)
-		if i < maxMemBufferedPieces && evicted {
-			t.Fatalf("unexpected eviction at piece %d", i)
+		if i < capPieces && len(evicted) > 0 {
+			t.Fatalf("unexpected eviction at piece %d: %v", i, evicted)
 		}
-		if i == maxMemBufferedPieces {
-			if !evicted || evIdx != 0 {
-				t.Fatalf("expected piece 0 evicted, got evicted=%v evIdx=%d", evicted, evIdx)
+		if i == capPieces {
+			if len(evicted) != 1 || evicted[0] != 0 {
+				t.Fatalf("expected piece 0 evicted, got evicted=%v", evicted)
 			}
 			if job.isPieceReady(0) {
 				t.Fatal("evicted piece 0 must no longer be marked ready")
@@ -187,8 +190,8 @@ func TestMarkFileSparse_AndNonSparseMemPieceStreaming(t *testing.T) {
 		}
 	}
 
-	// p2pFileReader must read piece maxMemBufferedPieces directly from memPieces without touching disk.
-	targetPiece := maxMemBufferedPieces
+	// p2pFileReader must read piece capPieces directly from memPieces without touching disk.
+	targetPiece := capPieces
 	te := &TransferEngine{activeJobs: map[string]*activeSwarmJob{"memhash": job}}
 	reader := &p2pFileReader{
 		ctx:             context.Background(),

@@ -107,6 +107,7 @@ type StreamSessionDTO struct {
 	MimeType   string              `json:"mimeType"`
 	FileSize   int64               `json:"fileSize"`
 	IsLocal    bool                `json:"isLocal"`
+	StreamOnly bool                `json:"streamOnly,omitempty"`
 	DownloadID string              `json:"downloadId,omitempty"`
 	Videos     []StreamFileDTO     `json:"videos"`
 	Subtitles  []StreamSubtitleDTO `json:"subtitles"`
@@ -303,16 +304,38 @@ func (ss *StreamServer) sweepLoop() {
 			return
 		case <-ticker.C:
 			cutoff := time.Now().Add(-30 * time.Minute)
+			var checkHashes []string
 			ss.mu.Lock()
 			for tok, sess := range ss.sessions {
 				sess.mu.Lock()
 				stale := sess.lastAccess.Before(cutoff)
 				sess.mu.Unlock()
 				if stale {
+					if sess.manifest != nil && sess.manifest.ManifestHash != "" {
+						checkHashes = append(checkHashes, sess.manifest.ManifestHash)
+					}
 					delete(ss.sessions, tok)
 				}
 			}
+			var stopHashes []string
+			for _, mh := range checkHashes {
+				stillUsed := false
+				for _, existing := range ss.sessions {
+					if existing.manifest != nil && existing.manifest.ManifestHash == mh {
+						stillUsed = true
+						break
+					}
+				}
+				if !stillUsed {
+					stopHashes = append(stopHashes, mh)
+				}
+			}
 			ss.mu.Unlock()
+			if ss.svc != nil && ss.svc.transfer != nil {
+				for _, mh := range stopHashes {
+					ss.svc.transfer.StopStreamJob(mh)
+				}
+			}
 		}
 	}
 }
@@ -329,9 +352,20 @@ func (ss *StreamServer) Close() {
 	}
 	ss.closed = true
 	close(ss.stopCh)
+	var stopHashes []string
+	for _, sess := range ss.sessions {
+		if sess.manifest != nil && sess.manifest.ManifestHash != "" {
+			stopHashes = append(stopHashes, sess.manifest.ManifestHash)
+		}
+	}
 	clear(ss.sessions)
 	srv := ss.server
 	ss.mu.Unlock()
+	if ss.svc != nil && ss.svc.transfer != nil {
+		for _, mh := range stopHashes {
+			ss.svc.transfer.StopStreamJob(mh)
+		}
+	}
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -343,9 +377,27 @@ func (ss *StreamServer) removeSession(token string) {
 	if ss == nil || token == "" {
 		return
 	}
+	var stopHash string
 	ss.mu.Lock()
+	removed := ss.sessions[token]
 	delete(ss.sessions, token)
+	if removed != nil && removed.manifest != nil && removed.manifest.ManifestHash != "" {
+		mh := removed.manifest.ManifestHash
+		stillUsed := false
+		for _, existing := range ss.sessions {
+			if existing.manifest != nil && existing.manifest.ManifestHash == mh {
+				stillUsed = true
+				break
+			}
+		}
+		if !stillUsed {
+			stopHash = mh
+		}
+	}
 	ss.mu.Unlock()
+	if stopHash != "" && ss.svc != nil && ss.svc.transfer != nil {
+		ss.svc.transfer.StopStreamJob(stopHash)
+	}
 }
 
 func (ss *StreamServer) getSession(token string) *streamSession {
@@ -485,7 +537,7 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 	if err := json.Unmarshal([]byte(rec.ManifestJSON), &manifest); err != nil {
 		return nil, errors.New("некорректный манифест раздачи")
 	}
-	if len(manifest.Files) == 0 {
+	if len(manifest.Files) == 0 || (downloadID == "" && len(manifest.PieceHashes) != manifest.PieceCount) {
 		full, ferr := s.FetchFullManifest(ctx, roomID, shareID)
 		if ferr != nil {
 			return nil, ferr
@@ -632,28 +684,51 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 	}
 
 	// Pre-prioritize head + tail (MP4 moov / MKV Cues) + subtitle pieces for fast playback start.
+	// When no disk download is running (downloadID == ""), start a pure RAM-only LRU stream job.
+	streamOnly := false
 	if !isLocal && manifest.PieceSize > 0 && manifest.PieceCount > 0 && s.transfer != nil {
+		job := s.transfer.ActiveJob(manifest.ManifestHash)
+		if job == nil && downloadID == "" {
+			var jErr error
+			job, jErr = s.transfer.EnsureStreamJob(roomID, shareID, &manifest)
+			if jErr != nil {
+				return nil, jErr
+			}
+			streamOnly = true
+		} else if job != nil && job.IsStreamOnly() {
+			streamOnly = true
+		}
+
 		firstPiece := int(videoStartOff / manifest.PieceSize)
 		lastByte := videoStartOff + max(int64(0), videoEntry.Size-1)
 		lastPiece := int(lastByte / manifest.PieceSize)
-		prio := make([]int, 0, 12)
+		maxPrio := 8
+		if streamOnly {
+			capBytes := streamOnlyCacheBytes()
+			if job != nil && job.cacheCapBytes > 0 {
+				capBytes = job.cacheCapBytes
+			}
+			half := int(capBytes/manifest.PieceSize) / 2
+			if half < 2 {
+				half = 2
+			}
+			if half < maxPrio {
+				maxPrio = half
+			}
+		}
+		prio := make([]int, 0, maxPrio+len(subs))
 		prio = append(prio, firstPiece)
-		for i := 1; i <= 2 && firstPiece+i <= lastPiece; i++ {
-			prio = append(prio, firstPiece+i)
-		}
-		if lastPiece > firstPiece+2 {
-			prio = append(prio, lastPiece)
-		} else if lastPiece > firstPiece {
+		if lastPiece > firstPiece && len(prio) < maxPrio {
 			prio = append(prio, lastPiece)
 		}
-		for i := 3; i <= 4 && firstPiece+i < lastPiece; i++ {
+		for i := 1; i <= 4 && firstPiece+i < lastPiece && len(prio) < maxPrio; i++ {
 			prio = append(prio, firstPiece+i)
 		}
 		for _, sub := range subs {
 			sp := int(sub.startOff / manifest.PieceSize)
 			prio = append(prio, sp)
 		}
-		if job := s.transfer.ActiveJob(manifest.ManifestHash); job != nil {
+		if job != nil {
 			job.requestPriority(prio)
 		} else {
 			go func(mh string, p []int) {
@@ -696,6 +771,7 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 		MimeType:   VideoMimeType(videoEntry.RelPath),
 		FileSize:   videoEntry.Size,
 		IsLocal:    isLocal,
+		StreamOnly: streamOnly,
 		DownloadID: downloadID,
 		Videos:     videos,
 		Subtitles:  subDTOs,
@@ -838,13 +914,32 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 	lastFileByte := r.fileStartOffset + max(int64(0), r.fileEntry.Size-1)
 	lastFilePiece := int(lastFileByte / pieceSize)
 
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < 6; attempt++ {
+		if r.te != nil {
+			if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
+				job = cur
+				r.lastPrefetchPiece = -1
+			}
+		}
 		// Prioritize current piece + lookahead pieces inside this file.
 		lookahead := 6
 		if pieceSize > 2*1024*1024 {
 			lookahead = 3
 		} else if pieceSize > 1024*1024 {
 			lookahead = 4
+		}
+		if job.IsStreamOnly() {
+			capBytes := job.cacheCapBytes
+			if capBytes <= 0 {
+				capBytes = streamOnlyCacheBytes()
+			}
+			maxAhead := int(capBytes/pieceSize)/2 - 1
+			if maxAhead < 1 {
+				maxAhead = 1
+			}
+			if lookahead > maxAhead {
+				lookahead = maxAhead
+			}
 		}
 		if !job.isPieceReady(pieceIdx) || pieceIdx != r.lastPrefetchPiece {
 			r.lastPrefetchPiece = pieceIdx
@@ -861,11 +956,25 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 				if lp := r.resolveLocalFilePath(); lp != "" {
 					return r.readAtPath(lp, p[:toRead])
 				}
+				if r.te != nil {
+					if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
+						job = cur
+						r.lastPrefetchPiece = -1
+						continue
+					}
+				}
 				return 0, err
 			}
 			if !ready {
 				if lp := r.resolveLocalFilePath(); lp != "" {
 					return r.readAtPath(lp, p[:toRead])
+				}
+				if r.te != nil {
+					if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
+						job = cur
+						r.lastPrefetchPiece = -1
+						continue
+					}
 				}
 				return 0, io.ErrUnexpectedEOF
 			}
@@ -885,7 +994,7 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 			return n, nil
 		}
 		// Piece may have been evicted from memPieces between isPieceReady and readMemPiece.
-		if !job.isPieceReady(pieceIdx) {
+		if job.IsStreamOnly() || !job.isPieceReady(pieceIdx) {
 			r.lastPrefetchPiece = -1
 			continue
 		}

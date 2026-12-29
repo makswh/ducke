@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"sync"
@@ -32,19 +33,77 @@ const (
 	swarmMsgHaveQuery byte = 1
 	swarmMsgBitfield  byte = 2
 	swarmMsgReqPiece  byte = 3
-	swarmMsgPieceData byte = 4
-	swarmMsgPieceErr  byte = 5
+	swarmMsgPieceData    byte = 4
+	swarmMsgPieceErr     byte = 5
+	swarmMsgPeerProgress byte = 6
+	swarmMsgCancelPiece  byte = 7
 
 	swarmHeaderLen      = 1 + 64
 	swarmSubChunk       = 16384 // 16 KiB slices for low loss amplification on WAN
 	swarmSubChunkLarge  = 32768 // 32 KiB slices for pieces > 2 MiB (129 chunks for 4 MiB)
 	swarmSubChunkXLarge = 49152 // 48 KiB slices for pieces > 4 MiB (176 chunks for 8 MiB)
-	fileHandleCacheCap   = 32
-	roomAuthCacheTTL     = 2 * time.Second
-	stateFileName        = ".ducke.p2p.state"
-	nonSparseMaxGapBytes = 16 * 1024 * 1024
-	maxMemBufferedPieces = 24
+	fileHandleCacheCap  = 32
+	roomAuthCacheTTL    = 2 * time.Second
+	stateFileName       = ".ducke.p2p.state"
+	nonSparseMaxGapBytes        = 16 * 1024 * 1024
+	defaultMaxMemBufferedBytes  = int64(32 * 1024 * 1024) // 32 MiB hard RAM cap for non-sparse seek cache
+	defaultStreamOnlyCacheBytes = int64(64 * 1024 * 1024) // 64 MiB LRU RAM ring cache for pure streaming
+	maxPendingWriteBytes        = int64(32 * 1024 * 1024) // 32 MiB hard cap for verified-but-unwritten pieces
 )
+
+var (
+	memBufferCapBytesOverride    atomic.Int64
+	streamOnlyCacheBytesOverride atomic.Int64
+	testWriteDelay               atomic.Int64 // nanoseconds; 0 in production, used by backpressure tests
+)
+
+func memBufferCapBytes() int64 {
+	if v := memBufferCapBytesOverride.Load(); v > 0 {
+		return v
+	}
+	return defaultMaxMemBufferedBytes
+}
+
+func streamOnlyCacheBytes() int64 {
+	if v := streamOnlyCacheBytesOverride.Load(); v > 0 {
+		return v
+	}
+	return defaultStreamOnlyCacheBytes
+}
+
+func encodeCancelPiecePayload(pieceIdx int, reqID uint32) []byte {
+	var buf [8]byte
+	binary.BigEndian.PutUint32(buf[0:4], uint32(pieceIdx))
+	binary.BigEndian.PutUint32(buf[4:8], reqID)
+	return buf[:]
+}
+
+func budgetedCount(budgetBytes, pieceSize int64, minVal, maxVal int) int {
+	if pieceSize <= 0 {
+		return maxVal
+	}
+	n := int(budgetBytes / pieceSize)
+	if n < minVal {
+		return minVal
+	}
+	if n > maxVal {
+		return maxVal
+	}
+	return n
+}
+
+func encodePeerProgressPayload(completedPieces int, downloadedBytes int64) []byte {
+	var buf [12]byte
+	if completedPieces < 0 {
+		completedPieces = 0
+	}
+	if downloadedBytes < 0 {
+		downloadedBytes = 0
+	}
+	binary.BigEndian.PutUint32(buf[0:4], uint32(completedPieces))
+	binary.BigEndian.PutUint64(buf[4:12], uint64(downloadedBytes))
+	return buf[:]
+}
 
 type cachedRoomAuth struct {
 	roomKey      []byte
@@ -257,11 +316,12 @@ type activeSwarmJob struct {
 	offsets      []int64
 	pieceCh      chan pieceDelivery
 	priorityCh   chan []int
-	asmMu        sync.Mutex
-	activeReqs   map[uint32]uint32
-	pieceAsm     map[pieceAsmKey]*pieceAssembler
-	peerLastRecv map[string]time.Time
-	wireBytes    atomic.Int64
+	asmMu         sync.Mutex
+	activeReqs    map[uint32]uint32
+	pieceAsm      map[pieceAsmKey]*pieceAssembler
+	maxAsmEntries int
+	peerLastRecv  map[string]time.Time
+	wireBytes     atomic.Int64
 
 	readyMu       sync.Mutex
 	completedBits []byte
@@ -270,43 +330,76 @@ type activeSwarmJob struct {
 	jobCompleted  bool
 	jobErr        error
 
-	memMu     sync.RWMutex
-	memPieces map[int][]byte
-	memOrder  []int
+	memMu         sync.RWMutex
+	memPieces     map[int][]byte
+	memOrder      []int
+	memBytes      int64
+	streamOnly    bool
+	cancelFunc    context.CancelFunc
+	cacheCapBytes int64
 }
 
-func (j *activeSwarmJob) storeMemPiece(idx int, data []byte) (evictedIdx int, evicted bool) {
-	cp := make([]byte, len(data))
-	copy(cp, data)
+func (j *activeSwarmJob) IsStreamOnly() bool {
+	return j != nil && j.streamOnly
+}
+
+func (j *activeSwarmJob) clearMemPieces() {
+	j.memMu.Lock()
+	clear(j.memPieces)
+	j.memOrder = nil
+	j.memBytes = 0
+	j.memMu.Unlock()
+}
+
+func (j *activeSwarmJob) storeMemPiece(idx int, data []byte) (evicted []int) {
+	capBytes := j.cacheCapBytes
+	if capBytes <= 0 {
+		capBytes = memBufferCapBytes()
+	}
 
 	j.memMu.Lock()
 	if j.memPieces == nil {
 		j.memPieces = make(map[int][]byte)
 	}
-	if _, exists := j.memPieces[idx]; exists {
-		j.memPieces[idx] = cp
-		j.memMu.Unlock()
-		return 0, false
+	if old, exists := j.memPieces[idx]; exists {
+		j.memBytes -= int64(len(old))
+		j.memPieces[idx] = data
+		j.memBytes += int64(len(data))
+		for i, v := range j.memOrder {
+			if v == idx {
+				if i != len(j.memOrder)-1 {
+					copy(j.memOrder[i:], j.memOrder[i+1:])
+					j.memOrder[len(j.memOrder)-1] = idx
+				}
+				break
+			}
+		}
+	} else {
+		j.memPieces[idx] = data
+		j.memOrder = append(j.memOrder, idx)
+		j.memBytes += int64(len(data))
 	}
-	j.memPieces[idx] = cp
-	j.memOrder = append(j.memOrder, idx)
-	if len(j.memPieces) > maxMemBufferedPieces {
+	for j.memBytes > capBytes && len(j.memOrder) > 1 {
 		evIdx := j.memOrder[0]
 		j.memOrder = j.memOrder[1:]
-		delete(j.memPieces, evIdx)
-		evictedIdx = evIdx
-		evicted = true
+		if old, ok := j.memPieces[evIdx]; ok {
+			j.memBytes -= int64(len(old))
+			delete(j.memPieces, evIdx)
+			evicted = append(evicted, evIdx)
+		}
 	}
 	j.memMu.Unlock()
 
-	if evicted {
+	if len(evicted) > 0 {
 		j.readyMu.Lock()
-		if evictedIdx >= 0 && evictedIdx < len(j.completedBits) {
-			j.completedBits[evictedIdx] = 0
+		for _, evIdx := range evicted {
+			if evIdx >= 0 && evIdx < len(j.completedBits) {
+				j.completedBits[evIdx] = 0
+			}
 		}
 		j.readyMu.Unlock()
 	}
-	return evictedIdx, evicted
+	return evicted
 }
 
 func (j *activeSwarmJob) readMemPiece(idx int, offInPiece int, dst []byte) (int, bool) {
@@ -349,7 +442,8 @@ func (j *activeSwarmJob) getMemPiece(idx int) ([]byte, bool) {
 
 func (j *activeSwarmJob) deleteMemPiece(idx int) {
 	j.memMu.Lock()
-	if _, ok := j.memPieces[idx]; ok {
+	if old, ok := j.memPieces[idx]; ok {
+		j.memBytes -= int64(len(old))
 		delete(j.memPieces, idx)
 		for i, v := range j.memOrder {
 			if v == idx {
@@ -496,10 +590,13 @@ type uploadTracker struct {
 	completedBytes int64
 	inFlightBytes  map[uint32]int64
 	seenPieces     map[uint32]struct{}
-	windowStart    time.Time
-	windowBytes    int64
-	speedBps       int64
-	lastActive     time.Time
+	windowStart         time.Time
+	windowBytes         int64
+	speedBps            int64
+	lastActive          time.Time
+	peerHasProgress     bool
+	peerDownloadedBytes int64
+	peerCompletedPieces int
 }
 
 func (u *uploadTracker) effectiveUploadedBytes(includeInFlight bool) int64 {
@@ -544,10 +641,45 @@ type peerUploadPipe struct {
 	fileCache *fileHandleCache
 	dedupMu   sync.Mutex
 	queued    map[string]uint32
+	cancelled map[string]uint32
 	ctx       context.Context
 	cancel    context.CancelFunc
 	stopCh    chan struct{}
 	once      sync.Once
+}
+
+func (p *peerUploadPipe) markCancelled(key string, reqID uint32) {
+	p.dedupMu.Lock()
+	if p.cancelled == nil {
+		p.cancelled = make(map[string]uint32)
+	}
+	if len(p.cancelled) > 256 {
+		clear(p.cancelled)
+	}
+	p.cancelled[key] = reqID
+	p.dedupMu.Unlock()
+}
+
+func (p *peerUploadPipe) consumeCancelled(key string, reqID uint32) bool {
+	p.dedupMu.Lock()
+	defer p.dedupMu.Unlock()
+	cReq, ok := p.cancelled[key]
+	if !ok {
+		return false
+	}
+	if cReq == 0 || cReq == reqID {
+		delete(p.cancelled, key)
+		return true
+	}
+	return false
+}
+
+func (p *peerUploadPipe) clearCancelled(key string, reqID uint32) {
+	p.dedupMu.Lock()
+	if cReq, ok := p.cancelled[key]; ok && (cReq == 0 || cReq == reqID) {
+		delete(p.cancelled, key)
+	}
+	p.dedupMu.Unlock()
 }
 
 func (p *peerUploadPipe) stop() {
@@ -584,7 +716,8 @@ type TransferEngine struct {
 	roomAuthMu    sync.Mutex
 	roomAuthCache map[string]cachedRoomAuth
 
-	uploadLimiter *downloader.RateLimiter
+	uploadLimiter   *downloader.RateLimiter
+	cancelledPieces atomic.Int64
 }
 
 // NewTransferEngine constructs the P2P swarm & seeding engine.
@@ -916,7 +1049,7 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 		te.uploads[key] = u
 	} else {
 		wasInactive := u.lastActive.IsZero() || now.Sub(u.lastActive) > 4*time.Second
-		if wasInactive && u.totalPieces > 0 && len(u.seenPieces) >= u.totalPieces {
+		if wasInactive && u.totalPieces > 0 && (len(u.seenPieces) >= u.totalPieces || (u.peerHasProgress && u.peerCompletedPieces >= u.totalPieces)) {
 			isNew = true
 			u.completedBytes = 0
 			u.seenPieces = make(map[uint32]struct{})
@@ -924,6 +1057,9 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 			u.windowBytes = 0
 			u.windowStart = now
 			u.speedBps = 0
+			u.peerHasProgress = false
+			u.peerDownloadedBytes = 0
+			u.peerCompletedPieces = 0
 		} else if u.inFlightBytes == nil {
 			u.inFlightBytes = make(map[uint32]int64)
 		}
@@ -983,6 +1119,60 @@ func (te *TransferEngine) recordUploadChunk(entry *localSeedEntry, toPeerID stri
 	}
 }
 
+func (te *TransferEngine) recordPeerProgress(entry *localSeedEntry, fromPeerID string, completedPieces int, downloadedBytes int64) {
+	if entry == nil || entry.manifest == nil || completedPieces < 0 || downloadedBytes < 0 {
+		return
+	}
+	if entry.manifest.PieceCount > 0 && completedPieces > entry.manifest.PieceCount {
+		completedPieces = entry.manifest.PieceCount
+	}
+	if entry.manifest.TotalBytes > 0 && downloadedBytes > entry.manifest.TotalBytes {
+		downloadedBytes = entry.manifest.TotalBytes
+	}
+	now := time.Now()
+	key := entry.manifest.ManifestHash + ":" + fromPeerID
+	te.uploadMu.Lock()
+	u := te.uploads[key]
+	isNew := false
+	if u == nil {
+		isNew = true
+		u = &uploadTracker{
+			roomID:        entry.roomID,
+			shareID:       entry.manifest.ShareID,
+			manifestHash:  entry.manifest.ManifestHash,
+			title:         entry.manifest.Title,
+			peerID:        fromPeerID,
+			totalBytes:    entry.manifest.TotalBytes,
+			totalPieces:   entry.manifest.PieceCount,
+			inFlightBytes: make(map[uint32]int64),
+			seenPieces:    make(map[uint32]struct{}),
+			windowStart:   now,
+		}
+		te.uploads[key] = u
+	}
+	u.peerHasProgress = true
+	u.peerCompletedPieces = completedPieces
+	u.peerDownloadedBytes = downloadedBytes
+	u.lastActive = now
+	allDone := u.totalPieces > 0 && completedPieces >= u.totalPieces
+	if allDone {
+		clear(u.inFlightBytes)
+		if u.totalBytes > 0 {
+			u.completedBytes = u.totalBytes
+		}
+	}
+	shouldEmit := te.svc.emit != nil && (isNew || allDone || now.Sub(te.lastUploadEmit) >= 350*time.Millisecond)
+	if shouldEmit {
+		te.lastUploadEmit = now
+	}
+	roomID := u.roomID
+	te.uploadMu.Unlock()
+
+	if shouldEmit {
+		te.svc.emit("community:uploads:updated", roomID)
+	}
+}
+
 // GetRoomUploads returns active and recent outgoing upload sessions for a room.
 func (te *TransferEngine) GetRoomUploads(roomID string) []UploadSessionDTO {
 	now := time.Now()
@@ -1008,6 +1198,12 @@ func (te *TransferEngine) GetRoomUploads(roomID string) []UploadSessionDTO {
 		if !u.lastActive.IsZero() {
 			lastTs = u.lastActive.Unix()
 		}
+		uploadedBytes := u.effectiveUploadedBytes(active)
+		piecesServed := len(u.seenPieces)
+		if u.peerHasProgress {
+			uploadedBytes = u.peerDownloadedBytes
+			piecesServed = u.peerCompletedPieces
+		}
 		out = append(out, UploadSessionDTO{
 			SessionKey:    k,
 			RoomID:        u.roomID,
@@ -1015,10 +1211,10 @@ func (te *TransferEngine) GetRoomUploads(roomID string) []UploadSessionDTO {
 			ManifestHash:  u.manifestHash,
 			Title:         u.title,
 			PeerID:        u.peerID,
-			UploadedBytes: u.effectiveUploadedBytes(active),
+			UploadedBytes: uploadedBytes,
 			TotalBytes:    u.totalBytes,
 			SpeedBps:      speed,
-			PiecesServed:  len(u.seenPieces),
+			PiecesServed:  piecesServed,
 			TotalPieces:   u.totalPieces,
 			Active:        active,
 			LastActiveAt:  lastTs,
@@ -1220,21 +1416,26 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		}
 		job.peerLastRecv[fromPeerID] = now
 		if job.activeReqs != nil {
-			if _, active := job.activeReqs[pieceIdx]; !active {
+			expectedReq, active := job.activeReqs[pieceIdx]
+			if !active || (reqID != 0 && expectedReq != 0 && reqID != expectedReq) {
 				job.asmMu.Unlock()
 				return
 			}
 		}
+		maxAsm := job.maxAsmEntries
+		if maxAsm <= 0 {
+			maxAsm = 16
+		}
 		asm := job.pieceAsm[key]
 		if asm == nil || asm.total != subTotal {
-			if len(job.pieceAsm) >= 64 {
+			if len(job.pieceAsm) >= maxAsm {
 				for k, old := range job.pieceAsm {
 					if now.Sub(old.lastRecv) > 15*time.Second {
 						delete(job.pieceAsm, k)
 					}
 				}
 			}
-			if asm == nil && len(job.pieceAsm) >= 64 {
+			if asm == nil && len(job.pieceAsm) >= maxAsm {
 				job.asmMu.Unlock()
 				return
 			}
@@ -1304,6 +1505,38 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 				}()
 			}
 		}
+	case swarmMsgPeerProgress:
+		if len(payload) < 12 {
+			return
+		}
+		te.mu.RLock()
+		entry := te.localSeeders[manifestHash]
+		te.mu.RUnlock()
+		if entry == nil {
+			return
+		}
+		if entry.allowedPeerID != "" && entry.allowedPeerID != fromPeerID {
+			return
+		}
+		if entry.roomID != "" && entry.allowedPeerID == "" {
+			_, rdv, banned, ok := te.getRoomAuth(entry.roomID)
+			if !ok || banned[fromPeerID] {
+				return
+			}
+			if te.svc.mesh != nil && !te.svc.mesh.IsPeerInRendezvous(fromPeerID, rdv) {
+				return
+			}
+		}
+		completedPieces := int(binary.BigEndian.Uint32(payload[0:4]))
+		downloadedBytes := int64(binary.BigEndian.Uint64(payload[4:12]))
+		te.recordPeerProgress(entry, fromPeerID, completedPieces, downloadedBytes)
+	case swarmMsgCancelPiece:
+		if len(payload) < 8 {
+			return
+		}
+		pieceIdx := binary.BigEndian.Uint32(payload[0:4])
+		reqID := binary.BigEndian.Uint32(payload[4:8])
+		te.cancelPieceServe(fromPeerID, manifestHash, pieceIdx, reqID)
 	}
 }
 
@@ -1320,6 +1553,28 @@ func (te *TransferEngine) removeUploadPipe(pipe *peerUploadPipe) {
 	pipe.stop()
 }
 
+func (te *TransferEngine) cancelPieceServe(fromPeerID, manifestHash string, pieceIdx, reqID uint32) {
+	te.sendMu.Lock()
+	pipe := te.peerSenders[fromPeerID]
+	te.sendMu.Unlock()
+	if pipe == nil {
+		return
+	}
+	key := pieceDedupKey(manifestHash, pieceIdx)
+	pipe.dedupMu.Lock()
+	if qReq, exists := pipe.queued[key]; exists && (reqID == 0 || qReq == reqID) {
+		delete(pipe.queued, key)
+	}
+	if pipe.cancelled == nil {
+		pipe.cancelled = make(map[string]uint32)
+	}
+	if len(pipe.cancelled) > 256 {
+		clear(pipe.cancelled)
+	}
+	pipe.cancelled[key] = reqID
+	pipe.dedupMu.Unlock()
+}
+
 func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, pieceIdx, reqID uint32, scope ...pieceRequestScope) {
 	te.sendMu.Lock()
 	if te.peerSenders == nil {
@@ -1331,9 +1586,10 @@ func (te *TransferEngine) enqueuePieceServe(toPeerID, manifestHash string, piece
 		pipe = &peerUploadPipe{
 			peerID:    toPeerID,
 			reqCh:     make(chan pieceServeReq, 64),
-			prepCh:    make(chan preparedPiece, 4),
+			prepCh:    make(chan preparedPiece, 2),
 			fileCache: newFileHandleCache(fileHandleCacheCap, false),
 			queued:    make(map[string]uint32),
+			cancelled: make(map[string]uint32),
 			ctx:       pCtx,
 			cancel:    pCancel,
 			stopCh:    make(chan struct{}),
@@ -1411,6 +1667,10 @@ func (te *TransferEngine) runUploadPrepStage(pipe *peerUploadPipe) {
 				delete(pipe.queued, key)
 			}
 			pipe.dedupMu.Unlock()
+			if pipe.consumeCancelled(key, req.reqID) {
+				te.cancelledPieces.Add(1)
+				continue
+			}
 			prep := te.preparePiece(pipe.peerID, req, pipe.fileCache)
 			select {
 			case pipe.prepCh <- prep:
@@ -1613,6 +1873,12 @@ func (te *TransferEngine) runUploadSendStage(pipe *peerUploadPipe) {
 				sendErr(prep.manifestHash, prep.pieceIdx, prep.errMsg)
 				continue
 			}
+			key := pieceDedupKey(prep.manifestHash, prep.pieceIdx)
+			if pipe.consumeCancelled(key, prep.reqID) {
+				te.cancelledPieces.Add(1)
+				prep.sealed = nil
+				continue
+			}
 			sealed := prep.sealed
 			subSize := swarmSubChunk
 			if len(sealed) > 4*1024*1024+1024 {
@@ -1624,7 +1890,13 @@ func (te *TransferEngine) runUploadSendStage(pipe *peerUploadPipe) {
 			if subTotal == 0 {
 				subTotal = 1
 			}
+			cancelledMid := false
 			for subIdx := 0; subIdx < subTotal; subIdx++ {
+				if pipe.consumeCancelled(key, prep.reqID) {
+					te.cancelledPieces.Add(1)
+					cancelledMid = true
+					break
+				}
 				if !te.svc.mesh.WaitSwarmBufferLow(pipe.ctx, pipe.peerID, swarmBufferHighWater) {
 					return
 				}
@@ -1660,6 +1932,11 @@ func (te *TransferEngine) runUploadSendStage(pipe *peerUploadPipe) {
 					te.svc.delivered(pipe.peerID, prep.entry.manifest, int(prep.pieceIdx))
 				}
 			}
+			if !cancelledMid {
+				pipe.clearCancelled(key, prep.reqID)
+			}
+			prep.sealed = nil
+			sealed = nil
 		}
 	}
 }
@@ -1965,6 +2242,11 @@ func (te *TransferEngine) DownloadShare(
 	if free, _, err := downloader.GetDiskSpace(localDir); err == nil && free > 0 && free < required {
 		return fmt.Errorf("недостаточно места на диске (требуется %s)", downloader.FormatBytes(required))
 	}
+	pieceChCap := budgetedCount(32<<20, manifest.PieceSize, 4, 16)
+	verifyChCap := budgetedCount(16<<20, manifest.PieceSize, 2, 8)
+	maxAsmEntries := budgetedCount(64<<20, manifest.PieceSize, 8, 32)
+	maxPendingWrites := budgetedCount(maxPendingWriteBytes, manifest.PieceSize, 2, 16)
+
 	job := &activeSwarmJob{
 		source:        make(chan *downloader.ChangeSource, 1),
 		room:          roomID,
@@ -1974,21 +2256,35 @@ func (te *TransferEngine) DownloadShare(
 		localDir:      localDir,
 		manifest:      manifest,
 		offsets:       offsets,
-		pieceCh:       make(chan pieceDelivery, 32),
+		pieceCh:       make(chan pieceDelivery, pieceChCap),
 		priorityCh:    make(chan []int, 16),
 		activeReqs:    make(map[uint32]uint32),
 		pieceAsm:      make(map[pieceAsmKey]*pieceAssembler),
+		maxAsmEntries: maxAsmEntries,
 		peerLastRecv:  make(map[string]time.Time),
 		completedBits: append([]byte(nil), state.Completed...),
 		pieceWaiters:  make(map[int][]chan struct{}),
 	}
 	completed := false
+	var cancelAllInFlight func()
+	var oldStreamCancel context.CancelFunc
 	te.mu.Lock()
+	if old := te.activeJobs[manifestHash]; old != nil && old.streamOnly {
+		oldStreamCancel = old.cancelFunc
+	}
 	te.activeJobs[manifestHash] = job
 	te.mu.Unlock()
+	if oldStreamCancel != nil {
+		oldStreamCancel()
+	}
 	defer func() {
+		if !completed && cancelAllInFlight != nil {
+			cancelAllInFlight()
+		}
 		te.mu.Lock()
-		delete(te.activeJobs, manifestHash)
+		if te.activeJobs[manifestHash] == job {
+			delete(te.activeJobs, manifestHash)
+		}
 		te.mu.Unlock()
 		if !completed && retErr != nil {
 			job.setError(retErr)
@@ -1997,9 +2293,12 @@ func (te *TransferEngine) DownloadShare(
 		if !completed {
 			saveState()
 		}
+		if manifest.TotalBytes >= 64<<20 {
+			debug.FreeOSMemory()
+		}
 	}()
 
-	// Async verify workers: assemble sub-chunks, decrypt, and BLAKE3-verify off the network loop.
+	// Async verify workers: assemble sub-chunks, decrypt in-place, and BLAKE3-verify off the network loop.
 	type verifiedPiece struct {
 		pieceIdx   uint32
 		reqID      uint32
@@ -2014,8 +2313,11 @@ func (te *TransferEngine) DownloadShare(
 	} else if numVerify > 4 {
 		numVerify = 4
 	}
+	if manifest.PieceSize >= 4<<20 {
+		numVerify = 2
+	}
 	workerDone := make(chan struct{})
-	verifiedCh := make(chan verifiedPiece, 16)
+	verifiedCh := make(chan verifiedPiece, verifyChCap)
 	var verifyWg sync.WaitGroup
 	for w := 0; w < numVerify; w++ {
 		verifyWg.Add(1)
@@ -2043,7 +2345,9 @@ func (te *TransferEngine) DownloadShare(
 								sealed = append(sealed, p...)
 							}
 						}
-						plain, derr := crypto.DecryptFileChunk(roomRec.RoomKey, manifestHash, del.pieceIdx, sealed)
+						del.parts = nil
+						plain, derr := crypto.DecryptFileChunkInPlace(roomRec.RoomKey, manifestHash, del.pieceIdx, sealed)
+						sealed = nil
 						if derr == nil {
 							sum := blake3.Sum256(plain)
 							if hex.EncodeToString(sum[:]) == manifest.PieceHashes[idx] {
@@ -2072,13 +2376,16 @@ func (te *TransferEngine) DownloadShare(
 		size          int64
 		err           error
 		deferredToMem bool
-		evictedIdx    int
-		evicted       bool
+		evicted       []int
 		flushed       []int
 	}
+	writtenChCap := maxPendingWrites
+	if writtenChCap < 4 {
+		writtenChCap = 4
+	}
 	writeDone := make(chan struct{})
-	writeCh := make(chan writeReq, 8)
-	writtenCh := make(chan writeRes, 16)
+	writeCh := make(chan writeReq, 2)
+	writtenCh := make(chan writeRes, writtenChCap)
 	var writeWg sync.WaitGroup
 	writeWg.Add(1)
 	go func() {
@@ -2091,33 +2398,44 @@ func (te *TransferEngine) DownloadShare(
 			case <-writeDone:
 				return
 			case wr := <-writeCh:
+				if d := testWriteDelay.Load(); d > 0 {
+					time.Sleep(time.Duration(d))
+				}
 				canWrite, checkErr := canWritePieceWithoutZeroFill(localDir, manifest, offsets, writeCache, wr.pieceIdx, len(wr.plain))
 				if checkErr == nil && !canWrite {
-					evIdx, hasEv := job.storeMemPiece(wr.pieceIdx, wr.plain)
-					if hasEv {
-						for i, id := range deferredPieces {
-							if id == evIdx {
-								deferredPieces = append(deferredPieces[:i], deferredPieces[i+1:]...)
-								break
+					plainLen := int64(len(wr.plain))
+					evicted := job.storeMemPiece(wr.pieceIdx, wr.plain)
+					wr.plain = nil
+					if len(evicted) > 0 {
+						evMap := make(map[int]struct{}, len(evicted))
+						for _, evIdx := range evicted {
+							evMap[evIdx] = struct{}{}
+						}
+						kept := deferredPieces[:0]
+						for _, id := range deferredPieces {
+							if _, dropped := evMap[id]; !dropped {
+								kept = append(kept, id)
 							}
 						}
+						deferredPieces = kept
 					}
 					deferredPieces = append(deferredPieces, wr.pieceIdx)
 					sort.Ints(deferredPieces)
 					select {
 					case writtenCh <- writeRes{
 						pieceIdx:      wr.pieceIdx,
-						size:          int64(len(wr.plain)),
+						size:          plainLen,
 						deferredToMem: true,
-						evictedIdx:    evIdx,
-						evicted:       hasEv,
+						evicted:       evicted,
 					}:
 					case <-writeDone:
 						return
 					}
 					continue
 				}
+				plainLen := int64(len(wr.plain))
 				werr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, wr.pieceIdx, wr.plain)
+				wr.plain = nil
 				var flushed []int
 				if werr == nil && len(deferredPieces) > 0 {
 					kept := deferredPieces[:0]
@@ -2141,7 +2459,7 @@ func (te *TransferEngine) DownloadShare(
 					deferredPieces = kept
 				}
 				select {
-				case writtenCh <- writeRes{pieceIdx: wr.pieceIdx, size: int64(len(wr.plain)), err: werr, flushed: flushed}:
+				case writtenCh <- writeRes{pieceIdx: wr.pieceIdx, size: plainLen, err: werr, flushed: flushed}:
 				case <-writeDone:
 					return
 				}
@@ -2196,21 +2514,19 @@ func (te *TransferEngine) DownloadShare(
 		sentAt time.Time
 	}
 	inFlight := make(map[int]inFlightEntry)
+	cancelAllInFlight = func() {
+		for idx, ent := range inFlight {
+			_ = te.svc.mesh.SendSwarm(ent.peerID, encodeSwarmFrame(swarmMsgCancelPiece, manifestHash, encodeCancelPiecePayload(idx, ent.reqID)))
+		}
+	}
 	retryQueue := make(map[int]time.Time)
 	writingSet := make(map[int]bool)
 	deferredSet := make(map[int]bool)
 	var pendingWriteBuf []writeReq
 	pendingWrites := 0
+	var pendingWriteBytes int64
 
-	maxPipelineCap := 8
-	if manifest.PieceSize > 0 {
-		maxPipelineCap = int((16 * 1024 * 1024) / manifest.PieceSize)
-		if maxPipelineCap < 4 {
-			maxPipelineCap = 4
-		} else if maxPipelineCap > 12 {
-			maxPipelineCap = 12
-		}
-	}
+	maxPipelineCap := budgetedCount(16<<20, manifest.PieceSize, 2, 8)
 	minPipeline := 2
 	pipelinePerSeeder := minPipeline
 	completedSinceGrow := 0
@@ -2225,6 +2541,7 @@ func (te *TransferEngine) DownloadShare(
 	lastStatsLog := time.Now()
 	lastStatsWire := int64(0)
 	var lastProgressEmit time.Time
+	var lastProgressSent time.Time
 	lastNote := ""
 	currentFile := ""
 	currentFileIdx := 0
@@ -2263,6 +2580,9 @@ func (te *TransferEngine) DownloadShare(
 		}
 		maxTotal := len(seeders) * pipelinePerSeeder
 		for len(inFlight) < maxTotal && len(nextQueue) > 0 {
+			if pendingWriteBytes >= maxPendingWriteBytes || len(pendingWriteBuf)+pendingWrites >= maxPendingWrites {
+				break
+			}
 			idx := nextQueue[0]
 			nextQueue = nextQueue[1:]
 			if state.Completed[idx] == 1 || writingSet[idx] || deferredSet[idx] {
@@ -2316,6 +2636,21 @@ func (te *TransferEngine) DownloadShare(
 		})
 	}
 
+	sendPeerProgress := func(force bool) {
+		if len(seeders) == 0 {
+			return
+		}
+		if !force && time.Since(lastProgressSent) < 500*time.Millisecond {
+			return
+		}
+		lastProgressSent = time.Now()
+		frame := encodeSwarmFrame(swarmMsgPeerProgress, manifestHash, encodePeerProgressPayload(completedPieces, downloadedBytes))
+		for _, pid := range seeders {
+			_ = te.svc.mesh.SendSwarm(pid, frame)
+		}
+	}
+
+	sendPeerProgress(true)
 	dispatchMore()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -2368,11 +2703,26 @@ func (te *TransferEngine) DownloadShare(
 				front = append(front, idx)
 			}
 			if len(front) > 0 {
-				filteredQueue := make([]int, 0, len(nextQueue))
+				var cancelled []int
+				for idx, ent := range inFlight {
+					if _, keep := seen[idx]; keep {
+						continue
+					}
+					_ = te.svc.mesh.SendSwarm(ent.peerID, encodeSwarmFrame(swarmMsgCancelPiece, manifestHash, encodeCancelPiecePayload(idx, ent.reqID)))
+					delete(inFlight, idx)
+					clearPieceAsm(idx, ent.reqID)
+					if state.Completed[idx] == 0 && !writingSet[idx] && !deferredSet[idx] {
+						cancelled = append(cancelled, idx)
+					}
+				}
+				filteredQueue := make([]int, 0, len(nextQueue)+len(cancelled))
 				for _, qIdx := range nextQueue {
 					if _, moved := seen[qIdx]; !moved {
 						filteredQueue = append(filteredQueue, qIdx)
 					}
+				}
+				if len(cancelled) > 0 {
+					filteredQueue = append(cancelled, filteredQueue...)
 				}
 				nextQueue = append(front, filteredQueue...)
 				dispatchMore()
@@ -2381,15 +2731,15 @@ func (te *TransferEngine) DownloadShare(
 			pendingWriteBuf[0] = writeReq{}
 			pendingWriteBuf = pendingWriteBuf[1:]
 			if len(pendingWriteBuf) == 0 {
-				if cap(pendingWriteBuf) > 16 {
-					pendingWriteBuf = nil
-				} else {
-					pendingWriteBuf = pendingWriteBuf[:0]
-				}
+				pendingWriteBuf = nil
 			}
 			pendingWrites++
 		case wr := <-writtenCh:
 			pendingWrites--
+			pendingWriteBytes -= wr.size
+			if pendingWriteBytes < 0 {
+				pendingWriteBytes = 0
+			}
 			delete(writingSet, wr.pieceIdx)
 			if wr.err != nil {
 				return wr.err
@@ -2400,19 +2750,18 @@ func (te *TransferEngine) DownloadShare(
 			}
 			if wr.deferredToMem {
 				deferredSet[wr.pieceIdx] = true
-				if wr.evicted {
-					delete(deferredSet, wr.evictedIdx)
+				for _, evIdx := range wr.evicted {
+					delete(deferredSet, evIdx)
 					completedPieces--
-					downloadedBytes -= pieceLength(manifest, wr.evictedIdx)
+					downloadedBytes -= pieceLength(manifest, evIdx)
 					if downloadedBytes < 0 {
 						downloadedBytes = 0
 					}
-					if job.hasWaiters(wr.evictedIdx) {
-						nextQueue = append([]int{wr.evictedIdx}, nextQueue...)
+					if job.hasWaiters(evIdx) {
+						nextQueue = append([]int{evIdx}, nextQueue...)
 					} else {
-						nextQueue = append(nextQueue, wr.evictedIdx)
+						nextQueue = append(nextQueue, evIdx)
 					}
-					dispatchMore()
 				}
 			} else {
 				state.Completed[wr.pieceIdx] = 1
@@ -2427,6 +2776,8 @@ func (te *TransferEngine) DownloadShare(
 			}
 			allDone := len(nextQueue)+len(inFlight)+len(retryQueue)+len(pendingWriteBuf)+pendingWrites == 0
 			emitProgress(allDone, "")
+			sendPeerProgress(allDone)
+			dispatchMore()
 		case vp := <-verifiedCh:
 			idx := int(vp.pieceIdx)
 			if vp.errText != "" || !vp.ok {
@@ -2464,8 +2815,9 @@ func (te *TransferEngine) DownloadShare(
 				completedSinceGrow = 0
 			}
 			writingSet[idx] = true
+			pendingWriteBytes += int64(len(vp.plain))
 			pendingWriteBuf = append(pendingWriteBuf, writeReq{pieceIdx: idx, plain: vp.plain})
-			// Keep wire saturated by dispatching the next piece immediately.
+			// Keep wire saturated up to the pendingWriteBytes backpressure cap.
 			dispatchMore()
 		case <-ticker.C:
 			now := time.Now()
@@ -2631,6 +2983,7 @@ func (te *TransferEngine) DownloadShare(
 			te.SendHaveNotification(pid, manifestHash, manifest.PieceCount)
 		}
 	}
+	sendPeerProgress(true)
 	if te.svc.emit != nil {
 		te.svc.emit("community:shares:updated", roomID)
 	}
@@ -2764,14 +3117,17 @@ func (te *TransferEngine) DownloadChatFile(
 		}
 	}
 
+	chatPieceChCap := budgetedCount(32<<20, manifest.PieceSize, 4, 16)
+	chatMaxAsm := budgetedCount(64<<20, manifest.PieceSize, 8, 32)
 	job := &activeSwarmJob{
-		manifestHash: manifestHash,
-		manifest:     &SharedFolderManifest{PieceSize: manifest.PieceSize, PieceCount: manifest.PieceCount, TotalBytes: manifest.TotalBytes},
-		roomKey:      rec.FileKey,
-		pieceCh:      make(chan pieceDelivery, 32),
-		activeReqs:   make(map[uint32]uint32),
-		pieceAsm:     make(map[pieceAsmKey]*pieceAssembler),
-		peerLastRecv: make(map[string]time.Time),
+		manifestHash:  manifestHash,
+		manifest:      &SharedFolderManifest{PieceSize: manifest.PieceSize, PieceCount: manifest.PieceCount, TotalBytes: manifest.TotalBytes},
+		roomKey:       rec.FileKey,
+		pieceCh:       make(chan pieceDelivery, chatPieceChCap),
+		activeReqs:    make(map[uint32]uint32),
+		pieceAsm:      make(map[pieceAsmKey]*pieceAssembler),
+		maxAsmEntries: chatMaxAsm,
+		peerLastRecv:  make(map[string]time.Time),
 	}
 	completed := false
 	te.mu.Lock()
@@ -2881,7 +3237,7 @@ func (te *TransferEngine) DownloadChatFile(
 		if len(seeders) == 0 || len(nextQueue) == 0 {
 			return
 		}
-		maxInFlight := len(seeders) * 4
+		maxInFlight := len(seeders) * budgetedCount(16<<20, manifest.PieceSize, 2, 8)
 		if maxInFlight > 16 {
 			maxInFlight = 16
 		}
@@ -2957,7 +3313,9 @@ func (te *TransferEngine) DownloadChatFile(
 					sealed = append(sealed, p...)
 				}
 			}
-			plain, derr := crypto.DecryptFileChunk(rec.FileKey, manifestHash, del.pieceIdx, sealed)
+			del.parts = nil
+			plain, derr := crypto.DecryptFileChunkInPlace(rec.FileKey, manifestHash, del.pieceIdx, sealed)
+			sealed = nil
 			if derr != nil {
 				nextQueue = append(nextQueue, idx)
 				continue

@@ -1198,6 +1198,7 @@ export class StreamSessionDTO {
     "mimeType": string;
     "fileSize": number;
     "isLocal": boolean;
+    "streamOnly"?: boolean;
     "downloadId"?: string;
     "videos": StreamFileDTO[];
     "subtitles": StreamSubtitleDTO[];

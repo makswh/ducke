@@ -150,6 +150,18 @@ func TestPairwiseAndChunkEncryption(t *testing.T) {
 	if _, err := DecryptFileChunk(roomKey, "manifest-abc", 4, sealed); err == nil {
 		t.Fatal("wrong piece index must fail chunk authentication")
 	}
+
+	// Verify zero-allocation in-place decryption matches DecryptFileChunk and rejects tampered ciphertext.
+	sealedInPlace := append([]byte(nil), sealed...)
+	openedInPlace, err := DecryptFileChunkInPlace(roomKey, "manifest-abc", 3, sealedInPlace)
+	if err != nil || !bytes.Equal(openedInPlace, data) || !bytes.Equal(openedInPlace, opened) {
+		t.Fatalf("in-place chunk decrypt mismatch: err=%v len=%d", err, len(openedInPlace))
+	}
+	tampered := append([]byte(nil), sealed...)
+	tampered[len(tampered)-1] ^= 0xff
+	if _, err := DecryptFileChunkInPlace(roomKey, "manifest-abc", 3, tampered); err == nil {
+		t.Fatal("tampered ciphertext must fail in-place chunk authentication")
+	}
 }
 
 func TestInviteRoundTrip(t *testing.T) {

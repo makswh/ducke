@@ -867,3 +867,22 @@ func DecryptFileChunk(roomKey []byte, manifestHash string, pieceIndex uint32, se
 	aad := []byte(fmt.Sprintf("%s|%d", manifestHash, pieceIndex))
 	return aead.Open(nil, sealed[:ns], sealed[ns:], aad)
 }
+
+// DecryptFileChunkInPlace decrypts a shared-folder piece directly into sealed's backing buffer
+// to avoid allocating a second multi-megabyte slice per piece.
+func DecryptFileChunkInPlace(roomKey []byte, manifestHash string, pieceIndex uint32, sealed []byte) ([]byte, error) {
+	key, err := deriveChunkKey(roomKey, manifestHash, pieceIndex)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := chacha20poly1305.NewX(key)
+	if err != nil {
+		return nil, err
+	}
+	ns := aead.NonceSize()
+	if len(sealed) < ns+aead.Overhead() {
+		return nil, errors.New("chunk ciphertext too short")
+	}
+	aad := []byte(fmt.Sprintf("%s|%d", manifestHash, pieceIndex))
+	return aead.Open(sealed[ns:ns], sealed[:ns], sealed[ns:], aad)
+}
