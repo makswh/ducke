@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
+	_ "modernc.org/sqlite"
 )
 
 type stubP2PEngine struct {
@@ -419,4 +421,204 @@ func (s *scriptedP2PEngine) DownloadChatFile(
 		return s.run(ctx, onProgress)
 	}
 	return nil
+}
+
+type routingProbeP2PEngine struct {
+	shareCalls atomic.Int32
+	chatCalls  atomic.Int32
+	lastShare  atomic.Value
+	lastChat   atomic.Value
+	shareDone  chan string
+	chatDone   chan string
+}
+
+func (r *routingProbeP2PEngine) DownloadShare(
+	ctx context.Context,
+	roomID, shareID, manifestHash, localDir string,
+	limiter *RateLimiter,
+	onProgress func(P2PProgressUpdate),
+) error {
+	r.shareCalls.Add(1)
+	r.lastShare.Store(shareID)
+	if r.shareDone != nil {
+		select {
+		case r.shareDone <- shareID:
+		default:
+		}
+	}
+	return nil
+}
+
+func (r *routingProbeP2PEngine) DownloadChatFile(
+	ctx context.Context,
+	fileID, destFilePath string,
+	limiter *RateLimiter,
+	onProgress func(P2PProgressUpdate),
+) error {
+	r.chatCalls.Add(1)
+	r.lastChat.Store(fileID)
+	if r.chatDone != nil {
+		select {
+		case r.chatDone <- fileID:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestDownloadManager_P2PShareAndChatFileSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgMgr, err := config.NewConfigManager(dir)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+
+	dm1 := NewDownloadManager(db, cfgMgr, func(DownloadProgressEvent) {})
+	// No P2P engine attached yet so tasks stay paused/failed cleanly before restart.
+	shareTaskID, err := dm1.StartP2PDownload(P2PDownloadRequest{
+		RoomID:       "room-1",
+		ShareID:      "share-1",
+		ManifestHash: "mh-share-1",
+		Title:        "MySharedFolder",
+		TotalBytes:   2048,
+		FileCount:    2,
+		DestDir:      filepath.Join(dir, "dest"),
+	})
+	if err != nil {
+		dm1.Shutdown()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	chatTaskID, err := dm1.StartP2PChatFileDownload(P2PChatFileDownloadRequest{
+		FileID:       "chatfile-1",
+		RoomID:       "room-1",
+		ManifestHash: "mh-chat-1",
+		FileName:     "archive.zip",
+		TotalBytes:   1024,
+		DestFilePath: filepath.Join(dir, "dest", "archive.zip"),
+	})
+	if err != nil {
+		dm1.Shutdown()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	// Wait briefly for initial async dispatch attempts to persist.
+	time.Sleep(100 * time.Millisecond)
+
+	shareRec, err := db.GetDownloadRecord(shareTaskID)
+	if err != nil || shareRec == nil || !shareRec.IsDirectory {
+		dm1.Shutdown()
+		_ = db.Close()
+		t.Fatalf("expected share task saved with IsDirectory=true, got %+v err=%v", shareRec, err)
+	}
+	chatRec, err := db.GetDownloadRecord(chatTaskID)
+	if err != nil || chatRec == nil || chatRec.IsDirectory {
+		dm1.Shutdown()
+		_ = db.Close()
+		t.Fatalf("expected chat file task saved with IsDirectory=false, got %+v err=%v", chatRec, err)
+	}
+	dm1.Shutdown()
+	_ = db.Close()
+
+	// 1. Restart with persisted is_directory column intact.
+	db2, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dm2 := NewDownloadManager(db2, cfgMgr, func(DownloadProgressEvent) {})
+	probe2 := &routingProbeP2PEngine{
+		shareDone: make(chan string, 2),
+		chatDone:  make(chan string, 2),
+	}
+	dm2.SetP2PEngine(probe2)
+
+	if err := dm2.ResumeDownload(shareTaskID); err != nil {
+		dm2.Shutdown()
+		_ = db2.Close()
+		t.Fatal(err)
+	}
+	select {
+	case got := <-probe2.shareDone:
+		if got != "share-1" {
+			t.Fatalf("expected share-1 routed to DownloadShare, got %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timeout waiting for DownloadShare after restart (chatCalls=%d)", probe2.chatCalls.Load())
+	}
+	if probe2.chatCalls.Load() != 0 {
+		t.Fatalf("share task must NOT be routed to DownloadChatFile, got %d calls", probe2.chatCalls.Load())
+	}
+
+	if err := dm2.ResumeDownload(chatTaskID); err != nil {
+		dm2.Shutdown()
+		_ = db2.Close()
+		t.Fatal(err)
+	}
+	select {
+	case got := <-probe2.chatDone:
+		if got != "chatfile-1" {
+			t.Fatalf("expected chatfile-1 routed to DownloadChatFile, got %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timeout waiting for DownloadChatFile after restart (shareCalls=%d)", probe2.shareCalls.Load())
+	}
+	dm2.Shutdown()
+	_ = db2.Close()
+
+	// 2. Simulate pre-migration legacy DB row where is_directory defaulted to 0 for a p2p:// share.
+	rawDB, err := sql.Open("sqlite", filepath.Join(dir, "gamevault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.Exec(`UPDATE downloads SET is_directory = 0, status = 'paused' WHERE id = ?`, shareTaskID); err != nil {
+		_ = rawDB.Close()
+		t.Fatal(err)
+	}
+	_ = rawDB.Close()
+
+	db3, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db3.Close()
+	dm3 := NewDownloadManager(db3, cfgMgr, func(DownloadProgressEvent) {})
+	defer dm3.Shutdown()
+	probe3 := &routingProbeP2PEngine{
+		shareDone: make(chan string, 2),
+		chatDone:  make(chan string, 2),
+	}
+	dm3.SetP2PEngine(probe3)
+
+	// Calling StartP2PDownload again hits deduplication -> must resume as share (DownloadShare), not chat file.
+	reusedID, err := dm3.StartP2PDownload(P2PDownloadRequest{
+		RoomID:       "room-1",
+		ShareID:      "share-1",
+		ManifestHash: "mh-share-1",
+		Title:        "MySharedFolder",
+		TotalBytes:   2048,
+		FileCount:    2,
+		DestDir:      filepath.Join(dir, "dest"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reusedID != shareTaskID {
+		t.Fatalf("expected StartP2PDownload to reuse legacy restored task %s, got %s", shareTaskID, reusedID)
+	}
+	select {
+	case got := <-probe3.shareDone:
+		if got != "share-1" {
+			t.Fatalf("expected legacy share-1 routed to DownloadShare, got %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timeout waiting for legacy DownloadShare after restart (chatCalls=%d)", probe3.chatCalls.Load())
+	}
+	if probe3.chatCalls.Load() != 0 {
+		t.Fatalf("legacy share task must NOT be routed to DownloadChatFile, got %d calls", probe3.chatCalls.Load())
+	}
 }

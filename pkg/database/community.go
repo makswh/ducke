@@ -940,6 +940,60 @@ func (d *Database) DisableChatFileSeedingByMsgID(msgID string) error {
 	}, 3)
 }
 
+// FindChatFileSourceMessage searches persisted room messages and DMs for a file attachment matching fileID.
+// For outgoing DMs, senderPeerID is returned empty so the caller fills in its own local PeerID.
+func (d *Database) FindChatFileSourceMessage(fileID string) (scope, roomID, peerID, senderPeerID, msgID, attachmentJSON string, found bool) {
+	if fileID == "" {
+		return "", "", "", "", "", "", false
+	}
+	pattern := "%" + fileID + "%"
+	var attMeta struct {
+		FileID string `json:"fileId"`
+	}
+
+	if rows, err := d.db.Query(`
+		SELECT room_id, sender_peer_id, msg_id, attachment_json
+		FROM community_messages
+		WHERE kind = 'file' AND attachment_json LIKE ?
+	`, pattern); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var rID, sID, mID, att string
+			if rows.Scan(&rID, &sID, &mID, &att) != nil {
+				continue
+			}
+			attMeta.FileID = ""
+			if json.Unmarshal([]byte(att), &attMeta) == nil && attMeta.FileID == fileID {
+				return "room", rID, "", sID, mID, att, true
+			}
+		}
+	}
+
+	if rows, err := d.db.Query(`
+		SELECT peer_id, direction, msg_id, attachment_json
+		FROM community_dms
+		WHERE kind = 'file' AND attachment_json LIKE ?
+	`, pattern); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var pID, dir, mID, att string
+			if rows.Scan(&pID, &dir, &mID, &att) != nil {
+				continue
+			}
+			attMeta.FileID = ""
+			if json.Unmarshal([]byte(att), &attMeta) == nil && attMeta.FileID == fileID {
+				sID := pID
+				if dir == "out" {
+					sID = ""
+				}
+				return "dm", "", pID, sID, mID, att, true
+			}
+		}
+	}
+
+	return "", "", "", "", "", "", false
+}
+
 // FindMediaScopeForHash resolves whether a cached media hash belongs to public avatars/covers,
 // specific rooms, or specific DM conversations for post-restart ACL enforcement.
 func (d *Database) FindMediaScopeForHash(hash string) (isPublic bool, roomIDs []string, dmPeerIDs []string) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,7 +18,10 @@ import (
 
 	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
+	"gamevault/pkg/config"
 	"gamevault/pkg/database"
+	"gamevault/pkg/downloader"
+	_ "modernc.org/sqlite"
 )
 
 func TestHandleIncomingMediaDoSProtections(t *testing.T) {
@@ -306,5 +310,357 @@ func TestCommunityE2E_ChatFileTransferRoomAndDM(t *testing.T) {
 	}
 	if aliceRec.IsSeeding {
 		t.Fatal("expected alice chat file record IsSeeding == false after message deletion")
+	}
+}
+
+func openRestartableService(t *testing.T, dir, name, signalURL string) (*CommunityService, *database.Database, *config.ConfigManager) {
+	t.Helper()
+	db, err := database.InitDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgMgr, err := config.NewConfigManager(dir)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	s := cfgMgr.GetSettings()
+	s.Community.Enabled = true
+	s.Community.Nickname = name
+	s.Community.ActiveSignalingURL = signalURL
+	s.Community.SignalingServers = []string{signalURL}
+	s.Community.AutoSeedDownloads = true
+	s.Community.AllowTurnFallback = false
+	s.Community.CustomSTUNServers = []string{}
+	_ = cfgMgr.SaveSettings(s)
+
+	svc, err := newCommunityService(dir, db, cfgMgr, nil, nil, testMeshFactory(t))
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	return svc, db, cfgMgr
+}
+
+func TestCommunityE2E_ShareDownloadSurvivesRestart(t *testing.T) {
+	wsURL := startLoopbackSignal(t)
+	aliceDir := t.TempDir()
+	bobDir := t.TempDir()
+
+	// Session 1: Alice publishes a multi-file shared folder (> 1 MiB); Bob starts downloading and pauses/restarts.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	alice1, aliceDB1, _ := openRestartableService(t, aliceDir, "Alice", wsURL)
+	bob1, bobDB1, bobCfg1 := openRestartableService(t, bobDir, "Bob", wsURL)
+	dmBob1 := downloader.NewDownloadManager(bobDB1, bobCfg1, func(downloader.DownloadProgressEvent) {})
+	dmBob1.SetP2PEngine(bob1.TransferEngine())
+	alice1.Start(ctx1)
+	bob1.Start(ctx1)
+
+	waitUntil(t, 10*time.Second, "signal connected (session 1)", func() bool {
+		sa, _, _, _ := alice1.signal.State()
+		sb, _, _, _ := bob1.signal.State()
+		return sa == StateConnected && sb == StateConnected
+	})
+
+	room, err := alice1.CreateRoom(CreateRoomRequest{Title: "Restart Share Room"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, _ := alice1.GetRoomInviteLink(room.RoomID)
+	if _, err := bob1.JoinRoomByInvite(inv); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 15*time.Second, "mesh connected (session 1)", func() bool {
+		return alice1.mesh.IsPeerConnected(bob1.id.PeerID) && bob1.mesh.IsPeerConnected(alice1.id.PeerID)
+	})
+
+	shareSrc := filepath.Join(t.TempDir(), "RestartBundle")
+	if err := os.MkdirAll(shareSrc, 0755); err != nil {
+		t.Fatal(err)
+	}
+	partA := make([]byte, 700*1024)
+	partB := make([]byte, 600*1024)
+	if _, err := rand.Read(partA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(partB); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareSrc, "partA.bin"), partA, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareSrc, "partB.bin"), partB, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	shareDTO, err := alice1.IndexAndPublishFolder(ctx1, CreateShareRequest{
+		RoomID:    room.RoomID,
+		LocalPath: shareSrc,
+		Title:     "RestartBundle",
+	})
+	if err != nil {
+		t.Fatalf("IndexAndPublishFolder failed: %v", err)
+	}
+	waitUntil(t, 15*time.Second, "bob receives share manifest metadata", func() bool {
+		shares, _ := bob1.GetRoomShares(room.RoomID)
+		return len(shares) > 0
+	})
+
+	destDir := filepath.Join(t.TempDir(), "bob_dl")
+	taskID, err := dmBob1.StartP2PDownload(downloader.P2PDownloadRequest{
+		RoomID:       room.RoomID,
+		ShareID:      shareDTO.ShareID,
+		ManifestHash: shareDTO.ManifestHash,
+		Title:        shareDTO.Title,
+		TotalBytes:   shareDTO.TotalBytes,
+		FileCount:    shareDTO.FileCount,
+		DestDir:      destDir,
+	})
+	if err != nil {
+		t.Fatalf("StartP2PDownload failed: %v", err)
+	}
+	// Pause immediately and shut down both peers completely.
+	_ = dmBob1.PauseDownload(taskID)
+	dmBob1.Shutdown()
+	bob1.Stop()
+	alice1.Stop()
+	cancel1()
+	_ = bobDB1.Close()
+	_ = aliceDB1.Close()
+
+	// Simulate a pre-fix legacy DB row where downloads.is_directory defaulted to 0.
+	rawBobDB, err := sql.Open("sqlite", filepath.Join(bobDir, "gamevault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawBobDB.Exec(`UPDATE downloads SET is_directory = 0, status = 'paused' WHERE id = ?`, taskID); err != nil {
+		_ = rawBobDB.Close()
+		t.Fatal(err)
+	}
+	_ = rawBobDB.Close()
+
+	// Session 2: Full restart of both Alice and Bob from disk.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	alice2, aliceDB2, _ := openRestartableService(t, aliceDir, "Alice", wsURL)
+	defer func() { alice2.Stop(); _ = aliceDB2.Close() }()
+	bob2, bobDB2, bobCfg2 := openRestartableService(t, bobDir, "Bob", wsURL)
+	defer func() { bob2.Stop(); _ = bobDB2.Close() }()
+	dmBob2 := downloader.NewDownloadManager(bobDB2, bobCfg2, func(downloader.DownloadProgressEvent) {})
+	defer dmBob2.Shutdown()
+	dmBob2.SetP2PEngine(bob2.TransferEngine())
+	alice2.Start(ctx2)
+	bob2.Start(ctx2)
+
+	waitUntil(t, 15*time.Second, "mesh reconnected (session 2)", func() bool {
+		return alice2.mesh.IsPeerConnected(bob2.id.PeerID) && bob2.mesh.IsPeerConnected(alice2.id.PeerID)
+	})
+
+	if err := dmBob2.ResumeDownload(taskID); err != nil {
+		t.Fatalf("ResumeDownload after restart failed: %v", err)
+	}
+
+	var finalRec *database.DownloadRecord
+	waitUntil(t, 30*time.Second, "share download completes after restart", func() bool {
+		r, _ := bobDB2.GetDownloadRecord(taskID)
+		if r == nil {
+			return false
+		}
+		if r.Status == string(downloader.StatusFailed) {
+			t.Fatalf("share download failed after restart: %s", r.ErrorMessage)
+		}
+		if r.Status == string(downloader.StatusCompleted) {
+			finalRec = r
+			return true
+		}
+		return false
+	})
+
+	aliceShareRec, err := aliceDB2.GetCommunityShare(shareDTO.ShareID)
+	if err != nil || aliceShareRec == nil {
+		t.Fatalf("missing share record on alice after restart: %v", err)
+	}
+	var m SharedFolderManifest
+	if err := json.Unmarshal([]byte(aliceShareRec.ManifestJSON), &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyFolderMatchesManifest(finalRec.LocalPath, &m); err != nil {
+		t.Fatalf("VerifyFolderMatchesManifest failed after restart: %v", err)
+	}
+}
+
+func TestCommunityE2E_ChatFileTransferSurvivesFullRestart(t *testing.T) {
+	wsURL := startLoopbackSignal(t)
+	aliceDir := t.TempDir()
+	bobDir := t.TempDir()
+
+	// Session 1: Alice sends a large room file (> 9 MiB, > 16 pieces => requires real manifest fetch over WebRTC)
+	// and a DM file to Bob.
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	alice1, aliceDB1, _ := openRestartableService(t, aliceDir, "Alice", wsURL)
+	bob1, bobDB1, _ := openRestartableService(t, bobDir, "Bob", wsURL)
+	alice1.Start(ctx1)
+	bob1.Start(ctx1)
+
+	waitUntil(t, 10*time.Second, "signal connected (session 1)", func() bool {
+		sa, _, _, _ := alice1.signal.State()
+		sb, _, _, _ := bob1.signal.State()
+		return sa == StateConnected && sb == StateConnected
+	})
+
+	room, err := alice1.CreateRoom(CreateRoomRequest{Title: "Restart Chat Files Room"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, _ := alice1.GetRoomInviteLink(room.RoomID)
+	if _, err := bob1.JoinRoomByInvite(inv); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 15*time.Second, "mesh connected (session 1)", func() bool {
+		return alice1.mesh.IsPeerConnected(bob1.id.PeerID) && bob1.mesh.IsPeerConnected(alice1.id.PeerID)
+	})
+
+	// 9.5 MiB => 19 pieces of 512 KiB (> chatFileInlinePieceLimit=16), forcing chat_file_manifest_req/resp!
+	roomData := make([]byte, 9*1024*1024+512*1024)
+	if _, err := rand.Read(roomData); err != nil {
+		t.Fatal(err)
+	}
+	roomData[0] = 'P'
+	roomData[1] = 'K'
+	srcRoomFile := filepath.Join(t.TempDir(), "large_bundle.zip")
+	if err := os.WriteFile(srcRoomFile, roomData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	roomMsg, err := alice1.SendRoomFile(ctx1, room.RoomID, srcRoomFile, "Большой файл", "")
+	if err != nil {
+		t.Fatalf("SendRoomFile failed: %v", err)
+	}
+	var roomAtt ChatFileAttachment
+	if err := json.Unmarshal([]byte(roomMsg.AttachmentJSON), &roomAtt); err != nil {
+		t.Fatal(err)
+	}
+	if len(roomAtt.InlinePieceHashes) != 0 {
+		t.Fatalf("expected large room file to omit inline piece hashes, got %d", len(roomAtt.InlinePieceHashes))
+	}
+
+	dmData := bytes.Repeat([]byte("DM-RESTART-TEST-LINE=42\n"), 2000)
+	srcDMFile := filepath.Join(t.TempDir(), "restart_config.cfg")
+	if err := os.WriteFile(srcDMFile, dmData, 0644); err != nil {
+		t.Fatal(err)
+	}
+	dmMsg, err := alice1.SendDirectFile(ctx1, bob1.id.PeerID, srcDMFile, "Конфиг в ЛС", "")
+	if err != nil {
+		t.Fatalf("SendDirectFile failed: %v", err)
+	}
+	var dmAtt ChatFileAttachment
+	if err := json.Unmarshal([]byte(dmMsg.AttachmentJSON), &dmAtt); err != nil {
+		t.Fatal(err)
+	}
+
+	waitUntil(t, 15*time.Second, "bob receives both file messages", func() bool {
+		r1, _ := bob1.db.GetCommunityChatFile(roomAtt.FileID)
+		r2, _ := bob1.db.GetCommunityChatFile(dmAtt.FileID)
+		return r1 != nil && r2 != nil
+	})
+
+	// Full shutdown of both peers.
+	bob1.Stop()
+	alice1.Stop()
+	cancel1()
+	_ = bobDB1.Close()
+	_ = aliceDB1.Close()
+
+	// Delete Bob's room file index row to verify EnsureChatFileRecord self-heals from community_messages.
+	rawBobDB, err := sql.Open("sqlite", filepath.Join(bobDir, "gamevault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawBobDB.Exec(`DELETE FROM community_chat_files WHERE file_id = ?`, roomAtt.FileID); err != nil {
+		_ = rawBobDB.Close()
+		t.Fatal(err)
+	}
+	_ = rawBobDB.Close()
+
+	// Session 2: Restart both peers from disk.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	alice2, aliceDB2, _ := openRestartableService(t, aliceDir, "Alice", wsURL)
+	defer func() { alice2.Stop(); _ = aliceDB2.Close() }()
+	bob2, bobDB2, bobCfg2 := openRestartableService(t, bobDir, "Bob", wsURL)
+	defer func() { bob2.Stop(); _ = bobDB2.Close() }()
+	dmBob2 := downloader.NewDownloadManager(bobDB2, bobCfg2, func(downloader.DownloadProgressEvent) {})
+	defer dmBob2.Shutdown()
+	dmBob2.SetP2PEngine(bob2.TransferEngine())
+	alice2.Start(ctx2)
+	bob2.Start(ctx2)
+
+	waitUntil(t, 15*time.Second, "mesh reconnected (session 2)", func() bool {
+		return alice2.mesh.IsPeerConnected(bob2.id.PeerID) && bob2.mesh.IsPeerConnected(alice2.id.PeerID)
+	})
+
+	// Confirm self-healing rebuilt Bob's room file index row from community_messages.
+	healed, err := bob2.EnsureChatFileRecord(roomAtt.FileID)
+	if err != nil || healed == nil {
+		t.Fatalf("expected EnsureChatFileRecord to self-heal room file %s, got %+v err=%v", roomAtt.FileID, healed, err)
+	}
+
+	destRoomFile := filepath.Join(t.TempDir(), "downloaded_large_bundle.zip")
+	roomTaskID, err := dmBob2.StartP2PChatFileDownload(downloader.P2PChatFileDownloadRequest{
+		FileID:       roomAtt.FileID,
+		RoomID:       room.RoomID,
+		ManifestHash: roomAtt.ManifestHash,
+		FileName:     roomAtt.Name,
+		TotalBytes:   roomAtt.Size,
+		DestFilePath: destRoomFile,
+	})
+	if err != nil {
+		t.Fatalf("StartP2PChatFileDownload (room) failed: %v", err)
+	}
+	waitUntil(t, 30*time.Second, "large room file completes after restart", func() bool {
+		r, _ := bobDB2.GetDownloadRecord(roomTaskID)
+		if r == nil {
+			return false
+		}
+		if r.Status == string(downloader.StatusFailed) {
+			t.Fatalf("large room file download failed after restart: %s", r.ErrorMessage)
+		}
+		return r.Status == string(downloader.StatusCompleted)
+	})
+	gotRoom, err := os.ReadFile(destRoomFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotRoom, roomData) {
+		t.Fatal("downloaded large room file content mismatch after restart")
+	}
+
+	destDMFile := filepath.Join(t.TempDir(), "downloaded_restart_config.cfg")
+	dmTaskID, err := dmBob2.StartP2PChatFileDownload(downloader.P2PChatFileDownloadRequest{
+		FileID:       dmAtt.FileID,
+		RoomID:       "",
+		ManifestHash: dmAtt.ManifestHash,
+		FileName:     dmAtt.Name,
+		TotalBytes:   dmAtt.Size,
+		DestFilePath: destDMFile,
+	})
+	if err != nil {
+		t.Fatalf("StartP2PChatFileDownload (dm) failed: %v", err)
+	}
+	waitUntil(t, 30*time.Second, "dm file completes after restart", func() bool {
+		r, _ := bobDB2.GetDownloadRecord(dmTaskID)
+		if r == nil {
+			return false
+		}
+		if r.Status == string(downloader.StatusFailed) {
+			t.Fatalf("dm file download failed after restart: %s", r.ErrorMessage)
+		}
+		return r.Status == string(downloader.StatusCompleted)
+	})
+	gotDM, err := os.ReadFile(destDMFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotDM, dmData) {
+		t.Fatal("downloaded DM file content mismatch after restart")
 	}
 }

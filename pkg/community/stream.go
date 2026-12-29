@@ -527,9 +527,11 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 	videoStartOff := offsets[videoIdx]
 
 	// Discover external subtitles (.srt/.vtt) in the share.
+	// Prefer exact video-stem matches so multi-episode folders never attach Episode 1 subtitles to Episode 10.
 	videoDir := path.Dir(videoEntry.RelPath)
 	videoStem := strings.ToLower(strings.TrimSuffix(path.Base(videoEntry.RelPath), path.Ext(videoEntry.RelPath)))
-	var subs []streamSubtitleRef
+	var matchedSubs []streamSubtitleRef
+	var dirSubs []streamSubtitleRef
 	for i, f := range manifest.Files {
 		ext := strings.ToLower(path.Ext(f.RelPath))
 		if !subExts[ext] || f.Size <= 0 || f.Size > 8<<20 {
@@ -540,24 +542,38 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 		}
 		subDir := path.Dir(f.RelPath)
 		subBase := strings.ToLower(strings.TrimSuffix(path.Base(f.RelPath), ext))
-		if subDir != videoDir && !strings.Contains(subBase, videoStem) {
+		isStemMatch := subBase == videoStem ||
+			strings.HasPrefix(subBase, videoStem+".") ||
+			strings.HasPrefix(subBase, videoStem+"_") ||
+			strings.HasPrefix(subBase, videoStem+" ") ||
+			strings.HasPrefix(subBase, videoStem+"-")
+		if subDir != videoDir && !isStemMatch {
 			continue
 		}
 		label := strings.TrimSuffix(path.Base(f.RelPath), ext)
 		if strings.HasPrefix(subBase, videoStem+".") {
-			suffix := strings.TrimSpace(strings.TrimPrefix(path.Base(f.RelPath)[len(videoStem)+1:], ""))
+			suffix := strings.TrimSpace(path.Base(f.RelPath)[len(videoStem)+1:])
 			suffix = strings.TrimSuffix(suffix, path.Ext(suffix))
 			if suffix != "" {
 				label = strings.ToUpper(suffix)
 			}
 		}
-		subs = append(subs, streamSubtitleRef{
+		ref := streamSubtitleRef{
 			label:     label,
 			relPath:   f.RelPath,
 			fileIdx:   i,
 			fileEntry: f,
 			startOff:  offsets[i],
-		})
+		}
+		if isStemMatch {
+			matchedSubs = append(matchedSubs, ref)
+		} else if len(videos) == 1 || subDir == videoDir {
+			dirSubs = append(dirSubs, ref)
+		}
+	}
+	subs := matchedSubs
+	if len(subs) == 0 && len(videos) == 1 {
+		subs = dirSubs
 	}
 
 	ss := s.ensureStreamServer()
@@ -848,7 +864,10 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 				return 0, err
 			}
 			if !ready {
-				return 0, io.EOF
+				if lp := r.resolveLocalFilePath(); lp != "" {
+					return r.readAtPath(lp, p[:toRead])
+				}
+				return 0, io.ErrUnexpectedEOF
 			}
 		}
 

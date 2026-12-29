@@ -263,6 +263,7 @@ func (d *Database) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_share_id TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_manifest_hash TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN content_category TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN is_directory INTEGER DEFAULT 0")
 
 	// Metadata provenance & P2P cache exchange tables
 	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source TEXT NOT NULL DEFAULT 'steam'")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,7 +96,7 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 	dm.tasksMu.Lock()
 	for id, existing := range dm.tasks {
 		existing.mu.RLock()
-		isMatch := existing.IsP2P && existing.CommunityShareID == req.ShareID &&
+		isMatch := existing.IsP2P && existing.IsDirectory && existing.CommunityShareID == req.ShareID &&
 			existing.Status != StatusCancelled && existing.Status != StatusCompleted
 		existing.mu.RUnlock()
 		if isMatch {
@@ -239,6 +240,7 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	roomID := task.CommunityRoomID
 	shareID := task.CommunityShareID
 	manifestHash := task.CommunityManifestHash
+	remotePath := task.RemotePath
 	localPath := task.LocalPath
 	isDir := task.IsDirectory
 	limiter := task.limiter
@@ -279,7 +281,8 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	}
 
 	var err error
-	if isDir {
+	isShare := isDir || (strings.HasPrefix(remotePath, "p2p://") && !isP2PChatFileTask(task.ID, remotePath))
+	if isShare {
 		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
 		for {
 			err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)

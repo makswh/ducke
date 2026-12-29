@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -142,10 +143,14 @@ func NewDownloadManagerWithFilter(
 	return dm
 }
 
+func isP2PChatFileTask(id, remotePath string) bool {
+	return strings.HasPrefix(remotePath, "p2pfile://") || strings.HasPrefix(id, "p2pfile-")
+}
+
 // restoreTaskFromRecord reconstructs a DownloadTask from a persistent database record
 func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, status DownloadStatus) *DownloadTask {
 	bg := ""
-	isDir := false
+	isDir := rec.IsDirectory
 	var gameEntity *database.GameEntity
 	if dm.db != nil {
 		if g, err := dm.db.GetGameByID(rec.GameID); err == nil && g != nil {
@@ -157,8 +162,13 @@ func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, st
 			if bg == "" {
 				bg = g.CapsuleImage
 			}
-			isDir = g.IsDirectory
+			if !rec.IsP2P {
+				isDir = g.IsDirectory
+			}
 		}
+	}
+	if rec.IsP2P {
+		isDir = !isP2PChatFileTask(rec.ID, rec.RemotePath)
 	}
 	task := &DownloadTask{
 		ID:             rec.ID,
@@ -215,6 +225,7 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 		CurrentPart:           int(t.CurrentPart.Load()),
 		TotalParts:            t.TotalParts,
 		IsP2P:                 t.IsP2P,
+		IsDirectory:           t.IsDirectory,
 		CommunityRoomID:       t.CommunityRoomID,
 		CommunityShareID:      t.CommunityShareID,
 		CommunityManifestHash: t.CommunityManifestHash,

@@ -151,6 +151,7 @@ type DownloadRecord struct {
 	CurrentPart           int    `json:"currentPart,omitempty"`
 	TotalParts            int    `json:"totalParts,omitempty"`
 	IsP2P                 bool   `json:"isP2p"`
+	IsDirectory           bool   `json:"isDirectory"`
 	CommunityRoomID       string `json:"communityRoomId,omitempty"`
 	CommunityShareID      string `json:"communityShareId,omitempty"`
 	CommunityManifestHash string `json:"communityManifestHash,omitempty"`

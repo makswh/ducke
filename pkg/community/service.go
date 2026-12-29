@@ -187,14 +187,14 @@ func (s *CommunityService) Start(parentCtx context.Context) {
 	if !settings.Enabled {
 		return
 	}
+	_ = s.db.PruneOldShareTombstones(time.Now().Add(-60 * 24 * time.Hour).Unix())
+	s.restoreSeedingChatFiles()
 	s.connectSignal(settings.ActiveSignalingURL)
 	// A virtual socket is not bound to the host. Never request a mapping
 	// on the physical gateway for a port allocated by a test network.
 	if s.mesh != nil && s.mesh.cb.customNet == nil && s.mesh.LocalUDPPort() > 0 {
 		s.natMapper = startUPnPMapper(s.ctx, s.mesh.LocalUDPPort())
 	}
-	_ = s.db.PruneOldShareTombstones(time.Now().Add(-60 * 24 * time.Hour).Unix())
-	s.restoreSeedingChatFiles()
 	go s.publicRoomHeartbeatLoop()
 	go s.meshReconcileLoop()
 	go s.shareHealthLoop()

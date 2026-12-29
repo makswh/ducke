@@ -313,15 +313,31 @@ func (j *activeSwarmJob) readMemPiece(idx int, offInPiece int, dst []byte) (int,
 	if offInPiece < 0 || len(dst) == 0 {
 		return 0, false
 	}
-	j.memMu.RLock()
+	j.memMu.Lock()
 	buf, ok := j.memPieces[idx]
 	if !ok || offInPiece >= len(buf) {
-		j.memMu.RUnlock()
+		j.memMu.Unlock()
 		return 0, false
 	}
 	n := copy(dst, buf[offInPiece:])
-	j.memMu.RUnlock()
+	// Promote recently read piece to the back of memOrder so active playback seeks resist eviction.
+	for i, v := range j.memOrder {
+		if v == idx {
+			if i != len(j.memOrder)-1 {
+				copy(j.memOrder[i:], j.memOrder[i+1:])
+				j.memOrder[len(j.memOrder)-1] = idx
+			}
+			break
+		}
+	}
+	j.memMu.Unlock()
 	return n, true
+}
+
+func (j *activeSwarmJob) hasWaiters(idx int) bool {
+	j.readyMu.Lock()
+	defer j.readyMu.Unlock()
+	return len(j.pieceWaiters[idx]) > 0
 }
 
 func (j *activeSwarmJob) getMemPiece(idx int) ([]byte, bool) {
@@ -407,7 +423,7 @@ func (j *activeSwarmJob) waitForPiece(ctx context.Context, idx int) (bool, error
 		if err != nil {
 			return false, err
 		}
-		return false, io.EOF
+		return false, io.ErrUnexpectedEOF
 	}
 	ch := make(chan struct{})
 	j.pieceWaiters[idx] = append(j.pieceWaiters[idx], ch)
@@ -425,7 +441,7 @@ func (j *activeSwarmJob) waitForPiece(ctx context.Context, idx int) (bool, error
 		if err != nil {
 			return false, err
 		}
-		return false, io.EOF
+		return false, io.ErrUnexpectedEOF
 	case <-ctx.Done():
 		j.readyMu.Lock()
 		list := j.pieceWaiters[idx]
@@ -1458,6 +1474,11 @@ func (te *TransferEngine) resolveScopedSeedEntry(toPeerID string, req pieceServe
 }
 
 func reverifyLocalPieces(ctx context.Context, localDir string, manifest *SharedFolderManifest, offsets []int64, state *p2pDownloadState, hasExisting bool, hasSavedState bool) error {
+	var readCache *fileHandleCache
+	if hasExisting {
+		readCache = newFileHandleCache(fileHandleCacheCap, false)
+		defer readCache.closeAll()
+	}
 	for i := range state.Completed {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1469,7 +1490,7 @@ func reverifyLocalPieces(ctx context.Context, localDir string, manifest *SharedF
 		if !hasExisting {
 			continue
 		}
-		if data, err := readLogicalPieceWithCache(localDir, manifest, offsets, nil, i); err == nil {
+		if data, err := readLogicalPieceWithCache(localDir, manifest, offsets, readCache, i); err == nil {
 			h := blake3.Sum256(data)
 			if hex.EncodeToString(h[:]) == manifest.PieceHashes[i] {
 				state.Completed[i] = 1
@@ -2386,7 +2407,11 @@ func (te *TransferEngine) DownloadShare(
 					if downloadedBytes < 0 {
 						downloadedBytes = 0
 					}
-					nextQueue = append(nextQueue, wr.evictedIdx)
+					if job.hasWaiters(wr.evictedIdx) {
+						nextQueue = append([]int{wr.evictedIdx}, nextQueue...)
+					} else {
+						nextQueue = append(nextQueue, wr.evictedIdx)
+					}
 					dispatchMore()
 				}
 			} else {
@@ -2500,7 +2525,28 @@ func (te *TransferEngine) DownloadShare(
 				pipelinePerSeeder = minPipeline
 				completedSinceGrow = 0
 			}
-			if requeued || time.Since(lastQuery) > 5*time.Second {
+			if len(seeders) == 0 {
+				if time.Since(lastQuery) >= 2*time.Second {
+					seeders = querySeeders()
+					lastQuery = now
+				} else {
+					all := te.OnlineSeedersFor(manifestHash)
+					usable := make([]string, 0, len(all))
+					for _, pid := range all {
+						if pid == te.svc.id.PeerID {
+							continue
+						}
+						if !te.svc.mesh.IsPeerInRendezvous(pid, roomRec.RendezvousID) {
+							continue
+						}
+						if te.svc.mesh.IsRelayed(pid) {
+							continue
+						}
+						usable = append(usable, pid)
+					}
+					seeders = usable
+				}
+			} else if requeued || time.Since(lastQuery) > 5*time.Second {
 				seeders = querySeeders()
 				lastQuery = now
 			}
@@ -2634,7 +2680,7 @@ func (te *TransferEngine) DownloadChatFile(
 	limiter *downloader.RateLimiter,
 	onProgress func(downloader.P2PProgressUpdate),
 ) error {
-	rec, err := te.svc.db.GetCommunityChatFile(fileID)
+	rec, err := te.svc.EnsureChatFileRecord(fileID)
 	if err != nil || rec == nil {
 		return errors.New("файл чата не найден")
 	}
@@ -2947,9 +2993,40 @@ func (te *TransferEngine) DownloadChatFile(
 					nextQueue = append(nextQueue, idx)
 				}
 			}
-			if len(seeders) == 0 && now.Sub(lastQuery) >= 2*time.Second {
-				seeders, relayedOnly = querySeeders()
-				lastQuery = now
+			if len(seeders) == 0 {
+				if now.Sub(lastQuery) >= 2*time.Second {
+					seeders, relayedOnly = querySeeders()
+					lastQuery = now
+				} else if rec.Scope == "dm" {
+					if te.svc.mesh.IsPeerConnected(rec.SenderPeerID) {
+						if te.svc.mesh.IsRelayed(rec.SenderPeerID) {
+							relayedOnly = true
+						} else {
+							seeders = []string{rec.SenderPeerID}
+							relayedOnly = false
+						}
+					}
+				} else {
+					all := te.OnlineSeedersFor(manifestHash)
+					usable := make([]string, 0, len(all))
+					relayedSeen := false
+					for _, pid := range all {
+						if pid == te.svc.id.PeerID {
+							continue
+						}
+						if te.svc.mesh.IsRelayed(pid) {
+							relayedSeen = true
+							continue
+						}
+						usable = append(usable, pid)
+					}
+					if len(usable) > 0 {
+						seeders = usable
+						relayedOnly = false
+					} else if relayedSeen {
+						relayedOnly = true
+					}
+				}
 				if len(seeders) == 0 && relayedOnly {
 					emitProgress(false, "Требуется прямое P2P-соединение (TURN отключён для файлов)")
 				}

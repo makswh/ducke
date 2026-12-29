@@ -34,7 +34,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.4.0"
+const AppVersion = "1.4.1"
 
 // App struct
 type App struct {

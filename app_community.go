@@ -438,13 +438,14 @@ func (a *App) GetChatFileStatuses(fileIDs []string) (map[string]community.ChatFi
 // StartChatFileDownload validates file safety, prompts "Save As..." with a sanitized filename,
 // and enqueues a P2P Swarm download integrated with the unified Downloads manager.
 func (a *App) StartChatFileDownload(fileID string) (string, error) {
-	if _, err := a.requireCommunity(); err != nil {
+	c, err := a.requireCommunity()
+	if err != nil {
 		return "", err
 	}
 	if a.downloader == nil {
 		return "", errors.New("менеджер загрузок не инициализирован")
 	}
-	rec, err := a.db.GetCommunityChatFile(fileID)
+	rec, err := c.EnsureChatFileRecord(fileID)
 	if err != nil || rec == nil {
 		return "", errors.New("файл не найден")
 	}
@@ -623,7 +624,20 @@ func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*commu
 
 	var downloadID string
 	fallbackLocalDir := ""
-	if rec.LocalPath == "" {
+	localReady := false
+	if rec.LocalPath != "" {
+		if info, statErr := os.Stat(rec.LocalPath); statErr == nil && info.IsDir() {
+			localReady = true
+			if strings.TrimSpace(relPath) != "" {
+				if cleanRel, relErr := community.SanitizeShareRelPath(relPath); relErr == nil {
+					if _, fErr := os.Stat(filepath.Join(rec.LocalPath, filepath.FromSlash(cleanRel))); fErr != nil {
+						localReady = false
+					}
+				}
+			}
+		}
+	}
+	if !localReady {
 		dlID, dlErr := a.StartCommunityShareDownload(roomID, shareID, "")
 		if dlErr != nil {
 			return nil, dlErr

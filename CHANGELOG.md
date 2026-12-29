@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.4.1] - 2026-12-29
+
+### Исправление P2P-загрузок после перезапуска
+- Добавлено сохранение `is_directory` в таблице `downloads` (`pkg/database/types.go`, `migrations.go`, `downloads.go`) и корректное восстановление/маршрутизация P2P-задач (`pkg/downloader/manager.go`, `manager_p2p.go`) с автолечением старых записей БД — устранена ошибка «файл чата не найден» при возобновлении раздач сообщества после перезапуска.
+- Инициализация сидирования файлов чата (`restoreSeedingChatFiles`) перенесена до подключения к сигнальному серверу (`pkg/community/service.go`), чтобы локальные сиды были готовы до прихода пиров.
+- Добавлено самовосстановление индекса файлов чата (`EnsureChatFileRecord` / `FindChatFileSourceMessage`) из сохранённых сообщений `community_messages` и `community_dms`.
+
+### Надёжность P2P-стриминга видео и загрузок
+- В `pkg/community/transfer.go` добавлены LRU-защита активных кусков в RAM-буфере (`memPieces`) и приоритетная постановка вытесненных кусков с ожидающими читателями (`hasWaiters`) в начало очереди на дисках без sparse (`exFAT`/`FAT32`).
+- В `waitForPiece` и `p2pFileReader.Read` (`pkg/community/stream.go`) возвращается `io.ErrUnexpectedEOF` вместо ложного `io.EOF` при прерванной загрузке.
+- Ускорено восстановление загрузок (`DownloadShare`, `DownloadChatFile`) при возвращении сидера онлайн; `reverifyLocalPieces` переведён на переиспользование дескрипторов (`fileHandleCache`).
+- В `StartCommunityVideoStream` (`app_community.go`) добавлена проверка фактического наличия локальной папки/файла на диске перед пропуском повторной загрузки.
+- Исправлен подбор субтитров в папках с сериалами: точное сопоставление по имени видеофайла исключает подцепление субтитров другой серии.
+- Добавлен расширенный набор реальных E2E-тестов (`pkg/community/community_scenarios_e2e_test.go`, `chat_files_test.go`, `pkg/downloader/manager_p2p_test.go`).
+
+### Установщик сигнального сервера и документация
+- Добавлен одноразовый Linux-установщик `deploy/signal/install.sh` (автосборка статического `ducke-signal`, `systemd`, опциональный авто-HTTPS/WSS через Caddy и TURN с лимитом 32 КБ/с) и правило LF в `.gitattributes`.
+- Обновлён главный `README.md` с акцентом на P2P-сообщество и актуальный стек `v1.4.x`.
+
 ## [1.4.0] - 2026-12-29
 
 ### Режим Big Picture в стиле SteamOS 3

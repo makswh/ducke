@@ -450,6 +450,27 @@ func (s *CommunityService) restoreSeedingChatFiles() {
 	}
 }
 
+// EnsureChatFileRecord returns the community_chat_files record for fileID, rebuilding it
+// from the persisted room or DM message attachment if the index row is missing.
+func (s *CommunityService) EnsureChatFileRecord(fileID string) (*database.CommunityChatFileRecord, error) {
+	if s.db == nil || fileID == "" {
+		return nil, nil
+	}
+	rec, err := s.db.GetCommunityChatFile(fileID)
+	if err != nil || rec != nil {
+		return rec, err
+	}
+	scope, roomID, peerID, senderPeerID, msgID, attJSON, found := s.db.FindChatFileSourceMessage(fileID)
+	if !found {
+		return nil, nil
+	}
+	if scope == "dm" && senderPeerID == "" && s.id != nil {
+		senderPeerID = s.id.PeerID
+	}
+	s.registerIncomingChatFile(scope, roomID, peerID, senderPeerID, msgID, attJSON)
+	return s.db.GetCommunityChatFile(fileID)
+}
+
 // GetChatFileStatuses returns local existence, independent risk classification, and online seeder counts.
 func (s *CommunityService) GetChatFileStatuses(fileIDs []string) map[string]ChatFileStatusDTO {
 	out := make(map[string]ChatFileStatusDTO, len(fileIDs))
@@ -460,7 +481,7 @@ func (s *CommunityService) GetChatFileStatuses(fileIDs []string) map[string]Chat
 		if fid == "" {
 			continue
 		}
-		rec, err := s.db.GetCommunityChatFile(fid)
+		rec, err := s.EnsureChatFileRecord(fid)
 		if err != nil || rec == nil {
 			continue
 		}
