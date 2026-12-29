@@ -26,7 +26,13 @@ const (
 	swShow           = 5
 	swRestore        = 9
 	trayClassName    = "DuckeTaskbarWorkerClass"
-	wailsWindowClass = "wailsWindow"
+	wailsWindowClass = "WailsWebviewWindow"
+
+	wmSetIcon   = 0x0080
+	iconSmall   = 0
+	iconBig     = 1
+	gclpHIcon   = ^uintptr(13) // GCLP_HICON (-14)
+	gclpHIconSm = ^uintptr(33) // GCLP_HICONSM (-34)
 
 	dwmwaUseImmersiveDarkMode   = 20
 	dwmwaUseImmersiveDarkMode19 = 19
@@ -53,6 +59,9 @@ var (
 	procEnumWindows            = user32DLL.NewProc("EnumWindows")
 	procGetWindowThreadProcess = user32DLL.NewProc("GetWindowThreadProcessId")
 	procGetClassNameW          = user32DLL.NewProc("GetClassNameW")
+	procSendMessageW           = user32DLL.NewProc("SendMessageW")
+	procSetClassLongPtrW       = user32DLL.NewProc("SetClassLongPtrW")
+	procSetClassLongW          = user32DLL.NewProc("SetClassLongW")
 	procGetModuleHandleW       = kernel32DLL.NewProc("GetModuleHandleW")
 	procDwmSetWindowAttribute  = dwmapiDLL.NewProc("DwmSetWindowAttribute")
 
@@ -117,11 +126,16 @@ type Controller struct {
 
 	taskbar *taskbarList3
 
-	mu               sync.Mutex
-	progressState    ProgressState
-	progressDone     uint64
-	progressTotal    uint64
-	hasPendingUpdate bool
+	mu                sync.Mutex
+	progressState     ProgressState
+	progressDone      uint64
+	progressTotal     uint64
+	hasPendingUpdate  bool
+	windowIconsLoaded bool
+	bigIcon           uintptr
+	bigIconOwned      bool
+	smallIcon         uintptr
+	smallIconOwned    bool
 }
 
 // NewController creates a new Windows shell controller for taskbar progress & window focus helpers.
@@ -302,7 +316,7 @@ func enumWindowsProc(hwnd uintptr, _ uintptr) uintptr {
 	if n > 0 {
 		className = windows.UTF16ToString(classBuf[:n])
 	}
-	if className == wailsWindowClass {
+	if className == wailsWindowClass || className == "wailsWindow" {
 		search.exactHwnd = hwnd
 		return 0
 	}
@@ -359,10 +373,54 @@ func (c *Controller) IsTrayActive() bool {
 	return false
 }
 
+func (c *Controller) ensureWindowIconsLocked() {
+	if c.windowIconsLoaded {
+		return
+	}
+	c.windowIconsLoaded = true
+	c.bigIcon, c.bigIconOwned = loadWindowIcon(c.iconICO, smCxIcon, smCyIcon, 32)
+	c.smallIcon, c.smallIconOwned = loadWindowIcon(c.iconICO, smCxSmIcon, smCySmIcon, 16)
+}
+
+func setClassIcon(hwnd, index, hIcon uintptr) {
+	if procSetClassLongPtrW.Find() == nil {
+		_, _, _ = procSetClassLongPtrW.Call(hwnd, index, hIcon)
+	} else {
+		_, _, _ = procSetClassLongW.Call(hwnd, index, hIcon)
+	}
+}
+
+// ApplyWindowIcon explicitly sets both ICON_BIG/ICON_SMALL and GCLP_HICON/GCLP_HICONSM
+// on the main window HWND so Windows taskbar, Alt+Tab, and previews never fall back to IDI_APPLICATION.
+func (c *Controller) ApplyWindowIcon(hwnd uintptr) {
+	if hwnd == 0 {
+		hwnd = c.resolveMainWindow()
+	}
+	if hwnd == 0 {
+		return
+	}
+
+	c.mu.Lock()
+	c.ensureWindowIconsLocked()
+	big := c.bigIcon
+	small := c.smallIcon
+	c.mu.Unlock()
+
+	if big != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconBig, big)
+		setClassIcon(hwnd, gclpHIcon, big)
+	}
+	if small != 0 {
+		_, _, _ = procSendMessageW.Call(hwnd, wmSetIcon, iconSmall, small)
+		setClassIcon(hwnd, gclpHIconSm, small)
+	}
+}
+
 // SetMainWindowHWND records the exact main window HWND (from Wails v3 NativeWindow()) and syncs state.
 func (c *Controller) SetMainWindowHWND(hwnd uintptr) {
 	if hwnd != 0 {
 		c.mainHwnd.Store(hwnd)
+		c.ApplyWindowIcon(hwnd)
 		c.postSync()
 	}
 }
@@ -472,5 +530,18 @@ func (c *Controller) Close() {
 			case <-time.After(2 * time.Second):
 			}
 		}
+		c.mu.Lock()
+		if c.bigIconOwned {
+			destroyOwnedIcon(c.bigIcon)
+		}
+		if c.smallIconOwned {
+			destroyOwnedIcon(c.smallIcon)
+		}
+		c.bigIcon = 0
+		c.bigIconOwned = false
+		c.smallIcon = 0
+		c.smallIconOwned = false
+		c.windowIconsLoaded = false
+		c.mu.Unlock()
 	})
 }

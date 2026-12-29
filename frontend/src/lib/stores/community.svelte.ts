@@ -411,7 +411,7 @@ class CommunityStore {
   async refreshShares(roomId: string) {
     try {
       const s = await AppAPI.GetRoomShares(roomId);
-      if (Array.isArray(s)) this.roomShares = s;
+      if (Array.isArray(s)) this.roomShares = s as ShareDTO[];
     } catch {}
   }
 
@@ -468,7 +468,7 @@ class CommunityStore {
       ]);
       this.roomMessages = Array.isArray(msgs) ? (msgs as CommunityMessage[]) : [];
       this.roomMembers = Array.isArray(members) ? (members as RoomMember[]) : [];
-      this.roomShares = Array.isArray(shares) ? shares : [];
+      this.roomShares = Array.isArray(shares) ? (shares as ShareDTO[]) : [];
       this.indexTasks = Array.isArray(tasks) ? (tasks as IndexTaskDTO[]) : [];
       this.roomUploads = Array.isArray(uploads) ? uploads : [];
       await AppAPI.MarkRoomRead(roomId);

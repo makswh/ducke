@@ -606,6 +606,55 @@ func (a *App) FetchShareManifestDetails(roomID, shareID string) (*community.Shar
 	return c.FetchFullManifest(ctx, roomID, shareID)
 }
 
+// StartCommunityVideoStream starts or reuses a progressive P2P download and returns a loopback HTTP Range stream URL.
+func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*community.StreamSessionDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return nil, err
+	}
+	rec, err := a.db.GetCommunityShare(shareID)
+	if err != nil || rec == nil || rec.RoomID != roomID {
+		return nil, errors.New("раздача не найдена")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var downloadID string
+	fallbackLocalDir := ""
+	if rec.LocalPath == "" {
+		dlID, dlErr := a.StartCommunityShareDownload(roomID, shareID, "")
+		if dlErr != nil {
+			return nil, dlErr
+		}
+		downloadID = dlID
+		if a.cfgManager != nil {
+			dlRoot := a.cfgManager.GetSettings().DownloadPath
+			if dlRoot != "" {
+				fallbackLocalDir = filepath.Join(dlRoot, downloader.SanitizeFilename(rec.Title))
+			}
+		}
+	}
+	return c.StartVideoStream(ctx, roomID, shareID, relPath, downloadID, fallbackLocalDir)
+}
+
+// StopCommunityVideoStream closes a loopback HTTP streaming session without interrupting the background download.
+func (a *App) StopCommunityVideoStream(token string) {
+	if a.community != nil {
+		a.community.StopVideoStream(token)
+	}
+}
+
+// GetExternalVideoPlayers returns installed external video players plus the OS default handler.
+func (a *App) GetExternalVideoPlayers() []community.ExternalPlayerDTO {
+	return community.DetectExternalVideoPlayers()
+}
+
+// OpenStreamInExternalPlayer launches a local loopback stream URL in the selected external video player.
+func (a *App) OpenStreamInExternalPlayer(playerID, streamURL, title string) error {
+	return community.OpenInExternalPlayer(playerID, streamURL, title)
+}
+
 // StartCommunityShareDownload enqueues a community shared folder inside DownloadManager.
 func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (string, error) {
 	rec, err := a.db.GetCommunityShare(shareID)
@@ -631,6 +680,54 @@ func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (str
 		FileCount:    rec.FileCount,
 		DestDir:      destPath,
 	})
+}
+
+// InspectShareFolder inspects a local folder to suggest category, title, cover, and metadata hints.
+func (a *App) InspectShareFolder(localPath string) (*community.FolderInspectionDTO, error) {
+	return community.InspectShareFolder(localPath)
+}
+
+// PostShareToChat publishes an existing catalog share card into its room chat.
+func (a *App) PostShareToChat(roomID, shareID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.PostShareToChat(roomID, shareID)
+}
+
+// SearchMediaForShare searches online metadata & covers by share category (Steam for games, iTunes/TVMaze for video, iTunes for music, OpenLibrary for books).
+func (a *App) SearchMediaForShare(category, query string) ([]community.MediaSearchResult, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return []community.MediaSearchResult{}, nil
+	}
+	cat := community.NormalizeShareCategory(category)
+	if cat == community.ShareCategoryGame || cat == "" {
+		steamItems, err := a.SearchSteamForShare(q)
+		if err != nil {
+			return []community.MediaSearchResult{}, err
+		}
+		out := make([]community.MediaSearchResult, 0, len(steamItems))
+		for _, item := range steamItems {
+			appID, _ := item["appId"].(int)
+			title, _ := item["title"].(string)
+			hdr, _ := item["headerImage"].(string)
+			out = append(out, community.MediaSearchResult{
+				Source:   "Steam",
+				Title:    title,
+				Subtitle: "Steam #" + strconvI(appID),
+				CoverURL: hdr,
+				AppID:    appID,
+			})
+		}
+		return out, nil
+	}
+	baseCtx := a.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	return community.SearchMediaForShare(baseCtx, cat, q)
 }
 
 // SearchSteamForShare searches Steam Store games for linking a shared folder's metadata.

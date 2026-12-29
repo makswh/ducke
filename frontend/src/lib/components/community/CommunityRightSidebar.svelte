@@ -21,6 +21,7 @@
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
+  import CategoryIcon from './CategoryIcon.svelte';
   import {
     peerColorForTheme,
     peerInitials,
@@ -486,7 +487,7 @@
             <span class="text-[9.5px] font-semibold">{peerInitials(m.nickname)}</span>
           {/if}
           <span
-            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-panel {isOnline
+            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-canvas {isOnline
               ? 'bg-accent'
               : 'bg-white/20'}"
           ></span>
@@ -563,7 +564,7 @@
                 onclick={() => handleSelectShare(sh)}
                 class="w-full px-1.5 py-1 rounded-[5px] hover:bg-white/[0.06] flex items-center gap-1.5 text-left transition-colors cursor-pointer"
               >
-                <FolderSimple size={12} class="text-accent flex-shrink-0" />
+                <CategoryIcon category={sh.category} steamAppId={sh.steamAppId} size={12} class="text-accent flex-shrink-0" />
                 <span class="text-white/80 truncate flex-1">{sh.title}</span>
                 <span class="text-[10px] font-mono text-white/35 tabular-nums flex-shrink-0">
                   {formatBytes(sh.totalBytes)}
@@ -645,7 +646,9 @@
       : 'hover:bg-white/[0.05]'}"
   >
     <div class="flex items-center gap-2 min-w-0">
-      <FolderSimple
+      <CategoryIcon
+        category={sh.category}
+        steamAppId={sh.steamAppId}
         size={13}
         weight={isSelected ? 'fill' : 'regular'}
         class="flex-shrink-0 {isSelected ? 'text-accent' : 'text-accent/80 group-hover:text-accent'}"
@@ -690,7 +693,7 @@
 <aside
   class="{mode === 'dm'
     ? 'w-[264px] lg:w-[288px]'
-    : 'w-[240px] lg:w-[256px]'} flex-shrink-0 bg-panel border-l border-white/[0.06] hidden md:flex flex-col select-none"
+    : 'w-[240px] lg:w-[256px]'} flex-shrink-0 bg-canvas theme-sidebar-surface-right border-l border-white/[0.06] hidden md:flex flex-col select-none"
 >
   {#if mode === 'dm' && dmPeerId}
     {@const dmColor = peerColorForTheme(dmPeerId, isLight)}
@@ -713,7 +716,7 @@
             <span class="text-[11px] font-semibold">{peerInitials(dmNickname)}</span>
           {/if}
           <span
-            class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-panel {dmOnline
+            class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-canvas {dmOnline
               ? 'bg-accent'
               : 'bg-white/25'}"
           ></span>
@@ -755,7 +758,7 @@
     </div>
 
     <div class="px-3 py-2 border-b border-white/[0.06] space-y-2 flex-shrink-0">
-      <div class="h-7 rounded-[5px] bg-white/[0.03] hover:bg-white/[0.05] focus-within:bg-white/[0.06] px-2 flex items-center gap-1.5 transition-colors">
+      <div class="h-7 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2 flex items-center gap-1.5 transition-colors">
         <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
         <input
           type="text"
@@ -907,7 +910,7 @@
       {/if}
     </div>
 
-    <div class="flex-shrink-0 px-3.5 py-2 border-t border-white/[0.06] flex items-center gap-1.5 text-[10px] font-mono text-white/35">
+    <div class="flex-shrink-0 h-[53px] px-3.5 border-t border-white/[0.06] flex items-center gap-1.5 text-[10px] font-mono text-white/35">
       <LockSimple size={11} class="flex-shrink-0" />
       <span>E2EE · P2P</span>
     </div>
@@ -1027,8 +1030,8 @@
     </div>
 
     <!-- Minimal Bottom Activity / Catalog Strip -->
-    {#if activeUploads.length > 0 || activeRoomDownloads.length > 0 || activeIndexing.length > 0}
-      <div class="flex-shrink-0 px-2.5 py-2 border-t border-white/[0.06]">
+    <div class="flex-shrink-0 h-[53px] px-2.5 border-t border-white/[0.06] flex items-center">
+      {#if activeUploads.length > 0 || activeRoomDownloads.length > 0 || activeIndexing.length > 0}
         <button
           type="button"
           onclick={() => onOpenRoomTab('activity')}
@@ -1056,9 +1059,7 @@
             </span>
           {/if}
         </button>
-      </div>
-    {:else if shares.length > 0}
-      <div class="flex-shrink-0 px-2.5 py-2 border-t border-white/[0.06]">
+      {:else}
         <button
           type="button"
           onclick={() => onOpenRoomTab('shares')}
@@ -1067,7 +1068,7 @@
           <FolderSimple size={12} class="flex-shrink-0" />
           <span>Раздачи · {shares.length}</span>
         </button>
-      </div>
-    {/if}
+      {/if}
+    </div>
   {/if}
 </aside>

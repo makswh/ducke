@@ -7,6 +7,7 @@
     Smiley,
     ArrowBendUpLeft,
     ArrowDown,
+    ChatCircleText,
     Copy,
     X,
     Check,
@@ -33,7 +34,9 @@
   import { themeStore } from '../../stores/theme.svelte';
   import { formatSpeedRu } from '../../utils/downloadFormatters';
   import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
+  import { getCategoryDef } from '../../utils/communityCatalog';
   import { formatNotificationBody } from '../../utils/notifySound';
+  import CategoryIcon from './CategoryIcon.svelte';
   import {
     RETRO_CATEGORY_TABS,
     RETRO_BY_CATEGORY,
@@ -421,10 +424,20 @@
   }
 
   function openExternalLink(url: string) {
+    let parsed: URL;
     try {
-      BrowserOpenURL(url);
+      parsed = new URL(url.trim());
     } catch {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return;
+    }
+    const safeUrl = parsed.href;
+    try {
+      BrowserOpenURL(safeUrl);
+    } catch {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -740,8 +753,11 @@
     {@const totalBytes = share?.totalBytes ?? att.totalBytes ?? 0}
     {@const fileCount = share?.fileCount ?? att.fileCount ?? 0}
     {@const seeders = share?.onlineSeeders ?? null}
+    {@const shareCat = share?.category || att.category}
+    {@const shareSteamId = share?.steamAppId ?? att.steamAppId ?? 0}
+    {@const catDef = getCategoryDef(shareCat, shareSteamId)}
     {@const meta = [
-      version,
+      version || catDef.shortLabel,
       formatBytes(totalBytes),
       fileCount > 0 ? `${fileCount} ф.` : '',
       seeders !== null && seeders > 0 ? `сиды: ${seeders}` : ''
@@ -759,10 +775,12 @@
             src={cover}
             alt={title}
             onerror={() => (failedEmbedCovers = { ...failedEmbedCovers, [coverKey]: true })}
-            class="w-[68px] h-[38px] rounded-[4px] object-cover bg-panel flex-shrink-0"
+            class="w-[68px] h-[38px] rounded-[4px] {catDef.aspect === 'wide' ? 'object-cover' : 'object-contain'} bg-canvas/40 flex-shrink-0"
           />
         {:else}
-          <FolderSimple size={18} class="text-accent flex-shrink-0" />
+          <div class="w-9 h-9 rounded-[5px] bg-white/[0.04] flex items-center justify-center text-accent flex-shrink-0">
+            <CategoryIcon category={shareCat} steamAppId={shareSteamId} size={17} />
+          </div>
         {/if}
         <div class="min-w-0 flex-1 space-y-0.5">
           <div class="text-[13px] font-medium text-white group-hover/embed:text-accent truncate transition-colors">
@@ -871,9 +889,9 @@
               style="width: {dlPct}%"
             ></div>
           </div>
-          <div class="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-white/45">
-            <span>{dl.status === 'paused' ? 'Пауза' : dl.currentFile || 'Загрузка…'}</span>
-            <span>
+          <div class="flex items-center justify-between gap-2 min-w-0 text-[10.5px] font-mono tabular-nums text-white/45">
+            <span class="truncate">{dl.status === 'paused' ? 'Пауза' : dl.currentFile || 'Загрузка…'}</span>
+            <span class="flex-shrink-0">
               {Math.round(dlPct)}%{dl.speedBytesPerSec > 0 && dl.status === 'downloading' ? ` · ${formatSpeedRu(dl.speedBytesPerSec)}` : ''}
             </span>
           </div>
@@ -958,7 +976,7 @@
   <div
     bind:this={listEl}
     onscroll={handleScroll}
-    class="relative z-[1] flex-1 min-h-0 overflow-y-auto custom-scrollbar py-3"
+    class="relative z-[1] flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-4 pb-3"
   >
     {#if streamItems.length >= 80 && hasMoreHistory}
       <div class="flex justify-center pb-2">
@@ -974,8 +992,9 @@
     {/if}
 
     {#if streamItems.length === 0}
-      <div class="h-full flex items-center justify-center px-6 text-[12.5px] text-white/35 text-center">
-        {mode === 'room' ? 'Нет сообщений' : 'Начните диалог'}
+      <div class="h-full flex flex-col items-center justify-center gap-2 px-6 text-[12.5px] text-white/35 text-center">
+        <ChatCircleText size={24} class="text-white/15" />
+        <span>{mode === 'room' ? 'Нет сообщений' : 'Начните диалог'}</span>
       </div>
     {:else}
       {#each streamItems as item, i (item.msgId)}
@@ -1020,7 +1039,7 @@
           >
             <!-- Floating Hover Actions -->
             <div
-              class="absolute right-5 -top-3 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-100 z-10 flex items-center bg-elevated rounded-[6px] p-0.5"
+              class="absolute right-5 {i === 0 ? 'top-0.5' : '-top-3'} opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-100 z-10 flex items-center bg-elevated rounded-[6px] p-0.5"
             >
               <button
                 type="button"
@@ -1085,8 +1104,9 @@
               <button
                 type="button"
                 onclick={() => jumpToMessage(replyTarget.msgId)}
-                class="flex items-center gap-1.5 mb-1 ml-[44px] pl-2 border-l-2 border-accent/45 text-[11.5px] text-white/45 hover:text-white/75 min-w-0 max-w-[80%] text-left transition-colors cursor-pointer"
+                class="flex items-center gap-1.5 mb-1 ml-[44px] text-[11.5px] text-white/45 hover:text-white/75 min-w-0 max-w-[80%] text-left transition-colors cursor-pointer"
               >
+                <ArrowBendUpLeft size={11} class="text-accent/70 flex-shrink-0" />
                 <span class="font-medium flex-shrink-0" style="color: {peerColorForTheme(replyTarget.senderPeerId, isLightTheme)}">
                   {replyTarget.sender}
                 </span>
@@ -1282,7 +1302,8 @@
 
     {#if replyTo}
       <div class="px-5 pt-2 flex items-center justify-between gap-2 text-[11.5px] text-white/50">
-        <div class="flex items-center gap-1.5 min-w-0 border-l-2 border-accent/60 pl-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <ArrowBendUpLeft size={11} class="text-accent/70 flex-shrink-0" />
           <span class="text-white/80 font-medium flex-shrink-0">{replyTo.sender}</span>
           <span class="truncate text-white/45">{replyTo.body}</span>
         </div>
@@ -1348,7 +1369,7 @@
       </div>
     {/if}
 
-    <div class="px-3.5 py-2.5 flex items-end gap-1">
+    <div class="min-h-[52px] px-3.5 py-2.5 flex items-end gap-1">
       <button
         type="button"
         onclick={pickChatFile}

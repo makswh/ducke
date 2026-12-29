@@ -380,6 +380,28 @@ func shareManifestSignBytes(m *SharedFolderManifest) []byte {
 	}, "\n"))
 }
 
+func shareMetaSignBytes(m *SharedFolderManifest) []byte {
+	parts := []string{
+		"ducke-share-meta-v1",
+		m.ShareID,
+		m.RoomID,
+		m.OwnerPeerID,
+		strconv.FormatInt(m.UpdatedAt, 10),
+		m.Category,
+	}
+	if len(m.Meta) > 0 {
+		keys := make([]string, 0, len(m.Meta))
+		for k := range m.Meta {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			parts = append(parts, k+"="+m.Meta[k])
+		}
+	}
+	return []byte(strings.Join(parts, "\n"))
+}
+
 // VerifyShareManifest verifies owner Ed25519 signature and optional full piece hash integrity.
 func VerifyShareManifest(m *SharedFolderManifest, verifyFullHashes bool) error {
 	pubB, err := base64.StdEncoding.DecodeString(m.OwnerPubKey)
@@ -395,6 +417,15 @@ func VerifyShareManifest(m *SharedFolderManifest, verifyFullHashes bool) error {
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pubB), shareManifestSignBytes(m), sigB) {
 		return errors.New("подпись манифеста расшаренной папки недействительна")
+	}
+	if m.OwnerMetaSignature != "" {
+		metaSigB, err := base64.StdEncoding.DecodeString(m.OwnerMetaSignature)
+		if err != nil || len(metaSigB) != ed25519.SignatureSize {
+			return errors.New("некорректная подпись метаданных манифеста")
+		}
+		if !ed25519.Verify(ed25519.PublicKey(pubB), shareMetaSignBytes(m), metaSigB) {
+			return errors.New("подпись метаданных расшаренной папки недействительна")
+		}
 	}
 	if verifyFullHashes {
 		if len(m.Files) == 0 && m.TotalBytes > 0 {
@@ -639,21 +670,9 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 	sort.Slice(rawFiles, func(i, j int) bool { return rawFiles[i].relPath < rawFiles[j].relPath })
 
 	// Process custom cover if supplied.
-	var customCoverHash string
-	if req.CustomCoverPath != "" {
-		rawCov, err := ReadFileBounded(req.CustomCoverPath, MaxCoverImageBytes)
-		if err != nil {
-			return nil, fmt.Errorf("не удалось прочитать обложку: %w", err)
-		}
-		covBytes, _, err := SanitizeImageForSend(rawCov)
-		if err != nil {
-			return nil, fmt.Errorf("обложка: %w", err)
-		}
-		customCoverHash, err = s.StoreLocalMedia(covBytes, MaxCoverImageBytes)
-		if err != nil {
-			return nil, fmt.Errorf("обложка: %w", err)
-		}
-		s.recordMediaScope(customCoverHash, false, req.RoomID, "")
+	customCoverHash, err := s.resolveCoverHash(ctx, req.RoomID, req.CustomCoverPath, req.CustomCoverDataURL, req.CustomCoverURL)
+	if err != nil {
+		return nil, err
 	}
 
 	pieceSize := choosePieceSize(totalBytes)
@@ -719,6 +738,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 
 	now := time.Now().Unix()
 	manifestHash := computeManifestHash(files, pieceSize, pieceHashes)
+	cleanedTags := cleanTags(req.Tags)
 	manifest := &SharedFolderManifest{
 		ShareID:         uuid.NewString(),
 		RoomID:          req.RoomID,
@@ -728,7 +748,9 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		Title:           title,
 		Description:     strings.TrimSpace(req.Description),
 		Version:         strings.TrimSpace(req.Version),
-		Tags:            cleanTags(req.Tags),
+		Tags:            cleanedTags,
+		Category:        InferShareCategory(req.Category, req.SteamAppID, cleanedTags, files),
+		Meta:            CleanShareMeta(req.Meta),
 		SteamAppID:      req.SteamAppID,
 		CustomCoverHash: customCoverHash,
 		TotalBytes:      totalBytes,
@@ -754,12 +776,13 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		manifest.CreatedAt = prev.CreatedAt
 		now = max(now, prev.UpdatedAt+1)
 		manifest.UpdatedAt = now
-		if req.CustomCoverPath == "" {
+		if req.CustomCoverPath == "" && req.CustomCoverDataURL == "" && req.CustomCoverURL == "" {
 			manifest.CustomCoverHash = prev.CustomCoverHash
 			customCoverHash = prev.CustomCoverHash
 		}
 	}
 	manifest.OwnerSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareManifestSignBytes(manifest)))
+	manifest.OwnerMetaSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareMetaSignBytes(manifest)))
 	mJSON, _ := json.Marshal(manifest)
 
 	rec := database.CommunityShareRecord{
@@ -809,6 +832,8 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 			"shareId":    manifest.ShareID,
 			"title":      manifest.Title,
 			"version":    manifest.Version,
+			"category":   manifest.Category,
+			"meta":       manifest.Meta,
 			"totalBytes": manifest.TotalBytes,
 			"fileCount":  manifest.FileCount,
 			"steamAppId": manifest.SteamAppID,
@@ -853,25 +878,25 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 	manifest.Description = strings.TrimSpace(req.Description)
 	manifest.Version = strings.TrimSpace(req.Version)
 	manifest.Tags = cleanTags(req.Tags)
+	if c := NormalizeShareCategory(req.Category); c != "" {
+		manifest.Category = c
+	} else {
+		manifest.Category = InferShareCategory(manifest.Category, req.SteamAppID, manifest.Tags, manifest.Files)
+	}
+	manifest.Meta = CleanShareMeta(req.Meta)
 	manifest.SteamAppID = req.SteamAppID
-	if req.CustomCoverPath != "" {
-		rawCov, err := ReadFileBounded(req.CustomCoverPath, MaxCoverImageBytes)
+	if req.ClearCover {
+		manifest.CustomCoverHash = ""
+	} else if req.CustomCoverPath != "" || req.CustomCoverDataURL != "" || req.CustomCoverURL != "" {
+		h, err := s.resolveCoverHash(context.Background(), rec.RoomID, req.CustomCoverPath, req.CustomCoverDataURL, req.CustomCoverURL)
 		if err != nil {
 			return nil, err
 		}
-		covBytes, _, err := SanitizeImageForSend(rawCov)
-		if err != nil {
-			return nil, err
-		}
-		h, err := s.StoreLocalMedia(covBytes, MaxCoverImageBytes)
-		if err != nil {
-			return nil, err
-		}
-		s.recordMediaScope(h, false, rec.RoomID, "")
 		manifest.CustomCoverHash = h
 	}
 	manifest.UpdatedAt = max(time.Now().Unix(), manifest.UpdatedAt+1)
 	manifest.OwnerSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareManifestSignBytes(&manifest)))
+	manifest.OwnerMetaSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, shareMetaSignBytes(&manifest)))
 	mJSON, _ := json.Marshal(&manifest)
 
 	rec.Title = manifest.Title
@@ -904,6 +929,25 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 	return &dto, nil
 }
 
+func (s *CommunityService) isAuthorizedRoomPeer(fromPeerID, roomID string) (*database.CommunityRoomRecord, *crypto.RoomManifest, bool) {
+	if roomID == "" || s.db == nil {
+		return nil, nil, false
+	}
+	roomRec, _ := s.db.GetCommunityRoom(roomID)
+	if roomRec == nil {
+		return nil, nil, false
+	}
+	var roomManifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &roomManifest)
+	if fromPeerID != "" && roomManifest.IsBanned(fromPeerID) {
+		return nil, nil, false
+	}
+	if s.mesh != nil && fromPeerID != "" && !s.mesh.IsPeerInRendezvous(fromPeerID, roomRec.RendezvousID) {
+		return nil, nil, false
+	}
+	return roomRec, &roomManifest, true
+}
+
 func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessage) {
 	if len(msg.ShareJSON) == 0 {
 		return
@@ -912,15 +956,25 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 	if json.Unmarshal(msg.ShareJSON, &m) != nil {
 		return
 	}
+	if len(m.Title) > 512 || len(m.Description) > 4096 || len(m.Tags) > 16 || len(m.Meta) > 16 {
+		return
+	}
+	for _, f := range m.Files {
+		if _, err := SanitizeShareRelPath(f.RelPath); err != nil {
+			return
+		}
+	}
 	if err := VerifyShareManifest(&m, false); err != nil {
 		return
 	}
-	roomRec, _ := s.db.GetCommunityRoom(m.RoomID)
-	if roomRec == nil {
+	_, roomManifestPtr, ok := s.isAuthorizedRoomPeer(fromPeerID, m.RoomID)
+	if !ok {
 		return
 	}
-	var roomManifest crypto.RoomManifest
-	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &roomManifest)
+	roomManifest := *roomManifestPtr
+	if roomManifest.IsBanned(m.OwnerPeerID) {
+		return
+	}
 	if tombRec, _ := s.db.GetShareTombstone(m.ShareID); tombRec != nil {
 		var tomb ShareTombstone
 		if json.Unmarshal([]byte(tombRec.TombstoneJSON), &tomb) == nil &&
@@ -960,10 +1014,13 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 				full.Description = m.Description
 				full.Version = m.Version
 				full.Tags = m.Tags
+				full.Category = m.Category
+				full.Meta = m.Meta
 				full.SteamAppID = m.SteamAppID
 				full.CustomCoverHash = m.CustomCoverHash
 				full.UpdatedAt = m.UpdatedAt
 				full.OwnerSignature = m.OwnerSignature
+				full.OwnerMetaSignature = m.OwnerMetaSignature
 				if b, err := json.Marshal(&full); err == nil {
 					manifestJSON = string(b)
 				}
@@ -1202,12 +1259,14 @@ func (s *CommunityService) handleShareDelete(fromPeerID string, msg CtrlMessage)
 	if msg.Tombstone == nil {
 		return
 	}
-	roomRec, _ := s.db.GetCommunityRoom(msg.Tombstone.RoomID)
-	if roomRec == nil {
+	roomRec, roomManifestPtr, ok := s.isAuthorizedRoomPeer(fromPeerID, msg.Tombstone.RoomID)
+	if !ok {
 		return
 	}
-	var roomManifest crypto.RoomManifest
-	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &roomManifest)
+	roomManifest := *roomManifestPtr
+	if roomManifest.IsBanned(msg.Tombstone.DeletedByPeerID) {
+		return
+	}
 	existing, _ := s.db.GetCommunityShare(msg.Tombstone.ShareID)
 	if err := VerifyShareTombstone(msg.Tombstone, &roomManifest, existing); err != nil {
 		return
@@ -1232,6 +1291,9 @@ func (s *CommunityService) handleShareDelete(fromPeerID string, msg CtrlMessage)
 }
 
 func (s *CommunityService) handleShareListRequest(fromPeerID string, msg CtrlMessage) {
+	if _, _, ok := s.isAuthorizedRoomPeer(fromPeerID, msg.RoomID); !ok {
+		return
+	}
 	shares, err := s.db.GetRoomShares(msg.RoomID)
 	if err != nil {
 		return
@@ -1297,6 +1359,9 @@ type manifestChunkAssembly struct {
 func (s *CommunityService) handleFullManifestRequest(fromPeerID string, msg CtrlMessage) {
 	rec, _ := s.db.GetCommunityShare(msg.ShareID)
 	if rec == nil {
+		return
+	}
+	if _, _, ok := s.isAuthorizedRoomPeer(fromPeerID, rec.RoomID); !ok {
 		return
 	}
 	raw := []byte(rec.ManifestJSON)
@@ -1397,6 +1462,14 @@ func (s *CommunityService) handleFullManifestChunk(fromPeerID string, msg CtrlMe
 	if msg.ShareID == "" || msg.ManifestHash == "" || len(msg.ShareJSON) == 0 {
 		return
 	}
+	if s.transfer != nil && !s.transfer.HasManifestWaiter(msg.ShareID) {
+		return
+	}
+	if msg.RoomID != "" {
+		if _, _, ok := s.isAuthorizedRoomPeer(fromPeerID, msg.RoomID); !ok {
+			return
+		}
+	}
 	key := fromPeerID + ":" + msg.ShareID + ":" + msg.ManifestHash
 	now := time.Now()
 
@@ -1473,14 +1546,18 @@ func (s *CommunityService) handleFullManifestResponse(fromPeerID string, msg Ctr
 	if json.Unmarshal(msg.ShareJSON, &m) != nil {
 		return
 	}
+	if _, _, ok := s.isAuthorizedRoomPeer(fromPeerID, m.RoomID); !ok {
+		return
+	}
 	if err := VerifyShareManifest(&m, true); err != nil {
 		return
 	}
 	existing, _ := s.db.GetCommunityShare(m.ShareID)
-	if existing != nil {
-		existing.ManifestJSON = string(msg.ShareJSON)
-		_ = s.db.UpsertCommunityShare(*existing)
+	if existing == nil || existing.RoomID != m.RoomID || existing.OwnerPeerID != m.OwnerPeerID || existing.ManifestHash != m.ManifestHash {
+		return
 	}
+	existing.ManifestJSON = string(msg.ShareJSON)
+	_ = s.db.UpsertCommunityShare(*existing)
 	if s.transfer != nil {
 		s.transfer.DeliverManifestResponse(m.ShareID, &m)
 	}
@@ -1583,6 +1660,7 @@ func (s *CommunityService) shareRecordToDTO(rec database.CommunityShareRecord) S
 		}
 	}
 	driveOffline := s.isShareDrivePaused(rec.ShareID)
+	cat := InferShareCategory(manifest.Category, rec.SteamAppID, rec.Tags, manifest.Files)
 	return ShareDTO{
 		ShareID:         rec.ShareID,
 		RoomID:          rec.RoomID,
@@ -1593,6 +1671,8 @@ func (s *CommunityService) shareRecordToDTO(rec database.CommunityShareRecord) S
 		Description:     rec.Description,
 		Version:         rec.Version,
 		Tags:            rec.Tags,
+		Category:        cat,
+		Meta:            manifest.Meta,
 		SteamAppID:      rec.SteamAppID,
 		CustomCoverHash: rec.CustomCoverHash,
 		SteamCapsuleURL: steamCap,
@@ -1634,7 +1714,11 @@ func (s *CommunityService) SearchRoomShares(roomID, query, tag string) ([]ShareD
 			}
 		}
 		if q != "" {
-			hay := strings.ToLower(item.Title + " " + item.Description + " " + item.Version + " " + strings.Join(item.Tags, " "))
+			var metaParts []string
+			for _, v := range item.Meta {
+				metaParts = append(metaParts, v)
+			}
+			hay := strings.ToLower(item.Title + " " + item.Description + " " + item.Version + " " + item.Category + " " + strings.Join(item.Tags, " ") + " " + strings.Join(metaParts, " "))
 			if !strings.Contains(hay, q) {
 				continue
 			}
@@ -1642,6 +1726,62 @@ func (s *CommunityService) SearchRoomShares(roomID, query, tag string) ([]ShareD
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+func (s *CommunityService) resolveCoverHash(ctx context.Context, roomID, coverPath, coverDataURL, coverURL string) (string, error) {
+	var rawCov []byte
+	var err error
+	switch {
+	case strings.TrimSpace(coverDataURL) != "":
+		rawCov, err = DecodeImageDataURL(coverDataURL)
+		if err != nil {
+			return "", fmt.Errorf("обложка: %w", err)
+		}
+	case strings.TrimSpace(coverPath) != "":
+		rawCov, err = ReadFileBounded(coverPath, maxRawCoverBytes)
+		if err != nil {
+			return "", fmt.Errorf("не удалось прочитать обложку: %w", err)
+		}
+	case strings.TrimSpace(coverURL) != "":
+		rawCov, err = DownloadCoverFromURL(ctx, coverURL)
+		if err != nil {
+			return "", fmt.Errorf("обложка: %w", err)
+		}
+	default:
+		return "", nil
+	}
+	covBytes, err := PrepareCoverBytes(rawCov)
+	if err != nil {
+		return "", fmt.Errorf("обложка: %w", err)
+	}
+	h, err := s.StoreLocalMedia(covBytes, MaxCoverImageBytes)
+	if err != nil {
+		return "", fmt.Errorf("обложка: %w", err)
+	}
+	s.recordMediaScope(h, false, roomID, "")
+	return h, nil
+}
+
+// PostShareToChat publishes an existing share's embed card into its room chat.
+func (s *CommunityService) PostShareToChat(roomID, shareID string) error {
+	rec, err := s.db.GetCommunityShare(shareID)
+	if err != nil || rec == nil || rec.RoomID != roomID {
+		return errors.New("раздача не найдена")
+	}
+	dto := s.shareRecordToDTO(*rec)
+	att, _ := json.Marshal(map[string]any{
+		"shareId":    dto.ShareID,
+		"title":      dto.Title,
+		"version":    dto.Version,
+		"category":   dto.Category,
+		"meta":       dto.Meta,
+		"totalBytes": dto.TotalBytes,
+		"fileCount":  dto.FileCount,
+		"steamAppId": dto.SteamAppID,
+		"coverHash":  dto.CustomCoverHash,
+	})
+	_, err = s.SendRoomMessage(roomID, "share_card", dto.Title, "", string(att))
+	return err
 }
 
 func cleanTags(tags []string) []string {

@@ -52,10 +52,15 @@ func main() {
 		}
 	})
 
+	appIcon := icon
+	if runtime.GOOS == "windows" && len(trayIconICO) > 0 {
+		appIcon = trayIconICO
+	}
+
 	wailsApp := application.New(application.Options{
 		Name:        "Ducke",
 		Description: "Ducke Game Launcher",
-		Icon:        icon,
+		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(app),
 			application.NewService(notifSvc),
@@ -133,6 +138,9 @@ func main() {
 			mainWin.Center()
 			if app.cfgManager != nil {
 				app.applyWindowTheme(app.cfgManager.GetSettings().Theme)
+			}
+			if app.winShell != nil {
+				app.winShell.SetMainWindowHWND(uintptr(mainWin.NativeWindow()))
 			}
 			mainWin.Show()
 			app.onWindowReady()

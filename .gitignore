@@ -2,12 +2,15 @@
 # Ducke - Git Ignore Configuration
 # ====================================================================
 
-# Build & packaging output directories (keep icons required by //go:embed)
+# Build & packaging output directories (keep icons and metadata required by //go:embed and Windows .syso)
 build/*
 !build/appicon.png
+!build/config.yml
 !build/windows/
 build/windows/*
 !build/windows/icon.ico
+!build/windows/info.json
+!build/windows/wails.exe.manifest
 bin/
 dist/
 out/

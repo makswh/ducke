@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "1.3.9.0"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "1.3.9.0",
+			"CompanyName": "Ducke",
+			"FileDescription": "Ducke Game Launcher",
+			"LegalCopyright": "(c) 2026, Ducke",
+			"ProductName": "Ducke",
+			"Comments": "Ducke Desktop Game Launcher"
+		}
+	}
+}

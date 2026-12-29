@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
@@ -35,9 +37,10 @@ type CommunityService struct {
 	id         *crypto.Identity
 	avatarHash string
 	lastNick   string
-	signal     *SignalClient
-	mesh       *MeshManager
-	transfer   *TransferEngine
+	signal       *SignalClient
+	mesh         *MeshManager
+	transfer     *TransferEngine
+	streamServer *StreamServer
 
 	lamport atomic.Uint64
 	mediaState
@@ -154,7 +157,11 @@ func newCommunityService(appDataDir string, db *database.Database, cfg *config.C
 			}
 			return sc.SendSignal(p)
 		},
-		onPeerReady: svc.onPeerReady,
+		onPeerReady:      svc.onPeerReady,
+		onPeerJoinedRoom: svc.onPeerJoinedRoom,
+		onConnTypeChanged: func(peerID, connType string) {
+			svc.emitPeersUpdate()
+		},
 		onChatOpen: func(peerID string) {
 			svc.flushDMOutbox(peerID)
 		},
@@ -208,7 +215,17 @@ func (s *CommunityService) meshReconcileLoop() {
 				continue
 			}
 			if st, _, _, _ := sc.State(); st == StateConnected && s.mesh != nil {
+				if sc.ICEExpiringSoon(10 * time.Minute) {
+					go func() {
+						ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
+						defer cancel()
+						_, _ = sc.FetchICEServers(ctx)
+					}()
+				}
 				s.mesh.Reconcile()
+				for _, rid := range s.mesh.RoomsNeedingRefresh(6, 60*time.Second) {
+					_ = sc.RefreshRoomPeers(rid)
+				}
 			}
 		}
 	}
@@ -229,6 +246,10 @@ func (s *CommunityService) Stop() {
 	s.mu.Unlock()
 	if sc != nil {
 		sc.Stop()
+	}
+	if s.streamServer != nil {
+		s.streamServer.Close()
+		s.streamServer = nil
 	}
 	if s.mesh != nil {
 		s.mesh.Close()
@@ -349,9 +370,6 @@ func (s *CommunityService) connectSignal(url string) {
 		},
 		onPeerLeft: func(p signalproto.PeerPresencePayload) {
 			s.mesh.HandlePeerLeft(p)
-			if s.transfer != nil {
-				s.transfer.RemovePeer(p.PeerID)
-			}
 			s.emitPeersUpdate()
 		},
 		onSignal: func(p signalproto.SignalPayload) {
@@ -496,9 +514,39 @@ func (s *CommunityService) GetStatus() CommunityStatus {
 	return st
 }
 
+// SanitizeNickname strips control/BiDi spoofing runes, trims whitespace, and caps length to 32 runes.
+func SanitizeNickname(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r == '\r' || r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if isSpoofControlRune(r) || unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Join(strings.Fields(b.String()), " ")
+	if utf8.RuneCountInString(clean) > 32 {
+		rs := []rune(clean)
+		clean = strings.TrimSpace(string(rs[:32]))
+	}
+	return clean
+}
+
+func sanitizeAvatarHash(hash string) string {
+	h := strings.TrimSpace(hash)
+	if !signalproto.IsValidRendezvousID(h) {
+		return ""
+	}
+	return h
+}
+
 // UpdateProfile updates nickname and optional local avatar (≤ 64 KiB).
 func (s *CommunityService) UpdateProfile(nickname, avatarPath string) error {
-	nickname = strings.TrimSpace(nickname)
+	nickname = SanitizeNickname(nickname)
 	settings := s.cfg.GetSettings()
 	if nickname != "" {
 		settings.Community.Nickname = nickname
@@ -637,6 +685,34 @@ func hasSTUNServer(servers []webrtc.ICEServer) bool {
 	return false
 }
 
+func (s *CommunityService) syncPeerForRoom(peerID string, r database.CommunityRoomRecord) {
+	var m crypto.RoomManifest
+	if json.Unmarshal([]byte(r.ManifestJSON), &m) == nil {
+		if m.IsBanned(peerID) {
+			s.mesh.DisconnectPeer(peerID)
+			return
+		}
+		_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "manifest_sync", RoomID: r.RoomID, Manifest: &m})
+	}
+	go s.requestCatchupSync(peerID, r.RoomID)
+	go s.qualityHello(peerID, r.RoomID)
+	_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "share_list_req", RoomID: r.RoomID})
+}
+
+func (s *CommunityService) onPeerJoinedRoom(peerID, rendezvousID string) {
+	rooms, err := s.db.GetCommunityRooms()
+	if err != nil {
+		return
+	}
+	for _, r := range rooms {
+		if r.RendezvousID == rendezvousID {
+			s.syncPeerForRoom(peerID, r)
+			break
+		}
+	}
+	s.emitPeersUpdate()
+}
+
 func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle, remoteRooms []string) {
 	signB, _ := base64.StdEncoding.DecodeString(bundle.SignPub)
 	boxB, _ := base64.StdEncoding.DecodeString(bundle.BoxPub)
@@ -644,8 +720,8 @@ func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle
 		PeerID:     peerID,
 		SignPubKey: signB,
 		BoxPubKey:  boxB,
-		Nickname:   bundle.Nickname,
-		AvatarHash: bundle.AvatarHash,
+		Nickname:   SanitizeNickname(bundle.Nickname),
+		AvatarHash: sanitizeAvatarHash(bundle.AvatarHash),
 		LastSeenAt: time.Now().Unix(),
 	})
 
@@ -658,17 +734,7 @@ func (s *CommunityService) onPeerReady(peerID string, bundle crypto.PublicBundle
 		if !slices.Contains(remoteRooms, r.RendezvousID) {
 			continue
 		}
-		var m crypto.RoomManifest
-		if json.Unmarshal([]byte(r.ManifestJSON), &m) == nil {
-			if m.IsBanned(peerID) {
-				s.mesh.DisconnectPeer(peerID)
-				return
-			}
-			_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "manifest_sync", RoomID: r.RoomID, Manifest: &m})
-		}
-		go s.requestCatchupSync(peerID, r.RoomID)
-		go s.qualityHello(peerID, r.RoomID)
-		_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "share_list_req", RoomID: r.RoomID})
+		s.syncPeerForRoom(peerID, r)
 	}
 	s.scheduleBackgroundMetadataSync(peerID)
 	s.emitPeersUpdate()
@@ -744,8 +810,8 @@ func (s *CommunityService) handleProfileUpdate(peerID string, bundle *crypto.Pub
 		PeerID:     peerID,
 		SignPubKey: signPub,
 		BoxPubKey:  boxPub[:],
-		Nickname:   bundle.Nickname,
-		AvatarHash: bundle.AvatarHash,
+		Nickname:   SanitizeNickname(bundle.Nickname),
+		AvatarHash: sanitizeAvatarHash(bundle.AvatarHash),
 		LastSeenAt: time.Now().Unix(),
 	})
 	s.emitPeersUpdate()
@@ -774,6 +840,13 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	if err := incoming.Verify(&prev, signerPub); err != nil {
 		return
 	}
+	if incoming.IsBanned(s.id.PeerID) {
+		_ = s.LeaveRoom(incoming.RoomID)
+		if s.emit != nil {
+			s.emit("community:banned", map[string]string{"roomId": incoming.RoomID})
+		}
+		return
+	}
 	newOfferForMe := incoming.PendingTransfer != nil &&
 		incoming.PendingTransfer.ToPeerID == s.id.PeerID &&
 		(prev.PendingTransfer == nil || prev.PendingTransfer.ManifestVersion != incoming.PendingTransfer.ManifestVersion)
@@ -783,6 +856,9 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	roomRec.IsPublic = incoming.IsPublic
 	roomRec.UpdatedAt = time.Now().Unix()
 	_ = s.db.UpsertCommunityRoom(*roomRec)
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomRec.RoomID)
+	}
 	for _, peer := range s.mesh.ConnectedRoomPeers(roomRec.RendezvousID) {
 		if incoming.IsModerator(peer) && !prev.IsModerator(peer) {
 			go s.qCatchup(peer, incoming.RoomID)
@@ -1055,9 +1131,15 @@ func (s *CommunityService) LeaveRoom(roomID string) error {
 		if sc != nil {
 			_ = sc.LeaveRoom(rec.RendezvousID)
 		}
+		if s.mesh != nil {
+			s.mesh.LeaveRoom(rec.RendezvousID)
+		}
 	}
 	if err := s.db.DeleteCommunityRoom(roomID); err != nil {
 		return err
+	}
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomID)
 	}
 	if s.emit != nil {
 		s.emit("community:room:updated", roomID)
@@ -1294,6 +1376,9 @@ func (s *CommunityService) UnbanRoomPeer(roomID, targetPeerID string) error {
 	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
 		return err
 	}
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomID)
+	}
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if s.emit != nil {
 		s.emit("community:room:updated", roomID)
@@ -1330,6 +1415,9 @@ func (s *CommunityService) RotateRoomKey(roomID string) error {
 	rec.UpdatedAt = m.UpdatedAt
 	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
 		return err
+	}
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomID)
 	}
 	s.sendPairwiseKeyRotation(roomID, rec, &m, newKey)
 	if s.emit != nil {
@@ -1374,6 +1462,9 @@ func (s *CommunityService) BanRoomPeer(roomID, targetPeerID string) error {
 	rec.UpdatedAt = m.UpdatedAt
 	if err := s.db.UpsertCommunityRoom(*rec); err != nil {
 		return err
+	}
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomID)
 	}
 
 	// Send pairwise encrypted key rotation to all remaining online non-banned peers.

@@ -194,7 +194,7 @@ export class CreateRoomRequest {
 }
 
 /**
- * CreateShareRequest defines parameters to index and publish a local game folder.
+ * CreateShareRequest defines parameters to index and publish a local folder.
  */
 export class CreateShareRequest {
     "replaceShareId"?: string;
@@ -204,8 +204,12 @@ export class CreateShareRequest {
     "description": string;
     "version": string;
     "tags": string[];
+    "category"?: string;
+    "meta"?: { [_ in string]?: string };
     "steamAppId": number;
     "customCoverPath"?: string;
+    "customCoverDataUrl"?: string;
+    "customCoverUrl"?: string;
     "postInChat": boolean;
 
     /** Creates a new CreateShareRequest instance. */
@@ -243,11 +247,44 @@ export class CreateShareRequest {
      */
     static createFrom($$source: any = {}): CreateShareRequest {
         const $$createField6_0 = $$createType0;
+        const $$createField8_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField6_0($$parsedSource["tags"]);
         }
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField8_0($$parsedSource["meta"]);
+        }
         return new CreateShareRequest($$parsedSource as Partial<CreateShareRequest>);
+    }
+}
+
+/**
+ * ExternalPlayerDTO describes a detected external video player on the host OS.
+ */
+export class ExternalPlayerDTO {
+    "id": string;
+    "name": string;
+    "path"?: string;
+
+    /** Creates a new ExternalPlayerDTO instance. */
+    constructor($$source: Partial<ExternalPlayerDTO> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ExternalPlayerDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ExternalPlayerDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ExternalPlayerDTO($$parsedSource as Partial<ExternalPlayerDTO>);
     }
 }
 
@@ -320,6 +357,48 @@ export enum FileRiskLevel {
 };
 
 /**
+ * FolderInspectionDTO describes auto-detected metadata for a folder selected for sharing.
+ */
+export class FolderInspectionDTO {
+    "title": string;
+    "suggestedCategory": string;
+    "suggestedCoverPath"?: string;
+    "suggestedMeta"?: { [_ in string]?: string };
+    "fileCount": number;
+    "totalBytes": number;
+
+    /** Creates a new FolderInspectionDTO instance. */
+    constructor($$source: Partial<FolderInspectionDTO> = {}) {
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("suggestedCategory" in $$source)) {
+            this["suggestedCategory"] = "";
+        }
+        if (!("fileCount" in $$source)) {
+            this["fileCount"] = 0;
+        }
+        if (!("totalBytes" in $$source)) {
+            this["totalBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FolderInspectionDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FolderInspectionDTO {
+        const $$createField3_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("suggestedMeta" in $$parsedSource) {
+            $$parsedSource["suggestedMeta"] = $$createField3_0($$parsedSource["suggestedMeta"]);
+        }
+        return new FolderInspectionDTO($$parsedSource as Partial<FolderInspectionDTO>);
+    }
+}
+
+/**
  * IndexTaskDTO describes a persistent background folder-hashing job inside a room.
  */
 export class IndexTaskDTO {
@@ -390,6 +469,44 @@ export class IndexTaskDTO {
     static createFrom($$source: any = {}): IndexTaskDTO {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new IndexTaskDTO($$parsedSource as Partial<IndexTaskDTO>);
+    }
+}
+
+/**
+ * MediaSearchResult is a unified online metadata/cover search result for games, movies/series, music, or books.
+ */
+export class MediaSearchResult {
+    "source": string;
+    "title": string;
+    "subtitle"?: string;
+    "year"?: string;
+    "coverUrl"?: string;
+    "description"?: string;
+    "appId"?: number;
+    "meta"?: { [_ in string]?: string };
+
+    /** Creates a new MediaSearchResult instance. */
+    constructor($$source: Partial<MediaSearchResult> = {}) {
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MediaSearchResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MediaSearchResult {
+        const $$createField7_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField7_0($$parsedSource["meta"]);
+        }
+        return new MediaSearchResult($$parsedSource as Partial<MediaSearchResult>);
     }
 }
 
@@ -550,8 +667,8 @@ export class RoomLeaveCheckDTO {
      * Creates a new RoomLeaveCheckDTO instance from a string or object.
      */
     static createFrom($$source: any = {}): RoomLeaveCheckDTO {
-        const $$createField8_0 = $$createType2;
-        const $$createField9_0 = $$createType4;
+        const $$createField8_0 = $$createType3;
+        const $$createField9_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("pendingTransfer" in $$parsedSource) {
             $$parsedSource["pendingTransfer"] = $$createField8_0($$parsedSource["pendingTransfer"]);
@@ -706,7 +823,7 @@ export class RoomSummaryDTO {
         const $$createField5_0 = $$createType0;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType0;
-        const $$createField17_0 = $$createType2;
+        const $$createField17_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField5_0($$parsedSource["tags"]);
@@ -737,6 +854,8 @@ export class ShareDTO {
     "description": string;
     "version": string;
     "tags": string[];
+    "category": string;
+    "meta"?: { [_ in string]?: string };
     "steamAppId": number;
     "customCoverHash"?: string;
     "steamCapsuleUrl"?: string;
@@ -782,6 +901,9 @@ export class ShareDTO {
         if (!("tags" in $$source)) {
             this["tags"] = [];
         }
+        if (!("category" in $$source)) {
+            this["category"] = "";
+        }
         if (!("steamAppId" in $$source)) {
             this["steamAppId"] = 0;
         }
@@ -818,17 +940,21 @@ export class ShareDTO {
      */
     static createFrom($$source: any = {}): ShareDTO {
         const $$createField8_0 = $$createType0;
-        const $$createField20_0 = $$createType0;
-        const $$createField21_0 = $$createType6;
+        const $$createField10_0 = $$createType1;
+        const $$createField22_0 = $$createType0;
+        const $$createField23_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
         }
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField10_0($$parsedSource["meta"]);
+        }
         if ("seederPeerIds" in $$parsedSource) {
-            $$parsedSource["seederPeerIds"] = $$createField20_0($$parsedSource["seederPeerIds"]);
+            $$parsedSource["seederPeerIds"] = $$createField22_0($$parsedSource["seederPeerIds"]);
         }
         if ("files" in $$parsedSource) {
-            $$parsedSource["files"] = $$createField21_0($$parsedSource["files"]);
+            $$parsedSource["files"] = $$createField23_0($$parsedSource["files"]);
         }
         return new ShareDTO($$parsedSource as Partial<ShareDTO>);
     }
@@ -867,7 +993,7 @@ export class ShareFileEntry {
 }
 
 /**
- * SharedFolderManifest describes a community-shared game folder with BLAKE3 integrity hashes.
+ * SharedFolderManifest describes a community-shared folder with BLAKE3 integrity hashes.
  */
 export class SharedFolderManifest {
     "shareId": string;
@@ -883,6 +1009,8 @@ export class SharedFolderManifest {
     "description": string;
     "version": string;
     "tags": string[];
+    "category"?: string;
+    "meta"?: { [_ in string]?: string };
     "steamAppId": number;
     "customCoverHash"?: string;
     "totalBytes": number;
@@ -898,6 +1026,7 @@ export class SharedFolderManifest {
     "createdAt": number;
     "updatedAt": number;
     "ownerSignature": string;
+    "ownerMetaSignature"?: string;
 
     /** Creates a new SharedFolderManifest instance. */
     constructor($$source: Partial<SharedFolderManifest> = {}) {
@@ -961,17 +1090,21 @@ export class SharedFolderManifest {
      */
     static createFrom($$source: any = {}): SharedFolderManifest {
         const $$createField8_0 = $$createType0;
-        const $$createField15_0 = $$createType0;
-        const $$createField16_0 = $$createType6;
+        const $$createField10_0 = $$createType1;
+        const $$createField17_0 = $$createType0;
+        const $$createField18_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField8_0($$parsedSource["tags"]);
         }
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField10_0($$parsedSource["meta"]);
+        }
         if ("pieceHashes" in $$parsedSource) {
-            $$parsedSource["pieceHashes"] = $$createField15_0($$parsedSource["pieceHashes"]);
+            $$parsedSource["pieceHashes"] = $$createField17_0($$parsedSource["pieceHashes"]);
         }
         if ("files" in $$parsedSource) {
-            $$parsedSource["files"] = $$createField16_0($$parsedSource["files"]);
+            $$parsedSource["files"] = $$createField18_0($$parsedSource["files"]);
         }
         return new SharedFolderManifest($$parsedSource as Partial<SharedFolderManifest>);
     }
@@ -1020,6 +1153,147 @@ export class SignalTestResult {
 }
 
 /**
+ * StreamFileDTO describes a playable video file inside a community share.
+ */
+export class StreamFileDTO {
+    "relPath": string;
+    "name": string;
+    "size": number;
+
+    /** Creates a new StreamFileDTO instance. */
+    constructor($$source: Partial<StreamFileDTO> = {}) {
+        if (!("relPath" in $$source)) {
+            this["relPath"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamFileDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamFileDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamFileDTO($$parsedSource as Partial<StreamFileDTO>);
+    }
+}
+
+/**
+ * StreamSessionDTO contains the loopback HTTP stream URL and playlist info for the player.
+ */
+export class StreamSessionDTO {
+    "token": string;
+    "shareId": string;
+    "roomId": string;
+    "title": string;
+    "relPath": string;
+    "fileName": string;
+    "streamUrl": string;
+    "mimeType": string;
+    "fileSize": number;
+    "isLocal": boolean;
+    "downloadId"?: string;
+    "videos": StreamFileDTO[];
+    "subtitles": StreamSubtitleDTO[];
+
+    /** Creates a new StreamSessionDTO instance. */
+    constructor($$source: Partial<StreamSessionDTO> = {}) {
+        if (!("token" in $$source)) {
+            this["token"] = "";
+        }
+        if (!("shareId" in $$source)) {
+            this["shareId"] = "";
+        }
+        if (!("roomId" in $$source)) {
+            this["roomId"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("relPath" in $$source)) {
+            this["relPath"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("streamUrl" in $$source)) {
+            this["streamUrl"] = "";
+        }
+        if (!("mimeType" in $$source)) {
+            this["mimeType"] = "";
+        }
+        if (!("fileSize" in $$source)) {
+            this["fileSize"] = 0;
+        }
+        if (!("isLocal" in $$source)) {
+            this["isLocal"] = false;
+        }
+        if (!("videos" in $$source)) {
+            this["videos"] = [];
+        }
+        if (!("subtitles" in $$source)) {
+            this["subtitles"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamSessionDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamSessionDTO {
+        const $$createField11_0 = $$createType9;
+        const $$createField12_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("videos" in $$parsedSource) {
+            $$parsedSource["videos"] = $$createField11_0($$parsedSource["videos"]);
+        }
+        if ("subtitles" in $$parsedSource) {
+            $$parsedSource["subtitles"] = $$createField12_0($$parsedSource["subtitles"]);
+        }
+        return new StreamSessionDTO($$parsedSource as Partial<StreamSessionDTO>);
+    }
+}
+
+/**
+ * StreamSubtitleDTO describes an external subtitle track served as WebVTT over loopback.
+ */
+export class StreamSubtitleDTO {
+    "label": string;
+    "relPath": string;
+    "url": string;
+
+    /** Creates a new StreamSubtitleDTO instance. */
+    constructor($$source: Partial<StreamSubtitleDTO> = {}) {
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("relPath" in $$source)) {
+            this["relPath"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StreamSubtitleDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StreamSubtitleDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StreamSubtitleDTO($$parsedSource as Partial<StreamSubtitleDTO>);
+    }
+}
+
+/**
  * UpdateShareRequest edits metadata of an existing owned shared folder.
  */
 export class UpdateShareRequest {
@@ -1029,8 +1303,13 @@ export class UpdateShareRequest {
     "description": string;
     "version": string;
     "tags": string[];
+    "category"?: string;
+    "meta"?: { [_ in string]?: string };
     "steamAppId": number;
     "customCoverPath"?: string;
+    "customCoverDataUrl"?: string;
+    "customCoverUrl"?: string;
+    "clearCover"?: boolean;
 
     /** Creates a new UpdateShareRequest instance. */
     constructor($$source: Partial<UpdateShareRequest> = {}) {
@@ -1064,9 +1343,13 @@ export class UpdateShareRequest {
      */
     static createFrom($$source: any = {}): UpdateShareRequest {
         const $$createField5_0 = $$createType0;
+        const $$createField7_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField5_0($$parsedSource["tags"]);
+        }
+        if ("meta" in $$parsedSource) {
+            $$parsedSource["meta"] = $$createField7_0($$parsedSource["meta"]);
         }
         return new UpdateShareRequest($$parsedSource as Partial<UpdateShareRequest>);
     }
@@ -1150,9 +1433,14 @@ export class UploadSessionDTO {
 
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
-const $$createType1 = PendingTransferDTO.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
-const $$createType3 = RoomMemberDTO.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = ShareFileEntry.createFrom;
-const $$createType6 = $Create.Array($$createType5);
+const $$createType1 = $Create.Map($Create.Any, $Create.Any);
+const $$createType2 = PendingTransferDTO.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);
+const $$createType4 = RoomMemberDTO.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = ShareFileEntry.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = StreamFileDTO.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = StreamSubtitleDTO.createFrom;
+const $$createType11 = $Create.Array($$createType10);

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
   import { ChatCircleText, Copy, Shield, Prohibit, Crown, SignOut } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import { communityStore } from '../../stores/community.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
   import type { RoomMember, RoomSummary } from '../../types/community';
@@ -27,6 +29,21 @@
   let confirmBanPeerId = $state<string | null>(null);
   let confirmTimer: ReturnType<typeof setTimeout> | null = null;
   let isLight = $derived(themeStore.resolvedTheme === 'light');
+
+  $effect(() => {
+    const list = members;
+    untrack(() => {
+      for (const m of list) {
+        if (m.avatarHash && !communityStore.mediaCache[m.avatarHash]) {
+          communityStore.loadMedia(m.avatarHash);
+        }
+      }
+    });
+  });
+
+  onDestroy(() => {
+    if (confirmTimer) clearTimeout(confirmTimer);
+  });
 
   function connLabel(ct: string): string {
     switch (ct) {
@@ -102,14 +119,25 @@
   <div class="-mx-3 space-y-0.5">
     {#each members as member (member.peerId)}
       {@const color = peerColorForTheme(member.peerId, isLight)}
+      {@const avatarUrl = member.avatarHash ? communityStore.mediaCache[member.avatarHash] : ''}
+      {@const isOnline = member.online !== false}
       {@const confirmingBan = confirmBanPeerId === member.peerId}
       <div class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[7px] hover:bg-white/[0.04] transition-colors duration-150">
         <div class="flex items-center gap-3 min-w-0">
           <div
-            class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-semibold flex-shrink-0"
-            style="background-color: {color}20; color: {color}"
+            class="w-8 h-8 rounded-full relative flex items-center justify-center text-[11px] font-semibold flex-shrink-0"
+            style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
           >
-            {peerInitials(member.nickname)}
+            {#if avatarUrl}
+              <img src={avatarUrl} alt={member.nickname} class="w-full h-full rounded-full object-cover" />
+            {:else}
+              <span>{peerInitials(member.nickname)}</span>
+            {/if}
+            <span
+              class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-canvas {isOnline
+                ? 'bg-accent'
+                : 'bg-white/25'}"
+            ></span>
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">

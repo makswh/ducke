@@ -28,7 +28,8 @@
   import RoomLeaveOrDeleteModal from './RoomLeaveOrDeleteModal.svelte';
   import ShareFolderModal from './ShareFolderModal.svelte';
   import ShareDetailDrawer from './ShareDetailDrawer.svelte';
-  import type { ShareDTO } from '../../types/community';
+  import CommunityVideoPlayer from './CommunityVideoPlayer.svelte';
+  import type { ShareCategory, ShareDTO } from '../../types/community';
 
   const RIGHT_SIDEBAR_KEY = 'ducke_community_right_sidebar';
 
@@ -60,9 +61,11 @@
 
   let roomActionView = $state<'create' | 'join' | 'public' | null>(null);
   let isShareFormOpen = $state(false);
+  let newSharePreset = $state<{ category?: ShareCategory; subcategory?: string } | null>(null);
   let editingShare = $state<ShareDTO | null>(null);
   let selectedShareId = $state<string | null>(null);
   let selectedShareFallback = $state<ShareDTO | null>(null);
+  let watchingStream = $state<{ roomId: string; share: ShareDTO; relPath?: string } | null>(null);
   let isRightSidebarOpen = $state<boolean>(readRightSidebarPref());
 
   let selectedShare = $derived.by<ShareDTO | null>(() => {
@@ -89,6 +92,7 @@
 
   function clearSubViews() {
     isShareFormOpen = false;
+    newSharePreset = null;
     editingShare = null;
     selectedShareId = null;
     selectedShareFallback = null;
@@ -240,7 +244,7 @@
       {@const dmMembersSource = communityStore.allMembers.length > 0 ? communityStore.allMembers : communityStore.roomMembers}
       {@const dmSharesSource = communityStore.allShares.length > 0 ? communityStore.allShares : communityStore.roomShares}
       {@const dmOnline = dmMembersSource.some((m) => m.peerId === dmPeerId && m.online !== false)}
-      <header class="h-[48px] px-5 border-b border-white/[0.06] flex items-center justify-between gap-3 flex-shrink-0">
+      <header class="h-[48px] px-4 border-b border-white/[0.06] flex items-center justify-between gap-3 flex-shrink-0">
         <div class="flex items-center gap-2.5 min-w-0">
           <div
             class="w-[26px] h-[26px] rounded-full flex-shrink-0 relative flex items-center justify-center"
@@ -308,6 +312,7 @@
                 if (selectedShare) communityStore.refreshShares(selectedShare.roomId);
                 void communityStore.refreshCrossRoomData();
               }}
+              onWatch={(s, relPath) => (watchingStream = { roomId: s.roomId, share: s, relPath })}
               {onOpenDownloads}
               {onToast}
             />
@@ -339,15 +344,15 @@
       </div>
     {:else if communityStore.activeRoom}
       {@const room = communityStore.activeRoom}
-      <header class="h-[48px] px-5 border-b border-white/[0.06] flex items-center justify-between gap-4 flex-shrink-0">
-        <div class="flex items-center gap-4 min-w-0">
-          <h2 class="text-[14.5px] font-semibold text-white tracking-tight truncate">{room.title}</h2>
+      <header class="h-[48px] px-4 border-b border-white/[0.06] flex items-center justify-between gap-3 flex-shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+          <h2 class="text-[14.5px] font-semibold text-white tracking-tight truncate min-w-[72px]">{room.title}</h2>
 
-          <nav class="flex items-center gap-1 flex-shrink-0">
+          <nav class="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onclick={() => selectRoomTab('chat')}
-              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'chat'
+              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'chat'
                 ? 'bg-white/[0.09] text-white font-medium'
                 : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
             >
@@ -357,7 +362,7 @@
             <button
               type="button"
               onclick={() => selectRoomTab('shares')}
-              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {(isShareFormOpen || selectedShare || communityStore.activeRoomTab === 'shares')
+              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {(isShareFormOpen || selectedShare || communityStore.activeRoomTab === 'shares')
                 ? 'bg-white/[0.09] text-white font-medium'
                 : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
             >
@@ -370,7 +375,7 @@
             <button
               type="button"
               onclick={() => selectRoomTab('members')}
-              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'members'
+              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'members'
                 ? 'bg-white/[0.09] text-white font-medium'
                 : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
             >
@@ -383,7 +388,7 @@
             <button
               type="button"
               onclick={() => selectRoomTab('activity')}
-              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'activity'
+              class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'activity'
                 ? 'bg-white/[0.09] text-white font-medium'
                 : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
             >
@@ -399,7 +404,7 @@
               <button
                 type="button"
                 onclick={() => selectRoomTab('manage')}
-                class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'manage'
+                class="h-7 px-2.5 rounded-[6px] text-xs flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {!isShareFormOpen && !selectedShare && communityStore.activeRoomTab === 'manage'
                   ? 'bg-white/[0.09] text-white font-medium'
                   : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
               >
@@ -475,8 +480,11 @@
           <ShareFolderModal
             roomId={editingShare?.roomId ?? room.roomId}
             {editingShare}
+            initialCategory={newSharePreset?.category}
+            initialSubcategory={newSharePreset?.subcategory}
             onClose={() => {
               isShareFormOpen = false;
+              newSharePreset = null;
               editingShare = null;
             }}
             onSaved={() => communityStore.refreshShares(room.roomId)}
@@ -501,6 +509,7 @@
               isShareFormOpen = true;
             }}
             onRefresh={() => communityStore.refreshShares(room.roomId)}
+            onWatch={(s, relPath) => (watchingStream = { roomId: s.roomId, share: s, relPath })}
             {onOpenDownloads}
             {onToast}
           />
@@ -539,10 +548,11 @@
         {:else if communityStore.activeRoomTab === 'shares'}
           <CommunitySharesView
             shares={communityStore.roomShares}
-            onAddShare={() => {
+            onAddShare={(preset) => {
               editingShare = null;
               selectedShareId = null;
               selectedShareFallback = null;
+              newSharePreset = preset ?? null;
               isShareFormOpen = true;
             }}
             onSelectShare={openShare}
@@ -605,21 +615,21 @@
           <button
             type="button"
             onclick={() => openRoomAction('create')}
-            class="h-9 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors duration-150 cursor-pointer"
+            class="h-8 px-3.5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors duration-150 cursor-pointer"
           >
             Создать комнату
           </button>
           <button
             type="button"
             onclick={() => openRoomAction('join')}
-            class="h-9 px-4 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+            class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
           >
             Войти по инвайту
           </button>
           <button
             type="button"
             onclick={() => openRoomAction('public')}
-            class="h-9 px-4 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+            class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
           >
             Публичные комнаты
           </button>
@@ -627,7 +637,7 @@
             <button
               type="button"
               onclick={onOpenSettings}
-              class="h-9 px-4 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs text-white/55 hover:text-white transition-colors duration-150 cursor-pointer"
+              class="h-8 px-3.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs text-white/55 hover:text-white transition-colors duration-150 cursor-pointer"
             >
               Настроить сервер
             </button>
@@ -636,4 +646,14 @@
       </div>
     {/if}
   </main>
+
+  {#if watchingStream}
+    <CommunityVideoPlayer
+      roomId={watchingStream.roomId}
+      share={watchingStream.share}
+      initialRelPath={watchingStream.relPath || ''}
+      onClose={() => (watchingStream = null)}
+      {onToast}
+    />
+  {/if}
 </div>

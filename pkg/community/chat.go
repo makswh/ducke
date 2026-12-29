@@ -15,6 +15,15 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	maxIncomingWireBytes       = 128 * 1024
+	maxIncomingChatBodyBytes   = 16 * 1024
+	maxIncomingAttachmentBytes = 64 * 1024
+	maxIncomingReplyIDLen      = 128
+	maxIncomingMsgIDLen        = 128
+	maxSyncResponseEnvelopes   = 200
+)
+
 // WireEnvelopeKind wraps room or pairwise envelopes on the "chat" DataChannel.
 type WireEnvelopeKind struct {
 	Type    string                   `json:"type"` // "room_env" | "pairwise_env"
@@ -90,6 +99,9 @@ func (s *CommunityService) SendRoomImage(roomID, imagePath, caption string) (dat
 }
 
 func (s *CommunityService) handleIncomingChat(fromPeerID string, raw []byte) {
+	if len(raw) == 0 || len(raw) > maxIncomingWireBytes {
+		return
+	}
 	var wire WireEnvelopeKind
 	if json.Unmarshal(raw, &wire) != nil {
 		return
@@ -107,7 +119,10 @@ func (s *CommunityService) handleIncomingChat(fromPeerID string, raw []byte) {
 }
 
 func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.RoomEnvelope, forward bool) bool {
-	if env == nil || !s.mesh.MarkSeen(env.MsgID) {
+	if env == nil || env.RoomID == "" || env.MsgID == "" || len(env.MsgID) > maxIncomingMsgIDLen {
+		return false
+	}
+	if s.mesh != nil && s.mesh.IsSeen(env.MsgID) {
 		return false
 	}
 	roomRec, err := s.db.GetCommunityRoom(env.RoomID)
@@ -116,7 +131,7 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 	}
 	var manifest crypto.RoomManifest
 	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
-	if manifest.IsBanned(env.SenderPeerID) {
+	if manifest.IsBanned(env.SenderPeerID) || (fromPeerID != "" && manifest.IsBanned(fromPeerID)) {
 		return false
 	}
 	if env.KeyEpoch != roomRec.KeyEpoch {
@@ -126,12 +141,34 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 	if err != nil {
 		return false
 	}
+	if s.mesh != nil && !s.mesh.MarkSeen(env.MsgID) {
+		return false
+	}
 	s.observeLamport(env.LamportClock)
 
 	var chatPayload RoomChatPayload
 	if json.Unmarshal(plain, &chatPayload) != nil {
 		return false
 	}
+	if len(chatPayload.Body) > maxIncomingChatBodyBytes || len(chatPayload.AttachmentJSON) > maxIncomingAttachmentBytes || len(chatPayload.ReplyToMsgID) > maxIncomingReplyIDLen {
+		return false
+	}
+	if chatPayload.Kind == "" {
+		chatPayload.Kind = "text"
+	}
+	switch chatPayload.Kind {
+	case "text", "image", "file", "share_card":
+	case "system":
+		ownerID, _ := manifest.OwnerPeerID()
+		isPendingRecipient := manifest.PendingTransfer != nil && manifest.PendingTransfer.ToPeerID == env.SenderPeerID
+		if env.SenderPeerID != ownerID && !manifest.IsModerator(env.SenderPeerID) && !isPendingRecipient {
+			return false
+		}
+	default:
+		return false
+	}
+	chatPayload.SenderNick = SanitizeNickname(chatPayload.SenderNick)
+	chatPayload.SenderAvatar = sanitizeAvatarHash(chatPayload.SenderAvatar)
 
 	if chatPayload.SenderNick != "" {
 		if existing, _ := s.db.GetCommunityPeer(env.SenderPeerID); existing != nil {
@@ -325,12 +362,30 @@ func (s *CommunityService) SendDirectImage(targetPeerID, imagePath, caption stri
 }
 
 func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypto.PairwiseEnvelope) {
+	if env == nil || env.MsgID == "" || len(env.MsgID) > maxIncomingMsgIDLen {
+		return
+	}
+	if fromPeerID != "" && env.SenderPeerID != fromPeerID {
+		return
+	}
 	plain, err := crypto.DecryptPairwise(s.id, env)
 	if err != nil {
 		return
 	}
 	var p DMPayload
 	if json.Unmarshal(plain, &p) != nil {
+		return
+	}
+
+	if p.Type == "key_rotation" {
+		s.handleKeyRotation(env.SenderPeerID, p)
+		return
+	}
+
+	if peerRec, _ := s.db.GetCommunityPeer(env.SenderPeerID); peerRec != nil && peerRec.IsBlocked {
+		return
+	}
+	if s.isPeerBannedInAllSharedRooms(env.SenderPeerID) {
 		return
 	}
 
@@ -348,6 +403,17 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 
 	switch p.Type {
 	case "dm":
+		if p.Kind == "" {
+			p.Kind = "text"
+		}
+		switch p.Kind {
+		case "text", "image", "file":
+		default:
+			return
+		}
+		if len(p.Body) > maxIncomingChatBodyBytes || len(p.AttachmentJSON) > maxIncomingAttachmentBytes || len(p.ReplyToMsgID) > maxIncomingReplyIDLen {
+			return
+		}
 		rec := database.CommunityDMRecord{
 			MsgID:          env.MsgID,
 			PeerID:         env.SenderPeerID,
@@ -396,21 +462,19 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 		}
 		s.sendDMAck(env.SenderPeerID, env.MsgID, "dm_ack")
 	case "dm_ack":
-		if p.AckMsgID != "" {
-			_ = s.db.UpdateDMDeliveryStatus(p.AckMsgID, "delivered")
+		if p.AckMsgID != "" && len(p.AckMsgID) <= maxIncomingMsgIDLen {
+			_ = s.db.UpdateDMDeliveryStatusForPeer(env.SenderPeerID, p.AckMsgID, "delivered")
 			if s.emit != nil {
 				s.emit("community:dm:status", map[string]string{"msgId": p.AckMsgID, "status": "delivered"})
 			}
 		}
 	case "dm_read":
-		if p.AckMsgID != "" {
-			_ = s.db.UpdateDMDeliveryStatus(p.AckMsgID, "read")
+		if p.AckMsgID != "" && len(p.AckMsgID) <= maxIncomingMsgIDLen {
+			_ = s.db.UpdateDMDeliveryStatusForPeer(env.SenderPeerID, p.AckMsgID, "read")
 			if s.emit != nil {
 				s.emit("community:dm:status", map[string]string{"msgId": p.AckMsgID, "status": "read"})
 			}
 		}
-	case "key_rotation":
-		s.handleKeyRotation(env.SenderPeerID, p)
 	}
 }
 
@@ -488,6 +552,9 @@ func (s *CommunityService) handleSyncRequest(peerID string, msg CtrlMessage) {
 	if manifest.IsBanned(peerID) {
 		return
 	}
+	if s.mesh != nil && !s.mesh.IsPeerInRendezvous(peerID, roomRec.RendezvousID) {
+		return
+	}
 	envs, err := s.db.GetRecentRoomEnvelopes(msg.RoomID, msg.SinceTs, 500)
 	if err != nil || len(envs) == 0 {
 		return
@@ -520,7 +587,11 @@ func (s *CommunityService) handleSyncRequest(peerID string, msg CtrlMessage) {
 }
 
 func (s *CommunityService) handleSyncResponse(peerID string, msg CtrlMessage) {
-	for _, raw := range msg.Envelopes {
+	limit := len(msg.Envelopes)
+	if limit > maxSyncResponseEnvelopes {
+		limit = maxSyncResponseEnvelopes
+	}
+	for _, raw := range msg.Envelopes[:limit] {
 		var env crypto.RoomEnvelope
 		if json.Unmarshal(raw, &env) == nil {
 			s.processRoomEnvelope(peerID, &env, false)
@@ -530,6 +601,9 @@ func (s *CommunityService) handleSyncResponse(peerID string, msg CtrlMessage) {
 
 func (s *CommunityService) handleKeyRotation(senderPeerID string, p DMPayload) {
 	if p.Manifest == nil || p.RoomID == "" || p.NewKey == "" {
+		return
+	}
+	if p.Manifest.RoomID != p.RoomID || p.Manifest.KeyEpoch != p.NewEpoch {
 		return
 	}
 	roomRec, _ := s.db.GetCommunityRoom(p.RoomID)
@@ -564,6 +638,9 @@ func (s *CommunityService) handleKeyRotation(senderPeerID string, p DMPayload) {
 	roomRec.ManifestVersion = p.Manifest.Version
 	roomRec.UpdatedAt = time.Now().Unix()
 	_ = s.db.UpsertCommunityRoom(*roomRec)
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomRec.RoomID)
+	}
 
 	for _, bannedID := range p.Manifest.BannedPeers {
 		s.mesh.DisconnectPeer(bannedID)
@@ -675,12 +752,18 @@ func (s *CommunityService) handleMessageDelete(peerID string, msg CtrlMessage) {
 	if roomRec == nil {
 		return
 	}
+	var manifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+	if manifest.IsBanned(peerID) || manifest.IsBanned(t.DeletedByPeerID) {
+		return
+	}
+	if s.mesh != nil && !s.mesh.IsPeerInRendezvous(peerID, roomRec.RendezvousID) {
+		return
+	}
 	msgRec, _ := s.db.GetCommunityMessage(t.RoomID, t.MsgID)
 	if msgRec == nil {
 		return
 	}
-	var manifest crypto.RoomManifest
-	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
 	if err := verifyMessageTombstone(t, &manifest, msgRec.SenderPeerID); err != nil {
 		return
 	}

@@ -13,7 +13,8 @@
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
-  import { peerColor, peerInitials, formatBytes } from '../../utils/communityFormat';
+  import { themeStore } from '../../stores/theme.svelte';
+  import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
   import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
   import type { IndexTaskDTO, UploadSessionDTO } from '../../types/community';
 
@@ -30,6 +31,7 @@
   } = $props();
 
   let hasFinishedTasks = $derived(communityStore.indexTasks.some((t) => t.status !== 'indexing'));
+  let isLight = $derived(themeStore.resolvedTheme === 'light');
   let hasInactiveUploads = $derived(communityStore.roomUploads.some((u) => !u.active));
   let roomDownloads = $derived(downloadsStore.getP2PDownloadsForRoom(roomId));
   let totalDownloadSpeed = $derived(
@@ -367,7 +369,7 @@
     {:else}
       <div class="space-y-2">
         {#each communityStore.roomUploads as u (u.sessionKey)}
-          {@const color = peerColor(u.peerId)}
+          {@const color = peerColorForTheme(u.peerId, isLight)}
           {@const avatarHash = communityStore.peerAvatarHash(u.peerId)}
           {@const avatarUrl = avatarHash ? communityStore.mediaCache[avatarHash] : ''}
           {@const pct = uploadPct(u)}

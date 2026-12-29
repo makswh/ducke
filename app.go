@@ -34,7 +34,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.3.8"
+const AppVersion = "1.3.9"
 
 // App struct
 type App struct {
@@ -483,6 +483,9 @@ func (a *App) ShowFromTray() {
 	}
 	a.mainWin.Focus()
 	if a.winShell != nil {
+		if a.mainWin != nil {
+			a.winShell.ApplyWindowIcon(uintptr(a.mainWin.NativeWindow()))
+		}
 		a.winShell.BringMainWindowToFront()
 		a.syncTaskbarProgress()
 		time.AfterFunc(150*time.Millisecond, a.syncTaskbarProgress)

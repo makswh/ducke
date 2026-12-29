@@ -45,9 +45,10 @@ const (
 )
 
 type cachedRoomAuth struct {
-	roomKey   []byte
-	banned    map[string]bool
-	expiresAt time.Time
+	roomKey      []byte
+	rendezvousID string
+	banned       map[string]bool
+	expiresAt    time.Time
 }
 
 type fileCacheEntry struct {
@@ -228,12 +229,127 @@ type activeSwarmJob struct {
 	room, share  string
 	manifestHash string
 	roomKey      []byte
+	localDir     string
+	manifest     *SharedFolderManifest
+	offsets      []int64
 	pieceCh      chan pieceDelivery
+	priorityCh   chan []int
 	asmMu        sync.Mutex
 	activeReqs   map[uint32]uint32
 	pieceAsm     map[pieceAsmKey]*pieceAssembler
 	peerLastRecv map[string]time.Time
 	wireBytes    atomic.Int64
+
+	readyMu       sync.Mutex
+	completedBits []byte
+	pieceWaiters  map[int][]chan struct{}
+	jobClosed     bool
+	jobCompleted  bool
+}
+
+func (j *activeSwarmJob) isPieceReady(idx int) bool {
+	j.readyMu.Lock()
+	defer j.readyMu.Unlock()
+	if j.jobCompleted {
+		return true
+	}
+	return idx >= 0 && idx < len(j.completedBits) && j.completedBits[idx] == 1
+}
+
+func (j *activeSwarmJob) markPieceReady(idx int) {
+	j.readyMu.Lock()
+	if idx >= 0 && idx < len(j.completedBits) {
+		j.completedBits[idx] = 1
+	}
+	waiters := j.pieceWaiters[idx]
+	if len(waiters) > 0 {
+		delete(j.pieceWaiters, idx)
+	}
+	j.readyMu.Unlock()
+	for _, ch := range waiters {
+		close(ch)
+	}
+}
+
+func (j *activeSwarmJob) finishWaiters(completed bool) {
+	j.readyMu.Lock()
+	j.jobClosed = true
+	j.jobCompleted = completed
+	all := make([]chan struct{}, 0, len(j.pieceWaiters))
+	for idx, list := range j.pieceWaiters {
+		all = append(all, list...)
+		delete(j.pieceWaiters, idx)
+	}
+	j.readyMu.Unlock()
+	for _, ch := range all {
+		close(ch)
+	}
+}
+
+func (j *activeSwarmJob) waitForPiece(ctx context.Context, idx int) (bool, error) {
+	j.readyMu.Lock()
+	if j.jobCompleted || (idx >= 0 && idx < len(j.completedBits) && j.completedBits[idx] == 1) {
+		j.readyMu.Unlock()
+		return true, nil
+	}
+	if j.jobClosed {
+		j.readyMu.Unlock()
+		return false, io.EOF
+	}
+	ch := make(chan struct{})
+	j.pieceWaiters[idx] = append(j.pieceWaiters[idx], ch)
+	j.readyMu.Unlock()
+
+	select {
+	case <-ch:
+		j.readyMu.Lock()
+		ready := j.jobCompleted || (idx >= 0 && idx < len(j.completedBits) && j.completedBits[idx] == 1)
+		j.readyMu.Unlock()
+		if ready {
+			return true, nil
+		}
+		return false, io.EOF
+	case <-ctx.Done():
+		j.readyMu.Lock()
+		list := j.pieceWaiters[idx]
+		for i, w := range list {
+			if w == ch {
+				j.pieceWaiters[idx] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(j.pieceWaiters[idx]) == 0 {
+			delete(j.pieceWaiters, idx)
+		}
+		j.readyMu.Unlock()
+		return false, ctx.Err()
+	}
+}
+
+func (j *activeSwarmJob) requestPriority(pieces []int) {
+	if len(pieces) == 0 || j.priorityCh == nil {
+		return
+	}
+	cp := append([]int(nil), pieces...)
+	select {
+	case j.priorityCh <- cp:
+	default:
+		select {
+		case <-j.priorityCh:
+		default:
+		}
+		select {
+		case j.priorityCh <- cp:
+		default:
+		}
+	}
+}
+
+// ActiveJob returns the currently running swarm download job for manifestHash, if any.
+func (te *TransferEngine) ActiveJob(manifestHash string) *activeSwarmJob {
+	te.mu.RLock()
+	defer te.mu.RUnlock()
+	return te.activeJobs[manifestHash]
 }
 
 type uploadTracker struct {
@@ -356,7 +472,17 @@ func NewTransferEngine(svc *CommunityService) *TransferEngine {
 	return te
 }
 
-func (te *TransferEngine) getRoomAuth(roomID string) (roomKey []byte, banned map[string]bool, ok bool) {
+// InvalidateRoomAuth immediately drops cached room auth state (e.g. after ban or key rotation).
+func (te *TransferEngine) InvalidateRoomAuth(roomID string) {
+	if te == nil || roomID == "" {
+		return
+	}
+	te.roomAuthMu.Lock()
+	delete(te.roomAuthCache, roomID)
+	te.roomAuthMu.Unlock()
+}
+
+func (te *TransferEngine) getRoomAuth(roomID string) (roomKey []byte, rendezvousID string, banned map[string]bool, ok bool) {
 	now := time.Now()
 	te.roomAuthMu.Lock()
 	if te.roomAuthCache == nil {
@@ -364,13 +490,13 @@ func (te *TransferEngine) getRoomAuth(roomID string) (roomKey []byte, banned map
 	}
 	if cached, hit := te.roomAuthCache[roomID]; hit && now.Before(cached.expiresAt) {
 		te.roomAuthMu.Unlock()
-		return cached.roomKey, cached.banned, true
+		return cached.roomKey, cached.rendezvousID, cached.banned, true
 	}
 	te.roomAuthMu.Unlock()
 
 	roomRec, _ := te.svc.db.GetCommunityRoom(roomID)
 	if roomRec == nil {
-		return nil, nil, false
+		return nil, "", nil, false
 	}
 	var rm crypto.RoomManifest
 	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &rm)
@@ -380,12 +506,13 @@ func (te *TransferEngine) getRoomAuth(roomID string) (roomKey []byte, banned map
 	}
 	te.roomAuthMu.Lock()
 	te.roomAuthCache[roomID] = cachedRoomAuth{
-		roomKey:   roomRec.RoomKey,
-		banned:    banMap,
-		expiresAt: now.Add(roomAuthCacheTTL),
+		roomKey:      roomRec.RoomKey,
+		rendezvousID: roomRec.RendezvousID,
+		banned:       banMap,
+		expiresAt:    now.Add(roomAuthCacheTTL),
 	}
 	te.roomAuthMu.Unlock()
-	return roomRec.RoomKey, banMap, true
+	return roomRec.RoomKey, roomRec.RendezvousID, banMap, true
 }
 
 func (te *TransferEngine) UpdateUploadLimit(kbps int) {
@@ -834,6 +961,17 @@ func (te *TransferEngine) RemoveManifestWaiter(shareID string) {
 	te.waitersMu.Unlock()
 }
 
+// HasManifestWaiter reports whether a full manifest request for shareID is currently active.
+func (te *TransferEngine) HasManifestWaiter(shareID string) bool {
+	if te == nil || shareID == "" {
+		return false
+	}
+	te.waitersMu.Lock()
+	_, ok := te.manifestWaiters[shareID]
+	te.waitersMu.Unlock()
+	return ok
+}
+
 func (te *TransferEngine) DeliverManifestResponse(shareID string, m *SharedFolderManifest) {
 	te.waitersMu.Lock()
 	w := te.manifestWaiters[shareID]
@@ -880,6 +1018,15 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 			if entry.allowedPeerID != "" && entry.allowedPeerID != fromPeerID {
 				return
 			}
+			if entry.roomID != "" && entry.allowedPeerID == "" {
+				_, rdv, banned, ok := te.getRoomAuth(entry.roomID)
+				if !ok || banned[fromPeerID] {
+					return
+				}
+				if te.svc.mesh != nil && !te.svc.mesh.IsPeerInRendezvous(fromPeerID, rdv) {
+					return
+				}
+			}
 			te.SendHaveNotification(fromPeerID, manifestHash, entry.manifest.PieceCount)
 		}
 	case swarmMsgBitfield:
@@ -920,6 +1067,17 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		slice := make([]byte, len(payload)-12)
 		copy(slice, payload[12:])
 
+		maxPieceBytes := 16 * 1024 * 1024
+		if job.manifest != nil && job.manifest.PieceSize > 0 {
+			maxPieceBytes = int(job.manifest.PieceSize) + 4096
+			if maxPieceBytes < 64*1024 {
+				maxPieceBytes = 64 * 1024
+			}
+		}
+		if len(slice) > maxPieceBytes {
+			return
+		}
+
 		key := pieceAsmKey{pieceIdx: pieceIdx, reqID: reqID}
 		now := time.Now()
 		var deliver *pieceDelivery
@@ -936,6 +1094,17 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 		}
 		asm := job.pieceAsm[key]
 		if asm == nil || asm.total != subTotal {
+			if len(job.pieceAsm) >= 64 {
+				for k, old := range job.pieceAsm {
+					if now.Sub(old.lastRecv) > 15*time.Second {
+						delete(job.pieceAsm, k)
+					}
+				}
+			}
+			if asm == nil && len(job.pieceAsm) >= 64 {
+				job.asmMu.Unlock()
+				return
+			}
 			asm = &pieceAssembler{
 				parts:    make([][]byte, subTotal),
 				total:    subTotal,
@@ -944,6 +1113,11 @@ func (te *TransferEngine) handleSwarmFrame(fromPeerID string, raw []byte) {
 			job.pieceAsm[key] = asm
 		}
 		if asm.parts[subIdx] == nil {
+			if asm.size+len(slice) > maxPieceBytes {
+				delete(job.pieceAsm, key)
+				job.asmMu.Unlock()
+				return
+			}
 			asm.parts[subIdx] = slice
 			asm.received++
 			asm.size += len(slice)
@@ -1222,7 +1396,7 @@ func (te *TransferEngine) preparePiece(toPeerID string, req pieceServeReq, cache
 	if len(entry.customKey) == 32 {
 		encKey = entry.customKey
 		if entry.roomID != "" && entry.allowedPeerID == "" {
-			_, banned, ok := te.getRoomAuth(entry.roomID)
+			_, rdv, banned, ok := te.getRoomAuth(entry.roomID)
 			if !ok {
 				out.errMsg = "room_missing"
 				return out
@@ -1231,15 +1405,23 @@ func (te *TransferEngine) preparePiece(toPeerID string, req pieceServeReq, cache
 				out.errMsg = "banned"
 				return out
 			}
+			if te.svc.mesh != nil && !te.svc.mesh.IsPeerInRendezvous(toPeerID, rdv) {
+				out.errMsg = "unauthorized"
+				return out
+			}
 		}
 	} else {
-		roomKey, banned, ok := te.getRoomAuth(entry.roomID)
+		roomKey, rdv, banned, ok := te.getRoomAuth(entry.roomID)
 		if !ok {
 			out.errMsg = "room_missing"
 			return out
 		}
 		if banned[toPeerID] {
 			out.errMsg = "banned"
+			return out
+		}
+		if te.svc.mesh != nil && !te.svc.mesh.IsPeerInRendezvous(toPeerID, rdv) {
+			out.errMsg = "unauthorized"
 			return out
 		}
 		encKey = roomKey
@@ -1594,13 +1776,21 @@ func (te *TransferEngine) DownloadShare(
 		return fmt.Errorf("недостаточно места на диске (требуется %s)", downloader.FormatBytes(required))
 	}
 	job := &activeSwarmJob{
-		source: make(chan *downloader.ChangeSource, 1), room: roomID, share: shareID,
-		manifestHash: manifestHash,
-		roomKey:      roomRec.RoomKey,
-		pieceCh:      make(chan pieceDelivery, 32),
-		activeReqs:   make(map[uint32]uint32),
-		pieceAsm:     make(map[pieceAsmKey]*pieceAssembler),
-		peerLastRecv: make(map[string]time.Time),
+		source:        make(chan *downloader.ChangeSource, 1),
+		room:          roomID,
+		share:         shareID,
+		manifestHash:  manifestHash,
+		roomKey:       roomRec.RoomKey,
+		localDir:      localDir,
+		manifest:      manifest,
+		offsets:       offsets,
+		pieceCh:       make(chan pieceDelivery, 32),
+		priorityCh:    make(chan []int, 16),
+		activeReqs:    make(map[uint32]uint32),
+		pieceAsm:      make(map[pieceAsmKey]*pieceAssembler),
+		peerLastRecv:  make(map[string]time.Time),
+		completedBits: append([]byte(nil), state.Completed...),
+		pieceWaiters:  make(map[int][]chan struct{}),
 	}
 	completed := false
 	te.mu.Lock()
@@ -1610,6 +1800,7 @@ func (te *TransferEngine) DownloadShare(
 		te.mu.Lock()
 		delete(te.activeJobs, manifestHash)
 		te.mu.Unlock()
+		job.finishWaiters(completed)
 		if !completed {
 			saveState()
 		}
@@ -1905,6 +2096,36 @@ func (te *TransferEngine) DownloadShare(
 			return ctx.Err()
 		case change := <-job.source:
 			return change
+		case prio := <-job.priorityCh:
+			seen := make(map[int]struct{}, len(prio))
+			front := make([]int, 0, len(prio))
+			for _, idx := range prio {
+				if idx < 0 || idx >= manifest.PieceCount {
+					continue
+				}
+				if _, dup := seen[idx]; dup {
+					continue
+				}
+				seen[idx] = struct{}{}
+				if state.Completed[idx] == 1 || writingSet[idx] {
+					continue
+				}
+				if _, inf := inFlight[idx]; inf {
+					continue
+				}
+				delete(retryQueue, idx)
+				front = append(front, idx)
+			}
+			if len(front) > 0 {
+				filteredQueue := make([]int, 0, len(nextQueue))
+				for _, qIdx := range nextQueue {
+					if _, moved := seen[qIdx]; !moved {
+						filteredQueue = append(filteredQueue, qIdx)
+					}
+				}
+				nextQueue = append(front, filteredQueue...)
+				dispatchMore()
+			}
 		case outWriteCh <- nextWrite:
 			pendingWriteBuf[0] = writeReq{}
 			pendingWriteBuf = pendingWriteBuf[1:]
@@ -1923,6 +2144,7 @@ func (te *TransferEngine) DownloadShare(
 				return wr.err
 			}
 			state.Completed[wr.pieceIdx] = 1
+			job.markPieceReady(wr.pieceIdx)
 			completedPieces++
 			downloadedBytes += wr.size
 			currentFile, currentFileIdx = fileForPiece(manifest, offsets, wr.pieceIdx)
@@ -2225,6 +2447,7 @@ func (te *TransferEngine) DownloadChatFile(
 
 	job := &activeSwarmJob{
 		manifestHash: manifestHash,
+		manifest:     &SharedFolderManifest{PieceSize: manifest.PieceSize, PieceCount: manifest.PieceCount, TotalBytes: manifest.TotalBytes},
 		roomKey:      rec.FileKey,
 		pieceCh:      make(chan pieceDelivery, 32),
 		activeReqs:   make(map[uint32]uint32),

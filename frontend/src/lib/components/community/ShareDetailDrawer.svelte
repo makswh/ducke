@@ -10,13 +10,18 @@
     Pause,
     Play,
     X,
-    ArrowSquareOut
+    ArrowSquareOut,
+    PaperPlaneRight
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
+  import { pluralizeRu } from '../../utils/communityFormat';
+  import { getCategoryDef, getShareMetaEntries } from '../../utils/communityCatalog';
   import { buildShareFileTree, collectAllDirIds, defaultExpandedDirs } from '../../utils/shareFileTree';
+  import { formatPlayerTime, getLastWatchedForShare, isVideoFilePath } from '../../utils/videoStream';
+  import CategoryIcon from './CategoryIcon.svelte';
   import ShareFileTree from './ShareFileTree.svelte';
   import ShareQuality from './ShareQuality.svelte';
   import type { ShareDTO, ShareFileEntry } from '../../types/community';
@@ -29,6 +34,7 @@
     onEdit = (_s: ShareDTO) => {},
     onRefresh = () => {},
     onOpenDownloads = () => {},
+    onWatch = undefined as ((s: ShareDTO, relPath?: string) => void) | undefined,
     onToast = (_msg: string) => {}
   }: {
     share: ShareDTO;
@@ -38,6 +44,7 @@
     onEdit: (s: ShareDTO) => void;
     onRefresh: () => void;
     onOpenDownloads?: () => void;
+    onWatch?: (s: ShareDTO, relPath?: string) => void;
     onToast: (msg: string) => void;
   } = $props();
 
@@ -55,6 +62,28 @@
   let allExpanded = $derived(allDirIds.length > 0 && expanded.size >= allDirIds.length);
   let needsFullList = $derived(files.length < share.fileCount || (!share.localPath && files.length === 0));
   let activeDownload = $derived(downloadsStore.getDownloadForShare(share.shareId, share.manifestHash));
+  let hasPlayableVideo = $derived(
+    Boolean(onWatch && (share.category === 'video' || files.some((f) => isVideoFilePath(f.relPath))))
+  );
+  let lastWatched = $derived(hasPlayableVideo ? getLastWatchedForShare(share.shareId) : null);
+  let categoryDef = $derived(getCategoryDef(share.category, share.steamAppId));
+  let metaEntries = $derived(getShareMetaEntries(share));
+  let coverContainerClass = $derived(
+    categoryDef.aspect === 'poster'
+      ? 'w-full max-w-[240px] aspect-[2/3]'
+      : categoryDef.aspect === 'square'
+        ? 'w-full max-w-[280px] aspect-square'
+        : 'w-full max-w-2xl aspect-[16/9]'
+  );
+
+  async function postToChat() {
+    try {
+      await AppAPI.PostShareToChat(share.roomId, share.shareId);
+      onToast('Карточка отправлена в чат');
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
 
   $effect(() => {
     const s = share;
@@ -180,6 +209,16 @@
       </button>
 
       <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          onclick={postToChat}
+          title="Отправить карточку в чат комнаты"
+          aria-label="Отправить в чат"
+          class="h-8 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+        >
+          <PaperPlaneRight size={13} />
+          <span>В чат</span>
+        </button>
         {#if share.isOwner}
           <button
             type="button"
@@ -211,11 +250,15 @@
           <h3 class="text-xl font-semibold text-white tracking-tight">{share.title}</h3>
 
           <div class="flex flex-wrap items-center gap-1.5 text-[11.5px] text-white/70">
+            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.06] inline-flex items-center gap-1 text-white/80">
+              <CategoryIcon category={share.category} steamAppId={share.steamAppId} size={12} />
+              <span>{categoryDef.shortLabel}{#if share.meta?.subcategory} / {share.meta.subcategory}{/if}</span>
+            </span>
             {#if share.version}
               <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] font-mono">{share.version}</span>
             {/if}
             <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] font-mono tabular-nums">{formatBytes(share.totalBytes)}</span>
-            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] tabular-nums">{share.fileCount} файлов</span>
+            <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] tabular-nums">{share.fileCount} {pluralizeRu(share.fileCount, 'файл', 'файла', 'файлов')}</span>
             <span class="px-2 py-0.5 rounded-[5px] bg-white/[0.05] flex items-center gap-1 tabular-nums">
               <Users size={12} class="text-accent" />
               <span>Сидеры: {share.onlineSeeders}</span>
@@ -234,8 +277,19 @@
         </div>
 
         {#if coverUrl}
-          <div class="w-full max-w-2xl aspect-[16/9] rounded-[8px] overflow-hidden bg-white/[0.03]">
+          <div class="{coverContainerClass} rounded-[8px] overflow-hidden bg-white/[0.03]">
             <img src={coverUrl} alt={share.title} class="w-full h-full object-cover" />
+          </div>
+        {/if}
+
+        {#if metaEntries.length > 0}
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 py-2.5 border-y border-white/[0.06]">
+            {#each metaEntries as entry (entry.key)}
+              <div class="min-w-0">
+                <div class="text-[10.5px] text-white/40 uppercase tracking-wider">{entry.label}</div>
+                <div class="text-[12.5px] text-white/85 truncate mt-0.5" title={entry.value}>{entry.value}</div>
+              </div>
+            {/each}
           </div>
         {/if}
 
@@ -282,6 +336,7 @@
               tree={fileTree}
               {expanded}
               onToggleDir={toggleDir}
+              onPlayFile={onWatch ? (relPath) => onWatch(share, relPath) : undefined}
               {formatBytes}
             />
           {:else}
@@ -294,6 +349,19 @@
 
       <!-- Right Column: Actions, Destination/Seeding, Metadata -->
       <div class="space-y-5">
+        {#if hasPlayableVideo && onWatch}
+          <button
+            type="button"
+            onclick={() => onWatch(share, lastWatched?.relPath)}
+            class="w-full h-10 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer"
+          >
+            <Play size={15} weight="fill" />
+            <span>
+              {lastWatched ? `Продолжить · ${formatPlayerTime(lastWatched.time)}` : 'Смотреть'}
+            </span>
+          </button>
+        {/if}
+
         {#if activeDownload && !share.localPath}
           {@const isActiveDl = activeDownload.status === 'downloading' || activeDownload.status === 'scanning'}
           {@const isPausedDl = activeDownload.status === 'paused'}
@@ -381,7 +449,7 @@
             type="button"
             disabled={isDownloading}
             onclick={startDownload}
-            class="w-full h-10 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 flex items-center justify-center gap-2 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+            class="w-full h-10 rounded-[6px] {hasPlayableVideo ? 'bg-white/[0.08] hover:bg-white/[0.12] text-white' : 'bg-white text-canvas hover:bg-white/90'} text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
           >
             <DownloadSimple size={15} weight="bold" />
             <span>{isDownloading ? 'Запуск...' : 'Скачать'}</span>

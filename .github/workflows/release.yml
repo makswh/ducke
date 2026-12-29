@@ -136,11 +136,18 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           wails3 generate bindings -ts -d frontend/bindings
           npm --prefix frontend run build
           wails3 generate syso -arch amd64 -icon build/windows/icon.ico -info build/windows/info.json -manifest build/windows/wails.exe.manifest -out rsrc_windows_amd64.syso
+          if (-not (Test-Path rsrc_windows_amd64.syso)) { throw "rsrc_windows_amd64.syso was not generated" }
           New-Item -ItemType Directory -Force -Path build/bin | Out-Null
           go build -tags production -ldflags "-s -w -H windowsgui" -o build/bin/Ducke.exe .
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class ExeIconCheck { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons); }'
+          $iconCount = [ExeIconCheck]::ExtractIconEx((Resolve-Path 'build/bin/Ducke.exe').Path, -1, $null, $null, 0)
+          Write-Host "Embedded icon count in Ducke.exe: $iconCount"
+          if ($iconCount -lt 1) { throw ([string]::Format("build/bin/Ducke.exe has no embedded icon resources (count={0})", $iconCount)) }
 
       - name: Build Wails Application (Linux)
         if: runner.os == 'Linux'

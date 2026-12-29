@@ -44,3 +44,32 @@ func TestSelectBestICOImage_Invalid(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadWindowIcon_AppIcon(t *testing.T) {
+	ico, err := os.ReadFile("../../build/windows/icon.ico")
+	if err != nil {
+		t.Fatalf("failed to read build/windows/icon.ico: %v", err)
+	}
+
+	big, bigOwned := loadWindowIcon(ico, smCxIcon, smCyIcon, 32)
+	if big == 0 {
+		t.Errorf("loadWindowIcon(big) returned 0")
+	} else if bigOwned {
+		defer destroyOwnedIcon(big)
+	}
+
+	small, smallOwned := loadWindowIcon(ico, smCxSmIcon, smCySmIcon, 16)
+	if small == 0 {
+		t.Errorf("loadWindowIcon(small) returned 0")
+	} else if smallOwned {
+		defer destroyOwnedIcon(small)
+	}
+
+	// Without .syso resource in go test, nil ICO bytes must cleanly return 0 without panicking.
+	if empty, emptyOwned := loadWindowIcon(nil, smCxIcon, smCyIcon, 32); empty != 0 {
+		if emptyOwned {
+			destroyOwnedIcon(empty)
+		}
+		t.Errorf("expected 0 when both resource and ICO bytes are absent, got 0x%x", empty)
+	}
+}

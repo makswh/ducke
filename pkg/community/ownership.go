@@ -463,8 +463,14 @@ func (s *CommunityService) DeleteEmptyRoom(roomID, confirmTitle string) error {
 			_ = sc.UnpublishPublicRoom(rec.RendezvousID)
 		}
 	}
+	if s.mesh != nil {
+		s.mesh.LeaveRoom(rec.RendezvousID)
+	}
 	if err := s.db.DeleteCommunityRoom(roomID); err != nil {
 		return err
+	}
+	if s.transfer != nil {
+		s.transfer.InvalidateRoomAuth(roomID)
 	}
 	if s.emit != nil {
 		s.emit("community:room:updated", roomID)

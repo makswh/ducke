@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.3.9] - 2026-12-29
+
+### Многокатегорийный каталог сообщества
+- Добавлены 7 категорий (`Игры`, `Софт`, `Видео`, `Музыка`, `Книги`, `Моды`, `Другое`) с иерархической навигацией: вертикальный список категорий на корневом экране и подкатегории с фильтрами внутри каждой категории (`pkg/community/catalog.go`, `CommunitySharesView.svelte`, `communityCatalog.ts`, `CategoryIcon.svelte`).
+- Реализовано автоопределение категории, метаданных и обложек по содержимому папки (`InspectShareFolder`), поиск описаний и постеров через Steam, iTunes, TVMaze и OpenLibrary, автосжатие обложек (`≤ 512 КБ`), публикация карточек раздач в чат (`PostShareToChat`) и обратно-совместимая подпись метаданных (`ducke-share-meta-v1`).
+
+### Прогрессивный P2P-стриминг видео
+- Добавлен просмотр видео из раздач сообщества без предварительного скачивания через локальный HTTP Range-сервер на `127.0.0.1` (`pkg/community/stream.go`) с приоритетной подкачкой начальных, финальных и буферных кусков.
+- Добавлен полноэкранный плеер `CommunityVideoPlayer.svelte` в стиле SteamOS: горячие клавиши, буферизованная шкала перемотки, статус P2P-загрузки, конвертация субтитров SRT → WebVTT, плейлист серий с естественной сортировкой и запуск во внешних плеерах (MPV, VLC, PotPlayer, MPC-HC, системный).
+
+### Безопасность участников сообщества
+- Устранена инъекция команд при открытии потоков на Windows: `cmd /c start` заменён на прямой вызов Win32 `ShellExecuteW` (`pkg/community/players_windows.go`), URL потока формируется как безопасный ASCII-путь `/stream/<token>/video.<ext>`, добавлены `validateLoopbackStreamURL`, `sanitizePlayerTitle` и разделитель `--` для `mpv`/`vlc`.
+- Исправлен SSRF через HTTP-редиректы при загрузке обложек и поиске метаданных (`newSafeExternalHTTPClient` с проверкой `https://`, allowlist хостов, запретом userinfo/нестандартных портов и лимитом до 3 редиректов).
+- В `pkg/community/chat.go` вызов `MarkSeen` перенесён после криптопроверки и расшифровки, запрещён спуфинг `system`-сообщений и чужих квитанций `dm_ack`/`dm_read` (`UpdateDMDeliveryStatusForPeer`), добавлены проверки бана релей-пира и лимиты на размер сообщений и вложений.
+- Локальный стриминг-сервер защищён проверкой `Host` и `Origin` (убран `Access-Control-Allow-Origin: *`, добавлен `X-Content-Type-Options: nosniff`, лимит сессий и `safeJoinUnderDir`).
+- Усилены ACL комнат и Swarm (`isAuthorizedRoomPeer`, мгновенная инвалидация `InvalidateRoomAuth` при бане/разбане/ротации ключей, лимит памяти сборки чанков), санитизация никнеймов и аватаров (`SanitizeNickname` без BiDi/RTL/control символов) и проверка `http:`/`https:` в `openExternalLink`. Добавлены регрессионные тесты (`pkg/community/security_test.go`).
+
+### Рефакторинг WebRTC Mesh-системы
+- Монолитный `pkg/community/mesh.go` разделён на 5 модулей: `mesh.go`, `mesh_topology.go`, `mesh_signal.go`, `mesh_transport.go` и `mesh_stats.go`.
+- Исправлена синхронизация уже подключённого пира при входе во вторую комнату (`onPeerJoinedRoom`), корректная очистка `LeaveRoom`/`HandlePeerLeft` без обрыва активных загрузок в других комнатах, и гонка закрытия заменённых `PeerConnection` (`detachLinkLocked` / `closeLinkAsync`).
+- Добавлены проактивный offer и периодическое обновление соседей в больших комнатах (`> 40` пиров, `RoomsNeedingRefresh`/`RefreshRoomPeers`), буферизация ранних ICE-кандидатов (`earlyICE`), отбрасывание stray `SignalAnswer`, сериализация SDP/ICE через `sigMu`, очистка idle DM-соединений и автообновление ICE/TURN-ключей.
+
+### Иконка в панели задач Windows и полировка интерфейса
+- Исправлено отображение стандартной иконки Windows в панели задач: добавлен `ApplyWindowIcon` (`pkg/winshell`), возвращены в Git `build/config.yml`, `build/windows/info.json` и `build/windows/wails.exe.manifest`, в CI добавлена проверка `ExtractIconEx >= 1`.
+- В сообществе добавлен сворачиваемый левый сайдбар (`56px`), выровнены высоты нижних панелей (`53px`), унифицирована поверхность правой панели участников, увеличен фоновый паттерн чата и проведена общая полировка интерфейса.
+
 ## [1.3.8] - 2026-12-28
 
 ### Оптимизация и стабилизация торрент-загрузчика

@@ -514,6 +514,20 @@ func (d *Database) UpdateDMDeliveryStatus(msgID, status string) error {
 	return err
 }
 
+// UpdateDMDeliveryStatusForPeer updates delivery_status only for an outgoing DM sent to peerID.
+func (d *Database) UpdateDMDeliveryStatusForPeer(peerID, msgID, status string) error {
+	if peerID == "" || msgID == "" {
+		return nil
+	}
+	if status != "delivered" && status != "read" {
+		return nil
+	}
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	_, err := d.db.Exec(`UPDATE community_dms SET delivery_status = ? WHERE msg_id = ? AND peer_id = ? AND direction = 'out'`, status, msgID, peerID)
+	return err
+}
+
 func (d *Database) GetCommunityDMConversations() ([]CommunityDMConversation, error) {
 	rows, err := d.db.Query(`
 		SELECT d.peer_id, COALESCE(p.nickname, ''), COALESCE(p.avatar_hash, ''),

@@ -452,12 +452,9 @@ func (s *CommunityService) FetchMediaScoped(hash, scope, targetID string, timeou
 
 	var peerIDs []string
 	if scope == "dm" && targetID != "" {
-		s.mesh.mu.RLock()
-		pl := s.mesh.peers[targetID]
-		if pl != nil && pl.ready.Load() && !pl.relayed.Load() {
+		if s.mesh.IsPeerDirectConnected(targetID) {
 			peerIDs = append(peerIDs, targetID)
 		}
-		s.mesh.mu.RUnlock()
 	} else if scope == "room" && roomRendezvous != "" {
 		for _, pid := range s.mesh.ConnectedRoomPeers(roomRendezvous) {
 			if !s.mesh.IsRelayed(pid) {
@@ -465,14 +462,7 @@ func (s *CommunityService) FetchMediaScoped(hash, scope, targetID string, timeou
 			}
 		}
 	} else {
-		s.mesh.mu.RLock()
-		peerIDs = make([]string, 0, len(s.mesh.peers))
-		for pid, pl := range s.mesh.peers {
-			if pl.ready.Load() && !pl.relayed.Load() {
-				peerIDs = append(peerIDs, pid)
-			}
-		}
-		s.mesh.mu.RUnlock()
+		peerIDs = s.mesh.DirectConnectedPeers()
 	}
 	if len(peerIDs) == 0 {
 		return nil, errors.New("no direct P2P peers available for media transfer")

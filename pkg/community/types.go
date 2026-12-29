@@ -252,82 +252,96 @@ type ShareFileEntry struct {
 	BLAKE3  string `json:"blake3"`
 }
 
-// SharedFolderManifest describes a community-shared game folder with BLAKE3 integrity hashes.
+// SharedFolderManifest describes a community-shared folder with BLAKE3 integrity hashes.
 type SharedFolderManifest struct {
-	ShareID         string           `json:"shareId"`
-	RoomID          string           `json:"roomId"`
-	OwnerPeerID     string           `json:"ownerPeerId"`
-	OwnerPubKey     string           `json:"ownerPubKey"` // base64 Ed25519 pubkey
-	ManifestHash    string           `json:"manifestHash"`
-	Title           string           `json:"title"`
-	Description     string           `json:"description"`
-	Version         string           `json:"version"`
-	Tags            []string         `json:"tags"`
-	SteamAppID      int              `json:"steamAppId"`
-	CustomCoverHash string           `json:"customCoverHash,omitempty"`
-	TotalBytes      int64            `json:"totalBytes"`
-	FileCount       int              `json:"fileCount"`
-	PieceSize       int64            `json:"pieceSize"`
-	PieceCount      int              `json:"pieceCount"`
-	PieceHashes     []string         `json:"pieceHashes,omitempty"` // omitted in compact room broadcast
-	Files           []ShareFileEntry `json:"files,omitempty"`
-	CreatedAt       int64            `json:"createdAt"`
-	UpdatedAt       int64            `json:"updatedAt"`
-	OwnerSignature  string           `json:"ownerSignature"`
+	ShareID            string            `json:"shareId"`
+	RoomID             string            `json:"roomId"`
+	OwnerPeerID        string            `json:"ownerPeerId"`
+	OwnerPubKey        string            `json:"ownerPubKey"` // base64 Ed25519 pubkey
+	ManifestHash       string            `json:"manifestHash"`
+	Title              string            `json:"title"`
+	Description        string            `json:"description"`
+	Version            string            `json:"version"`
+	Tags               []string          `json:"tags"`
+	Category           string            `json:"category,omitempty"`
+	Meta               map[string]string `json:"meta,omitempty"`
+	SteamAppID         int               `json:"steamAppId"`
+	CustomCoverHash    string            `json:"customCoverHash,omitempty"`
+	TotalBytes         int64             `json:"totalBytes"`
+	FileCount          int               `json:"fileCount"`
+	PieceSize          int64             `json:"pieceSize"`
+	PieceCount         int               `json:"pieceCount"`
+	PieceHashes        []string          `json:"pieceHashes,omitempty"` // omitted in compact room broadcast
+	Files              []ShareFileEntry  `json:"files,omitempty"`
+	CreatedAt          int64             `json:"createdAt"`
+	UpdatedAt          int64             `json:"updatedAt"`
+	OwnerSignature     string            `json:"ownerSignature"`
+	OwnerMetaSignature string            `json:"ownerMetaSignature,omitempty"`
 }
 
 // ShareDTO enriches a stored share record with live online seeder info for UI.
 type ShareDTO struct {
-	ShareID         string           `json:"shareId"`
-	RoomID          string           `json:"roomId"`
-	OwnerPeerID     string           `json:"ownerPeerId"`
-	OwnerNickname   string           `json:"ownerNickname"`
-	ManifestHash    string           `json:"manifestHash"`
-	Title           string           `json:"title"`
-	Description     string           `json:"description"`
-	Version         string           `json:"version"`
-	Tags            []string         `json:"tags"`
-	SteamAppID      int              `json:"steamAppId"`
-	CustomCoverHash string           `json:"customCoverHash,omitempty"`
-	SteamCapsuleURL string           `json:"steamCapsuleUrl,omitempty"`
-	SteamHeaderURL  string           `json:"steamHeaderUrl,omitempty"`
-	TotalBytes      int64            `json:"totalBytes"`
-	FileCount       int              `json:"fileCount"`
-	LocalPath       string           `json:"localPath,omitempty"`
-	IsSeeding       bool             `json:"isSeeding"`
-	DriveOffline    bool             `json:"driveOffline,omitempty"`
-	IsOwner         bool             `json:"isOwner"`
-	OnlineSeeders   int              `json:"onlineSeeders"`
-	SeederPeerIDs   []string         `json:"seederPeerIds"`
-	Files           []ShareFileEntry `json:"files,omitempty"`
-	CreatedAt       int64            `json:"createdAt"`
-	UpdatedAt       int64            `json:"updatedAt"`
+	ShareID         string            `json:"shareId"`
+	RoomID          string            `json:"roomId"`
+	OwnerPeerID     string            `json:"ownerPeerId"`
+	OwnerNickname   string            `json:"ownerNickname"`
+	ManifestHash    string            `json:"manifestHash"`
+	Title           string            `json:"title"`
+	Description     string            `json:"description"`
+	Version         string            `json:"version"`
+	Tags            []string          `json:"tags"`
+	Category        string            `json:"category"`
+	Meta            map[string]string `json:"meta,omitempty"`
+	SteamAppID      int               `json:"steamAppId"`
+	CustomCoverHash string            `json:"customCoverHash,omitempty"`
+	SteamCapsuleURL string            `json:"steamCapsuleUrl,omitempty"`
+	SteamHeaderURL  string            `json:"steamHeaderUrl,omitempty"`
+	TotalBytes      int64             `json:"totalBytes"`
+	FileCount       int               `json:"fileCount"`
+	LocalPath       string            `json:"localPath,omitempty"`
+	IsSeeding       bool              `json:"isSeeding"`
+	DriveOffline    bool              `json:"driveOffline,omitempty"`
+	IsOwner         bool              `json:"isOwner"`
+	OnlineSeeders   int               `json:"onlineSeeders"`
+	SeederPeerIDs   []string          `json:"seederPeerIds"`
+	Files           []ShareFileEntry  `json:"files,omitempty"`
+	CreatedAt       int64             `json:"createdAt"`
+	UpdatedAt       int64             `json:"updatedAt"`
 }
 
-// CreateShareRequest defines parameters to index and publish a local game folder.
+// CreateShareRequest defines parameters to index and publish a local folder.
 type CreateShareRequest struct {
-	ReplaceShareID  string   `json:"replaceShareId,omitempty"`
-	RoomID          string   `json:"roomId"`
-	LocalPath       string   `json:"localPath"`
-	Title           string   `json:"title"`
-	Description     string   `json:"description"`
-	Version         string   `json:"version"`
-	Tags            []string `json:"tags"`
-	SteamAppID      int      `json:"steamAppId"`
-	CustomCoverPath string   `json:"customCoverPath,omitempty"`
-	PostInChat      bool     `json:"postInChat"`
+	ReplaceShareID     string            `json:"replaceShareId,omitempty"`
+	RoomID             string            `json:"roomId"`
+	LocalPath          string            `json:"localPath"`
+	Title              string            `json:"title"`
+	Description        string            `json:"description"`
+	Version            string            `json:"version"`
+	Tags               []string          `json:"tags"`
+	Category           string            `json:"category,omitempty"`
+	Meta               map[string]string `json:"meta,omitempty"`
+	SteamAppID         int               `json:"steamAppId"`
+	CustomCoverPath    string            `json:"customCoverPath,omitempty"`
+	CustomCoverDataURL string            `json:"customCoverDataUrl,omitempty"`
+	CustomCoverURL     string            `json:"customCoverUrl,omitempty"`
+	PostInChat         bool              `json:"postInChat"`
 }
 
 // UpdateShareRequest edits metadata of an existing owned shared folder.
 type UpdateShareRequest struct {
-	ShareID         string   `json:"shareId"`
-	RoomID          string   `json:"roomId"`
-	Title           string   `json:"title"`
-	Description     string   `json:"description"`
-	Version         string   `json:"version"`
-	Tags            []string `json:"tags"`
-	SteamAppID      int      `json:"steamAppId"`
-	CustomCoverPath string   `json:"customCoverPath,omitempty"`
+	ShareID            string            `json:"shareId"`
+	RoomID             string            `json:"roomId"`
+	Title              string            `json:"title"`
+	Description        string            `json:"description"`
+	Version            string            `json:"version"`
+	Tags               []string          `json:"tags"`
+	Category           string            `json:"category,omitempty"`
+	Meta               map[string]string `json:"meta,omitempty"`
+	SteamAppID         int               `json:"steamAppId"`
+	CustomCoverPath    string            `json:"customCoverPath,omitempty"`
+	CustomCoverDataURL string            `json:"customCoverDataUrl,omitempty"`
+	CustomCoverURL     string            `json:"customCoverUrl,omitempty"`
+	ClearCover         bool              `json:"clearCover,omitempty"`
 }
 
 // IndexProgressEvent reports local folder BLAKE3 hashing progress.

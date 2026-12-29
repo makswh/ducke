@@ -13,6 +13,7 @@ func NewController(_ string, _ []byte, _ TrayCallbacks) *Controller {
 func (c *Controller) Start() error                                      { return nil }
 func (c *Controller) IsTrayActive() bool                                { return false }
 func (c *Controller) SetMainWindowHWND(_ uintptr)                       {}
+func (c *Controller) ApplyWindowIcon(_ uintptr)                         {}
 func (c *Controller) BindMainWindow()                                   {}
 func (c *Controller) BringMainWindowToFront()                           {}
 func (c *Controller) SetTooltip(_ string)                               {}

@@ -418,11 +418,20 @@ export function GetDownloads(): $CancellablePromise<downloader$0.DownloadProgres
 }
 
 /**
+ * GetExternalVideoPlayers returns installed external video players plus the OS default handler.
+ */
+export function GetExternalVideoPlayers(): $CancellablePromise<community$0.ExternalPlayerDTO[]> {
+    return $Call.ByID(1923491623).then(($result: any) => {
+        return $$createType39($result);
+    });
+}
+
+/**
  * GetFavoriteLaunchConfig returns saved custom exe path and launch arguments for a game
  */
 export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$models.FavoriteLaunchConfig> {
     return $Call.ByID(366986974, gameID).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType40($result);
     });
 }
 
@@ -431,7 +440,7 @@ export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$mo
  */
 export function GetFavorites(): $CancellablePromise<database$0.FavoriteItem[]> {
     return $Call.ByID(1693347796).then(($result: any) => {
-        return $$createType40($result);
+        return $$createType42($result);
     });
 }
 
@@ -446,7 +455,7 @@ export function GetGameDetails(gameID: number): $CancellablePromise<database$0.G
  */
 export function GetGameMovies(appID: number): $CancellablePromise<database$0.SteamMovie[]> {
     return $Call.ByID(3129104180, appID).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType44($result);
     });
 }
 
@@ -455,7 +464,7 @@ export function GetGameMovies(appID: number): $CancellablePromise<database$0.Ste
  */
 export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.GamePageDetails | null> {
     return $Call.ByID(2947116204, gameID).then(($result: any) => {
-        return $$createType44($result);
+        return $$createType46($result);
     });
 }
 
@@ -464,7 +473,7 @@ export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.
  */
 export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(4282114731).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType47($result);
     });
 }
 
@@ -473,7 +482,7 @@ export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
  */
 export function GetLogs(): $CancellablePromise<logger$0.LogEntry[]> {
     return $Call.ByID(1743981476).then(($result: any) => {
-        return $$createType47($result);
+        return $$createType49($result);
     });
 }
 
@@ -489,13 +498,13 @@ export function GetLogsText(): $CancellablePromise<string> {
  */
 export function GetMetadataP2PStatus(): $CancellablePromise<$models.MetadataP2PStatus> {
     return $Call.ByID(2900946414).then(($result: any) => {
-        return $$createType48($result);
+        return $$createType50($result);
     });
 }
 
 export function GetMetadataProgress(): $CancellablePromise<metadata$0.MetadataProgress> {
     return $Call.ByID(3400506477).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
 }
 
@@ -504,7 +513,7 @@ export function GetMetadataProgress(): $CancellablePromise<metadata$0.MetadataPr
  */
 export function GetMetadataStatus(): $CancellablePromise<metadata$0.MetadataDetailedStatus> {
     return $Call.ByID(957547580).then(($result: any) => {
-        return $$createType50($result);
+        return $$createType52($result);
     });
 }
 
@@ -513,7 +522,7 @@ export function GetMetadataStatus(): $CancellablePromise<metadata$0.MetadataDeta
  */
 export function GetRoomBannedPeers(roomID: string): $CancellablePromise<community$0.BannedPeerDTO[]> {
     return $Call.ByID(1279260761, roomID).then(($result: any) => {
-        return $$createType52($result);
+        return $$createType54($result);
     });
 }
 
@@ -529,7 +538,7 @@ export function GetRoomInviteLink(roomID: string): $CancellablePromise<string> {
  */
 export function GetRoomMembers(roomID: string): $CancellablePromise<community$0.RoomMemberDTO[]> {
     return $Call.ByID(1635407755, roomID).then(($result: any) => {
-        return $$createType54($result);
+        return $$createType56($result);
     });
 }
 
@@ -538,7 +547,7 @@ export function GetRoomMembers(roomID: string): $CancellablePromise<community$0.
  */
 export function GetRoomMessages(roomID: string, beforeTs: number, limit: number): $CancellablePromise<database$0.CommunityMessageRecord[]> {
     return $Call.ByID(200330564, roomID, beforeTs, limit).then(($result: any) => {
-        return $$createType56($result);
+        return $$createType58($result);
     });
 }
 
@@ -547,7 +556,7 @@ export function GetRoomMessages(roomID: string, beforeTs: number, limit: number)
  */
 export function GetRoomShares(roomID: string): $CancellablePromise<community$0.ShareDTO[]> {
     return $Call.ByID(2899399872, roomID).then(($result: any) => {
-        return $$createType57($result);
+        return $$createType59($result);
     });
 }
 
@@ -556,7 +565,7 @@ export function GetRoomShares(roomID: string): $CancellablePromise<community$0.S
  */
 export function GetRoomUploadActivity(roomID: string): $CancellablePromise<community$0.UploadSessionDTO[]> {
     return $Call.ByID(3335937000, roomID).then(($result: any) => {
-        return $$createType59($result);
+        return $$createType61($result);
     });
 }
 
@@ -565,7 +574,7 @@ export function GetRoomUploadActivity(roomID: string): $CancellablePromise<commu
  */
 export function GetScraperActiveRun(): $CancellablePromise<scrapers$0.RunProgressEvent> {
     return $Call.ByID(4082897234).then(($result: any) => {
-        return $$createType60($result);
+        return $$createType62($result);
     });
 }
 
@@ -574,7 +583,7 @@ export function GetScraperActiveRun(): $CancellablePromise<scrapers$0.RunProgres
  */
 export function GetScraperAddons(): $CancellablePromise<scrapers$0.AddonView[]> {
     return $Call.ByID(4066676228).then(($result: any) => {
-        return $$createType62($result);
+        return $$createType64($result);
     });
 }
 
@@ -583,13 +592,13 @@ export function GetScraperAddons(): $CancellablePromise<scrapers$0.AddonView[]> 
  */
 export function GetScraperLogs(): $CancellablePromise<scrapers$0.LogLine[]> {
     return $Call.ByID(2825418192).then(($result: any) => {
-        return $$createType64($result);
+        return $$createType66($result);
     });
 }
 
 export function GetSettings(): $CancellablePromise<config$0.AppSettings> {
     return $Call.ByID(2554697378).then(($result: any) => {
-        return $$createType65($result);
+        return $$createType67($result);
     });
 }
 
@@ -598,7 +607,7 @@ export function GetSettings(): $CancellablePromise<config$0.AppSettings> {
  */
 export function GetSteamReviews(appID: number, cursor: string, language: string): $CancellablePromise<metadata$0.SteamReviewsResponse | null> {
     return $Call.ByID(614732486, appID, cursor, language).then(($result: any) => {
-        return $$createType67($result);
+        return $$createType69($result);
     });
 }
 
@@ -607,7 +616,7 @@ export function GetSteamReviews(appID: number, cursor: string, language: string)
  */
 export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean): $CancellablePromise<collections$0.CompilationDetail | null> {
     return $Call.ByID(3928052317, id, forceRefresh).then(($result: any) => {
-        return $$createType69($result);
+        return $$createType71($result);
     });
 }
 
@@ -616,7 +625,7 @@ export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean):
  */
 export function GetStopGameCompilations(sort: string, page: number): $CancellablePromise<collections$0.CompilationsResponse | null> {
     return $Call.ByID(3935340877, sort, page).then(($result: any) => {
-        return $$createType71($result);
+        return $$createType73($result);
     });
 }
 
@@ -625,7 +634,7 @@ export function GetStopGameCompilations(sort: string, page: number): $Cancellabl
  */
 export function GetStorageDrives(): $CancellablePromise<downloader$0.StorageDriveInfo[]> {
     return $Call.ByID(2926723341).then(($result: any) => {
-        return $$createType73($result);
+        return $$createType75($result);
     });
 }
 
@@ -650,13 +659,13 @@ export function GetTorrentCatalogCount(): $CancellablePromise<number> {
  */
 export function GetTorrentSeedsBatch(queries: downloader$0.TorrentSeedQuery[]): $CancellablePromise<{ [_ in `${number}`]?: downloader$0.TorrentSeedResult }> {
     return $Call.ByID(747750721, queries).then(($result: any) => {
-        return $$createType75($result);
+        return $$createType77($result);
     });
 }
 
 export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceConfig[]> {
     return $Call.ByID(969036279).then(($result: any) => {
-        return $$createType76($result);
+        return $$createType78($result);
     });
 }
 
@@ -665,7 +674,7 @@ export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceC
  */
 export function GetUpdateStatus(): $CancellablePromise<updater$0.UpdateStatus> {
     return $Call.ByID(946602336).then(($result: any) => {
-        return $$createType77($result);
+        return $$createType79($result);
     });
 }
 
@@ -681,13 +690,13 @@ export function ImportCommunityKey(passphrase: string): $CancellablePromise<stri
  */
 export function ImportFileZillaFile(): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(1540451416).then(($result: any) => {
-        return $$createType79($result);
+        return $$createType81($result);
     });
 }
 
 export function ImportFileZillaXML(xmlContent: string): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(2302586515, xmlContent).then(($result: any) => {
-        return $$createType79($result);
+        return $$createType81($result);
     });
 }
 
@@ -696,7 +705,7 @@ export function ImportFileZillaXML(xmlContent: string): $CancellablePromise<conf
  */
 export function ImportMetadataDatabase(sourcePath: string): $CancellablePromise<database$0.MetadataImportResult | null> {
     return $Call.ByID(672247908, sourcePath).then(($result: any) => {
-        return $$createType81($result);
+        return $$createType83($result);
     });
 }
 
@@ -714,7 +723,16 @@ export function ImportTorrentSourceFile(): $CancellablePromise<config$0.TorrentS
  */
 export function InspectChatFile(filePath: string): $CancellablePromise<community$0.FileInspection> {
     return $Call.ByID(2102074871, filePath).then(($result: any) => {
-        return $$createType82($result);
+        return $$createType84($result);
+    });
+}
+
+/**
+ * InspectShareFolder inspects a local folder to suggest category, title, cover, and metadata hints.
+ */
+export function InspectShareFolder(localPath: string): $CancellablePromise<community$0.FolderInspectionDTO | null> {
+    return $Call.ByID(1631132758, localPath).then(($result: any) => {
+        return $$createType86($result);
     });
 }
 
@@ -723,7 +741,7 @@ export function InspectChatFile(filePath: string): $CancellablePromise<community
  */
 export function InstallScraperFromFolder(): $CancellablePromise<scrapers$0.AddonView | null> {
     return $Call.ByID(2345470042).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType87($result);
     });
 }
 
@@ -732,7 +750,7 @@ export function InstallScraperFromFolder(): $CancellablePromise<scrapers$0.Addon
  */
 export function InstallScraperFromURL(zipURL: string): $CancellablePromise<scrapers$0.AddonView | null> {
     return $Call.ByID(2075840635, zipURL).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType87($result);
     });
 }
 
@@ -741,7 +759,7 @@ export function InstallScraperFromURL(zipURL: string): $CancellablePromise<scrap
  */
 export function InstallScraperFromZip(): $CancellablePromise<scrapers$0.AddonView | null> {
     return $Call.ByID(2964503849).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType87($result);
     });
 }
 
@@ -811,7 +829,7 @@ export function LeaveCommunityRoom(roomID: string): $CancellablePromise<void> {
  */
 export function ListPublicCommunityRooms(query: string, tag: string): $CancellablePromise<signalproto$0.PublicRoomCard[]> {
     return $Call.ByID(2087860295, query, tag).then(($result: any) => {
-        return $$createType85($result);
+        return $$createType89($result);
     });
 }
 
@@ -859,6 +877,13 @@ export function OpenScrapersFolder(): $CancellablePromise<void> {
 }
 
 /**
+ * OpenStreamInExternalPlayer launches a local loopback stream URL in the selected external video player.
+ */
+export function OpenStreamInExternalPlayer(playerID: string, streamURL: string, title: string): $CancellablePromise<void> {
+    return $Call.ByID(1761828748, playerID, streamURL, title);
+}
+
+/**
  * OpenURL opens the specified URL in the system default browser
  */
 export function OpenURL(rawURL: string): $CancellablePromise<void> {
@@ -878,8 +903,15 @@ export function PauseDownload(downloadID: string): $CancellablePromise<void> {
  */
 export function PauseMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
     return $Call.ByID(1293873051).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
+}
+
+/**
+ * PostShareToChat publishes an existing catalog share card into its room chat.
+ */
+export function PostShareToChat(roomID: string, shareID: string): $CancellablePromise<void> {
+    return $Call.ByID(642140277, roomID, shareID);
 }
 
 /**
@@ -894,7 +926,7 @@ export function QuitApp(): $CancellablePromise<void> {
  */
 export function RefreshScraperAddons(): $CancellablePromise<scrapers$0.AddonView[]> {
     return $Call.ByID(1501267837).then(($result: any) => {
-        return $$createType62($result);
+        return $$createType64($result);
     });
 }
 
@@ -961,7 +993,7 @@ export function ResumeDownload(downloadID: string): $CancellablePromise<void> {
  */
 export function ResumeMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
     return $Call.ByID(3092010800).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
 }
 
@@ -1004,15 +1036,24 @@ export function SaveSettings(settings: config$0.AppSettings): $CancellablePromis
     return $Call.ByID(1949631069, settings);
 }
 
+/**
+ * SearchMediaForShare searches online metadata & covers by share category (Steam for games, iTunes/TVMaze for video, iTunes for music, OpenLibrary for books).
+ */
+export function SearchMediaForShare(category: string, query: string): $CancellablePromise<community$0.MediaSearchResult[]> {
+    return $Call.ByID(1307955633, category, query).then(($result: any) => {
+        return $$createType91($result);
+    });
+}
+
 export function SearchSteam(query: string): $CancellablePromise<$models.SteamSearchResult[]> {
     return $Call.ByID(3205325919, query).then(($result: any) => {
-        return $$createType87($result);
+        return $$createType93($result);
     });
 }
 
 export function SearchSteamCandidates(query: string): $CancellablePromise<metadata$0.SteamCandidate[]> {
     return $Call.ByID(4040624153, query).then(($result: any) => {
-        return $$createType89($result);
+        return $$createType95($result);
     });
 }
 
@@ -1021,7 +1062,7 @@ export function SearchSteamCandidates(query: string): $CancellablePromise<metada
  */
 export function SearchSteamForShare(query: string): $CancellablePromise<{ [_ in string]?: any }[]> {
     return $Call.ByID(1870916641, query).then(($result: any) => {
-        return $$createType91($result);
+        return $$createType97($result);
     });
 }
 
@@ -1085,7 +1126,7 @@ export function SendDirectMessage(peerID: string, body: string, replyToMsgID: st
  */
 export function SendRoomFile(roomID: string, filePath: string, caption: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityMessageRecord> {
     return $Call.ByID(3412179590, roomID, filePath, caption, replyToMsgID).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType57($result);
     });
 }
 
@@ -1094,7 +1135,7 @@ export function SendRoomFile(roomID: string, filePath: string, caption: string, 
  */
 export function SendRoomImage(roomID: string, imagePath: string, caption: string): $CancellablePromise<database$0.CommunityMessageRecord> {
     return $Call.ByID(1149432813, roomID, imagePath, caption).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType57($result);
     });
 }
 
@@ -1103,7 +1144,7 @@ export function SendRoomImage(roomID: string, imagePath: string, caption: string
  */
 export function SendRoomMessage(roomID: string, body: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityMessageRecord> {
     return $Call.ByID(455816871, roomID, body, replyToMsgID).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType57($result);
     });
 }
 
@@ -1204,6 +1245,15 @@ export function StartCommunityShareDownload(roomID: string, shareID: string, des
     return $Call.ByID(2496690543, roomID, shareID, destPath);
 }
 
+/**
+ * StartCommunityVideoStream starts or reuses a progressive P2P download and returns a loopback HTTP Range stream URL.
+ */
+export function StartCommunityVideoStream(roomID: string, shareID: string, relPath: string): $CancellablePromise<community$0.StreamSessionDTO | null> {
+    return $Call.ByID(2029502139, roomID, shareID, relPath).then(($result: any) => {
+        return $$createType99($result);
+    });
+}
+
 export function StartDDLDownload(gameID: number, hoster: string, destinationPath: string): $CancellablePromise<string> {
     return $Call.ByID(1583211405, gameID, hoster, destinationPath);
 }
@@ -1217,7 +1267,7 @@ export function StartDownload(gameID: number, destinationPath: string): $Cancell
  */
 export function StartMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
     return $Call.ByID(2784730785).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
 }
 
@@ -1242,11 +1292,18 @@ export function StartUpdateDownload(): $CancellablePromise<void> {
 }
 
 /**
+ * StopCommunityVideoStream closes a loopback HTTP streaming session without interrupting the background download.
+ */
+export function StopCommunityVideoStream(token: string): $CancellablePromise<void> {
+    return $Call.ByID(2625216485, token);
+}
+
+/**
  * StopMetadataSync stops background metadata enrichment workers.
  */
 export function StopMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
     return $Call.ByID(734929155).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
 }
 
@@ -1262,7 +1319,7 @@ export function StopScraperRun(): $CancellablePromise<boolean> {
  */
 export function SyncTorrentSource(id: string, force: boolean): $CancellablePromise<$models.SourceSyncItemReport | null> {
     return $Call.ByID(2455828305, id, force).then(($result: any) => {
-        return $$createType93($result);
+        return $$createType101($result);
     });
 }
 
@@ -1280,7 +1337,7 @@ export function SyncTorrentSources(): $CancellablePromise<void> {
  */
 export function SyncTorrentSourcesDetailed(force: boolean): $CancellablePromise<$models.SourceSyncReport | null> {
     return $Call.ByID(2945340934, force).then(($result: any) => {
-        return $$createType95($result);
+        return $$createType103($result);
     });
 }
 
@@ -1293,7 +1350,7 @@ export function TestCommunityNotification(): $CancellablePromise<void> {
 
 export function TestConnection(cfg: config$0.ServerConfig): $CancellablePromise<$models.ConnectionTestResult> {
     return $Call.ByID(1257240193, cfg).then(($result: any) => {
-        return $$createType96($result);
+        return $$createType104($result);
     });
 }
 
@@ -1309,7 +1366,7 @@ export function TestNotification(): $CancellablePromise<void> {
  */
 export function TestSignalingServer(url: string): $CancellablePromise<community$0.SignalTestResult> {
     return $Call.ByID(1129815124, url).then(($result: any) => {
-        return $$createType97($result);
+        return $$createType105($result);
     });
 }
 
@@ -1378,7 +1435,7 @@ export function UpdateDownloadPath(path: string): $CancellablePromise<void> {
  */
 export function UpdateGeoIPDatabase(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(1954671245).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType47($result);
     });
 }
 
@@ -1476,63 +1533,71 @@ const $$createType34 = database$0.DownloadRecord.createFrom;
 const $$createType35 = $Create.Array($$createType34);
 const $$createType36 = downloader$0.DownloadProgressEvent.createFrom;
 const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = $models.FavoriteLaunchConfig.createFrom;
-const $$createType39 = database$0.FavoriteItem.createFrom;
-const $$createType40 = $Create.Array($$createType39);
-const $$createType41 = database$0.SteamMovie.createFrom;
+const $$createType38 = community$0.ExternalPlayerDTO.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = $models.FavoriteLaunchConfig.createFrom;
+const $$createType41 = database$0.FavoriteItem.createFrom;
 const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = $models.GamePageDetails.createFrom;
-const $$createType44 = $Create.Nullable($$createType43);
-const $$createType45 = geoip$0.StatusInfo.createFrom;
-const $$createType46 = logger$0.LogEntry.createFrom;
-const $$createType47 = $Create.Array($$createType46);
-const $$createType48 = $models.MetadataP2PStatus.createFrom;
-const $$createType49 = metadata$0.MetadataProgress.createFrom;
-const $$createType50 = metadata$0.MetadataDetailedStatus.createFrom;
-const $$createType51 = community$0.BannedPeerDTO.createFrom;
-const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = community$0.RoomMemberDTO.createFrom;
+const $$createType43 = database$0.SteamMovie.createFrom;
+const $$createType44 = $Create.Array($$createType43);
+const $$createType45 = $models.GamePageDetails.createFrom;
+const $$createType46 = $Create.Nullable($$createType45);
+const $$createType47 = geoip$0.StatusInfo.createFrom;
+const $$createType48 = logger$0.LogEntry.createFrom;
+const $$createType49 = $Create.Array($$createType48);
+const $$createType50 = $models.MetadataP2PStatus.createFrom;
+const $$createType51 = metadata$0.MetadataProgress.createFrom;
+const $$createType52 = metadata$0.MetadataDetailedStatus.createFrom;
+const $$createType53 = community$0.BannedPeerDTO.createFrom;
 const $$createType54 = $Create.Array($$createType53);
-const $$createType55 = database$0.CommunityMessageRecord.createFrom;
+const $$createType55 = community$0.RoomMemberDTO.createFrom;
 const $$createType56 = $Create.Array($$createType55);
-const $$createType57 = $Create.Array($$createType10);
-const $$createType58 = community$0.UploadSessionDTO.createFrom;
-const $$createType59 = $Create.Array($$createType58);
-const $$createType60 = scrapers$0.RunProgressEvent.createFrom;
-const $$createType61 = scrapers$0.AddonView.createFrom;
-const $$createType62 = $Create.Array($$createType61);
-const $$createType63 = scrapers$0.LogLine.createFrom;
+const $$createType57 = database$0.CommunityMessageRecord.createFrom;
+const $$createType58 = $Create.Array($$createType57);
+const $$createType59 = $Create.Array($$createType10);
+const $$createType60 = community$0.UploadSessionDTO.createFrom;
+const $$createType61 = $Create.Array($$createType60);
+const $$createType62 = scrapers$0.RunProgressEvent.createFrom;
+const $$createType63 = scrapers$0.AddonView.createFrom;
 const $$createType64 = $Create.Array($$createType63);
-const $$createType65 = config$0.AppSettings.createFrom;
-const $$createType66 = metadata$0.SteamReviewsResponse.createFrom;
-const $$createType67 = $Create.Nullable($$createType66);
-const $$createType68 = collections$0.CompilationDetail.createFrom;
+const $$createType65 = scrapers$0.LogLine.createFrom;
+const $$createType66 = $Create.Array($$createType65);
+const $$createType67 = config$0.AppSettings.createFrom;
+const $$createType68 = metadata$0.SteamReviewsResponse.createFrom;
 const $$createType69 = $Create.Nullable($$createType68);
-const $$createType70 = collections$0.CompilationsResponse.createFrom;
+const $$createType70 = collections$0.CompilationDetail.createFrom;
 const $$createType71 = $Create.Nullable($$createType70);
-const $$createType72 = downloader$0.StorageDriveInfo.createFrom;
-const $$createType73 = $Create.Array($$createType72);
-const $$createType74 = downloader$0.TorrentSeedResult.createFrom;
-const $$createType75 = $Create.Map($Create.Any, $$createType74);
-const $$createType76 = $Create.Array($$createType2);
-const $$createType77 = updater$0.UpdateStatus.createFrom;
-const $$createType78 = config$0.ServerConfig.createFrom;
-const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = database$0.MetadataImportResult.createFrom;
-const $$createType81 = $Create.Nullable($$createType80);
-const $$createType82 = community$0.FileInspection.createFrom;
-const $$createType83 = $Create.Nullable($$createType61);
-const $$createType84 = signalproto$0.PublicRoomCard.createFrom;
-const $$createType85 = $Create.Array($$createType84);
-const $$createType86 = $models.SteamSearchResult.createFrom;
-const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = metadata$0.SteamCandidate.createFrom;
+const $$createType72 = collections$0.CompilationsResponse.createFrom;
+const $$createType73 = $Create.Nullable($$createType72);
+const $$createType74 = downloader$0.StorageDriveInfo.createFrom;
+const $$createType75 = $Create.Array($$createType74);
+const $$createType76 = downloader$0.TorrentSeedResult.createFrom;
+const $$createType77 = $Create.Map($Create.Any, $$createType76);
+const $$createType78 = $Create.Array($$createType2);
+const $$createType79 = updater$0.UpdateStatus.createFrom;
+const $$createType80 = config$0.ServerConfig.createFrom;
+const $$createType81 = $Create.Array($$createType80);
+const $$createType82 = database$0.MetadataImportResult.createFrom;
+const $$createType83 = $Create.Nullable($$createType82);
+const $$createType84 = community$0.FileInspection.createFrom;
+const $$createType85 = community$0.FolderInspectionDTO.createFrom;
+const $$createType86 = $Create.Nullable($$createType85);
+const $$createType87 = $Create.Nullable($$createType63);
+const $$createType88 = signalproto$0.PublicRoomCard.createFrom;
 const $$createType89 = $Create.Array($$createType88);
-const $$createType90 = $Create.Map($Create.Any, $Create.Any);
+const $$createType90 = community$0.MediaSearchResult.createFrom;
 const $$createType91 = $Create.Array($$createType90);
-const $$createType92 = $models.SourceSyncItemReport.createFrom;
-const $$createType93 = $Create.Nullable($$createType92);
-const $$createType94 = $models.SourceSyncReport.createFrom;
-const $$createType95 = $Create.Nullable($$createType94);
-const $$createType96 = $models.ConnectionTestResult.createFrom;
-const $$createType97 = community$0.SignalTestResult.createFrom;
+const $$createType92 = $models.SteamSearchResult.createFrom;
+const $$createType93 = $Create.Array($$createType92);
+const $$createType94 = metadata$0.SteamCandidate.createFrom;
+const $$createType95 = $Create.Array($$createType94);
+const $$createType96 = $Create.Map($Create.Any, $Create.Any);
+const $$createType97 = $Create.Array($$createType96);
+const $$createType98 = community$0.StreamSessionDTO.createFrom;
+const $$createType99 = $Create.Nullable($$createType98);
+const $$createType100 = $models.SourceSyncItemReport.createFrom;
+const $$createType101 = $Create.Nullable($$createType100);
+const $$createType102 = $models.SourceSyncReport.createFrom;
+const $$createType103 = $Create.Nullable($$createType102);
+const $$createType104 = $models.ConnectionTestResult.createFrom;
+const $$createType105 = community$0.SignalTestResult.createFrom;

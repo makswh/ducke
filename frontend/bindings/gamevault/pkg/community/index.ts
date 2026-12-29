@@ -7,9 +7,12 @@ export {
     CommunityStatus,
     CreateRoomRequest,
     CreateShareRequest,
+    ExternalPlayerDTO,
     FileInspection,
     FileRiskLevel,
+    FolderInspectionDTO,
     IndexTaskDTO,
+    MediaSearchResult,
     MetadataP2PStats,
     PendingTransferDTO,
     RoomLeaveCheckDTO,
@@ -19,6 +22,9 @@ export {
     ShareFileEntry,
     SharedFolderManifest,
     SignalTestResult,
+    StreamFileDTO,
+    StreamSessionDTO,
+    StreamSubtitleDTO,
     UpdateShareRequest,
     UploadSessionDTO
 } from "./models.js";

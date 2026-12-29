@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	smCxIcon     = 11
+	smCyIcon     = 12
 	smCxSmIcon   = 49
 	smCySmIcon   = 50
 	imageIcon    = 1
@@ -161,6 +163,53 @@ func loadTrayIcon(ico []byte) (hIcon uintptr, owned bool) {
 	// Fallback 2: system default application icon
 	h, _, _ := procLoadIconW.Call(0, uintptr(idiAppIcon))
 	return h, false
+}
+
+func loadWindowIcon(ico []byte, cxMetric, cyMetric uintptr, fallbackSize int) (hIcon uintptr, owned bool) {
+	cxRet, _, _ := procGetSystemMetrics.Call(cxMetric)
+	cyRet, _, _ := procGetSystemMetrics.Call(cyMetric)
+	cx := int(cxRet)
+	cy := int(cyRet)
+	if cx <= 0 {
+		cx = fallbackSize
+	}
+	if cy <= 0 {
+		cy = cx
+	}
+
+	// Primary: embedded executable icon resource (Wails default AppIconID = 3)
+	hMod, _, _ := procGetModuleHandleW.Call(0)
+	if hMod != 0 {
+		h, _, _ := procLoadImageW.Call(
+			hMod,
+			uintptr(wailsIconID),
+			imageIcon,
+			uintptr(cx),
+			uintptr(cy),
+			lrShared,
+		)
+		if h != 0 {
+			return h, false
+		}
+	}
+
+	// Fallback: embedded .ico bytes (works in `go run` or builds without .syso)
+	if img, ok := selectBestICOImage(ico, cx); ok && len(img) > 0 {
+		h, _, _ := procCreateIconFromResourceEx.Call(
+			uintptr(unsafe.Pointer(&img[0])),
+			uintptr(len(img)),
+			1, // fIcon = TRUE
+			lrDefaultVer,
+			uintptr(cx),
+			uintptr(cy),
+			0,
+		)
+		if h != 0 {
+			return h, true
+		}
+	}
+
+	return 0, false
 }
 
 func destroyOwnedIcon(hIcon uintptr) {

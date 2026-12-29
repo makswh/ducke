@@ -429,6 +429,28 @@ func (sc *SignalClient) JoinRoom(rendezvousID string) error {
 	return nil
 }
 
+// RefreshRoomPeers re-sends join_room to refresh neighbor sampling in large rooms (> 40 peers).
+func (sc *SignalClient) RefreshRoomPeers(rendezvousID string) error {
+	sc.roomsMu.RLock()
+	_, joined := sc.rooms[rendezvousID]
+	sc.roomsMu.RUnlock()
+	if !joined {
+		return errors.New("room not joined")
+	}
+	return sc.send(signalproto.TypeJoinRoom, "", signalproto.JoinRoomPayload{RendezvousID: rendezvousID})
+}
+
+// ICEExpiringSoon reports whether cached ICE/TURN credentials are missing or expire within d.
+func (sc *SignalClient) ICEExpiringSoon(within time.Duration) bool {
+	sc.iceMu.RLock()
+	exp := sc.iceExpiry
+	sc.iceMu.RUnlock()
+	if exp.IsZero() {
+		return true
+	}
+	return time.Now().Add(within).After(exp)
+}
+
 // LeaveRoom unsubscribes from a rendezvous ID.
 func (sc *SignalClient) LeaveRoom(rendezvousID string) error {
 	sc.roomsMu.Lock()

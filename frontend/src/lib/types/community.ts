@@ -115,6 +115,69 @@ export interface ShareFileEntry {
   blake3: string;
 }
 
+export type ShareCategory =
+  | 'game'
+  | 'software'
+  | 'video'
+  | 'music'
+  | 'books'
+  | 'mods'
+  | 'other';
+
+export interface FolderInspectionDTO {
+  title: string;
+  suggestedCategory: ShareCategory;
+  suggestedCoverPath?: string;
+  suggestedMeta?: Record<string, string>;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface MediaSearchResult {
+  source: string;
+  title: string;
+  subtitle?: string;
+  year?: string;
+  coverUrl?: string;
+  description?: string;
+  appId?: number;
+  meta?: Record<string, string>;
+}
+
+export interface StreamFileDTO {
+  relPath: string;
+  name: string;
+  size: number;
+}
+
+export interface StreamSubtitleDTO {
+  label: string;
+  relPath: string;
+  url: string;
+}
+
+export interface StreamSessionDTO {
+  token: string;
+  shareId: string;
+  roomId: string;
+  title: string;
+  relPath: string;
+  fileName: string;
+  streamUrl: string;
+  mimeType: string;
+  fileSize: number;
+  isLocal: boolean;
+  downloadId?: string;
+  videos: StreamFileDTO[];
+  subtitles: StreamSubtitleDTO[];
+}
+
+export interface ExternalPlayerDTO {
+  id: string;
+  name: string;
+  path?: string;
+}
+
 export interface ShareDTO {
   shareId: string;
   roomId: string;
@@ -125,6 +188,8 @@ export interface ShareDTO {
   description: string;
   version: string;
   tags: string[];
+  category?: ShareCategory;
+  meta?: Record<string, string>;
   steamAppId: number;
   customCoverHash?: string;
   steamCapsuleUrl?: string;
