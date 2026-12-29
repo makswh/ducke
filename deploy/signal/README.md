@@ -47,9 +47,38 @@
 
 ---
 
-## Способ 1: Docker Compose + Caddy (авто-TLS `wss://`)
+## Способ 1: Быстрая установка в 1 команду (Linux VPS, рекомендуется)
 
-Самый быстрый способ для продакшена:
+Скрипт [install.sh](install.sh) сам проверит систему, скачает актуальные исходники `ducke-signal`, при необходимости подтянет временный Go toolchain, соберёт статический бинарник, настроит `systemd`-сервис (и автоматический HTTPS/WSS через Caddy при указании домена), откроет нужные порты в активном файерволе и проверит `/healthz`.
+
+**Интерактивная установка (задаст 2–3 простых вопроса):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/makswh/ducke/main/deploy/signal/install.sh | sudo bash
+```
+
+**Автоматическая установка без вопросов:**
+```bash
+# По домену с автоматическим HTTPS/WSS (wss://signal.example.com/ws):
+curl -fsSL https://raw.githubusercontent.com/makswh/ducke/main/deploy/signal/install.sh | sudo bash -s -- --domain signal.example.com --yes
+
+# С доменом и встроенным TURN-релеем (только текст при Symmetric NAT, лимит 32 КБ/с):
+curl -fsSL https://raw.githubusercontent.com/makswh/ducke/main/deploy/signal/install.sh | sudo bash -s -- --domain signal.example.com --turn --yes
+```
+
+**Обновление и удаление:**
+```bash
+# Обновить только бинарник (конфиг и Caddy сохраняются):
+curl -fsSL https://raw.githubusercontent.com/makswh/ducke/main/deploy/signal/install.sh | sudo bash -s -- --update
+
+# Полностью удалить сервис, бинарник и конфиг:
+curl -fsSL https://raw.githubusercontent.com/makswh/ducke/main/deploy/signal/install.sh | sudo bash -s -- --uninstall
+```
+
+---
+
+## Способ 2: Docker Compose + Caddy (авто-TLS `wss://`)
+
+Самый быстрый способ для продакшена в Docker:
 
 1. Направьте A-запись домена (например, `signal.example.com`) на IP вашего VPS.
 2. Перейдите в `deploy/signal/`, укажите ваш домен в `Caddyfile`:
@@ -73,7 +102,7 @@
 
 ---
 
-## Способ 2: Голый Linux VPS (`systemd` + Nginx + Certbot)
+## Способ 3: Голый Linux VPS вручную (`systemd` + Nginx + Certbot)
 
 Подходит, если Docker не используется — потребляет меньше 15 МБ RAM.
 
@@ -113,7 +142,7 @@
 
 ---
 
-## Способ 3: Локальный запуск на Windows
+## Способ 4: Локальный запуск на Windows
 
 ```powershell
 .\build\signal\ducke-signal-windows-amd64.exe --listen 127.0.0.1:8080 --enable-turn=false
