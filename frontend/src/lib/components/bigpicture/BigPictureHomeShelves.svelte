@@ -2,54 +2,48 @@
   import { onMount, onDestroy } from 'svelte';
   import {
     Play,
-    DownloadSimple as Download,
-    Folder,
-    GameController as Gamepad2,
-    Image as ImageIcon,
-    SpeakerHigh as Volume2,
-    Info,
+    DownloadSimple,
     Star,
-    DotsThree as MoreHorizontal,
-    ArrowsClockwise as RefreshCw
+    FolderOpen,
+    SquaresFour,
+    GameController,
+    HardDrive,
+    Users,
+    X
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
-  import { bpPreferences } from '../../stores/bpPreferences.svelte';
-  import BigPictureOptionWheel, { type WheelOption } from './BigPictureOptionWheel.svelte';
-  import BigPictureMediaPlayer from './shared/BigPictureMediaPlayer.svelte';
-  import BigPictureLightbox from './shared/BigPictureLightbox.svelte';
-  import { cleanCanonicalKey } from '../../utils/gameDeduplication';
+  import { getGlyphLabel } from '../../navigation/controllerGlyphs';
+  import { inputStore } from '../../navigation/inputStore.svelte';
+  import { communityStore } from '../../stores/community.svelte';
   import {
     buildCatalogIndex,
     enrichFavoriteEntity,
     mergeCatalogPools
   } from '../../utils/catalogLookup';
+  import { getGameAddedTime } from '../../utils/dateUtils';
   import {
     getInitials,
     getHeroBackdropUrl,
-    getSteamLogoUrl,
     getVerticalCoverUrl,
+    handlePortraitCoverError,
     formatReleaseYear,
     formatSteamRatingText,
-    getRatingColor,
     sanitizeMediaUrl
   } from '../../utils/mediaUtils';
   import { getDisplayTitle } from '../../utils/titleUtils';
+  import { formatBytesRu } from '../../utils/downloadFormatters';
   import {
     GetFavorites,
     SetFavoriteStatus,
     RemoveFromFavorites,
     GetDownloadHistory,
     LaunchGameByGameID,
-    OpenGameFolder,
-    GetGameDetails,
-    GetGameMovies,
-    EnrichGameNow
+    OpenGameFolder
   } from '../../../../bindings/gamevault/app';
   import { EventsOn } from '../../wails/runtime';
-  import type { SteamMovie } from '../../types/game';
 
-  type HomeFilter = 'all' | 'installed' | 'favorites' | 'catalog' | 'torrents';
+  type LowerTab = 'new' | 'favorites' | 'community' | 'downloads';
 
   let {
     games = [] as any[],
@@ -59,12 +53,13 @@
     hasFtpServers = false,
     hasTorrentSources = false,
     downloadPath = 'C:\\Ducke',
-    onSelectGame = (() => {}) as (game: any) => void,
-    onStartDownload = (() => {}) as (gameId: number, targetPath: string) => void,
-    onGoToCatalog = (() => {}) as () => void,
-    onGoToTorrents = (() => {}) as () => void,
-    onGoToFavorites = (() => {}) as () => void,
-    onGoToDownloads = (() => {}) as () => void
+    onSelectGame = (_game: any) => {},
+    onStartDownload = (_gameId: number, _targetPath: string) => {},
+    onGoToCatalog = () => {},
+    onGoToTorrents = () => {},
+    onGoToFavorites = () => {},
+    onGoToDownloads = () => {},
+    onGoToCommunity = () => {}
   }: {
     games?: any[];
     torrentGames?: any[];
@@ -79,6 +74,7 @@
     onGoToTorrents?: () => void;
     onGoToFavorites?: () => void;
     onGoToDownloads?: () => void;
+    onGoToCommunity?: () => void;
   } = $props();
 
   let favorites = $state<any[]>([]);
@@ -87,24 +83,101 @@
     propDownloadHistory && propDownloadHistory.length > 0 ? propDownloadHistory : localDownloadHistory
   );
 
-  let selectedFilter = $state<HomeFilter>('all');
-  let focusedIndex = $state<number>(0);
+  let focusedGame = $state<any | null>(null);
+  let activeLowerTab = $state<LowerTab>('new');
+  let brokenCovers = $state<Record<string, boolean>>({});
+  let isActionSheetOpen = $state<boolean>(false);
   let isMounted = true;
 
-  const WINDOW_BEFORE = 8;
-  const WINDOW_AFTER = 20;
-  const CARD_STEP_PX = 152;
+  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
+  let unifiedPool = $derived.by(() => mergeCatalogPools(games, torrentGames));
 
-  let mediaPlayerRef: any = $state(null);
-  let isTheaterMode = $state<boolean>(false);
-  let hasFocusedMedia = $state<boolean>(false);
-  let lightboxIndex = $state<number>(-1);
-  let isActionMenuOpen = $state<boolean>(false);
+  let installedGameIds = $derived.by(() => {
+    const map = new Map<number, string>();
+    for (const r of downloadHistory || []) {
+      if (r && r.status === 'completed' && r.gameId > 0 && r.localPath) {
+        map.set(r.gameId, r.localPath);
+      }
+    }
+    return map;
+  });
 
-  let logoFailedMap = $state<Record<number, boolean>>({});
-  let brokenCovers = $state<Record<string, boolean>>({});
-  let stripContainerEl: HTMLDivElement | null = $state(null);
-  let cardRefs = $state<Record<number, HTMLButtonElement | null>>({});
+  let favoriteIds = $derived.by(() => {
+    const set = new Set<number>();
+    for (const f of favorites || []) {
+      const id = Number(f?.gameId || f?.game?.id || f?.id || 0);
+      if (id > 0) set.add(id);
+    }
+    return set;
+  });
+
+  let enrichedFavorites = $derived.by(() =>
+    (favorites || []).map((f) => enrichFavoriteEntity(f, catalogIndex)).slice(0, 20)
+  );
+
+  let recentGames = $derived.by(() => {
+    const out: any[] = [];
+    const seen = new Set<number>();
+    const push = (g: any) => {
+      if (!g) return;
+      const id = Number(g.id || 0);
+      if (id > 0 && seen.has(id)) return;
+      if (id > 0) seen.add(id);
+      out.push(g);
+    };
+
+    const completed = [...(downloadHistory || [])]
+      .filter((r) => r && r.status === 'completed' && r.gameId > 0)
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    for (const rec of completed) {
+      const g = catalogIndex.byId.get(rec.gameId);
+      if (g) push(g);
+    }
+    for (const f of enrichedFavorites) {
+      push(f);
+    }
+    if (out.length < 10) {
+      const newest = [...unifiedPool].sort((a, b) => getGameAddedTime(b) - getGameAddedTime(a));
+      for (const g of newest) {
+        push(g);
+        if (out.length >= 12) break;
+      }
+    }
+    return out.slice(0, 12);
+  });
+
+  let newestCatalog = $derived.by(() =>
+    [...unifiedPool].sort((a, b) => getGameAddedTime(b) - getGameAddedTime(a)).slice(0, 18)
+  );
+
+  let communityShares = $derived.by(() => {
+    const list = communityStore.allShares.length > 0 ? communityStore.allShares : communityStore.roomShares;
+    return list.slice(0, 12);
+  });
+
+  let activeGameDownloads = $derived(
+    (activeDownloads || []).filter(
+      (d) => d && d.status !== 'completed' && d.status !== 'cancelled'
+    )
+  );
+
+  let heroGame = $derived(focusedGame || recentGames[0] || newestCatalog[0] || null);
+  let heroTitle = $derived(heroGame ? getDisplayTitle(heroGame) || heroGame.rawName || 'Игра' : '');
+  let heroBackdrop = $derived(heroGame ? getHeroBackdropUrl(heroGame) : '');
+  let heroYear = $derived(heroGame ? formatReleaseYear(heroGame.releaseDate) : '');
+  let heroRating = $derived(
+    heroGame && heroGame.reviewPercent > 0 ? formatSteamRatingText(heroGame.reviewPercent) : ''
+  );
+  let heroInstalledPath = $derived(heroGame ? installedGameIds.get(Number(heroGame.id || 0)) || '' : '');
+  let heroIsFavorite = $derived(heroGame ? favoriteIds.has(Number(heroGame.id || 0)) : false);
+
+  let lowerTabs = $derived.by<{ id: LowerTab; label: string }[]>(() => {
+    const tabs: { id: LowerTab; label: string }[] = [{ id: 'new', label: 'Новинки' }];
+    if (enrichedFavorites.length > 0) tabs.push({ id: 'favorites', label: 'Избранное' });
+    if (communityShares.length > 0) tabs.push({ id: 'community', label: 'Сообщество' });
+    if (activeGameDownloads.length > 0) tabs.push({ id: 'downloads', label: `Загрузки (${activeGameDownloads.length})` });
+    return tabs;
+  });
 
   async function loadData() {
     try {
@@ -116,951 +189,549 @@
         favorites = Array.isArray(favRes) ? favRes : [];
         localDownloadHistory = Array.isArray(histRes) ? histRes : [];
       }
-    } catch (e) {
-      console.error('Failed to load home shelves data:', e);
+    } catch {
+      // ignore
     }
   }
 
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
-
-  let normalizedFavorites = $derived.by<any[]>(() => {
-    if (!Array.isArray(favorites) || favorites.length === 0) return [];
-    return favorites.filter(Boolean).map((item) => ({
-      ...enrichFavoriteEntity(item, catalogIndex),
-      isFavorite: true
-    }));
-  });
-
-  let installedData = $derived.by(() => {
-    const ids = new Set<number>();
-    const titles = new Set<string>();
-    for (const h of downloadHistory || []) {
-      if (h && (h.status === 'completed' || h.isInstalled)) {
-        if (h.gameId) ids.add(Number(h.gameId));
-        if (h.steamAppId) ids.add(Number(h.steamAppId));
-        if (h.gameTitle) titles.add(h.gameTitle.toLowerCase().trim());
-      }
-    }
-    return { ids, titles };
-  });
-
-  let activeDownloadingMap = $derived.by(() => {
-    const map = new Map<number, any>();
-    for (const d of activeDownloads || []) {
-      if (d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued') && d.gameId) {
-        map.set(Number(d.gameId), d);
-      }
-    }
-    return map;
-  });
-
-  let favoriteData = $derived.by(() => {
-    const ids = new Set<number>();
-    const titles = new Set<string>();
-    const add = (g: any) => {
-      if (!g) return;
-      if (g.id) ids.add(Number(g.id));
-      if (g.gameId) ids.add(Number(g.gameId));
-      if (g.steamAppId) ids.add(Number(g.steamAppId));
-      if (g.cleanTitle) titles.add(g.cleanTitle.toLowerCase().trim());
-      if (g.steamTitle && !/^Steam App \d+$/i.test(g.steamTitle)) titles.add(g.steamTitle.toLowerCase().trim());
-    };
-    for (const f of normalizedFavorites) {
-      add(f);
-      if (Array.isArray(f.variants)) f.variants.forEach(add);
-    }
-    for (const raw of favorites || []) {
-      add(raw);
-      add(raw?.game);
-    }
-    return { ids, titles };
-  });
-
-  function checkMatchesSet(g: any, setObj: { ids: Set<number>; titles: Set<string> }, includeDownloading = false): boolean {
-    if (!g) return false;
-    const gId = Number(g.id);
-    if (setObj.ids.has(gId) || (g.steamAppId && setObj.ids.has(Number(g.steamAppId)))) return true;
-    if (includeDownloading && activeDownloadingMap.has(gId)) return true;
-    if (g.cleanTitle && setObj.titles.has(g.cleanTitle.toLowerCase().trim())) return true;
-    if (Array.isArray(g.variants)) {
-      for (const v of g.variants) {
-        const vId = Number(v.id);
-        if (setObj.ids.has(vId) || (v.steamAppId && setObj.ids.has(Number(v.steamAppId)))) return true;
-        if (includeDownloading && activeDownloadingMap.has(vId)) return true;
-        if (v.cleanTitle && setObj.titles.has(v.cleanTitle.toLowerCase().trim())) return true;
-      }
-    }
-    return false;
+  function coverForWide(g: any): string {
+    return sanitizeMediaUrl(g?.headerImage || g?.backgroundImage || getVerticalCoverUrl(g));
   }
 
-  let checkGameInstalled = (g: any) => checkMatchesSet(g, installedData, true);
-  let checkGameFavorite = (g: any) => checkMatchesSet(g, favoriteData, false);
-
-  function getCanonicalKey(g: any): string {
-    if (!g) return '';
-    if (g.steamAppId && Number(g.steamAppId) > 0) return `appid:${g.steamAppId}`;
-    const key = g.canonicalKey || cleanCanonicalKey(g.cleanTitle || g.rawName || g.steamTitle || '');
-    return key ? `title:${key}` : `id:${g.id}`;
+  function coverForPortrait(g: any): string {
+    return sanitizeMediaUrl(getVerticalCoverUrl(g) || g?.headerImage);
   }
 
-  let catalogPool = $derived.by(() => mergeCatalogPools(games, torrentGames));
-
-  let baseAllGames = $derived.by(() => {
-    if (normalizedFavorites.length === 0) return catalogPool;
-    const existingKeys = new Set<string>();
-    for (const g of catalogPool) {
-      const k = getCanonicalKey(g);
-      if (k) existingKeys.add(k);
+  function shareCover(s: any): string {
+    if (s?.customCoverHash && communityStore.mediaCache[s.customCoverHash]) {
+      return communityStore.mediaCache[s.customCoverHash];
     }
-    const extraFavs = normalizedFavorites.filter((f) => {
-      const k = getCanonicalKey(f);
-      if (!k || existingKeys.has(k)) return false;
-      existingKeys.add(k);
-      return true;
-    });
-    return extraFavs.length > 0 ? [...extraFavs, ...catalogPool] : catalogPool;
-  });
-
-  function dedupeByKey(list: any[]): any[] {
-    const out: any[] = [];
-    const seen = new Set<string>();
-    for (const g of list) {
-      const k = getCanonicalKey(g);
-      if (k && !seen.has(k)) {
-        seen.add(k);
-        out.push(g);
-      }
-    }
-    return out;
+    if (s?.steamHeaderUrl) return s.steamHeaderUrl;
+    if (s?.steamAppId > 0) return `https://cdn.akamai.steamstatic.com/steam/apps/${s.steamAppId}/header.jpg`;
+    return '';
   }
 
-  let filteredGames = $derived.by(() => {
-    const all = baseAllGames;
-
-    if (selectedFilter === 'installed') {
-      const direct = dedupeByKey(all.filter(checkGameInstalled));
-      if (direct.length > 0) return direct;
-      const seenKeys = new Set<string>();
-      const histList: any[] = [];
-      for (const h of downloadHistory || []) {
-        if (h && (h.status === 'completed' || h.isInstalled)) {
-          const gId = Number(h.gameId || 0);
-          const sId = Number(h.steamAppId || 0);
-          const titleKey = cleanCanonicalKey(h.gameTitle || '');
-          const key = sId ? `appid:${sId}` : titleKey ? `title:${titleKey}` : `id:${gId}`;
-          if (key && !seenKeys.has(key)) {
-            seenKeys.add(key);
-            const found = all.find(
-              (g) => (gId && Number(g.id) === gId) || (sId && Number(g.steamAppId) === sId) || (titleKey && cleanCanonicalKey(g.cleanTitle) === titleKey)
-            );
-            histList.push(
-              found || {
-                id: gId || Date.now(),
-                cleanTitle: h.gameTitle || 'Установленная игра',
-                rawName: h.gameTitle || '',
-                isInstalled: true,
-                sourceType: 'installed'
-              }
-            );
-          }
-        }
-      }
-      return histList;
-    }
-
-    if (selectedFilter === 'favorites') {
-      const inPool = dedupeByKey(all.filter(checkGameFavorite));
-      return inPool.length > 0 ? inPool : dedupeByKey(normalizedFavorites);
-    }
-
-    if (selectedFilter === 'catalog') {
-      return dedupeByKey((games || []).filter((g) => g && g.sourceType !== 'torrent'));
-    }
-
-    if (selectedFilter === 'torrents') {
-      const raw = (torrentGames || []).length > 0 ? torrentGames : all.filter((g) => g && g.sourceType === 'torrent');
-      return dedupeByKey(raw);
-    }
-
-    // Default 'all': installed first, then favorites, then rest
-    const seenKeys = new Set<string>();
-    const installedList: any[] = [];
-    const favoritesList: any[] = [];
-    const othersList: any[] = [];
-
-    for (const g of all) {
-      const k = getCanonicalKey(g);
-      if (k && !seenKeys.has(k) && checkGameInstalled(g)) {
-        seenKeys.add(k);
-        installedList.push(g);
-      }
-    }
-    for (const g of all) {
-      const k = getCanonicalKey(g);
-      if (k && !seenKeys.has(k) && checkGameFavorite(g)) {
-        seenKeys.add(k);
-        favoritesList.push(g);
-      }
-    }
-    for (const g of all) {
-      const k = getCanonicalKey(g);
-      if (k && !seenKeys.has(k)) {
-        seenKeys.add(k);
-        othersList.push(g);
-      }
-    }
-    return [...installedList, ...favoritesList, ...othersList];
-  });
-
-  let installedCount = $derived(dedupeByKey(baseAllGames.filter(checkGameInstalled)).length);
-  let favoriteCount = $derived(dedupeByKey(baseAllGames.filter(checkGameFavorite)).length);
-
-  let windowStart = $derived(Math.max(0, focusedIndex - WINDOW_BEFORE));
-  let windowEnd = $derived(Math.min(filteredGames.length, focusedIndex + WINDOW_AFTER + 1));
-  let visibleWindow = $derived(filteredGames.slice(windowStart, windowEnd));
-  let spacerLeftWidth = $derived(windowStart * CARD_STEP_PX);
-  let spacerRightWidth = $derived((filteredGames.length - windowEnd) * CARD_STEP_PX);
-
-  $effect(() => {
-    if (focusedIndex >= filteredGames.length) {
-      focusedIndex = Math.max(0, filteredGames.length - 1);
-    }
-  });
-
-  // Details & priority enrichment
-  let focusedGame = $derived(filteredGames[focusedIndex] || null);
-  let enrichedOverrides = $state<Record<number, any>>({});
-  let effectiveFocusedGame = $derived.by(() => {
-    if (!focusedGame) return null;
-    const ov = enrichedOverrides[focusedGame.id];
-    return ov ? { ...focusedGame, ...ov } : focusedGame;
-  });
-
-  let displayTitle = $derived(getDisplayTitle(effectiveFocusedGame) || effectiveFocusedGame?.rawName || '');
-  let enrichingGameIds = new Set<number>();
-  let isEnrichingCurrentGame = $state<boolean>(false);
-
-  const detailsCache = new Map<number, { movies: SteamMovie[]; screenshots: string[] }>();
-  let currentDetails = $state<{ movies: SteamMovie[]; screenshots: string[] } | null>(null);
-  let detailsSeq = 0;
-  let detailsTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function triggerEnrichmentIfNeeded(g: any, curId: number, seq: number) {
-    const hasRich = !!(
-      (g.screenshots && g.screenshots.length > 0) ||
-      (g.movies && g.movies.length > 0) ||
-      g.shortDescription ||
-      g.detailedDescription ||
-      (g.genres && g.genres.length > 0)
-    );
-    if (hasRich) {
-      isEnrichingCurrentGame = false;
-      return;
-    }
-    if (enrichingGameIds.has(curId)) {
-      isEnrichingCurrentGame = true;
-      return;
-    }
-    enrichingGameIds.add(curId);
-    isEnrichingCurrentGame = true;
-
-    EnrichGameNow(curId)
-      .then((enriched: any) => {
-        enrichingGameIds.delete(curId);
-        if (!isMounted || seq !== detailsSeq) return;
-        isEnrichingCurrentGame = false;
-        if (enriched) {
-          enrichedOverrides[curId] = enriched;
-          const entry = {
-            movies: enriched.movies?.length ? enriched.movies : currentDetails?.movies || [],
-            screenshots: enriched.screenshots?.length ? enriched.screenshots : currentDetails?.screenshots || []
-          };
-          detailsCache.set(curId, entry);
-          currentDetails = entry;
-        }
-      })
-      .catch(() => {
-        enrichingGameIds.delete(curId);
-        if (!isMounted || seq !== detailsSeq) isEnrichingCurrentGame = false;
-      });
+  function goToLibrary() {
+    if (hasFtpServers) onGoToCatalog();
+    else if (hasTorrentSources) onGoToTorrents();
+    else onGoToFavorites();
   }
 
-  $effect(() => {
-    const curGame = focusedGame;
-    if (detailsTimer) clearTimeout(detailsTimer);
-
-    if (!curGame) {
-      currentDetails = null;
-      isEnrichingCurrentGame = false;
-      return;
-    }
-
-    const curId = curGame.id;
-    if (detailsCache.has(curId)) {
-      const cached = detailsCache.get(curId)!;
-      currentDetails = cached;
-      triggerEnrichmentIfNeeded({ ...curGame, ...(enrichedOverrides[curId] || {}), ...cached }, curId, detailsSeq);
-      return;
-    }
-
-    detailsTimer = setTimeout(() => {
-      const seq = ++detailsSeq;
-      GetGameDetails(curId)
-        .then(async (details: any) => {
-          if (!isMounted || seq !== detailsSeq) return;
-          let movies: SteamMovie[] = (details && details.movies) || [];
-          const screenshots: string[] = (details && details.screenshots) || [];
-          if (details) enrichedOverrides[curId] = { ...curGame, ...details };
-
-          if ((!movies || movies.length === 0) && curGame.steamAppId > 0) {
-            try {
-              const fresh = await GetGameMovies(curGame.steamAppId);
-              if (fresh && fresh.length > 0) movies = fresh;
-            } catch {}
-          }
-          if (!isMounted || seq !== detailsSeq) return;
-
-          const entry = { movies: movies || [], screenshots: screenshots || [] };
-          detailsCache.set(curId, entry);
-          currentDetails = entry;
-          triggerEnrichmentIfNeeded({ ...curGame, ...(details || {}), ...entry }, curId, seq);
-        })
-        .catch(() => {
-          if (isMounted && seq === detailsSeq) triggerEnrichmentIfNeeded(curGame, curId, seq);
-        });
-    }, 140);
-
-    return () => {
-      if (detailsTimer) clearTimeout(detailsTimer);
-    };
-  });
-
-  let movieList = $derived.by<SteamMovie[]>(() => {
-    const movies = currentDetails?.movies?.length ? currentDetails.movies : effectiveFocusedGame?.movies || [];
-    return Array.isArray(movies) ? movies.filter((m: any) => m && (m.mp4 || m.webm || m.hls)) : [];
-  });
-
-  let gameScreenshots = $derived.by<string[]>(() => {
-    const sc = currentDetails?.screenshots?.length ? currentDetails.screenshots : effectiveFocusedGame?.screenshots || [];
-    return Array.isArray(sc) ? sc.filter((s: any) => typeof s === 'string' && s.trim() !== '').slice(0, 8) : [];
-  });
-
-  let currentBackdropUrl = $derived(
-    getHeroBackdropUrl(effectiveFocusedGame, { brokenMap: brokenCovers })
-  );
-
-  let isFocusedInstalled = $derived(effectiveFocusedGame ? checkGameInstalled(effectiveFocusedGame) : false);
-  let focusedDownload = $derived(effectiveFocusedGame ? activeDownloadingMap.get(Number(effectiveFocusedGame.id)) : null);
-  let isFocusedFavorite = $derived(effectiveFocusedGame ? checkGameFavorite(effectiveFocusedGame) : false);
-
-  function scrollToCard(index: number) {
-    requestAnimationFrame(() => {
-      cardRefs[index]?.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
-    });
-  }
-
-  function moveFocus(delta: number) {
-    if (filteredGames.length === 0) return;
-    if (isActionMenuOpen) isActionMenuOpen = false;
-    sound.playMove();
-    const next = Math.max(0, Math.min(filteredGames.length - 1, focusedIndex + delta));
-    if (next !== focusedIndex) {
-      focusedIndex = next;
-      scrollToCard(next);
-    }
-  }
-
-  function setFocus(index: number) {
-    if (index >= 0 && index < filteredGames.length) {
-      if (focusedIndex !== index) {
-        sound.playMove();
-        focusedIndex = index;
-      }
-      scrollToCard(index);
-    }
-  }
-
-  function switchFilter(filter: HomeFilter) {
-    if (selectedFilter === filter) return;
-    if (isActionMenuOpen) isActionMenuOpen = false;
-    sound.playTab();
-    selectedFilter = filter;
-    focusedIndex = 0;
-    if (stripContainerEl) stripContainerEl.scrollLeft = 0;
-    scrollToCard(0);
-  }
-
-  async function handlePrimaryAction() {
-    if (!effectiveFocusedGame) return;
+  async function toggleFavorite(game: any) {
+    const id = Number(game?.id || 0);
+    if (!id) return;
     sound.playSelect();
-    if (isFocusedInstalled) {
-      await LaunchGameByGameID(effectiveFocusedGame.id);
-    } else if (focusedDownload) {
-      onGoToDownloads();
-    } else {
-      onSelectGame(effectiveFocusedGame);
+    try {
+      if (favoriteIds.has(id)) await RemoveFromFavorites(id);
+      else await SetFavoriteStatus(id, 'planned');
+      await loadData();
+    } catch {
+      // ignore
     }
   }
 
-  async function handleSecondaryAction() {
-    if (!effectiveFocusedGame) return;
-    sound.playSelect();
-    if (isFocusedInstalled) {
-      await OpenGameFolder(effectiveFocusedGame.id);
-    } else {
-      onStartDownload(effectiveFocusedGame.id, downloadPath);
+  function openActionSheet() {
+    if (!heroGame) return;
+    isActionSheetOpen = true;
+    window.dispatchEvent(new CustomEvent('app:modal-opened'));
+  }
+
+  function closeActionSheet() {
+    isActionSheetOpen = false;
+    window.dispatchEvent(new CustomEvent('app:modal-closed'));
+  }
+
+  async function handlePrimaryAction(game: any) {
+    const id = Number(game?.id || 0);
+    if (!id) {
+      onSelectGame(game);
+      return;
     }
-  }
-
-  async function handleToggleFavorite() {
-    if (!effectiveFocusedGame) return;
-    sound.playFocus();
-    const isFav = checkGameFavorite(effectiveFocusedGame);
-    const targetId = Number(effectiveFocusedGame.id);
-    if (isFav) {
-      await RemoveFromFavorites(targetId);
-      favorites = (favorites || []).filter((f: any) => {
-        const fId = Number(f.gameId || f.id || f.game?.id);
-        const fTitle = (f.cleanTitle || f.game?.cleanTitle || '').toLowerCase().trim();
-        const curTitle = (displayTitle || '').toLowerCase().trim();
-        return fId !== targetId && (fTitle === '' || curTitle === '' || fTitle !== curTitle);
-      });
-    } else {
-      await SetFavoriteStatus(targetId, 'planned');
-      favorites = [...(favorites || []), { gameId: targetId, status: 'planned', game: effectiveFocusedGame }];
-    }
-  }
-
-  function toggleActionMenu() {
-    isActionMenuOpen = !isActionMenuOpen;
-  }
-
-  function closeActionMenu() {
-    if (!isActionMenuOpen) return;
-    isActionMenuOpen = false;
-    setTimeout(() => {
-      const targetBtn = (document.querySelector('button[title*="Дополнительные действия"]') || cardRefs[focusedIndex]) as HTMLElement | null;
-      if (targetBtn) gamepad.setFocus(targetBtn);
-    }, 40);
-  }
-
-  let wheelItems = $derived.by<WheelOption[]>(() => {
-    if (!effectiveFocusedGame) return [];
-    const list: WheelOption[] = [
-      {
-        id: 'game-page',
-        label: 'Страница игры',
-        icon: Info,
-        onSelect: () => {
-          closeActionMenu();
-          onSelectGame(effectiveFocusedGame);
-        }
-      },
-      isFocusedInstalled
-        ? {
-            id: 'open-folder',
-            label: 'Открыть папку с игрой',
-            icon: Folder,
-            onSelect: () => {
-              closeActionMenu();
-              handleSecondaryAction();
-            }
-          }
-        : {
-            id: 'download',
-            label: 'Скачать игру',
-            icon: Download,
-            onSelect: () => {
-              closeActionMenu();
-              handleSecondaryAction();
-            }
-          },
-      {
-        id: 'favorite',
-        label: isFocusedFavorite ? 'Удалить из избранного' : 'Добавить в избранное',
-        icon: Star,
-        danger: isFocusedFavorite,
-        onSelect: () => {
-          closeActionMenu();
-          handleToggleFavorite();
-        }
+    const localPath = installedGameIds.get(id);
+    if (localPath) {
+      try {
+        await LaunchGameByGameID(id);
+      } catch {
+        onSelectGame(game);
       }
-    ];
-
-    if (movieList.length > 0) {
-      list.push({
-        id: 'trailer',
-        label: 'Смотреть трейлер',
-        icon: Volume2,
-        onSelect: () => {
-          closeActionMenu();
-          mediaPlayerRef?.enterTheater(0);
-        }
-      });
+    } else {
+      onStartDownload(id, downloadPath);
     }
-
-    if (gameScreenshots.length > 0) {
-      list.push({
-        id: 'screenshots',
-        label: 'Скриншоты игры',
-        icon: ImageIcon,
-        onSelect: () => {
-          closeActionMenu();
-          lightboxIndex = 0;
-        }
-      });
-    }
-
-    return list;
-  });
+  }
 
   onMount(() => {
-    loadData();
+    isMounted = true;
+    void loadData();
+    void communityStore.init().then(() => {
+      if (communityStore.rooms.length > 0 && !communityStore.activeRoomId) {
+        void communityStore.selectRoom(communityStore.rooms[0].roomId);
+      }
+    });
 
     const unsubFav = EventsOn('favorites:updated', () => {
-      if (isMounted) loadData();
+      if (isMounted) void loadData();
     });
 
-    const unsubEnriched = EventsOn('game:enriched', (enrichedGame: any) => {
-      if (!enrichedGame || !isMounted || !enrichedGame.id) return;
-      enrichedOverrides[enrichedGame.id] = enrichedGame;
-      const cur = focusedGame;
-      if (cur && (cur.id === enrichedGame.id || (cur.steamAppId && cur.steamAppId === enrichedGame.steamAppId))) {
-        if (enrichedGame.movies || enrichedGame.screenshots) {
-          const entry = {
-            movies: enrichedGame.movies?.length ? enrichedGame.movies : currentDetails?.movies || [],
-            screenshots: enrichedGame.screenshots?.length ? enrichedGame.screenshots : currentDetails?.screenshots || []
-          };
-          detailsCache.set(cur.id, entry);
-          currentDetails = entry;
-        }
-      }
-    });
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (gamepad.isModalActive() && !isTheaterMode && lightboxIndex < 0 && !isActionMenuOpen) return;
-
-      if (lightboxIndex >= 0) {
-        if (e.key === 'Escape' || e.key === 'Backspace') {
-          lightboxIndex = -1;
-          e.preventDefault();
-        }
-        return;
-      }
-
-      if (isActionMenuOpen) {
-        if (e.key === 'Escape' || e.key === 'Backspace' || e.code === 'KeyB') {
-          closeActionMenu();
-          e.preventDefault();
-        }
-        return;
-      }
-
-      if (isTheaterMode) {
-        if (e.key === 'ArrowDown' || e.key === 'Escape' || e.key === 'Backspace') {
-          mediaPlayerRef?.exitTheater();
-          e.preventDefault();
-        } else if (e.key === ' ' || e.key === 'Enter') {
-          mediaPlayerRef?.togglePlayPause();
-          e.preventDefault();
-        } else if (e.key === 'm' || e.key === 'M') {
-          mediaPlayerRef?.toggleMute();
-          e.preventDefault();
-        } else if (e.key === 'ArrowRight') {
-          mediaPlayerRef?.nextMedia();
-          e.preventDefault();
-        } else if (e.key === 'ArrowLeft') {
-          mediaPlayerRef?.prevMedia();
-          e.preventDefault();
-        }
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-
-      if (e.key === 'x' || e.key === 'X' || e.key === 'ContextMenu' || e.key === 'o' || e.key === 'O') {
-        toggleActionMenu();
-        e.preventDefault();
-      } else if (e.key === 'ArrowLeft') {
-        moveFocus(-1);
-        e.preventDefault();
-      } else if (e.key === 'ArrowRight') {
-        moveFocus(1);
-        e.preventDefault();
-      } else if (e.key === 'ArrowUp' && hasFocusedMedia) {
-        mediaPlayerRef?.enterTheater(0);
-        e.preventDefault();
-      }
+    const onBtnX = (e: CustomEvent) => {
+      if (gamepad.isModalActive() || !heroGame) return;
+      openActionSheet();
+      e.preventDefault();
     };
-
-    const handleGamepadDir = (e: CustomEvent) => {
-      const dir = e.detail?.dir;
-      if (!dir) return;
-
-      if (isActionMenuOpen) {
-        e.preventDefault();
-        return;
-      }
-
-      if (isTheaterMode) {
-        if (dir === 'DOWN') mediaPlayerRef?.exitTheater();
-        else if (dir === 'RIGHT') mediaPlayerRef?.nextMedia();
-        else if (dir === 'LEFT') mediaPlayerRef?.prevMedia();
-        e.preventDefault();
-        return;
-      }
-
-      if (lightboxIndex >= 0 || gamepad.isModalActive()) return;
-
-      const focusedEl = document.querySelector('.gamepad-focused') as HTMLElement | null;
-      if (focusedEl && stripContainerEl && stripContainerEl.contains(focusedEl)) {
-        if (dir === 'LEFT') {
-          moveFocus(-1);
-          setTimeout(() => cardRefs[focusedIndex] && gamepad.setFocus(cardRefs[focusedIndex]), 15);
-          e.preventDefault();
-        } else if (dir === 'RIGHT') {
-          moveFocus(1);
-          setTimeout(() => cardRefs[focusedIndex] && gamepad.setFocus(cardRefs[focusedIndex]), 15);
-          e.preventDefault();
-        } else if (dir === 'UP' && hasFocusedMedia) {
-          mediaPlayerRef?.enterTheater(0);
-          e.preventDefault();
-        }
-      }
+    const onBtnY = (e: CustomEvent) => {
+      if (gamepad.isModalActive() || !heroGame) return;
+      void toggleFavorite(heroGame);
+      e.preventDefault();
     };
-
-    const handleBtnX = (e: CustomEvent) => {
-      if (gamepad.isModalActive() && !isTheaterMode && !isActionMenuOpen) return;
-      if (isTheaterMode) {
-        mediaPlayerRef?.toggleMute();
-        e.preventDefault();
-      } else if (isActionMenuOpen) {
-        closeActionMenu();
-        e.preventDefault();
-      } else {
-        toggleActionMenu();
-        e.preventDefault();
-      }
+    const onModalClose = (e: Event) => {
+      if (!isActionSheetOpen) return;
+      closeActionSheet();
+      e.preventDefault();
     };
-
-    const handleBtnY = (e: CustomEvent) => {
-      if (isTheaterMode || isActionMenuOpen || lightboxIndex >= 0 || gamepad.isModalActive()) return;
-      handleToggleFavorite();
+    const onSubtabPrev = (e: Event) => {
+      if (gamepad.isModalActive() || lowerTabs.length <= 1) return;
+      const idx = lowerTabs.findIndex((t) => t.id === activeLowerTab);
+      const next = lowerTabs[(Math.max(0, idx) - 1 + lowerTabs.length) % lowerTabs.length];
+      if (next) {
+        sound.playTab();
+        activeLowerTab = next.id;
+      }
+      e.preventDefault();
+    };
+    const onSubtabNext = (e: Event) => {
+      if (gamepad.isModalActive() || lowerTabs.length <= 1) return;
+      const idx = lowerTabs.findIndex((t) => t.id === activeLowerTab);
+      const next = lowerTabs[(Math.max(0, idx) + 1) % lowerTabs.length];
+      if (next) {
+        sound.playTab();
+        activeLowerTab = next.id;
+      }
       e.preventDefault();
     };
 
-    const handleGoBack = (e: CustomEvent) => {
-      if (isActionMenuOpen) {
-        closeActionMenu();
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      } else if (lightboxIndex >= 0) {
-        lightboxIndex = -1;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      } else if (isTheaterMode) {
-        mediaPlayerRef?.exitTheater();
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
-    window.addEventListener('app:btn-x', handleBtnX as EventListener);
-    window.addEventListener('app:btn-y', handleBtnY as EventListener);
-    window.addEventListener('app:go-back', handleGoBack as EventListener, true);
+    window.addEventListener('app:btn-x', onBtnX as EventListener);
+    window.addEventListener('app:btn-y', onBtnY as EventListener);
+    window.addEventListener('app:modal-close', onModalClose);
+    window.addEventListener('app:subtab-prev', onSubtabPrev);
+    window.addEventListener('app:subtab-next', onSubtabNext);
+    setTimeout(() => gamepad.retryFocusZone('grid'), 80);
 
     return () => {
       isMounted = false;
-      if (detailsTimer) clearTimeout(detailsTimer);
       if (typeof unsubFav === 'function') unsubFav();
-      if (typeof unsubEnriched === 'function') unsubEnriched();
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
-      window.removeEventListener('app:btn-x', handleBtnX as EventListener);
-      window.removeEventListener('app:btn-y', handleBtnY as EventListener);
-      window.removeEventListener('app:go-back', handleGoBack as EventListener, true);
+      window.removeEventListener('app:btn-x', onBtnX as EventListener);
+      window.removeEventListener('app:btn-y', onBtnY as EventListener);
+      window.removeEventListener('app:modal-close', onModalClose);
+      window.removeEventListener('app:subtab-prev', onSubtabPrev);
+      window.removeEventListener('app:subtab-next', onSubtabNext);
     };
+  });
+
+  onDestroy(() => {
+    isMounted = false;
   });
 </script>
 
-<div class="w-full h-full flex flex-col relative overflow-hidden bg-canvas select-none text-white">
-  <!-- Shared Ambient & Theater Media Engine -->
-  <BigPictureMediaPlayer
-    bind:this={mediaPlayerRef}
-    gameKey={focusedGame?.id || 0}
-    backdropUrl={currentBackdropUrl}
-    movies={movieList}
-    screenshots={gameScreenshots}
-    ambientEnabled={bpPreferences.ambientTrailersEnabled}
-    pauseBackground={isActionMenuOpen || lightboxIndex >= 0}
-    bind:isTheaterMode
-    onHasMediaChange={(has) => (hasFocusedMedia = has)}
-  />
-
-  <!-- Upper Hero Stage -->
-  <div
-    data-surface="dark"
-    data-nav-zone="detail"
-    class="relative z-10 flex-1 min-h-0 flex flex-col justify-end px-8 sm:px-12 lg:px-16 pt-6 pb-6 overflow-hidden transition-all duration-500 ease-out {isTheaterMode ? 'opacity-0 pointer-events-none -translate-y-4' : 'opacity-100 translate-y-0'}"
-  >
-    {#if effectiveFocusedGame}
-      <div class="w-full flex flex-col justify-end space-y-4 max-w-2xl">
-        {#if isEnrichingCurrentGame}
-          <div class="inline-flex items-center gap-2 text-sky-400 text-xs font-medium w-fit">
-            <RefreshCw class="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-            <span>Поиск метаданных...</span>
-          </div>
-        {/if}
-
-        <div class="min-h-[90px] sm:min-h-[120px] flex items-end">
-          {#if effectiveFocusedGame.steamAppId && !logoFailedMap[effectiveFocusedGame.steamAppId]}
-            <img
-              src={getSteamLogoUrl(effectiveFocusedGame.steamAppId)}
-              alt={displayTitle}
-              class="max-h-24 sm:max-h-32 md:max-h-36 max-w-[320px] sm:max-w-lg object-contain object-left-bottom filter drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)]"
-              onerror={() => {
-                logoFailedMap[effectiveFocusedGame.steamAppId] = true;
-              }}
-            />
-          {:else}
-            <h1 class="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-none line-clamp-2">
-              {displayTitle}
-            </h1>
-          {/if}
-        </div>
-
-        <!-- Clean Flat Meta Line -->
-        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-muted">
-          {#if effectiveFocusedGame.genres && Array.isArray(effectiveFocusedGame.genres) && effectiveFocusedGame.genres.length > 0}
-            <span class="text-white/90">{effectiveFocusedGame.genres.slice(0, 3).join(', ')}</span>
-          {/if}
-
-          {#if formatSteamRatingText(effectiveFocusedGame)}
-            {#if effectiveFocusedGame.genres?.length}
-              <span class="text-white/20 select-none">•</span>
-            {/if}
-            <span class="font-semibold {getRatingColor(effectiveFocusedGame)}">{formatSteamRatingText(effectiveFocusedGame)}</span>
-          {/if}
-
-          {#if formatReleaseYear(effectiveFocusedGame.releaseDate)}
-            <span class="text-white/20 select-none">•</span>
-            <span>{formatReleaseYear(effectiveFocusedGame.releaseDate)}</span>
-          {/if}
-
-          {#if effectiveFocusedGame.sizeDisplay}
-            <span class="text-white/20 select-none">•</span>
-            <span class="font-mono text-subtle">{effectiveFocusedGame.sizeDisplay}</span>
-          {/if}
-
-          {#if isFocusedFavorite}
-            <span class="text-white/20 select-none">•</span>
-            <span class="inline-flex items-center gap-1 text-amber-400">
-              <Star class="w-3.5 h-3.5 fill-amber-400" />
-              <span>В избранном</span>
-            </span>
-          {/if}
-        </div>
-
-        <!-- Actions -->
-        <div class="flex items-center gap-3 pt-2">
-          <button
-            data-nav-item
-            type="button"
-            class="px-7 py-3 rounded-[14px] bg-white text-black font-bold text-sm flex items-center gap-3 hover:bg-slate-100 transition-all cursor-pointer shadow-xl active:scale-95 focus:ring-2 focus:ring-white focus:outline-none"
-            onclick={handlePrimaryAction}
-          >
-            {#if isFocusedInstalled}
-              <Play class="w-4 h-4 fill-black text-black" />
-              <span>Играть</span>
-            {:else if focusedDownload}
-              <Download class="w-4 h-4 stroke-[2.5]" />
-              <span>В загрузки</span>
-            {:else}
-              <Info class="w-4 h-4 fill-black text-black" />
-              <span>Страница игры</span>
-            {/if}
-            <span class="w-5 h-5 rounded-full bg-black/15 text-black text-[10px] font-black flex items-center justify-center">A</span>
-          </button>
-
-          <button
-            data-nav-item
-            type="button"
-            class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-subtle hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
-            onclick={toggleActionMenu}
-            title="Дополнительные действия [X]"
-          >
-            <MoreHorizontal class="w-5 h-5" />
-            <span class="w-5 h-5 rounded-full bg-white/15 text-white text-[10px] font-black flex items-center justify-center">X</span>
-          </button>
-        </div>
-      </div>
-    {:else}
-      <div class="w-full h-full flex items-center justify-center text-[#64748b] text-sm">
-        <span>Нет доступных игр</span>
-      </div>
-    {/if}
-  </div>
-
-  <!-- Quick Category Ribbon + Bottom Horizontal Carousel Strip -->
-  <div
-    data-nav-zone="grid"
-    class="relative z-20 w-full flex-shrink-0 bg-canvas border-t border-white/[0.08] transition-opacity duration-300 ease-out {isTheaterMode ? 'opacity-0 pointer-events-none translate-y-6' : 'opacity-100 translate-y-0'}"
-  >
-    <!-- Flat Quick Shelf Filter Pills -->
-    <div class="px-8 sm:px-12 lg:px-16 pt-3 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        <button
-          data-nav-item
-          type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'all' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-          onclick={() => switchFilter('all')}
-        >
-          Все игры
-        </button>
-        <button
-          data-nav-item
-          type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'installed' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-          onclick={() => switchFilter('installed')}
-        >
-          Установлено ({installedCount})
-        </button>
-        <button
-          data-nav-item
-          type="button"
-          class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'favorites' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-          onclick={() => switchFilter('favorites')}
-        >
-          Избранное ({favoriteCount})
-        </button>
-        {#if hasFtpServers}
-          <button
-            data-nav-item
-            type="button"
-            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'catalog' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-            onclick={() => switchFilter('catalog')}
-          >
-            Каталог FTP
-          </button>
-        {/if}
-        {#if hasTorrentSources}
-          <button
-            data-nav-item
-            type="button"
-            class="px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap {selectedFilter === 'torrents' ? 'bg-white/[0.12] text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-            onclick={() => switchFilter('torrents')}
-          >
-            Торренты
-          </button>
-        {/if}
-      </div>
-
-      <div class="hidden sm:flex items-center gap-3 text-xs text-[#64748b] flex-shrink-0">
-        {#if selectedFilter === 'favorites'}
-          <button type="button" class="hover:text-white cursor-pointer transition-colors" onclick={onGoToFavorites}>Вся коллекция →</button>
-        {:else if selectedFilter === 'catalog'}
-          <button type="button" class="hover:text-white cursor-pointer transition-colors" onclick={onGoToCatalog}>Открыть каталог →</button>
-        {:else if selectedFilter === 'torrents'}
-          <button type="button" class="hover:text-white cursor-pointer transition-colors" onclick={onGoToTorrents}>Все торренты →</button>
-        {/if}
-      </div>
+<div
+  data-nav-zone="grid"
+  class="flex-1 h-full overflow-y-auto overflow-x-hidden relative bg-[#07080a] text-white select-none"
+>
+  <!-- Full-Bleed Ambient Hero Backdrop (starts behind floating header) -->
+  {#if heroBackdrop && !brokenCovers[heroBackdrop]}
+    <div class="absolute top-0 inset-x-0 h-[56vh] min-h-[380px] overflow-hidden pointer-events-none z-0">
+      <img
+        src={heroBackdrop}
+        alt=""
+        referrerpolicy="no-referrer"
+        class="w-full h-full object-cover object-top opacity-50 transition-opacity duration-300"
+        onerror={() => (brokenCovers[heroBackdrop] = true)}
+      />
+      <div class="absolute inset-0 bg-gradient-to-b from-[#07080a]/25 via-[#07080a]/60 to-[#07080a]"></div>
     </div>
+  {/if}
 
-    <!-- Carousel Strip -->
-    <div
-      bind:this={stripContainerEl}
-      class="flex items-center gap-4 overflow-x-auto px-8 sm:px-12 lg:px-16 pt-3 pb-5 scrollbar-none"
-    >
-      {#if filteredGames.length === 0}
-        <div class="w-full py-8 text-center text-sm text-muted">Нет доступных игр в этом разделе</div>
-      {:else}
-        {#if spacerLeftWidth > 0}
-          <div style="width: {spacerLeftWidth}px; flex-shrink: 0;" aria-hidden="true"></div>
-        {/if}
+  <div class="relative z-10 pt-24 sm:pt-28 pb-16 px-6 sm:px-10 space-y-10">
+    <!-- Iconic SteamOS 3 Recent Games Carousel -->
+    <section class="space-y-3">
+      <h2 class="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#cbd5e1]">
+        Недавние игры
+      </h2>
 
-        {#each visibleWindow as rawG, vIdx (rawG?.id ? `${rawG.sourceType || 'g'}_${rawG.id}` : windowStart + vIdx)}
-          {@const g = rawG?.id && enrichedOverrides[rawG.id] ? { ...rawG, ...enrichedOverrides[rawG.id] } : rawG}
-          {@const idx = windowStart + vIdx}
-          {@const dl = activeDownloadingMap.get(Number(g.id))}
-          {@const isCardFocused = idx === focusedIndex}
-          {@const coverUrl = getVerticalCoverUrl(g, brokenCovers) || sanitizeMediaUrl(g.headerImage)}
-
+      <div
+        data-nav-orientation="horizontal"
+        class="flex items-end gap-4 overflow-x-auto py-4 px-3 -mx-3 no-scrollbar"
+      >
+        {#each recentGames as g, i (`recent-${g.id || i}`)}
+          {@const isWide = i === 0}
+          {@const img = isWide ? coverForWide(g) : coverForPortrait(g)}
+          {@const key = String(g?.id || g?.rawName || i)}
+          {@const title = getDisplayTitle(g) || g.rawName || 'Игра'}
           <button
-            bind:this={cardRefs[idx]}
             data-nav-item
+            data-nav-card
             type="button"
-            class="my-2 w-28 sm:w-32 md:w-36 aspect-[3/4] rounded-[16px] overflow-hidden relative flex-shrink-0 cursor-pointer transition-all duration-150 text-left focus:outline-none bg-panel {isCardFocused
-              ? 'ring-2 ring-white shadow-2xl scale-105 opacity-100 z-20'
-              : 'opacity-80 hover:opacity-100 hover:scale-[1.02]'}"
+            onfocus={() => (focusedGame = g)}
+            onmouseenter={() => (focusedGame = g)}
             onclick={() => {
               sound.playSelect();
-              if (focusedIndex !== idx) {
-                setFocus(idx);
-              } else {
-                onSelectGame(g);
-              }
+              onSelectGame(g);
             }}
-            onfocus={() => setFocus(idx)}
-            onmouseenter={() => {
-              if (focusedIndex !== idx) setFocus(idx);
-            }}
+            class="shrink-0 rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none {isWide
+              ? 'w-[416px] sm:w-[464px] h-[216px] sm:h-[228px]'
+              : 'w-[144px] sm:w-[152px] h-[216px] sm:h-[228px]'}"
           >
-            {#if coverUrl}
+            {#if img && !brokenCovers[key] && !brokenCovers[img]}
               <img
-                src={coverUrl}
-                alt={g.cleanTitle}
-                class="w-full h-full object-cover"
-                loading="lazy"
+                src={img}
+                alt={title}
+                loading={i < 6 ? 'eager' : 'lazy'}
                 decoding="async"
-                onerror={() => {
-                  brokenCovers[coverUrl] = true;
+                referrerpolicy="no-referrer"
+                class="w-full h-full object-cover"
+                onerror={(e) => {
+                  if (isWide) {
+                    brokenCovers[key] = true;
+                    brokenCovers[img] = true;
+                  } else {
+                    handlePortraitCoverError(e, g, (k) => {
+                      brokenCovers[k] = true;
+                      brokenCovers[key] = true;
+                      brokenCovers[img] = true;
+                    });
+                  }
                 }}
               />
             {:else}
-              <div class="w-full h-full flex flex-col items-center justify-between p-3 bg-gradient-to-b from-card via-card to-canvas text-center">
-                <div class="w-full flex justify-end">
-                  <Gamepad2 class="w-3.5 h-3.5 text-white/20" />
-                </div>
-                <div class="my-auto flex flex-col items-center gap-1.5 px-1">
-                  <div class="text-base font-black text-white/75 tracking-tight select-none">
-                    {getInitials(g.cleanTitle)}
-                  </div>
-                  <span class="text-[11px] font-bold text-white line-clamp-2 leading-snug">{getDisplayTitle(g) || g.cleanTitle}</span>
-                </div>
-                <div class="h-2"></div>
-              </div>
-            {/if}
-
-            {#if dl && dl.progressPercent !== undefined}
-              <div class="absolute bottom-0 inset-x-0 h-1 bg-black/60 pointer-events-none">
-                <div class="h-full bg-[#2563eb]" style="width: {dl.progressPercent}%"></div>
+              <div class="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-2 bg-[#11141c]">
+                <GameController size={22} class="text-white/20" />
+                <span class="text-xl font-bold text-white/75 tracking-tight select-none">{getInitials(title)}</span>
+                <span class="text-xs font-semibold text-white/85 line-clamp-2">{title}</span>
               </div>
             {/if}
           </button>
         {/each}
 
-        {#if spacerRightWidth > 0}
-          <div style="width: {spacerRightWidth}px; flex-shrink: 0;" aria-hidden="true"></div>
+        <!-- Final SteamOS "Go to Library" Tile -->
+        <button
+          data-nav-item
+          data-nav-card
+          type="button"
+          onclick={() => {
+            sound.playSelect();
+            goToLibrary();
+          }}
+          class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] bg-[#11141c] border border-white/[0.08] flex flex-col items-center justify-center gap-2.5 text-center px-3 cursor-pointer transition-transform duration-150 focus:outline-none"
+        >
+          <SquaresFour size={26} class="text-white/80" />
+          <span class="text-xs font-semibold text-white leading-tight">Перейти в библиотеку</span>
+          <span class="text-[11px] font-mono text-[#8e95a2] tabular-nums">{unifiedPool.length}</span>
+        </button>
+      </div>
+
+      <!-- Focused Game Caption Bar BELOW Carousel (exact SteamOS 3 placement) -->
+      {#if heroGame}
+        <div class="pt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 min-h-[28px]">
+          <h1 class="text-lg font-bold text-white tracking-tight truncate max-w-xl">
+            {heroTitle}
+          </h1>
+          <div class="flex items-center gap-2.5 text-xs text-[#94a3b8]">
+            {#if heroInstalledPath}
+              <span class="text-white font-medium">Установлено</span>
+            {/if}
+            {#if heroYear}
+              <span class="font-mono tabular-nums">{heroYear}</span>
+            {/if}
+            {#if heroRating}
+              <span>{heroRating}</span>
+            {/if}
+            {#if heroGame.sizeDisplay}
+              <span class="font-mono tabular-nums">{heroGame.sizeDisplay}</span>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </section>
+
+    <!-- Lower SteamOS 3 Tabbed Section -->
+    <section class="space-y-4">
+      <div
+        data-nav-orientation="horizontal"
+        class="flex items-center gap-6 border-b border-white/[0.06]"
+      >
+        <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+          {getGlyphLabel('lb', inputStore.activeInputKind)}
+        </span>
+        {#each lowerTabs as tab (tab.id)}
+          <button
+            data-nav-item
+            type="button"
+            onclick={() => {
+              sound.playTab();
+              activeLowerTab = tab.id;
+            }}
+            class="pb-2.5 text-xs font-semibold uppercase tracking-wider border-b-[3px] transition-colors cursor-pointer whitespace-nowrap {activeLowerTab === tab.id
+              ? 'border-accent text-white'
+              : 'border-transparent text-[#8e95a2] hover:text-white'}"
+          >
+            {tab.label}
+          </button>
+        {/each}
+        <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+          {getGlyphLabel('rb', inputStore.activeInputKind)}
+        </span>
+      </div>
+
+      {#if activeLowerTab === 'new'}
+        <div data-nav-orientation="horizontal" class="flex gap-4 overflow-x-auto py-4 px-3 -mx-3 no-scrollbar">
+          {#each newestCatalog as g, i (`new-${g.id || i}`)}
+            {@const img = coverForPortrait(g)}
+            {@const key = String(g?.id || g?.rawName || i)}
+            {@const title = getDisplayTitle(g) || g.rawName || 'Игра'}
+            <button
+              data-nav-item
+              data-nav-card
+              type="button"
+              onfocus={() => (focusedGame = g)}
+              onmouseenter={() => (focusedGame = g)}
+              onclick={() => {
+                sound.playSelect();
+                onSelectGame(g);
+              }}
+              class="group shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] relative cursor-pointer transition-transform duration-150 focus:outline-none"
+            >
+              {#if img && !brokenCovers[key] && !brokenCovers[img]}
+                <img
+                  src={img}
+                  alt={title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerpolicy="no-referrer"
+                  class="w-full h-full object-cover"
+                  onerror={(e) =>
+                    handlePortraitCoverError(e, g, (k) => {
+                      brokenCovers[k] = true;
+                      brokenCovers[key] = true;
+                      brokenCovers[img] = true;
+                    })}
+                />
+              {:else}
+                <div class="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-1.5 bg-[#11141c]">
+                  <span class="text-xl font-bold text-white/75 tracking-tight select-none">{getInitials(title)}</span>
+                  <span class="text-xs font-semibold text-white/85 line-clamp-3">{title}</span>
+                </div>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {:else if activeLowerTab === 'favorites'}
+        {#if enrichedFavorites.length === 0}
+          <div class="py-10 text-sm text-[#8e95a2]">В избранном пока нет игр. Нажмите «{getGlyphLabel('action_y', inputStore.activeInputKind)}» на любой карточке, чтобы добавить.</div>
+        {:else}
+        <div data-nav-orientation="horizontal" class="flex gap-4 overflow-x-auto py-4 px-3 -mx-3 no-scrollbar">
+          {#each enrichedFavorites as g, i (`fav-${g.id || i}`)}
+            {@const img = coverForPortrait(g)}
+            {@const key = String(g?.id || g?.rawName || i)}
+            {@const title = getDisplayTitle(g) || g.rawName || 'Игра'}
+            <button
+              data-nav-item
+              data-nav-card
+              type="button"
+              onfocus={() => (focusedGame = g)}
+              onmouseenter={() => (focusedGame = g)}
+              onclick={() => {
+                sound.playSelect();
+                onSelectGame(g);
+              }}
+              class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
+            >
+              {#if img && !brokenCovers[key] && !brokenCovers[img]}
+                <img
+                  src={img}
+                  alt={title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerpolicy="no-referrer"
+                  class="w-full h-full object-cover"
+                  onerror={(e) =>
+                    handlePortraitCoverError(e, g, (k) => {
+                      brokenCovers[k] = true;
+                      brokenCovers[key] = true;
+                      brokenCovers[img] = true;
+                    })}
+                />
+              {:else}
+                <div class="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-1.5 bg-[#11141c]">
+                  <span class="text-xl font-bold text-white/75 tracking-tight select-none">{getInitials(title)}</span>
+                  <span class="text-xs font-semibold text-white/85 line-clamp-3">{title}</span>
+                </div>
+              {/if}
+            </button>
+          {/each}
+        </div>
         {/if}
+      {:else if activeLowerTab === 'community'}
+        {#if communityShares.length === 0}
+          <div class="py-10 text-sm text-[#8e95a2]">В активной комнате сообщества пока нет раздач.</div>
+        {:else}
+        <div data-nav-orientation="horizontal" class="flex gap-4 overflow-x-auto py-4 px-3 -mx-3 no-scrollbar">
+          {#each communityShares as share (share.shareId)}
+            {@const img = shareCover(share)}
+            <button
+              data-nav-item
+              data-nav-card
+              type="button"
+              onclick={() => {
+                sound.playSelect();
+                onGoToCommunity();
+              }}
+              class="shrink-0 w-[260px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] text-left cursor-pointer transition-transform duration-150 focus:outline-none"
+            >
+              <div class="aspect-[16/9] w-full bg-[#0d1117] flex items-center justify-center overflow-hidden">
+                {#if img && !brokenCovers[img]}
+                  <img src={img} alt={share.title} loading="lazy" class="w-full h-full object-cover" onerror={() => (brokenCovers[img] = true)} />
+                {:else}
+                  <HardDrive size={26} class="text-white/20" />
+                {/if}
+              </div>
+              <div class="p-2.5 space-y-0.5">
+                <div class="text-xs font-semibold text-white truncate">{share.title}</div>
+                <div class="flex items-center justify-between text-[11px] font-mono text-[#8e95a2] tabular-nums">
+                  <span>{formatBytesRu(share.totalBytes)}</span>
+                  <span class="flex items-center gap-1"><Users size={12} /> {share.onlineSeeders}</span>
+                </div>
+              </div>
+            </button>
+          {/each}
+        </div>
+        {/if}
+      {:else}
+        {#if activeGameDownloads.length === 0}
+          <div class="py-10 text-sm text-[#8e95a2]">Активных загрузок сейчас нет.</div>
+        {:else}
+        <div data-nav-orientation="horizontal" class="flex gap-4 overflow-x-auto py-4 px-3 -mx-3 no-scrollbar">
+          {#each activeGameDownloads as dl (dl.downloadId)}
+            {@const pct = Math.max(0, Math.min(100, dl.progressPercent || 0))}
+            <button
+              data-nav-item
+              data-nav-card
+              type="button"
+              onclick={() => {
+                sound.playSelect();
+                onGoToDownloads();
+              }}
+              class="shrink-0 w-[280px] p-3.5 rounded-[4px] bg-[#11141c] border border-white/[0.06] text-left cursor-pointer space-y-2 focus:outline-none"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-white truncate">{dl.gameTitle}</span>
+                <span class="text-[11px] font-mono text-accent tabular-nums shrink-0">{pct.toFixed(0)}%</span>
+              </div>
+              <div class="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                <div class="h-full bg-accent transition-all duration-200" style="width: {pct}%"></div>
+              </div>
+              <div class="text-[11px] font-mono text-[#8e95a2] truncate tabular-nums">
+                {formatBytesRu(dl.downloadedBytes)} / {formatBytesRu(dl.totalBytes)}
+              </div>
+            </button>
+          {/each}
+        </div>
+        {/if}
+      {/if}
+    </section>
+  </div>
+</div>
+
+<!-- Flat SteamOS Quick Action Sheet -->
+{#if isActionSheetOpen && heroGame}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    data-nav-zone="modal"
+    class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6 select-none"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeActionSheet();
+    }}
+  >
+    <div
+      data-nav-orientation="vertical"
+      class="w-full max-w-sm rounded-[6px] bg-[#0d1117] border border-white/10 py-2 bp-modal-panel"
+    >
+      <div class="flex items-center justify-between px-4 py-2.5 mb-1 border-b border-white/[0.06]">
+        <span class="text-sm font-semibold text-white truncate">{heroTitle}</span>
+        <button
+          data-nav-item
+          data-nav-row
+          type="button"
+          onclick={closeActionSheet}
+          class="w-8 h-8 rounded-[4px] text-[#8e95a2] flex items-center justify-center cursor-pointer"
+        >
+          <X size={16} />
+        </button>
+      </div>
+
+      <button
+        data-nav-item
+        data-nav-row
+        type="button"
+        onclick={() => {
+          closeActionSheet();
+          onSelectGame(heroGame);
+        }}
+        class="w-full h-11 px-5 text-white text-sm font-medium flex items-center gap-3 cursor-pointer"
+      >
+        <GameController size={17} class="text-[#94a3b8]" />
+        <span>Открыть страницу</span>
+      </button>
+
+      <button
+        data-nav-item
+        data-nav-row
+        type="button"
+        onclick={() => {
+          const g = heroGame;
+          closeActionSheet();
+          void handlePrimaryAction(g);
+        }}
+        class="w-full h-11 px-5 text-white text-sm font-medium flex items-center gap-3 cursor-pointer"
+      >
+        {#if heroInstalledPath}
+          <Play size={17} weight="fill" class="text-accent" />
+          <span>Играть</span>
+        {:else}
+          <DownloadSimple size={17} class="text-accent" />
+          <span>Установить</span>
+        {/if}
+      </button>
+
+      <button
+        data-nav-item
+        data-nav-row
+        type="button"
+        onclick={() => {
+          const g = heroGame;
+          closeActionSheet();
+          void toggleFavorite(g);
+        }}
+        class="w-full h-11 px-5 text-white text-sm font-medium flex items-center gap-3 cursor-pointer"
+      >
+        <Star size={17} weight={heroIsFavorite ? 'fill' : 'regular'} class={heroIsFavorite ? 'text-accent' : 'text-[#94a3b8]'} />
+        <span>{heroIsFavorite ? 'Убрать из избранного' : 'В избранное'}</span>
+      </button>
+
+      {#if heroInstalledPath}
+        <button
+          data-nav-item
+          data-nav-row
+          type="button"
+          onclick={() => {
+            const id = Number(heroGame?.id || 0);
+            closeActionSheet();
+            if (id > 0) void OpenGameFolder(id);
+          }}
+          class="w-full h-11 px-5 text-white text-sm font-medium flex items-center gap-3 cursor-pointer"
+        >
+          <FolderOpen size={17} class="text-[#94a3b8]" />
+          <span>Открыть папку</span>
+        </button>
       {/if}
     </div>
   </div>
-
-  <!-- Shared Fullscreen Screenshot Lightbox -->
-  <BigPictureLightbox
-    images={gameScreenshots}
-    bind:activeIndex={lightboxIndex}
-  />
-
-  {#if isActionMenuOpen}
-    <BigPictureOptionWheel
-      items={wheelItems}
-      title={displayTitle}
-      subtitle="Опции игры"
-      onClose={closeActionMenu}
-    />
-  {/if}
-</div>
+{/if}

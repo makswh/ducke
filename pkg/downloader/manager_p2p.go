@@ -63,12 +63,13 @@ type P2PChatFileDownloadRequest struct {
 type P2PDownloadRequest struct {
 	RoomID       string
 	ShareID      string
-	ManifestHash string
-	Title        string
-	CoverImage   string
-	TotalBytes   int64
-	FileCount    int
-	DestDir      string
+	ManifestHash    string
+	Title           string
+	CoverImage      string
+	ContentCategory string
+	TotalBytes      int64
+	FileCount       int
+	DestDir         string
 }
 
 // SetP2PEngine attaches the community P2P transfer engine to the DownloadManager.
@@ -119,6 +120,7 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		CommunityRoomID:       req.RoomID,
 		CommunityShareID:      req.ShareID,
 		CommunityManifestHash: req.ManifestHash,
+		ContentCategory:       req.ContentCategory,
 		totalFiles:            req.FileCount,
 		lastSampleTime:        time.Now(),
 		limiter:               dm.downloadLimiter,
@@ -172,6 +174,7 @@ func (dm *DownloadManager) StartP2PChatFileDownload(req P2PChatFileDownloadReque
 		CommunityRoomID:       req.RoomID,
 		CommunityShareID:      req.FileID,
 		CommunityManifestHash: req.ManifestHash,
+		ContentCategory:       "file",
 		totalFiles:            1,
 		lastSampleTime:        time.Now(),
 		limiter:               dm.downloadLimiter,

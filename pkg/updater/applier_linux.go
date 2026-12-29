@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -76,7 +77,7 @@ func (u *Updater) ApplyUpdateAndRestart() error {
 		// If permission denied (e.g. installed in /usr/local/bin or /opt), try pkexec
 		if os.IsPermission(err) {
 			if pkexecPath, pkErr := exec.LookPath("pkexec"); pkErr == nil && pkexecPath != "" {
-				pkCmd := exec.Command(pkexecPath, "sh", "-c", `cp -f "$1" "$2" && chmod 755 "$2" && rm -f "$1"`, "--", tempExtractedBinary, currentExe)
+				pkCmd := exec.Command(pkexecPath, "sh", "-c", `install -m 755 "$1" "$2.new" && mv -f "$2.new" "$2" && rm -f "$1"`, "--", tempExtractedBinary, currentExe)
 				if runErr := pkCmd.Run(); runErr != nil {
 					return fmt.Errorf("не удалось обновить исполняемый файл (требуются права суперпользователя): %w", err)
 				}
@@ -92,14 +93,44 @@ func (u *Updater) ApplyUpdateAndRestart() error {
 	_ = os.Remove(backupPath)
 	_ = os.Remove(downloadedFile)
 
-	// Spawn detached relaunch helper that waits 1s for current process to close DB & exit cleanly
-	cmd := exec.Command("sh", "-c", `sleep 1; exec "$1" >/dev/null 2>&1 &`, "--", currentExe)
+	logPath := ""
+	if u.AppDataDir != "" {
+		logsDir := filepath.Join(u.AppDataDir, "logs")
+		if err := os.MkdirAll(logsDir, 0755); err == nil {
+			logPath = filepath.Join(logsDir, "relaunch.log")
+		}
+	}
+
+	u.mu.Lock()
+	prevStatus := u.status
+	u.status = UpdateStatus{
+		State:      "applying",
+		UpdateInfo: u.status.UpdateInfo,
+	}
+	u.mu.Unlock()
+
+	shellBin := "/bin/sh"
+	if _, err := os.Stat(shellBin); err != nil {
+		shellBin = "sh"
+	}
+
+	// Spawn detached relaunch helper in a new session that waits for the old PID
+	// to exit cleanly (releasing Wails v3 D-Bus SingleInstance lock) before exec'ing the new binary.
+	cmd := exec.Command(shellBin, "-c", buildLinuxRelaunchScript(), "--", strconv.Itoa(os.Getpid()), currentExe, logPath)
 	cmd.Dir = installDir
+	cmd.Env = cleanLinuxRelaunchEnv(os.Environ())
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
+		Setsid: true,
 	}
 
 	if err := cmd.Start(); err != nil {
+		u.mu.Lock()
+		u.status = prevStatus
+		u.mu.Unlock()
+		u.setError(fmt.Sprintf("не удалось запустить обновленное приложение: %v", err))
 		return fmt.Errorf("не удалось запустить обновленное приложение: %w", err)
 	}
 
@@ -137,10 +168,10 @@ func (u *Updater) applyFlatpakUpdate(downloadedFile string) error {
 		flatpakID = "com.ducke.Ducke"
 	}
 
-	script := `sleep 2; flatpak install -y --user --reinstall "$1" || flatpak install -y --reinstall "$1"; rm -f "$1" "$2"; nohup flatpak run "$3" >/dev/null 2>&1 &`
-	cmd := exec.Command("flatpak-spawn", "--host", "sh", "-c", script, "--", flatpakBundlePath, downloadedFile, flatpakID)
+	script := `i=0; while [ "$i" -lt 150 ]; do kill -0 "$4" 2>/dev/null || break; sleep 0.2; i=$((i + 1)); done; sleep 0.3; (flatpak install -y --user --reinstall "$1" || flatpak install -y --reinstall "$1") && rm -f "$1" "$2" && exec flatpak run "$3" </dev/null >/dev/null 2>&1`
+	cmd := exec.Command("flatpak-spawn", "--host", "sh", "-c", script, "--", flatpakBundlePath, downloadedFile, flatpakID, strconv.Itoa(os.Getpid()))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
+		Setsid: true,
 	}
 
 	if err := cmd.Start(); err != nil {

@@ -2,6 +2,8 @@ package community
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/zeebo/blake3"
 )
 
 func TestConvertSRTToWebVTT(t *testing.T) {
@@ -130,4 +134,151 @@ func TestStreamServer_RangeRequestsAndSubtitle(t *testing.T) {
 
 	// Keep encoding/json referenced only if needed by future tests
 	_ = json.Valid
+}
+
+func TestMarkFileSparse_AndNonSparseMemPieceStreaming(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "sparse_test.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !markFileSparse(f) {
+		t.Log("markFileSparse returned false (filesystem may not support sparse files)")
+	}
+	_ = f.Close()
+
+	// Test bounded in-memory piece buffer, FIFO eviction, and p2pFileReader read-from-memory.
+	pieceSize := int64(64)
+	totalPieces := maxMemBufferedPieces + 2
+	manifest := &SharedFolderManifest{
+		ShareID:      "sh-mem",
+		RoomID:       "r-mem",
+		ManifestHash: "memhash",
+		PieceSize:    pieceSize,
+		PieceCount:   totalPieces,
+		TotalBytes:   pieceSize * int64(totalPieces),
+		Files: []ShareFileEntry{
+			{RelPath: "movie.mkv", Size: pieceSize * int64(totalPieces)},
+		},
+	}
+	job := &activeSwarmJob{
+		manifestHash:  "memhash",
+		manifest:      manifest,
+		localDir:      dir,
+		completedBits: make([]byte, totalPieces),
+		pieceWaiters:  make(map[int][]chan struct{}),
+	}
+
+	// Store maxMemBufferedPieces + 1 pieces; piece 0 must be evicted and marked incomplete.
+	for i := 0; i <= maxMemBufferedPieces; i++ {
+		data := bytes.Repeat([]byte{byte('A' + (i % 26))}, int(pieceSize))
+		evIdx, evicted := job.storeMemPiece(i, data)
+		job.markPieceReady(i)
+		if i < maxMemBufferedPieces && evicted {
+			t.Fatalf("unexpected eviction at piece %d", i)
+		}
+		if i == maxMemBufferedPieces {
+			if !evicted || evIdx != 0 {
+				t.Fatalf("expected piece 0 evicted, got evicted=%v evIdx=%d", evicted, evIdx)
+			}
+			if job.isPieceReady(0) {
+				t.Fatal("evicted piece 0 must no longer be marked ready")
+			}
+		}
+	}
+
+	// p2pFileReader must read piece maxMemBufferedPieces directly from memPieces without touching disk.
+	targetPiece := maxMemBufferedPieces
+	te := &TransferEngine{activeJobs: map[string]*activeSwarmJob{"memhash": job}}
+	reader := &p2pFileReader{
+		ctx:             context.Background(),
+		te:              te,
+		shareID:         "sh-mem",
+		manifest:        manifest,
+		fileEntry:       manifest.Files[0],
+		fileStartOffset: 0,
+		pos:             int64(targetPiece) * pieceSize,
+	}
+	buf := make([]byte, pieceSize)
+	n, err := reader.Read(buf)
+	if err != nil {
+		t.Fatalf("read from memPieces failed: %v", err)
+	}
+	want := bytes.Repeat([]byte{byte('A' + (targetPiece % 26))}, int(pieceSize))
+	if n != int(pieceSize) || !bytes.Equal(buf, want) {
+		t.Fatalf("memPiece data mismatch: n=%d", n)
+	}
+
+	// Non-sparse gap guard must defer distant piece writes (>16 MiB beyond current size).
+	cache := newFileHandleCache(4, true)
+	defer cache.closeAll()
+	nonSparsePath := filepath.Join(dir, "exfat_sim.mkv")
+	ent, err := cache.getEntry(nonSparsePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ent.sparse = false
+	ent.size = 0
+	bigManifest := &SharedFolderManifest{
+		PieceSize:  512 * 1024,
+		PieceCount: 200,
+		Files:      []ShareFileEntry{{RelPath: "exfat_sim.mkv", Size: 200 * 512 * 1024}},
+	}
+	ok, err := canWritePieceWithoutZeroFill(dir, bigManifest, computeFileOffsets(bigManifest.Files), cache, 100, 512*1024)
+	if err != nil || ok {
+		t.Fatalf("expected distant piece on non-sparse file to be deferred, got ok=%v err=%v", ok, err)
+	}
+	okNear, err := canWritePieceWithoutZeroFill(dir, bigManifest, computeFileOffsets(bigManifest.Files), cache, 0, 512*1024)
+	if err != nil || !okNear {
+		t.Fatalf("expected piece 0 on non-sparse file to be writable, got ok=%v err=%v", okNear, err)
+	}
+
+	// When svc.db is present, resolveLocalFilePath must NOT return an unverified file from fallbackLocalDir.
+	partialFile := filepath.Join(dir, "movie.mkv")
+	if err := os.WriteFile(partialFile, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secSvc := newTestSecurityService(t)
+	dbReader := &p2pFileReader{
+		svc:              secSvc,
+		shareID:          "not-in-db",
+		fileEntry:        ShareFileEntry{RelPath: "movie.mkv"},
+		fallbackLocalDir: dir,
+	}
+	if lp := dbReader.resolveLocalFilePath(); lp != "" {
+		t.Fatalf("expected empty local path for unverified fallbackLocalDir when DB is attached, got %q", lp)
+	}
+}
+
+func TestReverifyLocalPieces_SkipsUncompletedWhenSavedStatePresent(t *testing.T) {
+	dir := t.TempDir()
+	p0 := bytes.Repeat([]byte("1"), 64)
+	p1 := bytes.Repeat([]byte("2"), 64)
+	if err := os.WriteFile(filepath.Join(dir, "data.bin"), append(p0, p1...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h0 := blake3.Sum256(p0)
+	h1 := blake3.Sum256(p1)
+	manifest := &SharedFolderManifest{
+		PieceSize:  64,
+		PieceCount: 2,
+		TotalBytes: 128,
+		Files:      []ShareFileEntry{{RelPath: "data.bin", Size: 128}},
+		PieceHashes: []string{
+			hex.EncodeToString(h0[:]),
+			hex.EncodeToString(h1[:]),
+		},
+	}
+	state := p2pDownloadState{
+		ManifestHash: "h",
+		TotalBytes:   128,
+		PieceCount:   2,
+		Completed:    []byte{1, 0},
+	}
+	if err := reverifyLocalPieces(context.Background(), dir, manifest, computeFileOffsets(manifest.Files), &state, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if state.Completed[0] != 1 || state.Completed[1] != 0 {
+		t.Fatalf("expected completed=[1,0] when hasSavedState=true, got %v", state.Completed)
+	}
 }

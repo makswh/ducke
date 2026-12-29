@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -189,5 +191,82 @@ func TestCheckForUpdates_FallsBackToChangelogWhenBodyIsBoilerplate(t *testing.T)
 	want := "### Исправления\n- Реальный список изменений"
 	if info.ReleaseNotes != want {
 		t.Fatalf("unexpected ReleaseNotes:\ngot:  %q\nwant: %q", info.ReleaseNotes, want)
+	}
+}
+
+func TestFindMatchingAssetForEnv_LinuxNativeVsAppImageVsFlatpak(t *testing.T) {
+	u := NewUpdater("makswh/ducke", "1.3.9", t.TempDir())
+	// Real alphabetical order returned by GitHub Releases API.
+	assets := []GitHubAsset{
+		{Name: "Ducke-linux-amd64.AppImage", Size: 100, BrowserDownloadURL: "https://example.com/Ducke-linux-amd64.AppImage"},
+		{Name: "Ducke-linux-amd64.tar.gz", Size: 100, BrowserDownloadURL: "https://example.com/Ducke-linux-amd64.tar.gz"},
+		{Name: "Ducke-windows-amd64.zip", Size: 100, BrowserDownloadURL: "https://example.com/Ducke-windows-amd64.zip"},
+	}
+
+	native := u.findMatchingAssetForEnv(assets, "linux", "amd64", false, false)
+	if native == nil || native.Name != "Ducke-linux-amd64.tar.gz" {
+		t.Fatalf("native Linux expected Ducke-linux-amd64.tar.gz, got %+v", native)
+	}
+
+	appImg := u.findMatchingAssetForEnv(assets, "linux", "amd64", false, true)
+	if appImg == nil || appImg.Name != "Ducke-linux-amd64.AppImage" {
+		t.Fatalf("AppImage Linux expected Ducke-linux-amd64.AppImage, got %+v", appImg)
+	}
+
+	// Fallback to AppImage when it is the only Linux asset available.
+	onlyAppImage := []GitHubAsset{
+		{Name: "Ducke-linux-amd64.AppImage", Size: 100, BrowserDownloadURL: "https://example.com/Ducke-linux-amd64.AppImage"},
+		{Name: "Ducke-windows-amd64.zip", Size: 100, BrowserDownloadURL: "https://example.com/Ducke-windows-amd64.zip"},
+	}
+	fallback := u.findMatchingAssetForEnv(onlyAppImage, "linux", "amd64", false, false)
+	if fallback == nil || fallback.Name != "Ducke-linux-amd64.AppImage" {
+		t.Fatalf("fallback Linux expected Ducke-linux-amd64.AppImage, got %+v", fallback)
+	}
+}
+
+func TestCleanLinuxRelaunchEnv(t *testing.T) {
+	// Non-AppImage env must be returned unchanged.
+	plain := []string{"HOME=/home/user", "PATH=/usr/bin:/bin", "LD_LIBRARY_PATH=/opt/lib"}
+	if got := cleanLinuxRelaunchEnv(plain); !reflect.DeepEqual(got, plain) {
+		t.Fatalf("plain env modified:\ngot:  %v\nwant: %v", got, plain)
+	}
+
+	// AppImage env must drop mount vars and strip APPDIR entries while preserving host values.
+	appImgEnv := []string{
+		"HOME=/home/user",
+		"APPIMAGE=/home/user/Ducke.AppImage",
+		"APPDIR=/tmp/.mount_Ducke123",
+		"OWD=/home/user",
+		"ARGV0=/home/user/Ducke.AppImage",
+		"WEBKIT_EXEC_PATH=/tmp/.mount_Ducke123/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1",
+		"WEBKIT_INJECTED_BUNDLE_PATH=/tmp/.mount_Ducke123/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/injected-bundle",
+		"GTK_PATH=/tmp/.mount_Ducke123/usr/lib/gtk-3.0",
+		"GDK_PIXBUF_MODULE_FILE=/tmp/.mount_Ducke123/usr/lib/loaders.cache",
+		"GSETTINGS_SCHEMA_DIR=/tmp/.mount_Ducke123/usr/share/glib-2.0/schemas",
+		"LD_LIBRARY_PATH=/tmp/.mount_Ducke123/usr/lib:/usr/local/lib",
+		"PATH=/tmp/.mount_Ducke123/usr/bin:/usr/bin:/bin",
+		"XDG_DATA_DIRS=/tmp/.mount_Ducke123/usr/share:/usr/share",
+		"LD_PRELOAD=/tmp/.mount_Ducke123/usr/lib/libhack.so:/usr/lib/libhost.so",
+		"DISPLAY=:0",
+	}
+	want := []string{
+		"HOME=/home/user",
+		"LD_LIBRARY_PATH=/usr/local/lib",
+		"PATH=/usr/bin:/bin",
+		"XDG_DATA_DIRS=/usr/share",
+		"LD_PRELOAD=/usr/lib/libhost.so",
+		"DISPLAY=:0",
+	}
+	if got := cleanLinuxRelaunchEnv(appImgEnv); !reflect.DeepEqual(got, want) {
+		t.Fatalf("cleanLinuxRelaunchEnv mismatch:\ngot:  %v\nwant: %v", got, want)
+	}
+}
+
+func TestBuildLinuxRelaunchScript(t *testing.T) {
+	script := buildLinuxRelaunchScript()
+	for _, want := range []string{`kill -0 "$old_pid"`, `exec "$target"`, `>"$log_file" 2>&1`} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("relaunch script missing %q:\n%s", want, script)
+		}
 	}
 }

@@ -67,6 +67,10 @@ coverage.out
 # Flatpak & Linux packaging temporary files
 .flatpak-builder/
 _build/
+AppDir/
+linuxdeploy*
+appimagetool*
+release_notes.md
 
 # Node.js & Frontend dependencies/dist/cache
 node_modules/
@@ -106,10 +110,15 @@ temp/
 *.orig
 *.patch
 *.diff
+_test_user*/
+_test_*/
+EBWebView/
+*.WebView2/
 
 # Environment variables & local secrets
 .env
 .env.*
+!.env.example
 *.local
 secrets/
 

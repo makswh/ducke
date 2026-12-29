@@ -14,10 +14,17 @@
     CaretDown,
     Check,
     ArrowLeft,
-    GameController
+    GameController,
+    FilmStrip,
+    AppWindow,
+    MusicNote,
+    BookOpen,
+    File,
+    Folder
   } from 'phosphor-svelte';
   import { downloadsStore } from '../stores/downloads.svelte';
   import { buildCatalogIndex, findGameInCatalog } from '../utils/catalogLookup';
+  import { getDownloadCategory, isGameDownload, type DownloadContentCategory, type DownloadKindLike } from '../utils/downloadKind';
   import { sanitizeMediaUrl } from '../utils/mediaUtils';
   import GameDetailView from './GameDetailView.svelte';
   import type { GameEntity } from '../types/game';
@@ -64,6 +71,7 @@
     p2pSeeds?: number;
     p2pPeers?: number;
     communityShareId?: string;
+    contentCategory?: string;
   }
 
   interface DownloadRecord {
@@ -84,6 +92,7 @@
     totalParts?: number;
     isP2p?: boolean;
     communityShareId?: string;
+    contentCategory?: string;
     createdAt: number;
     updatedAt: number;
   }
@@ -135,10 +144,31 @@
     } as GameEntity;
   }
 
-  function handleOpenGame(gameId?: number, gameTitle?: string) {
-    const target = findGameForDownload(gameId, gameTitle);
+  function handleOpenGame(item: DownloadKindLike) {
+    if (!isGameDownload(item, catalogIndex)) return;
+    const target = findGameForDownload(item.gameId, item.gameTitle);
     if (target) {
       selectedGame = target;
+    }
+  }
+
+  function categoryIcon(cat: DownloadContentCategory) {
+    switch (cat) {
+      case 'video':
+        return FilmStrip;
+      case 'software':
+        return AppWindow;
+      case 'music':
+        return MusicNote;
+      case 'books':
+        return BookOpen;
+      case 'file':
+        return File;
+      case 'mods':
+      case 'other':
+        return Folder;
+      default:
+        return GameController;
     }
   }
 
@@ -213,11 +243,18 @@
   }
 
   function getArtworkUrl(
-    gameId: number | undefined,
-    title: string | undefined,
+    item: DownloadKindLike | undefined,
     mode: 'bg' | 'banner' | 'logo',
     fallbackCover?: string
   ): string {
+    if (!item) return '';
+    if (!isGameDownload(item, catalogIndex)) {
+      if (mode === 'logo') return '';
+      const cleanFallback = sanitizeMediaUrl(fallbackCover);
+      return cleanFallback && !imageLoadFailed[cleanFallback] ? cleanFallback : '';
+    }
+    const gameId = item.gameId;
+    const title = item.gameTitle;
     const key = (title || '').trim().toLowerCase();
     const g = findGameInCatalog(catalogIndex, { gameId, title });
 
@@ -264,19 +301,19 @@
   }
 
   function getGameLogo(dl: DownloadItem): string {
-    return dl ? getArtworkUrl(dl.gameId, dl.gameTitle, 'logo', dl.coverImage) : '';
+    return dl ? getArtworkUrl(dl, 'logo', dl.coverImage) : '';
   }
 
   function getGameBackground(dl: DownloadItem): string {
-    return dl ? getArtworkUrl(dl.gameId, dl.gameTitle, 'bg', dl.coverImage) : '';
+    return dl ? getArtworkUrl(dl, 'bg', dl.coverImage) : '';
   }
 
   function getGameCover(dl: DownloadItem): string {
-    return dl ? getArtworkUrl(dl.gameId, dl.gameTitle, 'banner', dl.coverImage) : '';
+    return dl ? getArtworkUrl(dl, 'banner', dl.coverImage) : '';
   }
 
   function getRecordCover(record: DownloadRecord): string {
-    return record ? getArtworkUrl(record.gameId, record.gameTitle, 'banner') : '';
+    return record ? getArtworkUrl(record, 'banner') : '';
   }
 
   let diskSpace = $state<DiskInfo | null>(null);
@@ -284,7 +321,7 @@
   let isSpeedMenuOpen = $state<boolean>(false);
 
   function getGameBanner(dl: DownloadItem): string {
-    return dl ? getArtworkUrl(dl.gameId, dl.gameTitle, 'banner', dl.coverImage) : '';
+    return dl ? getArtworkUrl(dl, 'banner', dl.coverImage) : '';
   }
 
   // Speed limit presets in KB/s (0 = unlimited)
@@ -344,15 +381,19 @@
   });
 
   $effect(() => {
-    if (currentDownload?.gameTitle) {
+    if (currentDownload?.gameTitle && isGameDownload(currentDownload, catalogIndex)) {
       resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
       resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
     }
     for (const item of queuedDownloads) {
-      if (item.gameTitle) resolveMissingCover(item.gameTitle, item.gameId);
+      if (item.gameTitle && isGameDownload(item, catalogIndex)) {
+        resolveMissingCover(item.gameTitle, item.gameId);
+      }
     }
     for (const item of safeDownloadHistory) {
-      if (item.gameTitle) resolveMissingCover(item.gameTitle, item.gameId);
+      if (item.gameTitle && isGameDownload(item, catalogIndex)) {
+        resolveMissingCover(item.gameTitle, item.gameId);
+      }
     }
   });
 
@@ -591,6 +632,8 @@
     {@const isFailed = currentDownload.status === 'failed'}
     {@const percent = (currentDownload.progressPercent || 0).toFixed(1)}
     {@const speedLimitKB = settings?.maxSpeedKBps || 0}
+    {@const currentIsGame = isGameDownload(currentDownload, catalogIndex)}
+    {@const CurrentIcon = categoryIcon(getDownloadCategory(currentDownload))}
     {@const logoUrl = getGameLogo(currentDownload)}
     {@const bannerUrl = getGameBanner(currentDownload)}
     {@const progressBarClass = isFailed
@@ -604,54 +647,78 @@
     <div class="relative z-30 w-full bg-panel flex flex-col md:flex-row items-stretch">
 
       <!-- Left Artwork Column (fixed aspect proportion, cleanly blended right edge) -->
-      <button
-        data-surface="dark"
-        type="button"
-        onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-        class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left cursor-pointer group focus:outline-none"
-        title="Перейти на страницу игры"
-      >
-        {#if bannerUrl && !imageLoadFailed[bannerUrl]}
-          <img
-            src={bannerUrl}
-            alt={currentDownload.gameTitle}
-            referrerpolicy="no-referrer"
-            class="w-full h-full object-cover object-center"
-            onerror={() => {
-              imageLoadFailed[bannerUrl] = true;
-              resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
-            }}
-          />
-          <div class="absolute inset-0 bg-black/15 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
-        {:else}
-          <div class="w-full h-full flex items-center justify-center text-[#64748b]">
-            <GameController size={36} />
-          </div>
-        {/if}
-
-        <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"></div>
-        <div class="absolute inset-y-0 right-0 w-20 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
-
-        <!-- Logo overlay (if resolved) or subtle hover prompt -->
-        {#if logoUrl && !imageLoadFailed[logoUrl]}
-          <div class="absolute bottom-3 left-4 right-8 z-10 pointer-events-none">
+      {#if currentIsGame}
+        <button
+          data-surface="dark"
+          type="button"
+          onclick={() => handleOpenGame(currentDownload)}
+          class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left cursor-pointer group focus:outline-none"
+          title="Перейти на страницу игры"
+        >
+          {#if bannerUrl && !imageLoadFailed[bannerUrl]}
             <img
-              src={logoUrl}
+              src={bannerUrl}
               alt={currentDownload.gameTitle}
-              class="max-h-10 object-contain object-left"
+              referrerpolicy="no-referrer"
+              class="w-full h-full object-cover object-center"
               onerror={() => {
-                imageLoadFailed[logoUrl] = true;
-                resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
+                imageLoadFailed[bannerUrl] = true;
+                resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
               }}
             />
-          </div>
-        {/if}
+            <div class="absolute inset-0 bg-black/15 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
+          {:else}
+            <div class="w-full h-full flex items-center justify-center text-[#64748b]">
+              <GameController size={36} />
+            </div>
+          {/if}
 
-        <div class="absolute top-3 left-3 z-20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-black/80 text-white text-[11px] font-medium">
-          <GameController size={13} />
-          <span>Страница игры</span>
+          <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"></div>
+          <div class="absolute inset-y-0 right-0 w-20 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
+
+          {#if logoUrl && !imageLoadFailed[logoUrl]}
+            <div class="absolute bottom-3 left-4 right-8 z-10 pointer-events-none">
+              <img
+                src={logoUrl}
+                alt={currentDownload.gameTitle}
+                class="max-h-10 object-contain object-left"
+                onerror={() => {
+                  imageLoadFailed[logoUrl] = true;
+                  resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
+                }}
+              />
+            </div>
+          {/if}
+
+          <div class="absolute top-3 left-3 z-20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-black/80 text-white text-[11px] font-medium">
+            <GameController size={13} />
+            <span>Страница игры</span>
+          </div>
+        </button>
+      {:else}
+        <div
+          data-surface="dark"
+          class="relative w-full md:w-[300px] lg:w-[340px] shrink-0 h-[156px] md:h-auto min-h-[168px] overflow-hidden bg-white/[0.025] text-left"
+        >
+          {#if bannerUrl && !imageLoadFailed[bannerUrl]}
+            <img
+              src={bannerUrl}
+              alt={currentDownload.gameTitle}
+              referrerpolicy="no-referrer"
+              class="w-full h-full object-cover object-center"
+              onerror={() => {
+                imageLoadFailed[bannerUrl] = true;
+              }}
+            />
+          {:else}
+            <div class="w-full h-full flex items-center justify-center text-[#64748b]">
+              <CurrentIcon size={36} />
+            </div>
+          {/if}
+          <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"></div>
+          <div class="absolute inset-y-0 right-0 w-20 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
         </div>
-      </button>
+      {/if}
 
       <!-- Right Unified Command, Telemetry & Graph Deck -->
       <div class="flex-1 min-w-0 flex flex-col justify-between px-5 sm:px-6 lg:px-7 py-4 gap-3.5 relative">
@@ -659,14 +726,23 @@
         <!-- Tier 1: Title + Source/Status Meta + Direct Action Controls -->
         <div class="flex flex-wrap items-center justify-between gap-3 min-w-0">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
-            <button
-              type="button"
-              onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-              class="text-base sm:text-lg font-semibold text-white hover:text-accent transition-colors truncate text-left cursor-pointer"
-              title={currentDownload.gameTitle}
-            >
-              {currentDownload.gameTitle}
-            </button>
+            {#if currentIsGame}
+              <button
+                type="button"
+                onclick={() => handleOpenGame(currentDownload)}
+                class="text-base sm:text-lg font-semibold text-white hover:text-accent transition-colors truncate text-left cursor-pointer"
+                title={currentDownload.gameTitle}
+              >
+                {currentDownload.gameTitle}
+              </button>
+            {:else}
+              <h2
+                class="text-base sm:text-lg font-semibold text-white truncate text-left"
+                title={currentDownload.gameTitle}
+              >
+                {currentDownload.gameTitle}
+              </h2>
+            {/if}
 
             {#if currentDownload.isTorrent}
               <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono font-medium uppercase tracking-wider bg-white/[0.06] text-white/65 shrink-0">
@@ -745,11 +821,14 @@
             {#if currentDownload.localPath}
               <button
                 type="button"
-                class="w-8 h-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                class="h-8 {currentIsGame ? 'w-8 justify-center' : 'px-2.5 gap-1.5'} rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-white/65 hover:text-white flex items-center transition-colors duration-150 cursor-pointer text-[11.5px] font-medium"
                 title="Открыть папку загрузки"
                 onclick={() => onOpenFolder(currentDownload.localPath)}
               >
                 <FolderOpen class="w-4 h-4" />
+                {#if !currentIsGame}
+                  <span>Папка</span>
+                {/if}
               </button>
             {/if}
 
@@ -982,68 +1061,133 @@
         <div class="space-y-1">
           {#each queuedDownloads as qItem, idx (qItem.downloadId)}
             {@const qCover = getGameCover(qItem)}
+            {@const qIsGame = isGameDownload(qItem, catalogIndex)}
+            {@const QIcon = categoryIcon(getDownloadCategory(qItem))}
             <div class="group rounded-[8px] overflow-hidden pr-3 hover:bg-white/[0.04] transition-colors duration-150 flex items-stretch justify-between gap-4">
-              <div
-                role="button"
-                tabindex="0"
-                class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/q"
-                onclick={() => handleOpenGame(qItem.gameId, qItem.gameTitle)}
-                onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem.gameId, qItem.gameTitle)}
-              >
-                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
-                  {#if qCover && !imageLoadFailed[qCover]}
-                    <img
-                      src={qCover}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      class="w-full h-full object-cover"
-                      onerror={() => {
-                        imageLoadFailed[qCover] = true;
-                        resolveMissingCover(qItem.gameTitle, qItem.gameId);
-                      }}
-                    />
-                  {:else}
-                    <div class="w-full h-full flex items-center justify-center text-white/25">
-                      <GameController size={16} />
-                    </div>
-                  {/if}
-                </div>
-                <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="text-[11px] font-mono text-white/30 tabular-nums shrink-0">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <h3 class="text-[13.5px] font-medium text-white/90 group-hover/q:text-white transition-colors duration-150 truncate">{qItem.gameTitle}</h3>
-                    <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
-                      {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : qItem.isP2p ? 'P2P' : 'FTP'}
-                    </span>
+              {#if qIsGame}
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/q"
+                  onclick={() => handleOpenGame(qItem)}
+                  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem)}
+                >
+                  <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
+                    {#if qCover && !imageLoadFailed[qCover]}
+                      <img
+                        src={qCover}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[qCover] = true;
+                          resolveMissingCover(qItem.gameTitle, qItem.gameId);
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-white/25">
+                        <GameController size={16} />
+                      </div>
+                    {/if}
                   </div>
-                  {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.status === 'extracting' || qItem.localPath}
-                    <div class="flex items-center gap-1.5 text-[11.5px] font-mono text-white/35 truncate mt-0.5" title={qItem.localPath}>
-                      {#if qItem.status === 'extracting'}
-                        <span class="text-emerald-400/90 font-sans shrink-0">Распаковка</span>
-                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
-                      {:else if qItem.status === 'paused'}
-                        <span class="text-amber-400/80 font-sans shrink-0">Пауза</span>
-                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
-                      {:else if qItem.status === 'failed'}
-                        <span class="text-rose-400/80 font-sans shrink-0">Ошибка</span>
-                        {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
-                      {/if}
-                      {#if qItem.localPath}
-                        <span class="truncate">{qItem.localPath}</span>
-                      {/if}
+                  <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="text-[11px] font-mono text-white/30 tabular-nums shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <h3 class="text-[13.5px] font-medium text-white/90 group-hover/q:text-white transition-colors duration-150 truncate">{qItem.gameTitle}</h3>
+                      <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
+                        {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : qItem.isP2p ? 'P2P' : 'FTP'}
+                      </span>
                     </div>
-                  {/if}
+                    {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.status === 'extracting' || qItem.localPath}
+                      <div class="flex items-center gap-1.5 text-[11.5px] font-mono text-white/35 truncate mt-0.5" title={qItem.localPath}>
+                        {#if qItem.status === 'extracting'}
+                          <span class="text-emerald-400/90 font-sans shrink-0">Распаковка</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {:else if qItem.status === 'paused'}
+                          <span class="text-amber-400/80 font-sans shrink-0">Пауза</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {:else if qItem.status === 'failed'}
+                          <span class="text-rose-400/80 font-sans shrink-0">Ошибка</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {/if}
+                        {#if qItem.localPath}
+                          <span class="truncate">{qItem.localPath}</span>
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
                 </div>
-              </div>
+              {:else}
+                <div class="flex items-stretch gap-3.5 min-w-0 flex-1">
+                  <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
+                    {#if qCover && !imageLoadFailed[qCover]}
+                      <img
+                        src={qCover}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[qCover] = true;
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-white/25">
+                        <QIcon size={16} />
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="text-[11px] font-mono text-white/30 tabular-nums shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <h3 class="text-[13.5px] font-medium text-white/90 truncate">{qItem.gameTitle}</h3>
+                      <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
+                        {qItem.isTorrent ? 'TORRENT' : qItem.isDdl ? `DDL${qItem.ddlHost ? ` · ${qItem.ddlHost}` : ''}` : qItem.isP2p ? 'P2P' : 'FTP'}
+                      </span>
+                    </div>
+                    {#if qItem.status === 'paused' || qItem.status === 'failed' || qItem.status === 'extracting' || qItem.localPath}
+                      <div class="flex items-center gap-1.5 text-[11.5px] font-mono text-white/35 truncate mt-0.5" title={qItem.localPath}>
+                        {#if qItem.status === 'extracting'}
+                          <span class="text-emerald-400/90 font-sans shrink-0">Распаковка</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {:else if qItem.status === 'paused'}
+                          <span class="text-amber-400/80 font-sans shrink-0">Пауза</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {:else if qItem.status === 'failed'}
+                          <span class="text-rose-400/80 font-sans shrink-0">Ошибка</span>
+                          {#if qItem.localPath}<span class="text-white/20">·</span>{/if}
+                        {/if}
+                        {#if qItem.localPath}
+                          <span class="truncate">{qItem.localPath}</span>
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
 
               <div class="hidden sm:flex items-center justify-end w-24 text-right text-[12px] font-mono text-white/55 tabular-nums shrink-0 py-2.5">
                 {formatBytesRu(qItem.totalBytes)}
               </div>
 
               <div class="flex items-center justify-end gap-1.5 shrink-0 py-2.5">
+                {#if !qIsGame && qItem.localPath}
+                  <button
+                    data-nav-item
+                    type="button"
+                    class="h-7 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/70 hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                    onclick={() => onOpenFolder(qItem.localPath)}
+                    title="Открыть папку"
+                  >
+                    <FolderOpen class="w-3.5 h-3.5 text-white/45" />
+                    <span class="hidden sm:inline">Папка</span>
+                  </button>
+                {/if}
                 <button
                   data-nav-item
                   type="button"
@@ -1170,55 +1314,97 @@
         <div class="space-y-1">
           {#each sortedDownloadHistory as record (record.id)}
             {@const rCover = getRecordCover(record)}
+            {@const rIsGame = isGameDownload(record, catalogIndex)}
+            {@const RIcon = categoryIcon(getDownloadCategory(record))}
             {@const dlBytes = record.status === 'completed' ? (record.totalBytes || record.downloadedBytes) : (record.downloadedBytes || record.totalBytes)}
             {@const sourceLabel = record.isTorrent ? 'TORRENT' : record.isDdl ? `DDL${record.ddlHost ? ` · ${record.ddlHost}` : ''}` : record.isP2p ? 'P2P' : 'FTP'}
             <div class="group rounded-[8px] overflow-hidden pr-3 hover:bg-white/[0.04] transition-colors duration-150 flex items-stretch justify-between gap-4">
 
-              <!-- Game Thumbnail, Title, Source Tag & Destination Path -->
-              <div
-                role="button"
-                tabindex="0"
-                class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/c"
-                onclick={() => handleOpenGame(record.gameId, record.gameTitle)}
-                onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record.gameId, record.gameTitle)}
-              >
-                <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
-                  {#if rCover && !imageLoadFailed[rCover]}
-                    <img
-                      src={rCover}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      class="w-full h-full object-cover"
-                      onerror={() => {
-                        imageLoadFailed[rCover] = true;
-                        resolveMissingCover(record.gameTitle, record.gameId);
-                      }}
-                    />
-                  {:else}
-                    <div class="w-full h-full flex items-center justify-center text-white/25">
-                      <GameController size={16} />
-                    </div>
-                  {/if}
-                </div>
-
-                <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <h3 class="text-[13.5px] font-medium text-white/90 group-hover/c:text-white transition-colors duration-150 truncate">{record.gameTitle}</h3>
-                    <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
-                      {sourceLabel}
-                    </span>
-                  </div>
-                  <div class="flex items-center gap-2 mt-0.5 text-[11.5px] font-mono text-white/35 min-w-0">
-                    {#if record.localPath}
-                      <span class="truncate" title={record.localPath}>{record.localPath}</span>
+              <!-- Thumbnail, Title, Source Tag & Destination Path -->
+              {#if rIsGame}
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="flex items-stretch gap-3.5 min-w-0 flex-1 cursor-pointer group/c"
+                  onclick={() => handleOpenGame(record)}
+                  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record)}
+                >
+                  <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
+                    {#if rCover && !imageLoadFailed[rCover]}
+                      <img
+                        src={rCover}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[rCover] = true;
+                          resolveMissingCover(record.gameTitle, record.gameId);
+                        }}
+                      />
                     {:else}
-                      <span class="font-sans">Завершено</span>
+                      <div class="w-full h-full flex items-center justify-center text-white/25">
+                        <GameController size={16} />
+                      </div>
                     {/if}
-                    <span class="sm:hidden shrink-0 text-white/50 tabular-nums">· {formatBytesRu(dlBytes)}</span>
+                  </div>
+
+                  <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <h3 class="text-[13.5px] font-medium text-white/90 group-hover/c:text-white transition-colors duration-150 truncate">{record.gameTitle}</h3>
+                      <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
+                        {sourceLabel}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2 mt-0.5 text-[11.5px] font-mono text-white/35 min-w-0">
+                      {#if record.localPath}
+                        <span class="truncate" title={record.localPath}>{record.localPath}</span>
+                      {:else}
+                        <span class="font-sans">Завершено</span>
+                      {/if}
+                      <span class="sm:hidden shrink-0 text-white/50 tabular-nums">· {formatBytesRu(dlBytes)}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              {:else}
+                <div class="flex items-stretch gap-3.5 min-w-0 flex-1">
+                  <div class="w-[108px] sm:w-[124px] min-h-[58px] bg-panel overflow-hidden shrink-0">
+                    {#if rCover && !imageLoadFailed[rCover]}
+                      <img
+                        src={rCover}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[rCover] = true;
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-white/25">
+                        <RIcon size={16} />
+                      </div>
+                    {/if}
+                  </div>
+
+                  <div class="min-w-0 flex-1 py-2.5 flex flex-col justify-center">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <h3 class="text-[13.5px] font-medium text-white/90 truncate">{record.gameTitle}</h3>
+                      <span class="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-wider bg-white/[0.04] text-white/45 shrink-0">
+                        {sourceLabel}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2 mt-0.5 text-[11.5px] font-mono text-white/35 min-w-0">
+                      {#if record.localPath}
+                        <span class="truncate" title={record.localPath}>{record.localPath}</span>
+                      {:else}
+                        <span class="font-sans">Завершено</span>
+                      {/if}
+                      <span class="sm:hidden shrink-0 text-white/50 tabular-nums">· {formatBytesRu(dlBytes)}</span>
+                    </div>
+                  </div>
+                </div>
+              {/if}
 
               <!-- Aligned Size Column -->
               <div class="hidden sm:flex items-center justify-end w-24 text-right text-[12px] font-mono text-white/55 tabular-nums shrink-0 py-2.5">
@@ -1259,6 +1445,18 @@
                     </button>
                   {/if}
                 {:else}
+                  {#if !rIsGame && record.localPath}
+                    <button
+                      data-nav-item
+                      type="button"
+                      class="h-7 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/70 hover:text-white text-[11.5px] font-medium flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                      onclick={() => onOpenFolder(record.localPath)}
+                      title="Открыть папку"
+                    >
+                      <FolderOpen class="w-3.5 h-3.5 text-white/45" />
+                      <span class="hidden sm:inline">Папка</span>
+                    </button>
+                  {/if}
                   <button
                     data-nav-item
                     type="button"

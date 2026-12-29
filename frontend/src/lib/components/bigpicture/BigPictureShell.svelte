@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import BigPictureHeader, { type BpTabType } from './BigPictureHeader.svelte';
+  import BigPictureMainMenu from './BigPictureMainMenu.svelte';
+  import BigPictureQuickAccess from './BigPictureQuickAccess.svelte';
+  import BigPictureFooter, { type HudHint } from './BigPictureFooter.svelte';
   import BigPictureHomeShelves from './BigPictureHomeShelves.svelte';
   import BigPictureLibrary from './BigPictureLibrary.svelte';
   import BigPictureCommunity from './BigPictureCommunity.svelte';
@@ -11,6 +14,8 @@
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
   import { bpPreferences } from '../../stores/bpPreferences.svelte';
+  import { themeStore } from '../../stores/theme.svelte';
+  import { getDisplayTitle } from '../../utils/titleUtils';
 
   interface Props {
     activeTab?: any;
@@ -38,6 +43,7 @@
     onTestConnection?: (srv: any) => Promise<any>;
     onSelectFolder?: () => Promise<string>;
     onUpdateDownloadPath?: (path: string) => void;
+    onUpdateSpeedLimit?: (kbps: number) => void;
     onOpenFolder?: (path: string) => void;
     onOpenConfigFolder?: () => Promise<void> | void;
     onClearMetadataCache?: () => Promise<number>;
@@ -71,6 +77,7 @@
     onTestConnection = async () => ({ success: false }),
     onSelectFolder = async () => '',
     onUpdateDownloadPath = () => {},
+    onUpdateSpeedLimit = () => {},
     onOpenFolder = () => {},
     onOpenConfigFolder = async () => {},
     onClearMetadataCache = async () => 0,
@@ -78,7 +85,6 @@
     onCloseApp = () => {}
   }: Props = $props();
 
-  // Keep reference to bpPreferences initialized early so sound mute syncs cleanly
   void bpPreferences;
 
   const BP_TABS: BpTabType[] = ['home', 'library', 'community', 'downloads', 'settings'];
@@ -88,10 +94,27 @@
   );
 
   let selectedGame = $state<any | null>(null);
+  let previousTabBeforeDetail = $state<BpTabType>('home');
+  let isMainMenuOpen = $state<boolean>(false);
+  let isQamOpen = $state<boolean>(false);
   let isSearchOpen = $state<boolean>(false);
   let searchQuery = $state<string>('');
   let isTheaterActive = $state<boolean>(false);
-  let libraryInitialFilter = $state<'all' | 'favorites' | 'ftp' | 'torrent' | 'downloading' | 'has_steam'>('all');
+  let isVideoPlayerOpen = $state<boolean>(false);
+  let libraryInitialFilter = $state<'catalog' | 'favorites' | 'all'>('catalog');
+
+  let activeDownloadsCount = $derived(
+    (activeDownloads || []).filter(
+      (d) => d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued')
+    ).length
+  );
+
+  let activeDownloadPercent = $derived.by(() => {
+    const running = (activeDownloads || []).find(
+      (d) => d && (d.status === 'downloading' || d.status === 'extracting')
+    );
+    return running ? Math.max(0, Math.min(100, Number(running.progressPercent || 0))) : 0;
+  });
 
   $effect(() => {
     if (!selectedGame && isTheaterActive) {
@@ -114,36 +137,142 @@
     activeTab = next;
     selectedGame = null;
     isTheaterActive = false;
+    isMainMenuOpen = false;
+    isQamOpen = false;
     sound.playTab();
   }
 
   function handleSelectGame(game: any) {
+    previousTabBeforeDetail = currentBpTab;
     selectedGame = game;
   }
 
-  function handleBackToLibrary() {
+  function handleBackFromDetail() {
     selectedGame = null;
     isTheaterActive = false;
+    activeTab = previousTabBeforeDetail;
     gamepad.retryFocusZone('grid');
   }
 
-  function openLibraryWithFilter(filter: 'all' | 'favorites' | 'ftp' | 'torrent') {
+  function openLibraryWithFilter(filter: 'catalog' | 'favorites' | 'all') {
     libraryInitialFilter = filter;
     activeTab = 'library';
     selectedGame = null;
   }
 
+  let footerHints = $derived.by<HudHint[]>(() => {
+    if (isMainMenuOpen) {
+      return [
+        { action: 'confirm', label: 'Выбрать', primary: true },
+        { action: 'back', label: 'Закрыть' },
+        { action: 'move_ud', label: 'Навигация' }
+      ];
+    }
+    if (isQamOpen) {
+      return [
+        { action: 'confirm', label: 'Переключить', primary: true },
+        { action: 'back', label: 'Закрыть' },
+        { action: 'move_ud', label: 'Навигация' }
+      ];
+    }
+    if (isSearchOpen) {
+      return [
+        { action: 'confirm', label: 'Открыть', primary: true },
+        { action: 'back', label: 'Закрыть' },
+        { action: 'move_ud', label: 'Результаты' }
+      ];
+    }
+    if (isVideoPlayerOpen) {
+      return [
+        { action: 'confirm', label: 'Пауза / Плей', primary: true },
+        { action: 'back', label: 'Закрыть' },
+        { action: 'move_lr', label: '±10 сек' },
+        { action: 'bumper_lr', label: '±1 мин' },
+        { action: 'action_x', label: 'Звук' },
+        { action: 'action_y', label: 'Субтитры' }
+      ];
+    }
+    if (isTheaterActive) {
+      return [
+        { action: 'confirm', label: 'Пауза', primary: true },
+        { action: 'back', label: 'Выход' },
+        { action: 'action_x', label: 'Звук' },
+        { action: 'bumper_lr', label: 'Медиа' }
+      ];
+    }
+    if (selectedGame) {
+      return [
+        { action: 'confirm', label: 'Выбрать', primary: true },
+        { action: 'back', label: 'Назад' },
+        { action: 'action_x', label: 'Ещё' },
+        { action: 'action_y', label: 'Избранное' },
+        { action: 'bumper_lr', label: 'Вкладка' }
+      ];
+    }
+    switch (currentBpTab) {
+      case 'home':
+        return [
+          { action: 'confirm', label: 'Открыть', primary: true },
+          { action: 'action_x', label: 'Опции' },
+          { action: 'action_y', label: 'Избранное' },
+          { action: 'bumper_lr', label: 'Раздел' }
+        ];
+      case 'library':
+        return [
+          { action: 'confirm', label: 'Открыть', primary: true },
+          { action: 'back', label: 'Главная' },
+          { action: 'action_x', label: 'Опции' },
+          { action: 'action_y', label: 'Сортировка' },
+          { action: 'bumper_lr', label: 'Категория' },
+          { action: 'trigger_lr', label: 'Страница' }
+        ];
+      case 'community':
+        return [
+          { action: 'confirm', label: 'Открыть', primary: true },
+          { action: 'back', label: 'Главная' },
+          { action: 'bumper_lr', label: 'Комната' }
+        ];
+      case 'downloads':
+        return [
+          { action: 'confirm', label: 'Действие', primary: true },
+          { action: 'back', label: 'Главная' },
+          { action: 'action_y', label: 'Сортировка' }
+        ];
+      case 'settings':
+        return [
+          { action: 'confirm', label: 'Выбрать', primary: true },
+          { action: 'back', label: 'Назад' },
+          { action: 'move_lr', label: 'Панели' }
+        ];
+    }
+  });
+
   onMount(() => {
+    themeStore.setForceDark(true);
+    gamepad.enableKeyboardNav(true);
+
     const handleGoBack = (e: CustomEvent) => {
       if (e.defaultPrevented) return;
-
+      if (isQamOpen) {
+        isQamOpen = false;
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
+        e.preventDefault();
+        return;
+      }
+      if (isMainMenuOpen) {
+        isMainMenuOpen = false;
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
+        e.preventDefault();
+        return;
+      }
       if (isSearchOpen) {
         isSearchOpen = false;
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
         e.preventDefault();
         return;
       }
       if (selectedGame) {
-        handleBackToLibrary();
+        handleBackFromDetail();
         e.preventDefault();
         return;
       }
@@ -154,99 +283,115 @@
       }
     };
 
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleModalClose = (e: Event) => {
       if (e.defaultPrevented) return;
-      const target = e.target as HTMLElement | null;
-      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
-      if (isInput) return;
-
-      if (e.key === 'Escape' || e.key === 'Backspace') {
-        const ev = new CustomEvent('app:go-back', { cancelable: true });
-        window.dispatchEvent(ev);
+      if (isQamOpen) {
+        isQamOpen = false;
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
         e.preventDefault();
         return;
       }
-
-      if (e.key === '/' && !isSearchOpen) {
-        isSearchOpen = true;
-        e.preventDefault();
-        return;
-      }
-
-      if (selectedGame || isSearchOpen || gamepad.isModalActive()) return;
-
-      // Keyboard quick tab switching: Q / E or 1-4
-      if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
-        const idx = BP_TABS.indexOf(currentBpTab);
-        switchTab(BP_TABS[(idx - 1 + BP_TABS.length) % BP_TABS.length]);
-        e.preventDefault();
-      } else if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') {
-        const idx = BP_TABS.indexOf(currentBpTab);
-        switchTab(BP_TABS[(idx + 1) % BP_TABS.length]);
-        e.preventDefault();
-      } else if (e.key >= '1' && e.key <= '4' && !e.ctrlKey && !e.altKey) {
-        switchTab(BP_TABS[Number(e.key) - 1]);
+      if (isMainMenuOpen) {
+        isMainMenuOpen = false;
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
         e.preventDefault();
       }
     };
 
     const handleToggleMenu = () => {
-      if (currentBpTab === 'settings') {
-        activeTab = 'home';
-      } else {
-        selectedGame = null;
-        isSearchOpen = false;
-        activeTab = 'settings';
+      isQamOpen = false;
+      isSearchOpen = false;
+      const next = !isMainMenuOpen;
+      isMainMenuOpen = next;
+      if (!next) {
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
       }
-      gamepad.retryFocusZone('list');
+    };
+
+    const handleToggleQam = () => {
+      isMainMenuOpen = false;
+      isSearchOpen = false;
+      const next = !isQamOpen;
+      isQamOpen = next;
+      if (!next) {
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
+      }
     };
 
     const handleToggleSearch = () => {
-      isSearchOpen = !isSearchOpen;
+      isMainMenuOpen = false;
+      isQamOpen = false;
+      const next = !isSearchOpen;
+      isSearchOpen = next;
+      if (!next) {
+        window.dispatchEvent(new CustomEvent('app:modal-closed'));
+      }
     };
 
     const handleTheaterMode = (e: CustomEvent) => {
-      isTheaterActive = !!e.detail?.active;
+      isTheaterActive = Boolean(e.detail?.active);
+    };
+
+    const handleVideoPlayerMode = (e: CustomEvent) => {
+      isVideoPlayerOpen = Boolean(e.detail?.active);
     };
 
     const handleAppNavigate = (e: any) => {
       const next = e?.detail?.tab;
       if (next === 'catalog' || next === 'torrents' || next === 'favorites') {
-        libraryInitialFilter = next === 'favorites' ? 'favorites' : next === 'torrents' ? 'torrent' : 'ftp';
+        libraryInitialFilter = next === 'favorites' ? 'favorites' : 'catalog';
         activeTab = 'library';
       } else if (next) {
         activeTab = next;
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('app:go-back', handleGoBack as EventListener);
+    window.addEventListener('app:modal-close', handleModalClose);
     window.addEventListener('app:toggle-menu', handleToggleMenu);
+    window.addEventListener('app:toggle-qam', handleToggleQam);
     window.addEventListener('app:toggle-search', handleToggleSearch);
     window.addEventListener('app:theater-mode', handleTheaterMode as EventListener);
+    window.addEventListener('app:bp-video-player', handleVideoPlayerMode as EventListener);
     window.addEventListener('app:navigate', handleAppNavigate as EventListener);
 
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      themeStore.setForceDark(false);
+      gamepad.enableKeyboardNav(false);
       window.removeEventListener('app:go-back', handleGoBack as EventListener);
+      window.removeEventListener('app:modal-close', handleModalClose);
       window.removeEventListener('app:toggle-menu', handleToggleMenu);
+      window.removeEventListener('app:toggle-qam', handleToggleQam);
       window.removeEventListener('app:toggle-search', handleToggleSearch);
       window.removeEventListener('app:theater-mode', handleTheaterMode as EventListener);
+      window.removeEventListener('app:bp-video-player', handleVideoPlayerMode as EventListener);
       window.removeEventListener('app:navigate', handleAppNavigate as EventListener);
     };
   });
 </script>
 
-<div class="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-white selection:bg-accent selection:text-accent-fg font-sans-ui select-none">
-  {#if !isTheaterActive}
+<div class="h-screen w-screen flex flex-col overflow-hidden bg-[#07080a] text-white selection:bg-accent selection:text-accent-fg font-sans-ui select-none">
+  <div class="flex-1 flex flex-col overflow-hidden min-h-0 relative">
+  {#if !isTheaterActive && !isVideoPlayerOpen}
     <BigPictureHeader
       activeTab={currentBpTab}
-      onTabChange={switchTab}
-      activeDownloadsCount={(activeDownloads || []).filter((d) => d && (d.status === 'downloading' || d.status === 'extracting' || d.status === 'queued')).length}
+      overlay={Boolean(selectedGame) || currentBpTab === 'home'}
+      detailTitle={selectedGame ? getDisplayTitle(selectedGame) || selectedGame?.rawName || 'Игра' : ''}
+      {activeDownloadsCount}
+      {activeDownloadPercent}
       {isGamepadConnected}
-      onToggleSearch={() => (isSearchOpen = !isSearchOpen)}
-      {onSwitchToDesktop}
-      {onCloseApp}
+      onOpenQam={() => {
+        isMainMenuOpen = false;
+        isSearchOpen = false;
+        isQamOpen = true;
+      }}
+      onToggleSearch={() => {
+        isMainMenuOpen = false;
+        isQamOpen = false;
+        isSearchOpen = !isSearchOpen;
+      }}
+      onOpenDownloads={() => switchTab('downloads')}
+      onBack={handleBackFromDetail}
     />
   {/if}
 
@@ -256,7 +401,7 @@
       <BigPictureGameDetail
         game={selectedGame}
         downloadPath={settings?.downloadPath || 'C:\\Ducke'}
-        onBack={handleBackToLibrary}
+        onBack={handleBackFromDetail}
         {onStartDownload}
         {onSelectFolder}
         {onUpdateDownloadPath}
@@ -273,10 +418,11 @@
         downloadPath={settings?.downloadPath || 'C:\\Ducke'}
         onSelectGame={handleSelectGame}
         {onStartDownload}
-        onGoToCatalog={() => openLibraryWithFilter('ftp')}
-        onGoToTorrents={() => openLibraryWithFilter('torrent')}
+        onGoToCatalog={() => openLibraryWithFilter('catalog')}
+        onGoToTorrents={() => openLibraryWithFilter('catalog')}
         onGoToFavorites={() => openLibraryWithFilter('favorites')}
         onGoToDownloads={() => switchTab('downloads')}
+        onGoToCommunity={() => switchTab('community')}
       />
     {:else if currentBpTab === 'library'}
       <BigPictureLibrary
@@ -286,13 +432,15 @@
         {hasTorrentSources}
         isLoading={isCatalogLoading || isTorrentsLoading}
         {activeDownloads}
+        {downloadHistory}
         bind:searchQuery
         initialFilter={libraryInitialFilter}
+        downloadPath={settings?.downloadPath || 'C:\\Ducke'}
         onSelectGame={handleSelectGame}
-        onOpenSearch={() => (isSearchOpen = true)}
+        {onStartDownload}
       />
     {:else if currentBpTab === 'community'}
-      <BigPictureCommunity />
+      <BigPictureCommunity onOpenFolder={onOpenFolder} />
     {:else if currentBpTab === 'downloads'}
       <BigPictureDownloads
         {games}
@@ -309,7 +457,7 @@
         {onDeleteRecord}
         {onOpenFolder}
         onSelectGame={handleSelectGame}
-        onGoToCatalog={() => openLibraryWithFilter('all')}
+        onGoToCatalog={() => openLibraryWithFilter('catalog')}
       />
     {:else if currentBpTab === 'settings'}
       <BigPictureSettings
@@ -326,6 +474,32 @@
       />
     {/if}
   </div>
+  </div>
+
+  <!-- SteamOS Left Main Menu -->
+  <BigPictureMainMenu
+    isOpen={isMainMenuOpen}
+    activeTab={currentBpTab}
+    {activeDownloadsCount}
+    onSelectTab={switchTab}
+    {onSwitchToDesktop}
+    {onCloseApp}
+    onClose={() => (isMainMenuOpen = false)}
+  />
+
+  <!-- SteamOS Right Quick Access Menu -->
+  <BigPictureQuickAccess
+    isOpen={isQamOpen}
+    {settings}
+    {onPauseDownload}
+    {onResumeDownload}
+    {onUpdateSpeedLimit}
+    onGoToDownloads={() => switchTab('downloads')}
+    onToggleSearch={() => (isSearchOpen = true)}
+    {onSwitchToDesktop}
+    {onCloseApp}
+    onClose={() => (isQamOpen = false)}
+  />
 
   <!-- Global Quick Search Modal -->
   <BigPictureSearchModal
@@ -336,75 +510,25 @@
     onSelectGame={handleSelectGame}
     onViewAllInLibrary={(q) => {
       searchQuery = q;
+      libraryInitialFilter = 'all';
       activeTab = 'library';
       selectedGame = null;
     }}
     onClose={() => (isSearchOpen = false)}
   />
 
-  {#snippet hudAction(key: string, label: string, primary = false)}
-    <div class="flex items-center gap-1.5">
-      <span
-        class="h-4 min-w-4 px-1.5 rounded-[5px] text-[10px] font-mono font-bold flex items-center justify-center {primary
-          ? 'bg-white text-canvas'
-          : 'bg-white/[0.1] border border-white/10 text-white'}"
-      >{key}</span>
-      <span class="text-subtle">{label}</span>
-    </div>
-  {/snippet}
-
-  <!-- SteamOS Gamepad Footer HUD -->
-  <footer class="h-10 px-6 sm:px-8 flex items-center justify-between bg-canvas border-t border-white/[0.06] text-muted text-xs font-medium z-30 select-none flex-shrink-0">
-    <div class="flex items-center gap-5 sm:gap-6 flex-wrap">
-      {#if isTheaterActive}
-        {@render hudAction('A', 'Пауза', true)}
-        {@render hudAction('B', 'Выход')}
-        {@render hudAction('X', 'Звук')}
-        {@render hudAction('LB / RB', 'Медиа')}
-      {:else if selectedGame}
-        {@render hudAction('A', 'Скачать / Играть', true)}
-        {@render hudAction('B', 'Назад')}
-        {@render hudAction('X', 'Опции')}
-        {@render hudAction('Y', 'Избранное')}
-        {@render hudAction('↑', 'Медиа')}
-      {:else if currentBpTab === 'home'}
-        {@render hudAction('A', 'Подробнее', true)}
-        {@render hudAction('X', 'Опции')}
-        {@render hudAction('Y', 'Избранное')}
-        {@render hudAction('LB / RB', 'Вкладки')}
-      {:else if currentBpTab === 'library'}
-        {@render hudAction('A', 'Открыть', true)}
-        {@render hudAction('B', 'Главная')}
-        {@render hudAction('X', 'Поиск')}
-        {@render hudAction('Y', 'Сортировка')}
-        {@render hudAction('LB / RB', 'Вкладки')}
-        {@render hudAction('LT / RT', 'Страница')}
-      {:else if currentBpTab === 'community'}
-        {@render hudAction('A', 'Открыть', true)}
-        {@render hudAction('B', 'Назад')}
-        {@render hudAction('LB / RB', 'Вкладки')}
-      {:else if currentBpTab === 'downloads'}
-        {@render hudAction('A', 'Действие', true)}
-        {@render hudAction('B', 'Главная')}
-        {@render hudAction('X', 'Поиск')}
-        {@render hudAction('Y', 'Сортировка')}
-        {@render hudAction('LB / RB', 'Вкладки')}
-      {:else if currentBpTab === 'settings'}
-        {@render hudAction('A', 'Выбрать', true)}
-        {@render hudAction('B', 'Назад')}
-        {@render hudAction('→ / ←', 'Панели')}
-        {@render hudAction('LB / RB', 'Вкладки')}
-      {/if}
-    </div>
-
-    <div class="flex items-center gap-4 text-[11px] text-[#64748b]">
-      <span>Ducke Console</span>
-      {#if isGamepadConnected}
-        <span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold">
-          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          Геймпад подключен
-        </span>
-      {/if}
-    </div>
-  </footer>
+  <BigPictureFooter
+    hints={footerHints}
+    showSystemHints={!isVideoPlayerOpen && !isTheaterActive}
+    onOpenMenu={() => {
+      isQamOpen = false;
+      isSearchOpen = false;
+      isMainMenuOpen = true;
+    }}
+    onOpenQam={() => {
+      isMainMenuOpen = false;
+      isSearchOpen = false;
+      isQamOpen = true;
+    }}
+  />
 </div>

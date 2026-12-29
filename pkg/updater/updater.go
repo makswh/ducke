@@ -466,10 +466,13 @@ func (u *Updater) findMatchingAssetForEnv(assets []GitHubAsset, osName, archName
 		}
 	}
 
-	// 1. Prefer Linux + arch (excluding SteamDeck Flatpak zip for native binary installs)
+	// 1. Prefer Linux + arch (excluding SteamDeck Flatpak zip, Windows, and AppImage for native binary installs)
 	for i := range assets {
 		lower := strings.ToLower(assets[i].Name)
-		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") {
+		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") || strings.HasSuffix(lower, ".flatpak") {
+			continue
+		}
+		if !isAppImage && strings.HasSuffix(lower, ".appimage") {
 			continue
 		}
 		if strings.Contains(lower, osName) && (strings.Contains(lower, archName) || strings.Contains(lower, "x64")) {
@@ -477,10 +480,13 @@ func (u *Updater) findMatchingAssetForEnv(assets []GitHubAsset, osName, archName
 		}
 	}
 
-	// 2. Any Linux asset
+	// 2. Any Linux asset (excluding AppImage for native binary installs)
 	for i := range assets {
 		lower := strings.ToLower(assets[i].Name)
-		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") {
+		if strings.Contains(lower, "steamdeck") || strings.Contains(lower, "windows") || strings.HasSuffix(lower, ".flatpak") {
+			continue
+		}
+		if !isAppImage && strings.HasSuffix(lower, ".appimage") {
 			continue
 		}
 		if strings.Contains(lower, osName) {
@@ -488,13 +494,19 @@ func (u *Updater) findMatchingAssetForEnv(assets []GitHubAsset, osName, archName
 		}
 	}
 
-	// 3. Fallback for Linux: .tar.gz, .tgz, .appimage, or extensionless binary
+	// 3. Fallback for Linux: .tar.gz, .tgz, extensionless binary, then .appimage
 	for i := range assets {
 		lower := strings.ToLower(assets[i].Name)
-		if strings.Contains(lower, "windows") || strings.HasSuffix(lower, ".exe") {
+		if strings.Contains(lower, "windows") || strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".flatpak") {
 			continue
 		}
-		if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".appimage") || !strings.Contains(lower, ".") {
+		if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || !strings.Contains(lower, ".") {
+			return &assets[i]
+		}
+	}
+	for i := range assets {
+		lower := strings.ToLower(assets[i].Name)
+		if strings.HasSuffix(lower, ".appimage") {
 			return &assets[i]
 		}
 	}

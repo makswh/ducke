@@ -48,6 +48,7 @@ export interface DownloadItem {
   communityRoomId?: string;
   communityShareId?: string;
   communityManifestHash?: string;
+  contentCategory?: string;
 }
 
 export interface DownloadRecord {
@@ -70,6 +71,7 @@ export interface DownloadRecord {
   communityRoomId?: string;
   communityShareId?: string;
   communityManifestHash?: string;
+  contentCategory?: string;
   createdAt: number;
   updatedAt: number;
 }

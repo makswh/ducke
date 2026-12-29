@@ -12,12 +12,21 @@
     ArrowRight,
     ChartBar,
     ChartLineUp,
-    GameController
+    GameController,
+    FilmStrip,
+    AppWindow,
+    MusicNote,
+    BookOpen,
+    File,
+    Folder
   } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
+  import { getGlyphLabel } from '../../navigation/controllerGlyphs';
+  import { inputStore } from '../../navigation/inputStore.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { buildCatalogIndex, findGameInCatalog } from '../../utils/catalogLookup';
+  import { getDownloadCategory, isGameDownload, type DownloadContentCategory, type DownloadKindLike } from '../../utils/downloadKind';
   import { sanitizeMediaUrl } from '../../utils/mediaUtils';
   import {
     matchesDownloadRecordSource,
@@ -29,6 +38,7 @@
     formatDownloadDate,
     formatEta
   } from '../../utils/downloadFormatters';
+  import { computeFixedVirtualRange } from '../../utils/virtualList';
   import BigPictureSpeedChart from './downloads/BigPictureSpeedChart.svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
 
@@ -71,9 +81,30 @@
     };
   }
 
-  function handleOpenGame(gameId?: number, gameTitle?: string) {
+  function handleOpenGame(item: DownloadKindLike) {
+    if (!isGameDownload(item, catalogIndex)) return;
     sound.playSelect();
-    onSelectGame(findGame(gameId, gameTitle));
+    onSelectGame(findGame(item.gameId, item.gameTitle));
+  }
+
+  function categoryIcon(cat: DownloadContentCategory) {
+    switch (cat) {
+      case 'video':
+        return FilmStrip;
+      case 'software':
+        return AppWindow;
+      case 'music':
+        return MusicNote;
+      case 'books':
+        return BookOpen;
+      case 'file':
+        return File;
+      case 'mods':
+      case 'other':
+        return Folder;
+      default:
+        return GameController;
+    }
   }
 
   async function resolveMissingLogo(title: string, gameId?: number) {
@@ -108,7 +139,15 @@
     }
   }
 
-  function getArtwork(gameId: number | undefined, title: string | undefined, mode: 'bg' | 'banner' | 'cover' | 'logo', fallbackCover?: string): string {
+  function getArtwork(item: DownloadKindLike | undefined, mode: 'bg' | 'banner' | 'cover' | 'logo', fallbackCover?: string): string {
+    if (!item) return '';
+    if (!isGameDownload(item, catalogIndex)) {
+      if (mode === 'logo') return '';
+      const cleanFallback = sanitizeMediaUrl(fallbackCover);
+      return cleanFallback && !imageLoadFailed[cleanFallback] ? cleanFallback : '';
+    }
+    const gameId = item.gameId;
+    const title = item.gameTitle;
     const key = (title || '').trim().toLowerCase();
     const g = findGameInCatalog(catalogIndex, { gameId, title });
 
@@ -239,7 +278,7 @@
   }
 
   let activeBackgroundUrl = $derived(
-    currentDownload ? getArtwork(currentDownload.gameId, currentDownload.gameTitle, 'bg', currentDownload.coverImage) : ''
+    currentDownload ? getArtwork(currentDownload, 'bg', currentDownload.coverImage) : ''
   );
 
   let speedHistory = $state<number[]>(Array(90).fill(0));
@@ -283,19 +322,131 @@
       }
     };
 
+    const handleGamepadDir = (e: CustomEvent) => {
+      if (gamepad.isModalActive()) return;
+      const dir = e.detail?.dir as 'UP' | 'DOWN' | undefined;
+      if (dir !== 'UP' && dir !== 'DOWN') return;
+      const active = (gamepad.getFocusedElement() || document.activeElement) as HTMLElement | null;
+      const listKind = active?.getAttribute('data-vrow-list') as 'queue' | 'history' | null;
+      const idxAttr = active?.getAttribute('data-vrow-index');
+      if (!listKind || idxAttr === null || idxAttr === undefined) return;
+      const idx = Number(idxAttr);
+      if (Number.isNaN(idx)) return;
+      const nextIdx = dir === 'DOWN' ? idx + 1 : idx - 1;
+      const total = listKind === 'queue' ? queuedDownloads.length : sortedDownloadHistory.length;
+      if (nextIdx >= 0 && nextIdx < total) {
+        moveDownloadRowFocus(listKind, nextIdx);
+        e.preventDefault();
+      }
+    };
+
+    const handleLt = (e: Event) => {
+      if (gamepad.isModalActive() || sortedDownloadHistory.length === 0) return;
+      moveDownloadRowFocus('history', Math.max(0, historyVirtual.startIndex));
+      e.preventDefault();
+    };
+    const handleRt = (e: Event) => {
+      if (gamepad.isModalActive() || sortedDownloadHistory.length === 0) return;
+      moveDownloadRowFocus('history', Math.min(sortedDownloadHistory.length - 1, historyVirtual.endIndex - 1));
+      e.preventDefault();
+    };
+
+    let ro: ResizeObserver | null = null;
+    if (scrollContainer) {
+      viewportHeight = scrollContainer.clientHeight || 720;
+      ro = new ResizeObserver(() => {
+        if (scrollContainer) viewportHeight = scrollContainer.clientHeight || 720;
+      });
+      ro.observe(scrollContainer);
+    }
+
     window.addEventListener('app:btn-y', handleBtnY as EventListener);
+    window.addEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
+    window.addEventListener('app:trigger-lt', handleLt);
+    window.addEventListener('app:trigger-rt', handleRt);
     setTimeout(() => gamepad.retryFocusZone('detail'), 100);
 
     return () => {
       isMounted = false;
+      ro?.disconnect();
       clearInterval(diskTimer);
       clearInterval(speedTimer);
       window.removeEventListener('app:btn-y', handleBtnY as EventListener);
+      window.removeEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
+      window.removeEventListener('app:trigger-lt', handleLt);
+      window.removeEventListener('app:trigger-rt', handleRt);
     };
   });
+
+  const DL_ROW_HEIGHT = 73;
+  let scrollContainer = $state<HTMLDivElement | null>(null);
+  let queueListEl = $state<HTMLDivElement | null>(null);
+  let historyListEl = $state<HTMLDivElement | null>(null);
+  let scrollTop = $state<number>(0);
+  let viewportHeight = $state<number>(720);
+
+  let queueOffsetTop = $derived.by(() => {
+    if (!scrollContainer || !queueListEl) return 0;
+    return Math.max(0, queueListEl.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top + scrollContainer.scrollTop);
+  });
+  let historyOffsetTop = $derived.by(() => {
+    if (!scrollContainer || !historyListEl) return 0;
+    return Math.max(0, historyListEl.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top + scrollContainer.scrollTop);
+  });
+
+  let queueVirtual = $derived.by(() =>
+    computeFixedVirtualRange(
+      queuedDownloads.length,
+      DL_ROW_HEIGHT,
+      Math.max(0, scrollTop - queueOffsetTop),
+      viewportHeight,
+      8
+    )
+  );
+  let historyVirtual = $derived.by(() =>
+    computeFixedVirtualRange(
+      sortedDownloadHistory.length,
+      DL_ROW_HEIGHT,
+      Math.max(0, scrollTop - historyOffsetTop),
+      viewportHeight,
+      8
+    )
+  );
+  let visibleQueued = $derived(queuedDownloads.slice(queueVirtual.startIndex, queueVirtual.endIndex));
+  let visibleHistory = $derived(sortedDownloadHistory.slice(historyVirtual.startIndex, historyVirtual.endIndex));
+
+  function moveDownloadRowFocus(listKind: 'queue' | 'history', targetIdx: number) {
+    if (!scrollContainer) return;
+    const baseOffset = listKind === 'queue' ? queueOffsetTop : historyOffsetTop;
+    const rowTop = baseOffset + targetIdx * DL_ROW_HEIGHT;
+    const rowBottom = rowTop + DL_ROW_HEIGHT;
+    const pad = 24;
+    if (rowTop < scrollContainer.scrollTop) {
+      scrollContainer.scrollTop = Math.max(0, rowTop - pad);
+      scrollTop = scrollContainer.scrollTop;
+    } else if (rowBottom > scrollContainer.scrollTop + viewportHeight - pad) {
+      scrollContainer.scrollTop = Math.max(0, rowBottom - viewportHeight + pad);
+      scrollTop = scrollContainer.scrollTop;
+    }
+    const focusRow = (attempt = 0) => {
+      const btn = scrollContainer?.querySelector<HTMLElement>(
+        `[data-vrow-list="${listKind}"][data-vrow-index="${targetIdx}"]`
+      );
+      if (btn) gamepad.setFocus(btn);
+      else if (attempt < 4) requestAnimationFrame(() => focusRow(attempt + 1));
+    };
+    requestAnimationFrame(() => focusRow(0));
+  }
 </script>
 
-<div data-nav-zone="detail" class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-canvas text-white font-sans">
+<div
+  bind:this={scrollContainer}
+  onscroll={() => {
+    if (scrollContainer) scrollTop = scrollContainer.scrollTop;
+  }}
+  data-nav-zone="detail"
+  class="flex-1 flex flex-col h-full overflow-y-auto relative select-none bg-canvas text-white font-sans"
+>
   {#if activeBackgroundUrl}
     <div
       class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 select-none"
@@ -321,51 +472,83 @@
     {@const isScanning = currentDownload.status === 'scanning'}
     {@const isFailed = currentDownload.status === 'failed'}
     {@const percent = (currentDownload.progressPercent || 0).toFixed(1)}
-    {@const logoUrl = getArtwork(currentDownload.gameId, currentDownload.gameTitle, 'logo')}
-    {@const bannerUrl = getArtwork(currentDownload.gameId, currentDownload.gameTitle, 'banner', currentDownload.coverImage)}
+    {@const currentIsGame = isGameDownload(currentDownload, catalogIndex)}
+    {@const CurrentIcon = categoryIcon(getDownloadCategory(currentDownload))}
+    {@const logoUrl = getArtwork(currentDownload, 'logo')}
+    {@const bannerUrl = getArtwork(currentDownload, 'banner', currentDownload.coverImage)}
 
     <div class="relative z-10 w-full bg-panel border-b border-white/[0.06] overflow-hidden flex flex-col md:flex-row items-stretch min-h-[175px]">
-      <button
-        data-surface="dark"
-        data-nav-item
-        type="button"
-        onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-        class="relative w-full md:w-[400px] lg:w-[460px] shrink-0 h-[175px] overflow-hidden bg-canvas text-left cursor-pointer group focus:outline-none focus:ring-1 focus:ring-white/40"
-        title="Страница игры"
-      >
-        {#if bannerUrl && !imageLoadFailed[bannerUrl]}
-          <img
-            src={bannerUrl}
-            alt={currentDownload.gameTitle}
-            referrerpolicy="no-referrer"
-            class="w-full h-full object-cover brightness-90 group-hover:scale-105 transition-transform duration-300"
-            onerror={() => {
-              imageLoadFailed[bannerUrl] = true;
-              resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
-            }}
-          />
-        {/if}
-        <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
-        <div class="absolute top-0 bottom-0 right-0 w-16 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
-
-        <div class="absolute bottom-3.5 left-5 right-5 flex items-end z-20">
-          {#if logoUrl && !imageLoadFailed[logoUrl]}
+      {#if currentIsGame}
+        <button
+          data-surface="dark"
+          data-nav-item
+          type="button"
+          onclick={() => handleOpenGame(currentDownload)}
+          class="relative w-full md:w-[400px] lg:w-[460px] shrink-0 h-[175px] overflow-hidden bg-canvas text-left cursor-pointer group focus:outline-none focus:ring-1 focus:ring-white/40"
+          title="Страница игры"
+        >
+          {#if bannerUrl && !imageLoadFailed[bannerUrl]}
             <img
-              src={logoUrl}
+              src={bannerUrl}
               alt={currentDownload.gameTitle}
-              class="max-h-12 sm:max-h-14 max-w-[85%] object-contain object-left filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
+              referrerpolicy="no-referrer"
+              class="w-full h-full object-cover brightness-90 group-hover:scale-105 transition-transform duration-300"
               onerror={() => {
-                imageLoadFailed[logoUrl] = true;
-                resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
+                imageLoadFailed[bannerUrl] = true;
+                resolveMissingCover(currentDownload.gameTitle, currentDownload.gameId);
+              }}
+            />
+          {/if}
+          <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
+          <div class="absolute top-0 bottom-0 right-0 w-16 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
+
+          <div class="absolute bottom-3.5 left-5 right-5 flex items-end z-20">
+            {#if logoUrl && !imageLoadFailed[logoUrl]}
+              <img
+                src={logoUrl}
+                alt={currentDownload.gameTitle}
+                class="max-h-12 sm:max-h-14 max-w-[85%] object-contain object-left filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
+                onerror={() => {
+                  imageLoadFailed[logoUrl] = true;
+                  resolveMissingLogo(currentDownload.gameTitle, currentDownload.gameId);
+                }}
+              />
+            {:else}
+              <span class="text-lg sm:text-xl font-black text-white uppercase tracking-wider line-clamp-2">
+                {currentDownload.gameTitle}
+              </span>
+            {/if}
+          </div>
+        </button>
+      {:else}
+        <div
+          data-surface="dark"
+          class="relative w-full md:w-[400px] lg:w-[460px] shrink-0 h-[175px] overflow-hidden bg-canvas text-left"
+        >
+          {#if bannerUrl && !imageLoadFailed[bannerUrl]}
+            <img
+              src={bannerUrl}
+              alt={currentDownload.gameTitle}
+              referrerpolicy="no-referrer"
+              class="w-full h-full object-cover brightness-90"
+              onerror={() => {
+                imageLoadFailed[bannerUrl] = true;
               }}
             />
           {:else}
+            <div class="w-full h-full flex items-center justify-center text-[#64748b]">
+              <CurrentIcon size={40} />
+            </div>
+          {/if}
+          <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
+          <div class="absolute top-0 bottom-0 right-0 w-16 bg-gradient-to-r from-transparent to-panel hidden md:block"></div>
+          <div class="absolute bottom-3.5 left-5 right-5 flex items-end z-20">
             <span class="text-lg sm:text-xl font-black text-white uppercase tracking-wider line-clamp-2">
               {currentDownload.gameTitle}
             </span>
-          {/if}
+          </div>
         </div>
-      </button>
+      {/if}
 
       <!-- Live Telemetry Graph -->
       <div class="absolute bottom-0 left-[260px] sm:left-[300px] md:left-[340px] right-[400px] sm:right-[440px] md:right-[480px] h-[100px] z-10 pointer-events-none overflow-hidden hidden sm:flex items-end">
@@ -374,20 +557,24 @@
 
       <!-- Middle Tactical Controls -->
       <div class="hidden md:flex flex-col justify-center py-4 px-3 relative z-20 shrink-0 space-y-2">
-        <button
-          data-nav-item
-          type="button"
-          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-muted hover:text-white transition-colors cursor-pointer"
-          onclick={() => handleOpenGame(currentDownload.gameId, currentDownload.gameTitle)}
-          title="Страница игры"
-        >
-          <GameController class="w-4 h-4" />
-        </button>
+        {#if currentIsGame}
+          <button
+            data-nav-item
+            data-nav-row
+            type="button"
+            class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
+            onclick={() => handleOpenGame(currentDownload)}
+            title="Страница игры"
+          >
+            <GameController class="w-4 h-4" />
+          </button>
+        {/if}
         {#if currentDownload.localPath}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none flex items-center justify-center text-muted hover:text-white transition-colors cursor-pointer"
+            class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
             onclick={() => {
               sound.playSelect();
               onOpenFolder(currentDownload.localPath);
@@ -399,8 +586,9 @@
         {/if}
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="w-10 h-10 rounded-[12px] bg-white/5 hover:bg-rose-500/20 focus:ring-1 focus:ring-rose-400 focus:outline-none flex items-center justify-center text-muted hover:text-rose-400 transition-colors cursor-pointer"
+          class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-rose-500/20 flex items-center justify-center text-[#94a3b8] hover:text-rose-400 transition-colors cursor-pointer"
           onclick={() => {
             sound.playBack();
             onCancel(currentDownload.downloadId);
@@ -412,25 +600,25 @@
       </div>
 
       <!-- Right Progress & Speed Panel -->
-      <div class="flex-1 min-w-0 md:max-w-[480px] ml-auto flex flex-col justify-between px-5 sm:px-7 py-4 bg-panel relative z-20 border-t md:border-t-0 md:border-l border-white/[0.06]">
+      <div class="flex-1 min-w-0 md:max-w-[480px] ml-auto flex flex-col justify-between px-5 sm:px-7 py-4 bg-[#0d1117] relative z-20 border-t md:border-t-0 md:border-l border-white/[0.06]">
         <div class="flex flex-col items-start min-w-0">
           <div class="flex items-center gap-5 text-xs font-mono tabular-nums">
             <div class="flex flex-col">
-              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold text-sky-400">
+              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-accent">
                 <ChartBar size={12} weight="bold" />
                 <span>Сеть</span>
               </div>
               <span class="text-sm font-mono font-bold text-white">{formatSpeedRu(totalSpeedBytes)}</span>
             </div>
             <div class="flex flex-col">
-              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold text-sky-400">
+              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-[#94a3b8]">
                 <ChartLineUp size={12} weight="bold" />
                 <span>Пик</span>
               </div>
               <span class="text-sm font-mono font-bold text-white">{formatSpeedRu(peakSpeedBytes)}</span>
             </div>
             <div class="flex flex-col">
-              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold text-emerald-400">
+              <div class="flex items-center gap-1 text-[10px] font-sans font-semibold uppercase tracking-wider text-emerald-400">
                 <span class="w-2.5 h-0.5 bg-emerald-400 inline-block"></span>
                 <span>Диск</span>
               </div>
@@ -447,8 +635,8 @@
           </div>
 
           {#if diskSpace}
-            <div class="text-[11px] font-sans text-muted mt-1.5 flex items-center gap-1.5">
-              <HardDrive class="w-3.5 h-3.5 text-[#64748b]" />
+            <div class="text-[11px] font-sans text-[#8e95a2] mt-1.5 flex items-center gap-1.5">
+              <HardDrive class="w-3.5 h-3.5 text-[#8e95a2]" />
               <span>Свободно: <strong class="text-white font-mono font-medium tabular-nums">{diskSpace.freeGB}</strong></span>
             </div>
           {/if}
@@ -457,19 +645,19 @@
         <div class="space-y-2 my-2">
           <div class="flex items-center justify-between text-xs font-mono tabular-nums">
             <span class="text-white font-bold">{percent}%</span>
-            <div class="flex items-center gap-1.5 text-xs font-mono text-subtle">
+            <div class="flex items-center gap-1.5 text-xs font-mono text-[#cbd5e1]">
               <span>{formatBytesRu(currentDownload.downloadedBytes)} / {formatBytesRu(currentDownload.totalBytes)}</span>
-              <Download class="w-3.5 h-3.5 text-muted" />
+              <Download class="w-3.5 h-3.5 text-[#8e95a2]" />
             </div>
           </div>
-          <div class="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
+          <div class="h-1 w-full bg-white/[0.10] rounded-full overflow-hidden">
             <div
-              class="h-full transition-all duration-300 {isExtracting ? 'bg-emerald-400' : 'bg-sky-400'} {isExtracting && (currentDownload.progressPercent || 0) <= 0 ? 'animate-pulse w-full' : ''}"
+              class="h-full transition-all duration-300 {isExtracting ? 'bg-emerald-400' : 'bg-accent'} {isExtracting && (currentDownload.progressPercent || 0) <= 0 ? 'animate-pulse w-full' : ''}"
               style={isExtracting && (currentDownload.progressPercent || 0) <= 0 ? undefined : `width: ${percent}%`}
             ></div>
           </div>
           {#if currentDownload.currentFile || (currentDownload.totalFiles && currentDownload.totalFiles > 0)}
-            <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[#64748b] truncate">
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[#8e95a2] truncate">
               <span class="truncate">{currentDownload.currentFile || 'Подготовка файлов'}</span>
               {#if currentDownload.totalFiles && currentDownload.totalFiles > 0}
                 <span class="shrink-0 tabular-nums">{currentDownload.fileIndex || 1} / {currentDownload.totalFiles}</span>
@@ -479,13 +667,13 @@
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-1 min-w-0">
-          <span class="text-xs font-mono truncate tabular-nums {isExtracting ? 'text-emerald-400' : 'text-muted'}">
+          <span class="text-xs font-mono truncate tabular-nums {isExtracting ? 'text-emerald-400' : 'text-[#94a3b8]'}">
             {#if isPaused}Пауза{:else if isExtracting}{currentDownload.etaSeconds > 0 ? `Распаковка · ${formatEta(currentDownload.etaSeconds)}` : 'Распаковка архива...'}{:else if isDownloading}{currentDownload.etaSeconds > 0 ? `Осталось ${formatEta(currentDownload.etaSeconds)}` : 'Загрузка...'}{:else if isScanning}Проверка файлов...{:else if isFailed}<span class="text-rose-400">Ошибка: {currentDownload.errorMessage || 'Сбой'}</span>{:else}В очереди{/if}
           </span>
 
           {#if isExtracting}
             <div
-              class="w-11 h-11 bg-white/[0.06] text-emerald-400 flex items-center justify-center rounded-[12px] shrink-0"
+              class="w-11 h-11 bg-white/[0.06] text-emerald-400 flex items-center justify-center rounded-[4px] shrink-0"
               title="Распаковка архива"
             >
               <RefreshCw class="w-5 h-5 animate-spin" />
@@ -493,8 +681,9 @@
           {:else}
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="w-11 h-11 bg-accent hover:bg-accent-hover focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center rounded-[12px] transition-all cursor-pointer shrink-0"
+              class="w-11 h-11 bg-accent hover:bg-accent-hover text-accent-fg flex items-center justify-center rounded-[4px] transition-colors cursor-pointer shrink-0"
               onclick={() => {
                 sound.playSelect();
                 if (isDownloading || isScanning) onPause(currentDownload.downloadId);
@@ -503,9 +692,9 @@
               title={isDownloading || isScanning ? 'Пауза' : 'Продолжить'}
             >
               {#if isDownloading || isScanning}
-                <Pause class="w-5 h-5 fill-white text-white" />
+                <Pause class="w-5 h-5 fill-current" />
               {:else}
-                <Play class="w-5 h-5 fill-white text-white ml-0.5" />
+                <Play class="w-5 h-5 fill-current ml-0.5" />
               {/if}
             </button>
           {/if}
@@ -513,45 +702,47 @@
       </div>
     </div>
   {:else}
-    <div class="relative z-10 w-full bg-panel border-b border-white/[0.06] px-8 py-7 flex flex-col sm:flex-row items-center justify-between gap-6">
+    <div class="relative z-10 w-full bg-[#0d1117] border-b border-white/[0.06] px-8 py-7 flex flex-col sm:flex-row items-center justify-between gap-6">
       <div class="space-y-1 text-center sm:text-left">
-        <h2 class="text-base font-bold text-white uppercase tracking-wider">Очередь пуста</h2>
+        <h2 class="text-lg font-bold text-white">Очередь пуста</h2>
         {#if diskSpace}
-          <p class="text-xs text-muted">
+          <p class="text-xs text-[#94a3b8]">
             Свободно на диске: <span class="text-white font-mono font-semibold tabular-nums">{diskSpace.freeGB}</span>
           </p>
         {/if}
       </div>
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-5 py-2.5 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium cursor-pointer transition-colors flex items-center gap-2"
+        class="px-5 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={() => {
           sound.playSelect();
           onGoToCatalog();
         }}
       >
-        <span>Открыть Библиотеку</span>
+        <span>Открыть библиотеку</span>
         <ArrowRight class="w-3.5 h-3.5" />
       </button>
     </div>
   {/if}
 
   <!-- Lower Queued & Completed History -->
-  <div class="relative z-10 w-full flex-1 flex flex-col px-6 sm:px-10 lg:px-12 py-8 space-y-8 pb-24">
-    <div class="flex items-center justify-between flex-wrap gap-4 border-b border-white/[0.06] pb-4">
-      <div class="flex items-center gap-3 text-xs text-muted font-mono">
-        <span>В очереди: <strong class="text-white font-bold">{safeActiveDownloads.length}</strong></span>
+  <div class="relative z-10 w-full flex-1 flex flex-col px-6 sm:px-10 lg:px-12 py-6 space-y-8 pb-20">
+    <div class="flex items-center justify-between flex-wrap gap-4 border-b border-white/[0.06] pb-3.5">
+      <div class="flex items-center gap-3 text-xs text-[#94a3b8]">
+        <span>В очереди: <strong class="text-white font-mono font-semibold tabular-nums">{safeActiveDownloads.length}</strong></span>
         <span>•</span>
-        <span>В архиве: <strong class="text-white font-bold">{safeDownloadHistory.length}</strong></span>
+        <span>В архиве: <strong class="text-white font-mono font-semibold tabular-nums">{safeDownloadHistory.length}</strong></span>
       </div>
 
-      <div class="flex items-center gap-3">
+      <div data-nav-orientation="horizontal" class="flex items-center gap-2">
         {#if downloadingCount > 0}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playSelect();
               onPauseAll();
@@ -565,8 +756,9 @@
         {#if pausedCount > 0}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-4 py-2 rounded-[10px] bg-accent hover:bg-accent-hover text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playSelect();
               onResumeAll();
@@ -580,8 +772,9 @@
         {#if safeDownloadHistory.length > 0}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-rose-500/20 text-muted hover:text-rose-300 text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-[4px] bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-300 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playBack();
               onClearCompleted();
@@ -595,64 +788,113 @@
     </div>
 
     {#if queuedDownloads.length > 0}
-      <section class="space-y-4">
-        <div class="flex items-center gap-3">
-          <span class="text-xs font-semibold uppercase text-muted tracking-wider whitespace-nowrap">Далее ({queuedDownloads.length})</span>
+      <section class="space-y-2">
+        <div class="flex items-center gap-3 pb-1">
+          <span class="text-[11px] font-semibold uppercase text-[#8e95a2] tracking-wider whitespace-nowrap">Далее ({queuedDownloads.length})</span>
           <div class="flex-1 h-px bg-white/[0.06]"></div>
         </div>
 
-        <div class="space-y-2.5">
-          {#each queuedDownloads as qItem, idx (qItem.downloadId)}
-            {@const qCover = getArtwork(qItem.gameId, qItem.gameTitle, 'cover', qItem.coverImage)}
-            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-panel hover:bg-card border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
-              <div
-                role="button"
-                tabindex="0"
-                class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/title"
-                onclick={() => handleOpenGame(qItem.gameId, qItem.gameTitle)}
-                onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem.gameId, qItem.gameTitle)}
-              >
-                <span class="text-xs font-mono text-[#64748b] w-6 text-center font-bold tabular-nums">#{idx + 1}</span>
-                <div class="w-24 h-12 rounded-[8px] bg-black/50 overflow-hidden flex-shrink-0">
-                  {#if qCover && !imageLoadFailed[qCover]}
-                    <img
-                      src={qCover}
-                      alt=""
-                      class="w-full h-full object-cover group-hover/title:scale-105 transition-transform"
-                      onerror={() => {
-                        imageLoadFailed[qCover] = true;
-                        resolveMissingCover(qItem.gameTitle, qItem.gameId);
-                      }}
-                    />
-                  {:else}
-                    <div class="w-full h-full flex items-center justify-center text-[#64748b]">
-                      <GameController size={18} />
-                    </div>
-                  {/if}
+        <div bind:this={queueListEl} class="relative w-full" style="height: {queueVirtual.totalHeight}px;">
+          <div style="transform: translateY({queueVirtual.offsetY}px); will-change: transform;">
+          {#each visibleQueued as qItem, idx (qItem.downloadId)}
+            {@const absIdx = queueVirtual.startIndex + idx}
+            {@const qCover = getArtwork(qItem, 'cover', qItem.coverImage)}
+            {@const qIsGame = isGameDownload(qItem, catalogIndex)}
+            {@const QIcon = categoryIcon(getDownloadCategory(qItem))}
+            <div class="w-full h-[73px] border-b border-white/[0.06] px-2 flex items-center justify-between gap-4 hover:bg-white/[0.03] transition-colors">
+              {#if qIsGame}
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/title"
+                  onclick={() => handleOpenGame(qItem)}
+                  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem)}
+                >
+                  <span class="text-xs font-mono text-[#8e95a2] w-6 text-center font-semibold tabular-nums">#{absIdx + 1}</span>
+                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                    {#if qCover && !imageLoadFailed[qCover]}
+                      <img
+                        src={qCover}
+                        alt=""
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[qCover] = true;
+                          resolveMissingCover(qItem.gameTitle, qItem.gameId);
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-[#8e95a2]">
+                        <GameController size={18} />
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="text-sm font-semibold text-white group-hover/title:text-accent transition-colors truncate">{qItem.gameTitle}</h4>
+                    <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">{formatBytesRu(qItem.totalBytes)}</span>
+                  </div>
                 </div>
-                <div class="min-w-0">
-                  <h4 class="text-sm font-semibold text-white group-hover/title:text-sky-300 transition-colors truncate">{qItem.gameTitle}</h4>
-                  <span class="text-[11px] font-mono text-muted block mt-0.5 tabular-nums">{formatBytesRu(qItem.totalBytes)}</span>
+              {:else}
+                <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                  <span class="text-xs font-mono text-[#8e95a2] w-6 text-center font-semibold tabular-nums">#{absIdx + 1}</span>
+                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                    {#if qCover && !imageLoadFailed[qCover]}
+                      <img
+                        src={qCover}
+                        alt=""
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[qCover] = true;
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-[#8e95a2]">
+                        <QIcon size={18} />
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="text-sm font-semibold text-white truncate">{qItem.gameTitle}</h4>
+                    <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">{formatBytesRu(qItem.totalBytes)}</span>
+                  </div>
                 </div>
-              </div>
+              {/if}
 
-              <div class="flex items-center gap-2.5 flex-shrink-0">
+              <div class="flex items-center gap-2 flex-shrink-0">
+                {#if !qIsGame && qItem.localPath}
+                  <button
+                    data-nav-item
+                    data-nav-row
+                    type="button"
+                    class="h-8 px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                    onclick={() => {
+                      sound.playSelect();
+                      onOpenFolder(qItem.localPath);
+                    }}
+                  >
+                    <FolderOpen class="w-3.5 h-3.5" />
+                    <span>Папка</span>
+                  </button>
+                {/if}
                 <button
                   data-nav-item
+                  data-nav-row
+                  data-vrow-list="queue"
+                  data-vrow-index={absIdx}
                   type="button"
-                  class="h-9 px-3.5 rounded-[10px] bg-white/[0.06] hover:bg-accent hover:text-white text-subtle flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  class="h-8 px-3 rounded-[4px] bg-white/[0.08] hover:bg-accent hover:text-accent-fg text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playSelect();
                     onResume(qItem.downloadId);
                   }}
                 >
-                  <Play class="w-3.5 h-3.5 fill-current ml-0.5" />
+                  <Play class="w-3.5 h-3.5 fill-current" />
                   <span>Старт</span>
                 </button>
                 <button
                   data-nav-item
+                  data-nav-row
                   type="button"
-                  class="w-9 h-9 rounded-[10px] bg-white/[0.06] hover:bg-rose-600/30 text-muted hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-8 h-8 rounded-[4px] bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playBack();
                     onCancel(qItem.downloadId);
@@ -664,31 +906,34 @@
               </div>
             </div>
           {/each}
+          </div>
         </div>
       </section>
     {/if}
 
-    <section class="space-y-4">
-      <div class="flex items-center gap-3">
-        <span class="text-xs font-semibold uppercase text-muted tracking-wider whitespace-nowrap">
+    <section class="space-y-2">
+      <div class="flex items-center gap-3 pb-1">
+        <span class="text-[11px] font-semibold uppercase text-[#8e95a2] tracking-wider whitespace-nowrap">
           Завершено ({safeDownloadHistory.length})
         </span>
         <div class="flex-1 h-px bg-white/[0.06]"></div>
         {#if safeDownloadHistory.length > 1}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="h-8 bg-white/[0.05] hover:bg-white/10 {historySourceFilter !== 'all' ? 'text-white bg-white/10' : 'text-muted'} text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
+            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] {historySourceFilter !== 'all' ? 'text-white bg-white/[0.12]' : 'text-[#94a3b8]'} text-xs px-3 rounded-[4px] cursor-pointer transition-colors"
             onclick={cycleHistorySource}
           >
             {#if historySourceFilter === 'all'}Все источники{:else if historySourceFilter === 'ddl'}DDL{:else if historySourceFilter === 'torrent'}Торрент{:else}FTP{/if}
           </button>
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="h-8 bg-white/[0.05] hover:bg-white/10 text-muted hover:text-white text-xs px-3 rounded-[8px] cursor-pointer transition-colors"
+            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] text-[#94a3b8] hover:text-white text-xs px-3 rounded-[4px] cursor-pointer transition-colors"
             onclick={cycleHistorySort}
-            title="Сортировка [Y]"
+            title="Сортировка [{getGlyphLabel('action_y', inputStore.activeInputKind)}]"
           >
             {#if historySort === 'date_desc'}Сначала новые{:else if historySort === 'date_asc'}Сначала старые{:else if historySort === 'name'}По названию{:else}По размеру{/if}
           </button>
@@ -696,58 +941,90 @@
       </div>
 
       {#if safeDownloadHistory.length === 0}
-        <p class="text-xs text-[#64748b] py-2">История пуста</p>
+        <p class="text-xs text-[#8e95a2] py-2">История пуста</p>
       {:else}
-        <div class="space-y-2.5">
-          {#each sortedDownloadHistory as record (record.id)}
-            {@const rCover = getArtwork(record.gameId, record.gameTitle, 'cover')}
-            <div class="w-full p-3.5 sm:p-4 rounded-[12px] bg-panel hover:bg-card border border-white/[0.06] transition-colors flex items-center justify-between gap-4">
-              <div
-                role="button"
-                tabindex="0"
-                class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/hist"
-                onclick={() => handleOpenGame(record.gameId, record.gameTitle)}
-                onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record.gameId, record.gameTitle)}
-              >
-                <div class="w-24 h-12 rounded-[8px] bg-black/50 overflow-hidden flex-shrink-0">
-                  {#if rCover && !imageLoadFailed[rCover]}
-                    <img
-                      src={rCover}
-                      alt=""
-                      class="w-full h-full object-cover group-hover/hist:scale-105 transition-transform"
-                      onerror={() => {
-                        imageLoadFailed[rCover] = true;
-                        resolveMissingCover(record.gameTitle, record.gameId);
-                      }}
-                    />
-                  {:else}
-                    <div class="w-full h-full bg-card flex items-center justify-center text-[#64748b]">
-                      <GameController size={18} />
-                    </div>
-                  {/if}
+        <div bind:this={historyListEl} class="relative w-full" style="height: {historyVirtual.totalHeight}px;">
+          <div style="transform: translateY({historyVirtual.offsetY}px); will-change: transform;">
+          {#each visibleHistory as record, idx (record.id)}
+            {@const absIdx = historyVirtual.startIndex + idx}
+            {@const rCover = getArtwork(record, 'cover')}
+            {@const rIsGame = isGameDownload(record, catalogIndex)}
+            {@const RIcon = categoryIcon(getDownloadCategory(record))}
+            <div class="w-full h-[73px] border-b border-white/[0.06] px-2 flex items-center justify-between gap-4 hover:bg-white/[0.03] transition-colors">
+              {#if rIsGame}
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer group/hist"
+                  onclick={() => handleOpenGame(record)}
+                  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record)}
+                >
+                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                    {#if rCover && !imageLoadFailed[rCover]}
+                      <img
+                        src={rCover}
+                        alt=""
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[rCover] = true;
+                          resolveMissingCover(record.gameTitle, record.gameId);
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-[#8e95a2]">
+                        <GameController size={18} />
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="text-sm font-semibold text-white group-hover/hist:text-accent transition-colors truncate">{record.gameTitle}</h4>
+                    <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">
+                      {formatBytesRu(record.downloadedBytes || record.totalBytes)}
+                    </span>
+                  </div>
                 </div>
-                <div class="min-w-0">
-                  <h4 class="text-sm font-semibold text-white group-hover/hist:text-sky-300 transition-colors truncate">{record.gameTitle}</h4>
-                  <span class="text-[11px] font-mono text-muted block mt-0.5 tabular-nums">
-                    {formatBytesRu(record.downloadedBytes || record.totalBytes)}
-                  </span>
+              {:else}
+                <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                    {#if rCover && !imageLoadFailed[rCover]}
+                      <img
+                        src={rCover}
+                        alt=""
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          imageLoadFailed[rCover] = true;
+                        }}
+                      />
+                    {:else}
+                      <div class="w-full h-full flex items-center justify-center text-[#8e95a2]">
+                        <RIcon size={18} />
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="text-sm font-semibold text-white truncate">{record.gameTitle}</h4>
+                    <span class="text-[11px] font-mono text-[#8e95a2] block mt-0.5 tabular-nums">
+                      {formatBytesRu(record.downloadedBytes || record.totalBytes)}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              {/if}
 
-              <div class="text-[11px] font-mono text-muted hidden sm:block whitespace-nowrap tabular-nums">
+              <div class="text-[11px] font-mono text-[#8e95a2] hidden sm:block whitespace-nowrap tabular-nums">
                 {formatDownloadDate(record.updatedAt)}
               </div>
 
-              <div class="flex items-center gap-2.5 flex-shrink-0">
+              <div class="flex items-center gap-2 flex-shrink-0">
                 {#if record.status === 'completed'}
                   {#if isLinux && installerMap[record.id]}
                     <button
                       data-nav-item
+                      data-nav-row
                       type="button"
-                      class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                      class="bg-emerald-500 hover:bg-emerald-400 text-[#07080a] font-semibold text-xs px-3 h-8 rounded-[4px] flex items-center gap-1.5 cursor-pointer transition-colors"
                       onclick={() => handleLaunchInstaller(installerMap[record.id], record.id)}
                     >
-                      <Play class="w-3.5 h-3.5 fill-black stroke-[2]" />
+                      <Play class="w-3.5 h-3.5 fill-current" />
                       <span>{installingId === record.id ? 'Запуск...' : 'Установить'}</span>
                     </button>
                   {/if}
@@ -755,22 +1032,39 @@
                   {#if record.localPath}
                     <button
                       data-nav-item
+                      data-nav-row
                       type="button"
-                      class="bg-white/[0.06] hover:bg-white/[0.12] text-subtle hover:text-white text-xs font-medium px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-[4px] flex items-center gap-1.5 transition-colors cursor-pointer"
                       onclick={() => {
                         sound.playSelect();
                         onOpenFolder(record.localPath);
                       }}
                     >
-                      <FolderOpen class="w-3.5 h-3.5 text-muted" />
+                      <FolderOpen class="w-3.5 h-3.5" />
                       <span>Папка</span>
                     </button>
                   {/if}
                 {:else}
+                  {#if !rIsGame && record.localPath}
+                    <button
+                      data-nav-item
+                      data-nav-row
+                      type="button"
+                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-[4px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      onclick={() => {
+                        sound.playSelect();
+                        onOpenFolder(record.localPath);
+                      }}
+                    >
+                      <FolderOpen class="w-3.5 h-3.5" />
+                      <span>Папка</span>
+                    </button>
+                  {/if}
                   <button
                     data-nav-item
+                    data-nav-row
                     type="button"
-                    class="bg-accent hover:bg-[#2cb2ff] text-white text-xs font-bold px-3.5 py-2 rounded-[10px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    class="bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold px-3 h-8 rounded-[4px] flex items-center gap-1.5 cursor-pointer transition-colors"
                     onclick={() => {
                       sound.playSelect();
                       onResume(record.id);
@@ -783,8 +1077,11 @@
 
                 <button
                   data-nav-item
+                  data-nav-row
+                  data-vrow-list="history"
+                  data-vrow-index={absIdx}
                   type="button"
-                  class="p-2 text-[#64748b] hover:text-rose-400 transition-colors cursor-pointer rounded-[8px] hover:bg-white/[0.05]"
+                  class="w-8 h-8 text-[#8e95a2] hover:text-rose-400 transition-colors cursor-pointer rounded-[4px] hover:bg-white/[0.06] flex items-center justify-center"
                   onclick={() => {
                     sound.playBack();
                     onDeleteRecord(record.id, false);
@@ -796,6 +1093,7 @@
               </div>
             </div>
           {/each}
+          </div>
         </div>
       {/if}
     </section>

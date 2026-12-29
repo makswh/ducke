@@ -56,6 +56,7 @@ type DownloadProgressEvent struct {
 	CommunityRoomID       string `json:"communityRoomId,omitempty"`
 	CommunityShareID      string `json:"communityShareId,omitempty"`
 	CommunityManifestHash string `json:"communityManifestHash,omitempty"`
+	ContentCategory       string `json:"contentCategory,omitempty"`
 	P2PSeeds              int    `json:"p2pSeeds"`
 	P2PPeers              int    `json:"p2pPeers"`
 }
@@ -91,6 +92,7 @@ type DownloadTask struct {
 	CommunityRoomID       string
 	CommunityShareID      string
 	CommunityManifestHash string
+	ContentCategory       string
 	P2PSeeds              int
 	P2PPeers              int
 	p2pWireBytes          atomic.Int64
@@ -218,6 +220,7 @@ func (t *DownloadTask) ToEvent() DownloadProgressEvent {
 		CommunityRoomID:       t.CommunityRoomID,
 		CommunityShareID:      t.CommunityShareID,
 		CommunityManifestHash: t.CommunityManifestHash,
+		ContentCategory:       t.ContentCategory,
 		P2PSeeds:              t.P2PSeeds,
 		P2PPeers:              t.P2PPeers,
 	}

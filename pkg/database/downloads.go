@@ -38,9 +38,9 @@ func (d *Database) SaveDownloadRecord(rec DownloadRecord) error {
 			INSERT INTO downloads (
 				id, game_id, game_title, remote_path, local_path, total_bytes, downloaded_bytes,
 				status, error_message, is_torrent, magnet_uri, is_ddl, ddl_host, current_part, total_parts,
-				is_p2p, community_room_id, community_share_id, community_manifest_hash,
+				is_p2p, community_room_id, community_share_id, community_manifest_hash, content_category,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				local_path = excluded.local_path,
 				total_bytes = excluded.total_bytes,
@@ -57,12 +57,13 @@ func (d *Database) SaveDownloadRecord(rec DownloadRecord) error {
 				community_room_id = excluded.community_room_id,
 				community_share_id = excluded.community_share_id,
 				community_manifest_hash = excluded.community_manifest_hash,
+				content_category = excluded.content_category,
 				updated_at = excluded.updated_at
 		`,
 			rec.ID, rec.GameID, rec.GameTitle, rec.RemotePath, rec.LocalPath,
 			rec.TotalBytes, rec.DownloadedBytes, rec.Status, rec.ErrorMessage,
 			isTorrentInt, rec.MagnetURI, isDDLInt, rec.DDLHost, rec.CurrentPart, rec.TotalParts,
-			isP2PInt, rec.CommunityRoomID, rec.CommunityShareID, rec.CommunityManifestHash,
+			isP2PInt, rec.CommunityRoomID, rec.CommunityShareID, rec.CommunityManifestHash, rec.ContentCategory,
 			rec.CreatedAt, rec.UpdatedAt,
 		)
 		return err
@@ -75,6 +76,7 @@ func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
 		       status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''),
 		       COALESCE(is_ddl, 0), COALESCE(ddl_host, ''), COALESCE(current_part, 0), COALESCE(total_parts, 0),
 		       COALESCE(is_p2p, 0), COALESCE(community_room_id, ''), COALESCE(community_share_id, ''), COALESCE(community_manifest_hash, ''),
+		       COALESCE(content_category, ''),
 		       created_at, updated_at
 		FROM downloads
 		ORDER BY created_at DESC
@@ -94,6 +96,7 @@ func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
 			&isTorrentInt, &r.MagnetURI,
 			&isDDLInt, &r.DDLHost, &r.CurrentPart, &r.TotalParts,
 			&isP2PInt, &r.CommunityRoomID, &r.CommunityShareID, &r.CommunityManifestHash,
+			&r.ContentCategory,
 			&r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -153,6 +156,7 @@ func (d *Database) GetDownloadRecord(id string) (*DownloadRecord, error) {
 		       status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''),
 		       COALESCE(is_ddl, 0), COALESCE(ddl_host, ''), COALESCE(current_part, 0), COALESCE(total_parts, 0),
 		       COALESCE(is_p2p, 0), COALESCE(community_room_id, ''), COALESCE(community_share_id, ''), COALESCE(community_manifest_hash, ''),
+		       COALESCE(content_category, ''),
 		       created_at, updated_at
 		FROM downloads
 		WHERE id = ?
@@ -166,6 +170,7 @@ func (d *Database) GetDownloadRecord(id string) (*DownloadRecord, error) {
 		&isTorrentInt, &r.MagnetURI,
 		&isDDLInt, &r.DDLHost, &r.CurrentPart, &r.TotalParts,
 		&isP2PInt, &r.CommunityRoomID, &r.CommunityShareID, &r.CommunityManifestHash,
+		&r.ContentCategory,
 		&r.CreatedAt, &r.UpdatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {

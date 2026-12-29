@@ -262,9 +262,16 @@ class ThemeStore {
   mode = $state<ThemeMode>('dark');
   accent = $state<string>('steam');
   systemPrefersLight = $state<boolean>(false);
+  forceDark = $state<boolean>(false);
 
   resolvedTheme = $derived<ResolvedTheme>(
-    this.mode === 'system' ? (this.systemPrefersLight ? 'light' : 'dark') : this.mode
+    this.forceDark
+      ? 'dark'
+      : this.mode === 'system'
+        ? this.systemPrefersLight
+          ? 'light'
+          : 'dark'
+        : this.mode
   );
 
   accentHex = $derived.by<string>(() => {
@@ -325,7 +332,10 @@ class ThemeStore {
 
     if (syncWails) {
       try {
-        if (this.mode === 'light') {
+        if (this.forceDark) {
+          WindowSetDarkTheme();
+          WindowSetBackgroundColour(7, 8, 10, 255);
+        } else if (this.mode === 'light') {
           WindowSetLightTheme();
           WindowSetBackgroundColour(242, 244, 247, 255);
         } else if (this.mode === 'system') {
@@ -343,6 +353,16 @@ class ThemeStore {
         // ignore when running outside Wails webview
       }
     }
+  }
+
+  /**
+   * Forces dark theme while console Big Picture mode is active,
+   * without overwriting the user's saved Desktop theme preference.
+   */
+  setForceDark(forced: boolean) {
+    if (this.forceDark === forced) return;
+    this.forceDark = forced;
+    this.applyDomAndWindow(true);
   }
 
   apply(mode?: ThemeMode | string, accent?: string) {

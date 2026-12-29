@@ -18,12 +18,14 @@
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
   import { bpPreferences } from '../../stores/bpPreferences.svelte';
-  import BigPictureOptionWheel, { type WheelOption } from './BigPictureOptionWheel.svelte';
   import BigPictureMediaPlayer from './shared/BigPictureMediaPlayer.svelte';
   import BigPictureLightbox from './shared/BigPictureLightbox.svelte';
   import BigPictureDetailModal from './detail/BigPictureDetailModal.svelte';
   import BigPictureDownloadWizard from './detail/BigPictureDownloadWizard.svelte';
   import BigPictureSteamLinkModal from './detail/BigPictureSteamLinkModal.svelte';
+  import { getGlyphLabel } from '../../navigation/controllerGlyphs';
+  import { inputStore } from '../../navigation/inputStore.svelte';
+  import { computeVariableVirtualRange } from '../../utils/virtualList';
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { BrowserOpenURL } from '../../wails/runtime';
   import type {
@@ -69,8 +71,62 @@
 
   let logoFailedMap = $state<Record<number, boolean>>({});
   let brokenCovers = $state<Record<string, boolean>>({});
+  let reviewsSentinelEl = $state<HTMLDivElement | null>(null);
+  let detailScrollEl = $state<HTMLDivElement | null>(null);
+  let reviewsListEl = $state<HTMLDivElement | null>(null);
+  let detailScrollTop = $state<number>(0);
+  let detailViewportHeight = $state<number>(720);
+  let reviewHeightCache: Record<number, number> = {};
+  let reviewHeightsVersion = $state<number>(0);
 
-  // Child modal states
+  function measureDetailReview(node: HTMLElement, idx: number) {
+    const update = () => {
+      const h = node.offsetHeight;
+      if (h > 0 && reviewHeightCache[idx] !== h) {
+        reviewHeightCache[idx] = h;
+        requestAnimationFrame(() => (reviewHeightsVersion += 1));
+      }
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(node);
+    update();
+    return {
+      update(nextIdx: number) {
+        idx = nextIdx;
+        update();
+      },
+      destroy: () => ro.disconnect()
+    };
+  }
+
+  $effect(() => {
+    if (!detailScrollEl) return;
+    detailViewportHeight = detailScrollEl.clientHeight || 720;
+    const ro = new ResizeObserver(() => {
+      if (detailScrollEl) detailViewportHeight = detailScrollEl.clientHeight || 720;
+    });
+    ro.observe(detailScrollEl);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    if (activeSubTab !== 'reviews' || !steamReviewsHasMore || !reviewsSentinelEl) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && !isLoadingMoreReviews && !isLoadingReviews) {
+          void loadSteamReviews(false);
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    observer.observe(reviewsSentinelEl);
+    return () => observer.disconnect();
+  });
+
+  // Child modal & sub-tab states
+  type DetailSubTab = 'overview' | 'media' | 'reviews';
+  let activeSubTab = $state<DetailSubTab>('overview');
   let isDescriptionModalOpen = $state<boolean>(false);
   let isDownloadWizardOpen = $state<boolean>(false);
   let isSteamModalOpen = $state<boolean>(false);
@@ -78,11 +134,28 @@
   let isTheaterMode = $state<boolean>(false);
   let hasMedia = $state<boolean>(false);
   let lightboxIndex = $state<number>(-1);
+  let inputKind = $derived(inputStore.activeInputKind);
 
   let mediaPlayerRef: any = $state(null);
 
   // Steam Reviews state
   let steamReviews = $state<SteamAnonymizedReview[]>([]);
+  let detailReviewsOffsetTop = $derived.by(() => {
+    if (activeSubTab !== 'reviews' || !detailScrollEl || !reviewsListEl) return 0;
+    return Math.max(0, reviewsListEl.getBoundingClientRect().top - detailScrollEl.getBoundingClientRect().top + detailScrollEl.scrollTop);
+  });
+  let detailReviewsVirtual = $derived.by(() => {
+    const _v = reviewHeightsVersion;
+    void _v;
+    return computeVariableVirtualRange(
+      steamReviews.length,
+      (i) => (reviewHeightCache[i] ?? 116) + 10,
+      Math.max(0, detailScrollTop - detailReviewsOffsetTop),
+      detailViewportHeight,
+      6
+    );
+  });
+  let visibleDetailReviews = $derived(steamReviews.slice(detailReviewsVirtual.startIndex, detailReviewsVirtual.endIndex));
   let steamReviewsCursor = $state<string>('*');
   let steamReviewsHasMore = $state<boolean>(false);
   let steamReviewsTotal = $state<number>(0);
@@ -529,18 +602,31 @@
   }
 
   function toggleActionMenu() {
-    isActionMenuOpen = !isActionMenuOpen;
+    if (isActionMenuOpen) {
+      closeActionMenu();
+    } else {
+      isActionMenuOpen = true;
+      window.dispatchEvent(new CustomEvent('app:modal-opened'));
+    }
   }
 
   function closeActionMenu() {
     if (!isActionMenuOpen) return;
     isActionMenuOpen = false;
-    setTimeout(() => gamepad.retryFocusZone('detail'), 45);
+    window.dispatchEvent(new CustomEvent('app:modal-closed'));
   }
 
-  let wheelItems = $derived.by<WheelOption[]>(() => {
+  interface DetailActionOption {
+    id: string;
+    label: string;
+    icon: any;
+    danger?: boolean;
+    onSelect: () => void;
+  }
+
+  let wheelItems = $derived.by<DetailActionOption[]>(() => {
     if (!activeGame) return [];
-    const list: WheelOption[] = [
+    const list: DetailActionOption[] = [
       {
         id: 'description',
         label: 'Описание и отзывы',
@@ -659,36 +745,8 @@
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (lightboxIndex >= 0) {
-        if (e.key === 'Escape' || e.key === 'Backspace') {
-          lightboxIndex = -1;
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        return;
-      }
-      if (isSteamModalOpen) {
-        if (e.key === 'Escape' || e.key === 'Backspace') {
-          closeSteamModal();
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        return;
-      }
-      if (isDescriptionModalOpen) {
-        if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'x' || e.key === 'X') {
-          closeDescriptionModal();
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        return;
-      }
       if (isDownloadWizardOpen) {
-        if (e.key === 'Escape' || e.key === 'Backspace') {
-          closeDownloadWizard();
-          e.preventDefault();
-          e.stopPropagation();
-        } else if (e.key === 'ArrowUp') {
+        if (e.key === 'ArrowUp') {
           cycleWizard(-1);
           e.preventDefault();
         } else if (e.key === 'ArrowDown') {
@@ -698,14 +756,11 @@
           onStartDownload(selectedVariantId || activeGame?.id, customDownloadPath);
           closeDownloadWizard();
           e.preventDefault();
-        } else if (e.key === 'x' || e.key === 'X') {
-          handleBrowseFolder();
-          e.preventDefault();
         }
         return;
       }
       if (isTheaterMode) {
-        if (e.key === 'ArrowDown' || e.key === 'Escape' || e.key === 'Backspace') {
+        if (e.key === 'ArrowDown') {
           mediaPlayerRef?.exitTheater();
           e.preventDefault();
           e.stopPropagation();
@@ -724,38 +779,17 @@
         }
         return;
       }
-      if (isActionMenuOpen) {
-        if (e.key === 'Escape' || e.key === 'Backspace' || e.code === 'KeyB') {
-          closeActionMenu();
+      if (e.key === 'o' || e.key === 'O') {
+        if (!isSteamModalOpen && !isDescriptionModalOpen && !isDownloadWizardOpen && lightboxIndex < 0) {
+          toggleActionMenu();
           e.preventDefault();
         }
-        return;
-      }
-
-      if (e.key === 'Escape' || e.key === 'Backspace') {
-        sound.playBack();
-        onBack();
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (e.key === 'x' || e.key === 'X' || e.key === 'o' || e.key === 'O') {
-        toggleActionMenu();
-        e.preventDefault();
-      } else if (e.key === 'y' || e.key === 'Y') {
-        handleQuickToggleFavorite();
-        e.preventDefault();
-      } else if (e.key === 'ArrowUp' && hasMedia) {
-        mediaPlayerRef?.enterTheater(0);
-        e.preventDefault();
       }
     };
 
     const handleGamepadDir = (e: CustomEvent) => {
       const dir = e.detail?.dir;
       if (!dir) return;
-      if (isActionMenuOpen) {
-        e.preventDefault();
-        return;
-      }
       if (isTheaterMode) {
         if (dir === 'DOWN') mediaPlayerRef?.exitTheater();
         else if (dir === 'RIGHT') mediaPlayerRef?.nextMedia();
@@ -767,10 +801,25 @@
         if (dir === 'UP') cycleWizard(-1);
         else if (dir === 'DOWN') cycleWizard(1);
         e.preventDefault();
-        return;
       }
-      if (!isDescriptionModalOpen && !isSteamModalOpen && dir === 'UP' && hasMedia) {
-        mediaPlayerRef?.enterTheater(0);
+    };
+
+    const handleModalClose = (e: Event) => {
+      if (e.defaultPrevented) return;
+      if (isActionMenuOpen) {
+        closeActionMenu();
+        e.preventDefault();
+      } else if (lightboxIndex >= 0) {
+        lightboxIndex = -1;
+        e.preventDefault();
+      } else if (isSteamModalOpen) {
+        closeSteamModal();
+        e.preventDefault();
+      } else if (isDescriptionModalOpen) {
+        closeDescriptionModal();
+        e.preventDefault();
+      } else if (isDownloadWizardOpen) {
+        closeDownloadWizard();
         e.preventDefault();
       }
     };
@@ -822,18 +871,44 @@
       e.stopImmediatePropagation();
     };
 
+    const handleSubtabPrev = (e: Event) => {
+      if (gamepad.isModalActive() || isTheaterMode) return;
+      const order: DetailSubTab[] = ['overview', 'media', 'reviews'];
+      const idx = order.indexOf(activeSubTab);
+      activeSubTab = order[(idx - 1 + order.length) % order.length];
+      if (activeSubTab === 'reviews' && steamReviews.length === 0) loadSteamReviews(true);
+      sound.playTab();
+      e.preventDefault();
+    };
+
+    const handleSubtabNext = (e: Event) => {
+      if (gamepad.isModalActive() || isTheaterMode) return;
+      const order: DetailSubTab[] = ['overview', 'media', 'reviews'];
+      const idx = order.indexOf(activeSubTab);
+      activeSubTab = order[(idx + 1) % order.length];
+      if (activeSubTab === 'reviews' && steamReviews.length === 0) loadSteamReviews(true);
+      sound.playTab();
+      e.preventDefault();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
+    window.addEventListener('app:modal-close', handleModalClose);
     window.addEventListener('app:btn-x', handleBtnX as EventListener);
     window.addEventListener('app:btn-y', handleBtnY as EventListener);
+    window.addEventListener('app:subtab-prev', handleSubtabPrev);
+    window.addEventListener('app:subtab-next', handleSubtabNext);
     window.addEventListener('app:go-back', handleGoBack as EventListener, true);
     setTimeout(() => gamepad.retryFocusZone('detail'), 80);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('app:gamepad-dir', handleGamepadDir as EventListener);
+      window.removeEventListener('app:modal-close', handleModalClose);
       window.removeEventListener('app:btn-x', handleBtnX as EventListener);
       window.removeEventListener('app:btn-y', handleBtnY as EventListener);
+      window.removeEventListener('app:subtab-prev', handleSubtabPrev);
+      window.removeEventListener('app:subtab-next', handleSubtabNext);
       window.removeEventListener('app:go-back', handleGoBack as EventListener, true);
     };
   });
@@ -843,7 +918,7 @@
   });
 </script>
 
-<div class="w-full h-full relative overflow-hidden bg-canvas select-none text-white">
+<div class="w-full h-full relative overflow-hidden bg-[#07080a] select-none text-white">
   <BigPictureMediaPlayer
     bind:this={mediaPlayerRef}
     gameKey={game?.id || 0}
@@ -857,139 +932,311 @@
     onHasMediaChange={(has) => (hasMedia = has)}
   />
 
-  <!-- Main Detail Layout -->
+  <!-- Main SteamOS 3 Detail Layout -->
   <div
+    bind:this={detailScrollEl}
+    onscroll={() => {
+      if (detailScrollEl) detailScrollTop = detailScrollEl.scrollTop;
+    }}
     data-surface="dark"
     data-nav-zone="detail"
-    class="relative z-10 w-full h-full flex flex-col justify-between p-6 sm:p-8 lg:p-10 overflow-hidden select-none {isTheaterMode ? 'hidden pointer-events-none' : ''}"
+    class="relative z-10 w-full h-full overflow-y-auto select-none {isTheaterMode ? 'hidden pointer-events-none' : ''}"
   >
-    <div class="flex items-center justify-between w-full flex-shrink-0 z-20">
-      <button
-        data-nav-item
-        type="button"
-        class="px-4 py-2 rounded-[12px] bg-white/[0.08] hover:bg-white/[0.15] text-xs font-bold text-white flex items-center gap-2.5 cursor-pointer transition-all active:scale-95 focus:ring-1 focus:ring-white focus:outline-none"
-        onclick={() => {
-          sound.playBack();
-          onBack();
-        }}
-      >
-        <ArrowLeft class="w-4 h-4" />
-        <span>Назад</span>
-        <span class="w-4 h-4 rounded-[6px] bg-white/20 text-[10px] flex items-center justify-center font-bold">B</span>
-      </button>
-
-      {#if isEnrichingCurrentGame}
-        <div class="flex items-center gap-2 text-sky-400 text-xs font-mono">
-          <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-          <span>Поиск данных...</span>
-        </div>
-      {/if}
-    </div>
-
     {#if activeGame}
-      <div class="mt-auto pb-6 sm:pb-8 w-full flex items-end justify-between gap-8 z-20">
-        <div class="max-w-2xl space-y-4">
-          <div class="min-h-[90px] sm:min-h-[120px] flex items-end">
+      <!-- Full-bleed SteamOS 3 Hero Banner (bleeds behind floating header) -->
+      <div class="h-[44vh] min-h-[290px] max-h-[420px] px-6 sm:px-10 pt-16 pb-6 flex flex-col justify-end bg-gradient-to-b from-[#07080a]/15 via-[#07080a]/55 to-[#07080a]">
+        <div class="flex items-end justify-between gap-6">
+          <div class="max-w-3xl min-w-0">
             {#if activeGame.steamAppId && !logoFailedMap[activeGame.steamAppId]}
               <img
                 src={getSteamLogoUrl(activeGame.steamAppId)}
                 alt={displayTitle}
-                class="max-h-24 sm:max-h-32 md:max-h-36 max-w-[320px] sm:max-w-lg object-contain object-left-bottom filter drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)]"
+                class="max-h-24 sm:max-h-28 max-w-[380px] object-contain object-left-bottom"
                 onerror={() => {
                   if (activeGame?.steamAppId) logoFailedMap[activeGame.steamAppId] = true;
                 }}
               />
             {:else}
-              <h1 class="text-3xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-none line-clamp-2">
+              <h1 class="text-3xl sm:text-5xl font-bold text-white tracking-tight leading-tight line-clamp-2">
                 {displayTitle}
               </h1>
             {/if}
           </div>
+          {#if isEnrichingCurrentGame}
+            <span class="inline-flex items-center gap-1.5 text-xs text-accent font-mono shrink-0">
+              <RefreshCw class="w-3.5 h-3.5 animate-spin" />
+              Обновление...
+            </span>
+          {/if}
+        </div>
+      </div>
 
-          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm font-medium text-muted">
-            {#if activeGame.genres?.length}
-              <span class="text-white/90">{activeGame.genres.slice(0, 3).join(', ')}</span>
-            {/if}
-
-            {#if formatSteamRatingText(activeGame)}
-              {#if activeGame.genres?.length}
-                <span class="text-white/20 select-none">•</span>
-              {/if}
-              <span class="font-semibold {getRatingColor(activeGame.reviewPercent ?? activeGame.ratingPercent)}">
-                {formatSteamRatingText(activeGame)}
-              </span>
-            {/if}
-
-            {#if formatReleaseYear(activeGame.releaseDate || activeGame.steamReleaseDate)}
-              <span class="text-white/20 select-none">•</span>
-              <span>{formatReleaseYear(activeGame.releaseDate || activeGame.steamReleaseDate)}</span>
-            {/if}
-
-            {#if activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr}
-              <span class="text-white/20 select-none">•</span>
-              <span class="font-mono text-subtle">{activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr}</span>
-            {/if}
-
-            {#if currentFavoriteStatus}
-              <span class="text-white/20 select-none">•</span>
-              <span class="inline-flex items-center gap-1 text-amber-400">
-                <Star class="w-3.5 h-3.5 fill-amber-400" />
-                <span>{getFavoriteStatusLabel(currentFavoriteStatus)}</span>
-              </span>
-            {/if}
-          </div>
-
-          <div class="flex items-center gap-3 pt-2">
+      <!-- Exact SteamOS 3 Action Row: Primary CTA + Flat Inline Stats + 3 Square Icon Buttons -->
+      <div class="bg-[#07080a] px-6 sm:px-10 pb-16 space-y-6">
+        <div data-nav-orientation="horizontal" class="flex flex-wrap items-center justify-between gap-6 pt-3 pb-4 border-b border-white/[0.06]">
+          <div class="flex flex-wrap items-center gap-6">
             <button
               data-nav-item
               type="button"
-              class="px-7 py-3 rounded-[14px] bg-white text-black font-bold text-sm flex items-center gap-3 hover:bg-slate-100 transition-all cursor-pointer shadow-xl active:scale-95 focus:ring-2 focus:ring-white focus:outline-none"
+              class="h-12 px-8 rounded-[4px] font-bold text-sm uppercase tracking-wide flex items-center gap-2.5 cursor-pointer transition-colors {isCompleted
+                ? 'bg-emerald-500 hover:bg-emerald-400 text-[#07080a]'
+                : 'bg-accent hover:bg-accent-hover text-accent-fg'}"
               onclick={handlePrimaryAction}
             >
               {#if isCompleted}
-                <Play class="w-4 h-4 fill-black text-black" />
+                <Play class="w-4 h-4 fill-current" />
                 <span>Играть</span>
               {:else if isDownloading}
-                <Download class="w-4 h-4 stroke-[2.5]" />
-                <span>{activeDownload?.status === 'paused' ? 'Приостановлено' : 'Скачивается...'}</span>
+                <Download class="w-4 h-4" />
+                <span>
+                  {activeDownload?.status === 'paused'
+                    ? 'Пауза'
+                    : `Загрузка ${Math.round(activeDownload?.progressPercent || 0)}%`}
+                </span>
               {:else}
-                <Download class="w-4 h-4 stroke-[2.5]" />
-                <span>Скачать</span>
-                {#if activeVariant?.sizeDisplay || activeGame?.sizeDisplay}
-                  <span class="text-xs font-mono opacity-60 font-bold">• {activeVariant?.sizeDisplay || activeGame?.sizeDisplay}</span>
-                {/if}
+                <Download class="w-4 h-4" />
+                <span>Установить</span>
               {/if}
-              <span class="w-5 h-5 rounded-full bg-black/15 text-black text-[10px] font-black flex items-center justify-center">A</span>
             </button>
 
+            <!-- Inline flat SteamOS stat columns -->
+            <div class="hidden sm:flex items-center gap-7">
+              <div class="flex flex-col">
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">Размер</span>
+                <span class="text-[13px] font-mono text-white tabular-nums mt-0.5">
+                  {activeVariant?.sizeDisplay || activeGame?.sizeDisplay || activeGame?.sizeStr || '—'}
+                </span>
+              </div>
+              <div class="flex flex-col">
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">Рейтинг</span>
+                <span class="text-[13px] mt-0.5 {getRatingColor(activeGame.reviewPercent ?? activeGame.ratingPercent) || 'text-white'}">
+                  {formatSteamRatingText(activeGame) || '—'}
+                </span>
+              </div>
+              <div class="flex flex-col">
+                <span class="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">Источник</span>
+                <span class="text-[13px] text-white mt-0.5">{downloadSourceName}</span>
+              </div>
+              {#if formatReleaseYear(activeGame.releaseDate || activeGame.steamReleaseDate)}
+                <div class="flex flex-col">
+                  <span class="text-[10px] font-semibold uppercase tracking-wider text-[#8e95a2]">Релиз</span>
+                  <span class="text-[13px] font-mono text-white tabular-nums mt-0.5">
+                    {formatReleaseYear(activeGame.releaseDate || activeGame.steamReleaseDate)}
+                  </span>
+                </div>
+              {/if}
+            </div>
+          </div>
+
+          <!-- 3 Flat SteamOS Square Icon Buttons -->
+          <div class="flex items-center gap-2 shrink-0">
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="h-11 px-3.5 rounded-[14px] bg-white/[0.08] hover:bg-white/[0.15] text-subtle hover:text-white transition-all cursor-pointer active:scale-95 focus:ring-2 focus:ring-white focus:outline-none flex items-center gap-2.5"
-              onclick={toggleActionMenu}
-              title="Дополнительные действия [X]"
+              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] flex items-center justify-center cursor-pointer transition-colors"
+              onclick={handleQuickToggleFavorite}
+              title={currentFavoriteStatus ? 'В избранном' : 'В избранное'}
             >
-              <MoreHorizontal class="w-5 h-5" />
-              <span class="w-5 h-5 rounded-full bg-white/15 text-white text-[10px] font-black flex items-center justify-center">X</span>
+              <Star size={18} weight={currentFavoriteStatus ? 'fill' : 'regular'} class={currentFavoriteStatus ? 'text-accent' : 'text-white/85'} />
+            </button>
+            <button
+              data-nav-item
+              data-nav-row
+              type="button"
+              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              onclick={toggleActionMenu}
+              title="Свойства и опции"
+            >
+              <MoreHorizontal size={20} />
+            </button>
+            <button
+              data-nav-item
+              data-nav-row
+              type="button"
+              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              onclick={openDescriptionModal}
+              title="Подробная информация"
+            >
+              <Info size={18} />
             </button>
           </div>
         </div>
 
-        {#if currentCoverUrl}
-          <div class="hidden sm:flex flex-col items-center flex-shrink-0 self-end mr-2 sm:mr-4 lg:mr-8 mb-1">
-            <div class="w-52 md:w-60 lg:w-72 xl:w-80 aspect-[2/3] rounded-[20px] overflow-hidden border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.9)] bg-panel">
-              <img
-                src={currentCoverUrl}
-                alt={displayTitle}
-                class="w-full h-full object-cover select-none"
-                onerror={(e) =>
-                  handlePortraitCoverError(e, activeGame || game, (k) => {
-                    brokenCovers[k] = true;
-                  })}
-                loading="eager"
-                decoding="async"
-              />
+        <!-- SteamOS LB/RB Sub-Tabs with flanking glyph badges -->
+        <div data-nav-orientation="horizontal" class="flex items-center gap-6 border-b border-white/[0.06]">
+          <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+            {getGlyphLabel('lb', inputKind)}
+          </span>
+          <button
+            data-nav-item
+            type="button"
+            onclick={() => {
+              sound.playTab();
+              activeSubTab = 'overview';
+            }}
+            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'overview' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+          >
+            Обзор
+          </button>
+          <button
+            data-nav-item
+            type="button"
+            onclick={() => {
+              sound.playTab();
+              activeSubTab = 'media';
+            }}
+            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'media' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+          >
+            Медиа ({movieList.length + gameScreenshots.length})
+          </button>
+          <button
+            data-nav-item
+            type="button"
+            onclick={() => {
+              sound.playTab();
+              activeSubTab = 'reviews';
+              if (steamReviews.length === 0) loadSteamReviews(true);
+            }}
+            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'reviews' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+          >
+            Отзывы
+          </button>
+          <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+            {getGlyphLabel('rb', inputKind)}
+          </span>
+        </div>
+
+        <!-- Sub-tab Content -->
+        {#if activeSubTab === 'overview'}
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 space-y-3">
+              <p class="text-sm text-[#cbd5e1] leading-relaxed whitespace-pre-line">
+                {activeGame.shortDescription || 'Описание пока не загружено.'}
+              </p>
+              <button
+                data-nav-item
+                type="button"
+                onclick={openDescriptionModal}
+                class="text-xs font-medium text-accent hover:text-white cursor-pointer transition-colors"
+              >
+                Полное описание и детали →
+              </button>
             </div>
+            <div class="p-4 rounded-[8px] bg-[#11141c] border border-white/[0.06] space-y-2.5 text-xs">
+              <div class="flex justify-between gap-3">
+                <span class="text-[#8e95a2]">Источник</span>
+                <span class="text-white text-right">{downloadSourceName}</span>
+              </div>
+              {#if activeGame.developers?.length}
+                <div class="flex justify-between gap-3">
+                  <span class="text-[#8e95a2]">Разработчик</span>
+                  <span class="text-white text-right truncate">{activeGame.developers.slice(0, 2).join(', ')}</span>
+                </div>
+              {/if}
+              {#if activeGame.publishers?.length}
+                <div class="flex justify-between gap-3">
+                  <span class="text-[#8e95a2]">Издатель</span>
+                  <span class="text-white text-right truncate">{activeGame.publishers.slice(0, 2).join(', ')}</span>
+                </div>
+              {/if}
+              {#if activeGame.releaseDate}
+                <div class="flex justify-between gap-3">
+                  <span class="text-[#8e95a2]">Дата выхода</span>
+                  <span class="text-white font-mono text-right">{activeGame.releaseDate}</span>
+                </div>
+              {/if}
+              {#if activeVariant?.sizeDisplay || activeGame?.sizeDisplay}
+                <div class="flex justify-between gap-3">
+                  <span class="text-[#8e95a2]">Размер</span>
+                  <span class="text-white font-mono text-right">{activeVariant?.sizeDisplay || activeGame?.sizeDisplay}</span>
+                </div>
+              {/if}
+            </div>
+          </div>
+        {:else if activeSubTab === 'media'}
+          <div class="space-y-4">
+            {#if movieList.length > 0}
+              <button
+                data-nav-item
+                type="button"
+                onclick={() => mediaPlayerRef?.enterTheater(0)}
+                class="h-10 px-4 rounded-[8px] bg-[#11141c] border border-white/10 hover:bg-white/[0.08] text-white text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Volume2 size={16} class="text-accent" />
+                <span>Смотреть трейлер ({movieList.length})</span>
+              </button>
+            {/if}
+            {#if gameScreenshots.length > 0}
+              <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {#each gameScreenshots as sc, idx (sc + idx)}
+                  <button
+                    data-nav-item
+                    data-nav-card
+                    type="button"
+                    onclick={() => (lightboxIndex = idx)}
+                    class="aspect-[16/9] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
+                  >
+                    <img src={sc} alt="" loading="lazy" class="w-full h-full object-cover" />
+                  </button>
+                {/each}
+              </div>
+            {:else if movieList.length === 0}
+              <p class="text-xs text-[#8e95a2]">Медиаматериалы отсутствуют.</p>
+            {/if}
+          </div>
+        {:else}
+          <div class="space-y-4">
+            <div data-nav-orientation="horizontal" class="flex items-center gap-2">
+              <button
+                data-nav-item
+                type="button"
+                onclick={() => {
+                  reviewLanguage = 'russian';
+                  loadSteamReviews(true);
+                }}
+                class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer {reviewLanguage === 'russian' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06]'}"
+              >
+                Русские
+              </button>
+              <button
+                data-nav-item
+                type="button"
+                onclick={() => {
+                  reviewLanguage = 'all';
+                  loadSteamReviews(true);
+                }}
+                class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer {reviewLanguage === 'all' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06]'}"
+              >
+                Все языки
+              </button>
+            </div>
+            {#if isLoadingReviews}
+              <p class="text-xs text-[#8e95a2]">Загрузка отзывов...</p>
+            {:else if steamReviews.length === 0}
+              <p class="text-xs text-[#8e95a2]">Отзывы не найдены.</p>
+            {:else}
+              <div bind:this={reviewsListEl} class="relative w-full" style="height: {detailReviewsVirtual.totalHeight}px;">
+                <div class="space-y-2.5" style="transform: translateY({detailReviewsVirtual.offsetY}px); will-change: transform;">
+                  {#each visibleDetailReviews as rev, revIdx (`${detailReviewsVirtual.startIndex + revIdx}-${rev.review?.slice(0, 24) || ''}`)}
+                    {@const absIdx = detailReviewsVirtual.startIndex + revIdx}
+                    <div use:measureDetailReview={absIdx} class="p-4 rounded-[8px] bg-[#11141c] border border-white/[0.06] space-y-1.5">
+                      <div class="text-xs font-semibold {rev.votedUp ? 'text-accent' : 'text-rose-400'}">
+                        {rev.votedUp ? 'Рекомендую' : 'Не рекомендую'}
+                      </div>
+                      <p class="text-xs text-[#cbd5e1] leading-relaxed whitespace-pre-line">{rev.review}</p>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+              {#if steamReviewsHasMore}
+                <div bind:this={reviewsSentinelEl} class="h-8 flex items-center justify-center text-xs text-[#8e95a2]">
+                  {#if isLoadingMoreReviews}
+                    <span>Загрузка отзывов...</span>
+                  {/if}
+                </div>
+              {/if}
+            {/if}
           </div>
         {/if}
       </div>
@@ -1063,11 +1310,37 @@
   <BigPictureLightbox images={gameScreenshots} bind:activeIndex={lightboxIndex} />
 
   {#if isActionMenuOpen}
-    <BigPictureOptionWheel
-      items={wheelItems}
-      title={displayTitle}
-      subtitle="Опции игры"
-      onClose={closeActionMenu}
-    />
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      data-nav-zone="modal"
+      class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-6 select-none"
+      onclick={(e) => {
+        if (e.target === e.currentTarget) closeActionMenu();
+      }}
+    >
+      <div
+        data-nav-orientation="vertical"
+        class="w-full max-w-sm rounded-[6px] bg-[#0d1117] border border-white/10 py-2 bp-modal-panel"
+      >
+        <div class="px-2 pb-2.5 mb-1 border-b border-white/[0.06]">
+          <div class="text-sm font-semibold text-white truncate">{displayTitle}</div>
+          <div class="text-[11px] text-[#8e95a2]">Действия</div>
+        </div>
+        {#each wheelItems as item (item.id)}
+          {@const ItemIcon = item.icon}
+          <button
+            data-nav-item
+            data-nav-row
+            type="button"
+            onclick={() => item.onSelect()}
+            class="w-full h-11 px-5 text-sm font-medium flex items-center gap-3 cursor-pointer transition-colors {item.danger ? 'text-rose-400 hover:bg-rose-500/10' : 'text-white hover:bg-white/[0.06]'}"
+          >
+            <ItemIcon size={17} class={item.danger ? 'text-rose-400' : 'text-[#94a3b8]'} />
+            <span>{item.label}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
   {/if}
 </div>

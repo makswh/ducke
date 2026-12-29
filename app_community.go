@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -670,15 +671,19 @@ func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (str
 			}
 		}
 	}
+	var manifest community.SharedFolderManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &manifest)
+	contentCategory := community.InferShareCategory(manifest.Category, rec.SteamAppID, rec.Tags, manifest.Files)
 	return a.downloader.StartP2PDownload(downloader.P2PDownloadRequest{
-		RoomID:       roomID,
-		ShareID:      shareID,
-		ManifestHash: rec.ManifestHash,
-		Title:        rec.Title,
-		CoverImage:   cover,
-		TotalBytes:   rec.TotalBytes,
-		FileCount:    rec.FileCount,
-		DestDir:      destPath,
+		RoomID:          roomID,
+		ShareID:         shareID,
+		ManifestHash:    rec.ManifestHash,
+		Title:           rec.Title,
+		CoverImage:      cover,
+		ContentCategory: contentCategory,
+		TotalBytes:      rec.TotalBytes,
+		FileCount:       rec.FileCount,
+		DestDir:         destPath,
 	})
 }
 

@@ -3,10 +3,13 @@
   import { MagnifyingGlass as Search, X, ArrowRight } from 'phosphor-svelte';
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
+  import { getGlyphLabel } from '../../navigation/controllerGlyphs';
+  import { inputStore } from '../../navigation/inputStore.svelte';
   import { mergeCatalogPools } from '../../utils/catalogLookup';
   import { buildGameSearchIndex, prepareSearchQuery, scoreGameSearch, type GameSearchIndex } from '../../utils/searchEngine';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import { getInitials, getVerticalCoverUrl, sanitizeMediaUrl } from '../../utils/mediaUtils';
+  import { computeFixedVirtualRange } from '../../utils/virtualList';
 
   let {
     isOpen = false,
@@ -26,6 +29,11 @@
     onClose?: () => void;
   } = $props();
 
+  const RESULT_ROW_HEIGHT = 61;
+  let resultsScrollEl = $state<HTMLDivElement | null>(null);
+  let resultsScrollTop = $state<number>(0);
+  let resultsViewportHeight = $state<number>(420);
+
   let inputEl = $state<HTMLInputElement | null>(null);
   let debouncedQuery = $state<string>('');
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,7 +51,6 @@
     }
   });
 
-  // Pre-index unified catalog when modal is open
   let indexedPool = $derived.by(() => {
     if (!isOpen) return [];
     const pool = mergeCatalogPools(games, torrentGames);
@@ -72,9 +79,33 @@
     });
 
     return {
-      items: scored.slice(0, 12).map((s) => s.game),
+      items: scored.slice(0, 60).map((s) => s.game),
       total: scored.length
     };
+  });
+
+  let resultsVirtual = $derived.by(() =>
+    computeFixedVirtualRange(searchResults.items.length, RESULT_ROW_HEIGHT, resultsScrollTop, resultsViewportHeight, 6)
+  );
+  let visibleResults = $derived(searchResults.items.slice(resultsVirtual.startIndex, resultsVirtual.endIndex));
+
+  $effect(() => {
+    if (!isOpen || !resultsScrollEl) return;
+    resultsViewportHeight = resultsScrollEl.clientHeight || 420;
+    const ro = new ResizeObserver(() => {
+      if (resultsScrollEl) resultsViewportHeight = resultsScrollEl.clientHeight || 420;
+    });
+    ro.observe(resultsScrollEl);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    const _q = debouncedQuery;
+    void _q;
+    if (resultsScrollEl) {
+      resultsScrollEl.scrollTop = 0;
+      resultsScrollTop = 0;
+    }
   });
 
   $effect(() => {
@@ -125,23 +156,27 @@
 {#if isOpen}
   <div
     data-nav-zone="modal"
-    class="fixed inset-0 z-50 bg-black/85 backdrop-blur-md bp-modal-backdrop-3d flex flex-col items-center pt-16 sm:pt-20 px-4 sm:px-8 select-none"
+    class="fixed inset-0 z-50 bg-black/75 flex flex-col items-center pt-6 sm:pt-8 px-4 sm:px-8 select-none"
     onclick={(e) => {
       if (e.target === e.currentTarget) closeModal();
     }}
     role="presentation"
   >
-    <div class="bp-modal-content-3d w-full max-w-3xl bg-panel border border-white/10 rounded-[18px] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]">
-      <!-- Top Input Row -->
-      <div class="px-5 py-4 border-b border-white/[0.06] flex items-center gap-3.5">
-        <Search class="w-5 h-5 text-sky-400 flex-shrink-0" />
+    <div
+      data-nav-orientation="vertical"
+      class="bp-modal-panel w-full max-w-4xl bg-[#0d1117] border border-white/10 rounded-[6px] overflow-hidden flex flex-col max-h-[82vh]"
+    >
+      <!-- Top SteamOS Search Bar -->
+      <div class="px-5 py-3.5 border-b border-white/[0.06] flex items-center gap-3.5 bg-[#07080a]">
+        <Search class="w-5 h-5 text-accent flex-shrink-0" />
         <input
           data-nav-item
+          data-nav-default
           bind:this={inputEl}
           type="text"
           bind:value={searchQuery}
-          placeholder="Быстрый поиск игр по всему каталогу..."
-          class="flex-1 bg-transparent text-white text-base sm:text-lg font-semibold focus:outline-none placeholder-[#64748b]"
+          placeholder="Поиск игр и раздач..."
+          class="flex-1 bg-transparent text-white text-base sm:text-lg font-medium focus:outline-none placeholder-[#8e95a2]"
           onkeydown={(e) => {
             if (e.key === 'Escape') {
               closeModal();
@@ -161,8 +196,9 @@
         {#if searchQuery}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="p-1.5 rounded-[8px] text-muted hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            class="w-8 h-8 rounded-[4px] text-[#94a3b8] hover:text-white hover:bg-white/[0.08] cursor-pointer flex items-center justify-center"
             onclick={() => {
               searchQuery = '';
               inputEl?.focus();
@@ -174,89 +210,107 @@
         {/if}
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="px-3 py-1.5 rounded-[10px] text-xs font-bold bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
+          class="px-3 h-8 rounded-[4px] text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] text-white cursor-pointer transition-colors flex items-center gap-2 shrink-0"
           onclick={closeModal}
         >
-          Закрыть [B]
+          <span>Закрыть</span>
+          <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[3px] bg-white/[0.12] font-mono text-[10px] flex items-center justify-center">
+            {getGlyphLabel('back', inputStore.activeInputKind)}
+          </span>
         </button>
       </div>
 
-      <!-- Instant Results Area -->
-      <div class="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
+      <!-- Instant Results Area (Virtualized) -->
+      <div
+        bind:this={resultsScrollEl}
+        onscroll={() => {
+          if (resultsScrollEl) resultsScrollTop = resultsScrollEl.scrollTop;
+        }}
+        class="flex-1 overflow-y-auto"
+      >
         {#if !debouncedQuery.trim()}
-          <div class="px-6 py-10 text-center text-xs text-[#64748b] space-y-1.5">
-            <p class="text-sm font-medium text-subtle">Начните вводить название игры</p>
-            <p>Поиск сразу проверяет каталог FTP и все торрент-источники (с учётом раскладки и опечаток)</p>
+          <div class="px-6 py-10 text-center text-xs text-[#8e95a2] space-y-1">
+            <p class="text-sm font-medium text-[#cbd5e1]">Начните вводить название игры</p>
+            <p>Поиск проверяет каталог FTP и все торрент-источники</p>
           </div>
         {:else if searchResults.items.length === 0}
-          <div class="px-6 py-10 text-center text-xs text-muted">
+          <div class="px-6 py-10 text-center text-xs text-[#8e95a2]">
             По запросу «{debouncedQuery}» ничего не найдено
           </div>
         {:else}
-          {#each searchResults.items as item (item.id || item.rawName)}
-            {@const title = getDisplayTitle(item) || item.rawName}
-            {@const thumb = getVerticalCoverUrl(item, brokenThumbs) || sanitizeMediaUrl(item.headerImage)}
-            <button
-              data-nav-item
-              data-search-result-btn
-              type="button"
-              class="w-full px-5 py-3 text-left flex items-center justify-between gap-4 hover:bg-white/[0.05] focus:bg-white/[0.09] focus:outline-none transition-colors cursor-pointer group"
-              onclick={() => openResult(item)}
-            >
-              <div class="flex items-center gap-3.5 min-w-0 flex-1">
-                <div class="w-10 h-12 rounded-[6px] bg-white/[0.04] overflow-hidden flex-shrink-0 flex items-center justify-center">
-                  {#if thumb && !brokenThumbs[thumb]}
-                    <img
-                      src={thumb}
-                      alt=""
-                      class="w-full h-full object-cover"
-                      onerror={() => {
-                        brokenThumbs[thumb] = true;
-                      }}
-                    />
-                  {:else}
-                    <span class="text-xs font-black text-white/60">{getInitials(title)}</span>
-                  {/if}
-                </div>
-
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-semibold text-white truncate group-hover:text-sky-300 transition-colors">
-                    {title}
-                  </div>
-                  <div class="flex items-center gap-2 text-[11px] text-muted mt-0.5">
-                    <span>{item.sourceType === 'torrent' || item.magnetUri ? 'Торрент' : 'Каталог'}</span>
-                    {#if item.sizeDisplay}
-                      <span class="text-white/20">·</span>
-                      <span class="font-mono">{item.sizeDisplay}</span>
-                    {/if}
-                    {#if item.reviewPercent && item.reviewPercent > 0}
-                      <span class="text-white/20">·</span>
-                      <span class="font-mono {item.reviewPercent >= 70 ? 'text-sky-400' : 'text-muted'}">★ {item.reviewPercent}%</span>
+          <div class="relative w-full" style="height: {resultsVirtual.totalHeight}px;">
+            <div style="transform: translateY({resultsVirtual.offsetY}px); will-change: transform;">
+            {#each visibleResults as item, idx (item.id || item.rawName)}
+              {@const absIdx = resultsVirtual.startIndex + idx}
+              {@const title = getDisplayTitle(item) || item.rawName}
+              {@const thumb = sanitizeMediaUrl(item.headerImage) || getVerticalCoverUrl(item, brokenThumbs)}
+              <button
+                data-nav-item
+                data-nav-row
+                data-search-result-btn
+                data-search-index={absIdx}
+                type="button"
+                class="w-full h-[61px] border-b border-white/[0.06] px-5 text-left flex items-center justify-between gap-4 hover:bg-white/[0.05] transition-colors cursor-pointer"
+                onclick={() => openResult(item)}
+              >
+                <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div class="w-20 h-10 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0 flex items-center justify-center">
+                    {#if thumb && !brokenThumbs[thumb]}
+                      <img
+                        src={thumb}
+                        alt=""
+                        class="w-full h-full object-cover"
+                        onerror={() => {
+                          brokenThumbs[thumb] = true;
+                        }}
+                      />
+                    {:else}
+                      <span class="text-xs font-bold text-white/50">{getInitials(title)}</span>
                     {/if}
                   </div>
-                </div>
-              </div>
 
-              <ArrowRight class="w-4 h-4 text-[#64748b] group-hover:text-white flex-shrink-0" />
-            </button>
-          {/each}
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm font-semibold text-white truncate">
+                      {title}
+                    </div>
+                    <div data-row-muted class="flex items-center gap-2 text-[11px] text-[#8e95a2] mt-0.5">
+                      <span>{item.sourceType === 'torrent' || item.magnetUri ? 'Торрент' : 'Каталог'}</span>
+                      {#if item.sizeDisplay}
+                        <span>·</span>
+                        <span class="font-mono tabular-nums">{item.sizeDisplay}</span>
+                      {/if}
+                      {#if item.reviewPercent && item.reviewPercent > 0}
+                        <span>·</span>
+                        <span class="font-mono tabular-nums">{item.reviewPercent}%</span>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+
+                <ArrowRight class="w-4 h-4 text-[#8e95a2] flex-shrink-0" />
+              </button>
+            {/each}
+            </div>
+          </div>
         {/if}
       </div>
 
       <!-- Footer Action to Filter Full Library -->
       {#if searchResults.total > 0}
-        <div class="px-5 py-3 border-t border-white/[0.06] bg-panel flex items-center justify-between">
-          <span class="text-xs text-muted font-mono tabular-nums">
+        <div class="px-5 py-3 border-t border-white/[0.06] bg-[#07080a] flex items-center justify-between gap-4">
+          <span class="text-xs text-[#8e95a2] font-mono tabular-nums">
             Найдено: {searchResults.total}
           </span>
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-4 py-1.5 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.14] text-xs font-bold text-white cursor-pointer transition-colors"
+            class="px-4 h-8 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white cursor-pointer transition-colors"
             onclick={showAllInLibrary}
           >
-            Открыть все в Библиотеке →
+            Показать все в библиотеке →
           </button>
         </div>
       {/if}

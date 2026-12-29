@@ -622,10 +622,15 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 		lastPiece := int(lastByte / manifest.PieceSize)
 		prio := make([]int, 0, 12)
 		prio = append(prio, firstPiece)
-		if lastPiece > firstPiece {
+		for i := 1; i <= 2 && firstPiece+i <= lastPiece; i++ {
+			prio = append(prio, firstPiece+i)
+		}
+		if lastPiece > firstPiece+2 {
+			prio = append(prio, lastPiece)
+		} else if lastPiece > firstPiece {
 			prio = append(prio, lastPiece)
 		}
-		for i := 1; i <= 4 && firstPiece+i <= lastPiece; i++ {
+		for i := 3; i <= 4 && firstPiece+i < lastPiece; i++ {
 			prio = append(prio, firstPiece+i)
 		}
 		for _, sub := range subs {
@@ -737,6 +742,8 @@ func (r *p2pFileReader) resolveLocalFilePath() string {
 				}
 			}
 		}
+		// Never treat an unverified partial download in fallbackLocalDir as a finished local file.
+		return ""
 	}
 	if r.fallbackLocalDir != "" {
 		if p, ok := safeJoinUnderDir(r.fallbackLocalDir, r.fileEntry.RelPath); ok {
@@ -784,8 +791,8 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 		if lp := r.resolveLocalFilePath(); lp != "" {
 			return r.readAtPath(lp, p[:toRead])
 		}
-		// Wait briefly for a freshly queued progressive download job to start.
-		deadline := time.Now().Add(8 * time.Second)
+		// Wait for a freshly queued progressive download job to start.
+		deadline := time.Now().Add(30 * time.Second)
 		for job == nil && time.Now().Before(deadline) {
 			select {
 			case <-r.ctx.Done():
@@ -815,54 +822,69 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 	lastFileByte := r.fileStartOffset + max(int64(0), r.fileEntry.Size-1)
 	lastFilePiece := int(lastFileByte / pieceSize)
 
-	// Prioritize current piece + lookahead pieces inside this file.
-	lookahead := 6
-	if pieceSize > 2*1024*1024 {
-		lookahead = 3
-	} else if pieceSize > 1024*1024 {
-		lookahead = 4
-	}
-	if !job.isPieceReady(pieceIdx) || pieceIdx != r.lastPrefetchPiece {
-		r.lastPrefetchPiece = pieceIdx
-		prio := make([]int, 0, lookahead+1)
-		for i := 0; i <= lookahead && pieceIdx+i <= lastFilePiece; i++ {
-			prio = append(prio, pieceIdx+i)
+	for attempt := 0; attempt < 4; attempt++ {
+		// Prioritize current piece + lookahead pieces inside this file.
+		lookahead := 6
+		if pieceSize > 2*1024*1024 {
+			lookahead = 3
+		} else if pieceSize > 1024*1024 {
+			lookahead = 4
 		}
-		job.requestPriority(prio)
-	}
-
-	if !job.isPieceReady(pieceIdx) {
-		ready, err := job.waitForPiece(r.ctx, pieceIdx)
-		if err != nil {
-			if lp := r.resolveLocalFilePath(); lp != "" {
-				return r.readAtPath(lp, p[:toRead])
+		if !job.isPieceReady(pieceIdx) || pieceIdx != r.lastPrefetchPiece {
+			r.lastPrefetchPiece = pieceIdx
+			prio := make([]int, 0, lookahead+1)
+			for i := 0; i <= lookahead && pieceIdx+i <= lastFilePiece; i++ {
+				prio = append(prio, pieceIdx+i)
 			}
-			return 0, err
+			job.requestPriority(prio)
 		}
-		if !ready {
-			return 0, io.EOF
-		}
-	}
 
-	// Clamp read to the end of the verified piece so we never read unverified trailing bytes.
-	pieceEndGlobal := int64(pieceIdx+1) * pieceSize
-	pieceRem := pieceEndGlobal - globalPos
-	if pieceRem > 0 && toRead > pieceRem {
-		toRead = pieceRem
-	}
-
-	targetDir := job.localDir
-	if targetDir == "" {
-		targetDir = r.fallbackLocalDir
-	}
-	fullPath, ok := safeJoinUnderDir(targetDir, r.fileEntry.RelPath)
-	if !ok {
-		return 0, errors.New("unsafe file path")
-	}
-	if _, statErr := os.Stat(fullPath); statErr != nil {
-		if lp := r.resolveLocalFilePath(); lp != "" {
-			fullPath = lp
+		if !job.isPieceReady(pieceIdx) {
+			ready, err := job.waitForPiece(r.ctx, pieceIdx)
+			if err != nil {
+				if lp := r.resolveLocalFilePath(); lp != "" {
+					return r.readAtPath(lp, p[:toRead])
+				}
+				return 0, err
+			}
+			if !ready {
+				return 0, io.EOF
+			}
 		}
+
+		// Clamp read to the end of the verified piece so we never read unverified trailing bytes.
+		pieceEndGlobal := int64(pieceIdx+1) * pieceSize
+		pieceRem := pieceEndGlobal - globalPos
+		readLen := toRead
+		if pieceRem > 0 && readLen > pieceRem {
+			readLen = pieceRem
+		}
+
+		offsetInPiece := int(globalPos - int64(pieceIdx)*pieceSize)
+		if n, ok := job.readMemPiece(pieceIdx, offsetInPiece, p[:readLen]); ok {
+			r.pos += int64(n)
+			return n, nil
+		}
+		// Piece may have been evicted from memPieces between isPieceReady and readMemPiece.
+		if !job.isPieceReady(pieceIdx) {
+			r.lastPrefetchPiece = -1
+			continue
+		}
+
+		targetDir := job.localDir
+		if targetDir == "" {
+			targetDir = r.fallbackLocalDir
+		}
+		fullPath, ok := safeJoinUnderDir(targetDir, r.fileEntry.RelPath)
+		if !ok {
+			return 0, errors.New("unsafe file path")
+		}
+		if _, statErr := os.Stat(fullPath); statErr != nil {
+			if lp := r.resolveLocalFilePath(); lp != "" {
+				fullPath = lp
+			}
+		}
+		return r.readAtPath(fullPath, p[:readLen])
 	}
-	return r.readAtPath(fullPath, p[:toRead])
+	return 0, io.ErrUnexpectedEOF
 }

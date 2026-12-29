@@ -39,9 +39,11 @@ const (
 	swarmSubChunk       = 16384 // 16 KiB slices for low loss amplification on WAN
 	swarmSubChunkLarge  = 32768 // 32 KiB slices for pieces > 2 MiB (129 chunks for 4 MiB)
 	swarmSubChunkXLarge = 49152 // 48 KiB slices for pieces > 4 MiB (176 chunks for 8 MiB)
-	fileHandleCacheCap  = 32
-	roomAuthCacheTTL    = 2 * time.Second
-	stateFileName       = ".ducke.p2p.state"
+	fileHandleCacheCap   = 32
+	roomAuthCacheTTL     = 2 * time.Second
+	stateFileName        = ".ducke.p2p.state"
+	nonSparseMaxGapBytes = 16 * 1024 * 1024
+	maxMemBufferedPieces = 24
 )
 
 type cachedRoomAuth struct {
@@ -52,8 +54,10 @@ type cachedRoomAuth struct {
 }
 
 type fileCacheEntry struct {
-	path string
-	file *os.File
+	path   string
+	file   *os.File
+	sparse bool
+	size   int64
 }
 
 type fileHandleCache struct {
@@ -76,15 +80,19 @@ func newFileHandleCache(cap int, write bool) *fileHandleCache {
 	}
 }
 
-func (c *fileHandleCache) get(fullPath string) (*os.File, error) {
+var forceNonSparseForTest atomic.Bool
+
+func (c *fileHandleCache) getEntry(fullPath string) (*fileCacheEntry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[fullPath]; ok {
 		c.order.MoveToFront(el)
-		return el.Value.(*fileCacheEntry).file, nil
+		return el.Value.(*fileCacheEntry), nil
 	}
 	var f *os.File
 	var err error
+	var sparse bool
+	var curSize int64
 	if c.write {
 		f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil && errors.Is(err, os.ErrNotExist) {
@@ -92,6 +100,12 @@ func (c *fileHandleCache) get(fullPath string) (*os.File, error) {
 				return nil, mkErr
 			}
 			f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
+		}
+		if err == nil {
+			sparse = !forceNonSparseForTest.Load() && markFileSparse(f)
+			if info, statErr := f.Stat(); statErr == nil {
+				curSize = info.Size()
+			}
 		}
 	} else {
 		f, err = os.Open(fullPath)
@@ -107,9 +121,18 @@ func (c *fileHandleCache) get(fullPath string) (*os.File, error) {
 			c.order.Remove(oldest)
 		}
 	}
-	el := c.order.PushFront(&fileCacheEntry{path: fullPath, file: f})
+	entry := &fileCacheEntry{path: fullPath, file: f, sparse: sparse, size: curSize}
+	el := c.order.PushFront(entry)
 	c.items[fullPath] = el
-	return f, nil
+	return entry, nil
+}
+
+func (c *fileHandleCache) get(fullPath string) (*os.File, error) {
+	ent, err := c.getEntry(fullPath)
+	if err != nil {
+		return nil, err
+	}
+	return ent.file, nil
 }
 
 func (c *fileHandleCache) closeAll() {
@@ -245,6 +268,92 @@ type activeSwarmJob struct {
 	pieceWaiters  map[int][]chan struct{}
 	jobClosed     bool
 	jobCompleted  bool
+	jobErr        error
+
+	memMu     sync.RWMutex
+	memPieces map[int][]byte
+	memOrder  []int
+}
+
+func (j *activeSwarmJob) storeMemPiece(idx int, data []byte) (evictedIdx int, evicted bool) {
+	cp := make([]byte, len(data))
+	copy(cp, data)
+
+	j.memMu.Lock()
+	if j.memPieces == nil {
+		j.memPieces = make(map[int][]byte)
+	}
+	if _, exists := j.memPieces[idx]; exists {
+		j.memPieces[idx] = cp
+		j.memMu.Unlock()
+		return 0, false
+	}
+	j.memPieces[idx] = cp
+	j.memOrder = append(j.memOrder, idx)
+	if len(j.memPieces) > maxMemBufferedPieces {
+		evIdx := j.memOrder[0]
+		j.memOrder = j.memOrder[1:]
+		delete(j.memPieces, evIdx)
+		evictedIdx = evIdx
+		evicted = true
+	}
+	j.memMu.Unlock()
+
+	if evicted {
+		j.readyMu.Lock()
+		if evictedIdx >= 0 && evictedIdx < len(j.completedBits) {
+			j.completedBits[evictedIdx] = 0
+		}
+		j.readyMu.Unlock()
+	}
+	return evictedIdx, evicted
+}
+
+func (j *activeSwarmJob) readMemPiece(idx int, offInPiece int, dst []byte) (int, bool) {
+	if offInPiece < 0 || len(dst) == 0 {
+		return 0, false
+	}
+	j.memMu.RLock()
+	buf, ok := j.memPieces[idx]
+	if !ok || offInPiece >= len(buf) {
+		j.memMu.RUnlock()
+		return 0, false
+	}
+	n := copy(dst, buf[offInPiece:])
+	j.memMu.RUnlock()
+	return n, true
+}
+
+func (j *activeSwarmJob) getMemPiece(idx int) ([]byte, bool) {
+	j.memMu.RLock()
+	buf, ok := j.memPieces[idx]
+	j.memMu.RUnlock()
+	return buf, ok
+}
+
+func (j *activeSwarmJob) deleteMemPiece(idx int) {
+	j.memMu.Lock()
+	if _, ok := j.memPieces[idx]; ok {
+		delete(j.memPieces, idx)
+		for i, v := range j.memOrder {
+			if v == idx {
+				j.memOrder = append(j.memOrder[:i], j.memOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	j.memMu.Unlock()
+}
+
+func (j *activeSwarmJob) setError(err error) {
+	if err == nil {
+		return
+	}
+	j.readyMu.Lock()
+	if j.jobErr == nil {
+		j.jobErr = err
+	}
+	j.readyMu.Unlock()
 }
 
 func (j *activeSwarmJob) isPieceReady(idx int) bool {
@@ -293,7 +402,11 @@ func (j *activeSwarmJob) waitForPiece(ctx context.Context, idx int) (bool, error
 		return true, nil
 	}
 	if j.jobClosed {
+		err := j.jobErr
 		j.readyMu.Unlock()
+		if err != nil {
+			return false, err
+		}
 		return false, io.EOF
 	}
 	ch := make(chan struct{})
@@ -304,9 +417,13 @@ func (j *activeSwarmJob) waitForPiece(ctx context.Context, idx int) (bool, error
 	case <-ch:
 		j.readyMu.Lock()
 		ready := j.jobCompleted || (idx >= 0 && idx < len(j.completedBits) && j.completedBits[idx] == 1)
+		err := j.jobErr
 		j.readyMu.Unlock()
 		if ready {
 			return true, nil
+		}
+		if err != nil {
+			return false, err
 		}
 		return false, io.EOF
 	case <-ctx.Done():
@@ -1340,10 +1457,13 @@ func (te *TransferEngine) resolveScopedSeedEntry(toPeerID string, req pieceServe
 	}, true
 }
 
-func reverifyLocalPieces(ctx context.Context, localDir string, manifest *SharedFolderManifest, offsets []int64, state *p2pDownloadState, hasExisting bool) error {
+func reverifyLocalPieces(ctx context.Context, localDir string, manifest *SharedFolderManifest, offsets []int64, state *p2pDownloadState, hasExisting bool, hasSavedState bool) error {
 	for i := range state.Completed {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if hasSavedState && state.Completed[i] == 0 {
+			continue
 		}
 		state.Completed[i] = 0
 		if !hasExisting {
@@ -1596,6 +1716,42 @@ func writeLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int, da
 	return writeLogicalPieceWithCache(rootDir, m, computeFileOffsets(m.Files), nil, pieceIdx, data)
 }
 
+func canWritePieceWithoutZeroFill(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, dataLen int) (bool, error) {
+	if cache == nil || dataLen <= 0 {
+		return true, nil
+	}
+	if len(offsets) != len(m.Files) {
+		offsets = computeFileOffsets(m.Files)
+	}
+	pieceStart := int64(pieceIdx) * m.PieceSize
+	pieceEnd := pieceStart + int64(dataLen)
+	startIdx := firstFileIdxForOffset(offsets, m.Files, pieceStart)
+	for i := startIdx; i < len(m.Files); i++ {
+		fe := m.Files[i]
+		cursor := offsets[i]
+		if cursor >= pieceEnd {
+			break
+		}
+		fileEnd := cursor + fe.Size
+		if fileEnd <= pieceStart {
+			continue
+		}
+		writeStart := pieceStart - cursor
+		if writeStart < 0 {
+			writeStart = 0
+		}
+		fullPath := filepath.Join(rootDir, filepath.FromSlash(fe.RelPath))
+		ent, err := cache.getEntry(fullPath)
+		if err != nil {
+			return false, err
+		}
+		if !ent.sparse && writeStart > ent.size+nonSparseMaxGapBytes {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, data []byte) error {
 	if len(offsets) != len(m.Files) {
 		offsets = computeFileOffsets(m.Files)
@@ -1629,10 +1785,14 @@ func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets
 		}
 
 		fullPath := filepath.Join(rootDir, filepath.FromSlash(fe.RelPath))
+		var ent *fileCacheEntry
 		var f *os.File
 		var err error
 		if cache != nil {
-			f, err = cache.get(fullPath)
+			ent, err = cache.getEntry(fullPath)
+			if err == nil {
+				f = ent.file
+			}
 		} else {
 			f, err = os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY, 0644)
 			if err != nil && errors.Is(err, os.ErrNotExist) {
@@ -1652,6 +1812,13 @@ func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets
 		if err != nil {
 			return err
 		}
+		if ent != nil {
+			cache.mu.Lock()
+			if end := writeStart + int64(chunkLen); end > ent.size {
+				ent.size = end
+			}
+			cache.mu.Unlock()
+		}
 		dataOffset += chunkLen
 	}
 	return nil
@@ -1666,7 +1833,7 @@ func (te *TransferEngine) DownloadShare(
 	localDir string,
 	limiter *downloader.RateLimiter,
 	onProgress func(downloader.P2PProgressUpdate),
-) error {
+) (retErr error) {
 	roomRec, err := te.svc.db.GetCommunityRoom(roomID)
 	if err != nil || roomRec == nil {
 		return errors.New("комната не найдена")
@@ -1741,10 +1908,12 @@ func (te *TransferEngine) DownloadShare(
 		PieceCount:   manifest.PieceCount,
 		Completed:    make([]byte, manifest.PieceCount),
 	}
+	hasSavedState := false
 	if b, err := os.ReadFile(statePath); err == nil {
 		var saved p2pDownloadState
 		if json.Unmarshal(b, &saved) == nil && saved.ManifestHash == manifestHash && len(saved.Completed) == manifest.PieceCount {
 			state = saved
+			hasSavedState = true
 		}
 	}
 	saveState := func() {
@@ -1758,7 +1927,7 @@ func (te *TransferEngine) DownloadShare(
 
 	offsets := computeFileOffsets(manifest.Files)
 	// Recheck local ranges before trusting a resume bitmap or reusing an old version.
-	if err := reverifyLocalPieces(ctx, localDir, manifest, offsets, &state, hasExisting); err != nil {
+	if err := reverifyLocalPieces(ctx, localDir, manifest, offsets, &state, hasExisting, hasSavedState); err != nil {
 		return err
 	}
 	var downloadedBytes int64
@@ -1800,6 +1969,9 @@ func (te *TransferEngine) DownloadShare(
 		te.mu.Lock()
 		delete(te.activeJobs, manifestHash)
 		te.mu.Unlock()
+		if !completed && retErr != nil {
+			job.setError(retErr)
+		}
 		job.finishWaiters(completed)
 		if !completed {
 			saveState()
@@ -1875,9 +2047,13 @@ func (te *TransferEngine) DownloadShare(
 		plain    []byte
 	}
 	type writeRes struct {
-		pieceIdx int
-		size     int64
-		err      error
+		pieceIdx      int
+		size          int64
+		err           error
+		deferredToMem bool
+		evictedIdx    int
+		evicted       bool
+		flushed       []int
 	}
 	writeDone := make(chan struct{})
 	writeCh := make(chan writeReq, 8)
@@ -1888,26 +2064,79 @@ func (te *TransferEngine) DownloadShare(
 		defer writeWg.Done()
 		writeCache := newFileHandleCache(fileHandleCacheCap, true)
 		defer writeCache.closeAll()
+		var deferredPieces []int
 		for {
 			select {
 			case <-writeDone:
 				return
 			case wr := <-writeCh:
+				canWrite, checkErr := canWritePieceWithoutZeroFill(localDir, manifest, offsets, writeCache, wr.pieceIdx, len(wr.plain))
+				if checkErr == nil && !canWrite {
+					evIdx, hasEv := job.storeMemPiece(wr.pieceIdx, wr.plain)
+					if hasEv {
+						for i, id := range deferredPieces {
+							if id == evIdx {
+								deferredPieces = append(deferredPieces[:i], deferredPieces[i+1:]...)
+								break
+							}
+						}
+					}
+					deferredPieces = append(deferredPieces, wr.pieceIdx)
+					sort.Ints(deferredPieces)
+					select {
+					case writtenCh <- writeRes{
+						pieceIdx:      wr.pieceIdx,
+						size:          int64(len(wr.plain)),
+						deferredToMem: true,
+						evictedIdx:    evIdx,
+						evicted:       hasEv,
+					}:
+					case <-writeDone:
+						return
+					}
+					continue
+				}
 				werr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, wr.pieceIdx, wr.plain)
+				var flushed []int
+				if werr == nil && len(deferredPieces) > 0 {
+					kept := deferredPieces[:0]
+					for _, dIdx := range deferredPieces {
+						buf, ok := job.getMemPiece(dIdx)
+						if !ok {
+							continue
+						}
+						okWrite, cErr := canWritePieceWithoutZeroFill(localDir, manifest, offsets, writeCache, dIdx, len(buf))
+						if cErr == nil && okWrite {
+							if ferr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, dIdx, buf); ferr != nil {
+								werr = ferr
+								break
+							}
+							job.deleteMemPiece(dIdx)
+							flushed = append(flushed, dIdx)
+						} else {
+							kept = append(kept, dIdx)
+						}
+					}
+					deferredPieces = kept
+				}
 				select {
-				case writtenCh <- writeRes{pieceIdx: wr.pieceIdx, size: int64(len(wr.plain)), err: werr}:
+				case writtenCh <- writeRes{pieceIdx: wr.pieceIdx, size: int64(len(wr.plain)), err: werr, flushed: flushed}:
 				case <-writeDone:
 					return
 				}
 			}
 		}
 	}()
-	defer func() {
-		close(workerDone)
-		close(writeDone)
-		verifyWg.Wait()
-		writeWg.Wait()
-	}()
+	var stopWorkersOnce sync.Once
+	stopWorkers := func() {
+		stopWorkersOnce.Do(func() {
+			close(workerDone)
+			close(writeDone)
+			verifyWg.Wait()
+			writeWg.Wait()
+		})
+	}
+	defer stopWorkers()
 
 	// Query all connected room peers for HAVE.
 	querySeeders := func() []string {
@@ -1948,6 +2177,7 @@ func (te *TransferEngine) DownloadShare(
 	inFlight := make(map[int]inFlightEntry)
 	retryQueue := make(map[int]time.Time)
 	writingSet := make(map[int]bool)
+	deferredSet := make(map[int]bool)
 	var pendingWriteBuf []writeReq
 	pendingWrites := 0
 
@@ -2014,7 +2244,7 @@ func (te *TransferEngine) DownloadShare(
 		for len(inFlight) < maxTotal && len(nextQueue) > 0 {
 			idx := nextQueue[0]
 			nextQueue = nextQueue[1:]
-			if state.Completed[idx] == 1 || writingSet[idx] {
+			if state.Completed[idx] == 1 || writingSet[idx] || deferredSet[idx] {
 				continue
 			}
 			peerID := seeders[seederRR%len(seeders)]
@@ -2107,7 +2337,7 @@ func (te *TransferEngine) DownloadShare(
 					continue
 				}
 				seen[idx] = struct{}{}
-				if state.Completed[idx] == 1 || writingSet[idx] {
+				if state.Completed[idx] == 1 || writingSet[idx] || deferredSet[idx] {
 					continue
 				}
 				if _, inf := inFlight[idx]; inf {
@@ -2143,7 +2373,25 @@ func (te *TransferEngine) DownloadShare(
 			if wr.err != nil {
 				return wr.err
 			}
-			state.Completed[wr.pieceIdx] = 1
+			for _, fIdx := range wr.flushed {
+				delete(deferredSet, fIdx)
+				state.Completed[fIdx] = 1
+			}
+			if wr.deferredToMem {
+				deferredSet[wr.pieceIdx] = true
+				if wr.evicted {
+					delete(deferredSet, wr.evictedIdx)
+					completedPieces--
+					downloadedBytes -= pieceLength(manifest, wr.evictedIdx)
+					if downloadedBytes < 0 {
+						downloadedBytes = 0
+					}
+					nextQueue = append(nextQueue, wr.evictedIdx)
+					dispatchMore()
+				}
+			} else {
+				state.Completed[wr.pieceIdx] = 1
+			}
 			job.markPieceReady(wr.pieceIdx)
 			completedPieces++
 			downloadedBytes += wr.size
@@ -2287,6 +2535,31 @@ func (te *TransferEngine) DownloadShare(
 	}
 	log.Printf("[Community/Transfer] share=%s complete conn=%s done=%d/%d wire=%d retries=%d timeouts=%d",
 		shareID, connType, completedPieces, manifest.PieceCount, job.wireBytes.Load(), retryCount, timeoutCount)
+
+	stopWorkers()
+
+	if len(deferredSet) > 0 {
+		remainingDeferred := make([]int, 0, len(deferredSet))
+		for idx := range deferredSet {
+			remainingDeferred = append(remainingDeferred, idx)
+		}
+		sort.Ints(remainingDeferred)
+		flushCache := newFileHandleCache(fileHandleCacheCap, true)
+		for _, idx := range remainingDeferred {
+			buf, ok := job.getMemPiece(idx)
+			if !ok {
+				flushCache.closeAll()
+				return fmt.Errorf("внутренний буфер куска %d потерян до записи на диск", idx)
+			}
+			if err := writeLogicalPieceWithCache(localDir, manifest, offsets, flushCache, idx, buf); err != nil {
+				flushCache.closeAll()
+				return err
+			}
+			job.deleteMemPiece(idx)
+			state.Completed[idx] = 1
+		}
+		flushCache.closeAll()
+	}
 
 	if err := VerifyFolderMatchesManifest(localDir, manifest); err != nil {
 		return err

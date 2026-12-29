@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
+	"gamevault/pkg/community"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
 )
@@ -109,12 +111,55 @@ func (a *App) GetStorageDrives() []downloader.StorageDriveInfo {
 	return downloader.GetSystemDrives(downloadPath)
 }
 
+func (a *App) resolveDownloadContentCategory(isP2P bool, id, remotePath, shareID, existing string) string {
+	if existing != "" {
+		return existing
+	}
+	if !isP2P {
+		return ""
+	}
+	if strings.HasPrefix(id, "p2pfile-") || strings.HasPrefix(remotePath, "p2pfile://") {
+		return "file"
+	}
+	if shareID != "" && a.db != nil {
+		if rec, err := a.db.GetCommunityShare(shareID); err == nil && rec != nil {
+			var manifest community.SharedFolderManifest
+			_ = json.Unmarshal([]byte(rec.ManifestJSON), &manifest)
+			return community.InferShareCategory(manifest.Category, rec.SteamAppID, rec.Tags, manifest.Files)
+		}
+	}
+	return "other"
+}
+
 func (a *App) GetDownloads() []downloader.DownloadProgressEvent {
-	return a.downloader.GetTasks()
+	tasks := a.downloader.GetTasks()
+	for i := range tasks {
+		tasks[i].ContentCategory = a.resolveDownloadContentCategory(
+			tasks[i].IsP2P,
+			tasks[i].DownloadID,
+			"",
+			tasks[i].CommunityShareID,
+			tasks[i].ContentCategory,
+		)
+	}
+	return tasks
 }
 
 func (a *App) GetDownloadHistory() ([]database.DownloadRecord, error) {
-	return a.db.GetAllDownloads()
+	records, err := a.db.GetAllDownloads()
+	if err != nil {
+		return nil, err
+	}
+	for i := range records {
+		records[i].ContentCategory = a.resolveDownloadContentCategory(
+			records[i].IsP2P,
+			records[i].ID,
+			records[i].RemotePath,
+			records[i].CommunityShareID,
+			records[i].ContentCategory,
+		)
+	}
+	return records, nil
 }
 
 // GetTorrentSeedsBatch queries live or cached seeders and leechers for a list of torrent queries

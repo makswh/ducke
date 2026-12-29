@@ -9,8 +9,10 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { Terminal, X, DownloadSimple as Download } from 'phosphor-svelte';
   import { sound } from '../../../navigation/audio';
+  import { computeFixedVirtualRange } from '../../../utils/virtualList';
 
   let {
     logEntries = [] as LogEntry[],
@@ -30,6 +32,10 @@
 
   let selectedLogLevel = $state<string>('ALL');
   let logSearchQuery = $state<string>('');
+  let logScrollTop = $state<number>(0);
+  let logViewportHeight = $state<number>(400);
+
+  const LOG_ROW_HEIGHT = 28;
 
   let displayedLogs = $derived.by(() => {
     let list = logEntries;
@@ -47,23 +53,48 @@
     }
     return list;
   });
+
+  let logVirtual = $derived.by(() =>
+    computeFixedVirtualRange(displayedLogs.length, LOG_ROW_HEIGHT, logScrollTop, logViewportHeight, 14)
+  );
+  let visibleLogs = $derived(displayedLogs.slice(logVirtual.startIndex, logVirtual.endIndex));
+
+  onMount(() => {
+    if (!logContainerEl) return;
+    logViewportHeight = logContainerEl.clientHeight || 400;
+    const ro = new ResizeObserver(() => {
+      if (logContainerEl) logViewportHeight = logContainerEl.clientHeight || 400;
+    });
+    ro.observe(logContainerEl);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    const _len = displayedLogs.length;
+    if (autoScrollLogs && logContainerEl && _len > 0) {
+      requestAnimationFrame(() => {
+        if (logContainerEl) {
+          logContainerEl.scrollTop = logContainerEl.scrollHeight;
+          logScrollTop = logContainerEl.scrollTop;
+        }
+      });
+    }
+  });
 </script>
 
-<div class="space-y-6 flex flex-col h-full min-h-[500px]">
-  <div class="flex items-center justify-between border-b border-white/[0.06] pb-4 gap-4">
+<div class="space-y-5 flex flex-col h-full min-h-[480px]">
+  <div class="flex flex-wrap items-center justify-between border-b border-white/[0.06] pb-4 gap-4">
     <div>
-      <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono flex items-center gap-3">
-        <Terminal class="w-6 h-6 text-sky-400" />
-        <span>Журнал работы Ducke</span>
-      </h1>
-      <p class="text-xs text-muted mt-1 font-mono">Диагностические логи SFTP, загрузок и метаданных</p>
+      <h1 class="text-2xl font-bold text-white tracking-tight">Журнал работы</h1>
+      <p class="text-xs text-[#8e95a2] mt-1">Диагностические сообщения SFTP, загрузок и метаданных</p>
     </div>
 
-    <div class="flex items-center gap-3">
+    <div data-nav-orientation="horizontal" class="flex items-center gap-2">
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-4 py-2.5 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-2"
+        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={onClearLogs}
       >
         <X class="w-4 h-4 text-rose-400" />
@@ -72,32 +103,34 @@
 
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-5 py-2.5 rounded-[10px] bg-sky-600 hover:bg-sky-500 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-2"
+        class="px-4 h-9 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={onExportLogs}
       >
         <Download class="w-4 h-4" />
-        <span>Экспорт в файл</span>
+        <span>Экспорт</span>
       </button>
     </div>
   </div>
 
   {#if exportMessage}
-    <div class="p-3 rounded-[10px] bg-sky-500/10 border border-sky-500/30 text-xs font-mono text-sky-300 flex items-center justify-between">
+    <div class="p-3 rounded-[4px] bg-accent/10 border border-accent/25 text-xs text-white flex items-center justify-between">
       <span>{exportMessage}</span>
-      <button type="button" onclick={() => (exportMessage = null)} class="text-white/40 hover:text-white p-1">
+      <button type="button" onclick={() => (exportMessage = null)} class="text-[#94a3b8] hover:text-white p-1 cursor-pointer">
         <X class="w-4 h-4" />
       </button>
     </div>
   {/if}
 
-  <div class="flex flex-wrap items-center justify-between gap-3 pb-1">
-    <div class="flex items-center gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div data-nav-orientation="horizontal" class="flex items-center gap-1.5">
       {#each ['ALL', 'INFO', 'WARN', 'ERROR', 'DEBUG'] as lvl}
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="px-3.5 py-1.5 rounded-[8px] text-xs font-mono font-bold uppercase transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {selectedLogLevel === lvl ? 'bg-white/20 text-white' : 'text-muted hover:text-white hover:bg-white/5'}"
+          class="px-3 h-8 rounded-[4px] text-xs font-semibold uppercase transition-colors cursor-pointer {selectedLogLevel === lvl ? 'bg-white/[0.14] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
           onclick={() => {
             sound.playFocus();
             selectedLogLevel = lvl;
@@ -108,19 +141,19 @@
       {/each}
     </div>
 
-    <div class="flex items-center gap-3">
-      <div class="relative w-48 sm:w-64">
+    <div class="flex items-center gap-2.5">
+      <div class="relative w-48 sm:w-60">
         <input
           data-nav-item
           type="text"
           bind:value={logSearchQuery}
-          placeholder="Поиск..."
-          class="w-full bg-[#111622] border border-white/[0.08] px-3 py-1.5 text-xs font-mono text-white rounded-[10px] placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-sky-400"
+          placeholder="Фильтр..."
+          class="w-full bg-[#11141c] border border-white/10 px-3 h-8 text-xs font-mono text-white rounded-[4px] placeholder:text-[#8e95a2] focus:outline-none focus:border-accent"
         />
         {#if logSearchQuery}
           <button
             type="button"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+            class="absolute right-2 top-1/2 -translate-y-1/2 text-[#8e95a2] hover:text-white cursor-pointer"
             onclick={() => (logSearchQuery = '')}
           >
             <X class="w-3.5 h-3.5" />
@@ -130,42 +163,53 @@
 
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-3 py-1.5 rounded-[10px] text-xs font-mono transition-colors cursor-pointer focus:ring-1 focus:ring-white focus:outline-none {autoScrollLogs ? 'bg-sky-500/20 text-sky-300' : 'bg-white/5 text-muted'}"
+        class="px-3 h-8 rounded-[4px] text-xs font-medium transition-colors cursor-pointer {autoScrollLogs ? 'bg-white/[0.12] text-white' : 'bg-white/[0.05] text-[#8e95a2]'}"
         onclick={() => {
           sound.playSelect();
           autoScrollLogs = !autoScrollLogs;
         }}
       >
-        Автоскролл: {autoScrollLogs ? 'ВКЛ' : 'ВЫКЛ'}
+        Автоскролл: {autoScrollLogs ? 'Вкл' : 'Выкл'}
       </button>
     </div>
   </div>
 
   <div
     bind:this={logContainerEl}
-    class="flex-1 min-h-[380px] max-h-[calc(100vh-340px)] overflow-y-auto bg-[#06080c] border border-white/[0.08] rounded-[14px] p-4 font-mono text-xs select-text space-y-1"
+    onscroll={() => {
+      if (logContainerEl) logScrollTop = logContainerEl.scrollTop;
+    }}
+    class="flex-1 min-h-[360px] max-h-[calc(100vh-340px)] overflow-y-auto bg-[#07080a] border border-white/[0.08] rounded-[4px] p-3 font-mono text-xs select-text"
   >
     {#if displayedLogs.length === 0}
-      <div class="h-full min-h-[260px] flex flex-col items-center justify-center text-center text-[#64748b]">
-        <Terminal class="w-10 h-10 stroke-1 mb-2 opacity-30" />
-        <p class="text-sm">Журнал работы пуст</p>
+      <div class="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-[#8e95a2]">
+        <Terminal class="w-8 h-8 mb-2 opacity-30" />
+        <p class="text-xs font-sans">Журнал пуст</p>
       </div>
     {:else}
-      {#each displayedLogs as entry (entry.id)}
-        <div class="flex items-start gap-2.5 py-1 px-1.5 rounded-[6px] hover:bg-white/[0.04] transition-colors leading-relaxed break-all">
-          <span class="text-[#64748b] text-xs flex-shrink-0 select-none">{entry.timestamp}</span>
-          <span class="px-2 py-0.5 rounded-[6px] text-[10px] font-bold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/20 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/20 text-amber-300' : entry.level === 'DEBUG' ? 'bg-purple-500/20 text-purple-300' : 'bg-sky-500/20 text-sky-300'}">
-            {entry.level}
-          </span>
-          <span class="text-slate-400 text-xs font-bold flex-shrink-0 select-none">[{entry.source}]</span>
-          <span class="text-subtle whitespace-pre-wrap">{entry.message}</span>
+      <div class="relative w-full" style="height: {logVirtual.totalHeight}px;">
+        <div style="transform: translateY({logVirtual.offsetY}px); will-change: transform;">
+          {#each visibleLogs as entry (entry.id)}
+            <div
+              title={entry.message}
+              class="h-[28px] overflow-hidden flex items-center gap-2.5 px-1.5 hover:bg-white/[0.04] transition-colors whitespace-nowrap"
+            >
+              <span class="text-[#64748b] text-[11px] flex-shrink-0 select-none tabular-nums">{entry.timestamp}</span>
+              <span class="px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300' : 'bg-white/[0.06] text-[#cbd5e1]'}">
+                {entry.level}
+              </span>
+              <span class="text-[#94a3b8] text-[11px] flex-shrink-0 select-none">[{entry.source}]</span>
+              <span class="text-[#cbd5e1] truncate">{entry.message}</span>
+            </div>
+          {/each}
         </div>
-      {/each}
+      </div>
     {/if}
   </div>
 
-  <div class="flex items-center justify-between text-xs font-mono text-[#64748b]">
-    <span>Всего записей: {logEntries.length} (показано: {displayedLogs.length})</span>
+  <div class="flex items-center justify-between text-xs text-[#8e95a2]">
+    <span>Записей: {logEntries.length} (показано: {displayedLogs.length})</span>
   </div>
 </div>

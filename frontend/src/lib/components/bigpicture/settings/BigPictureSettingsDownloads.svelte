@@ -33,12 +33,6 @@
     { kbps: 5120, label: '5 МБ/с' }
   ];
 
-  function setUploadSpeedLimit(kbps: number) {
-    sound.playSelect();
-    maxUploadSpeedKBps = kbps;
-    onTriggerSave();
-  }
-
   const SPEED_PRESETS = [
     { kbps: 0, label: 'Без лимита' },
     { kbps: 10240, label: '10 МБ/с' },
@@ -58,35 +52,43 @@
     maxSpeedKBps = kbps;
     onTriggerSave();
   }
+
+  function setUploadSpeedLimit(kbps: number) {
+    sound.playSelect();
+    maxUploadSpeedKBps = kbps;
+    onTriggerSave();
+  }
 </script>
 
 <div class="space-y-6">
   <div class="border-b border-white/[0.06] pb-4">
-    <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">Загрузки и Консоль</h1>
-    <p class="text-xs text-muted mt-1 font-mono">Скорость, многопоточность и поведение режима Big Picture</p>
+    <h1 class="text-2xl font-bold text-white tracking-tight">Загрузки и консоль</h1>
+    <p class="text-xs text-[#8e95a2] mt-1">Лимиты скорости, многопоточность и поведение Big Picture</p>
   </div>
 
-  <!-- Concurrent & Speed Controls -->
-  <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-6">
-    <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
+  <div class="divide-y divide-white/[0.06]">
+    <!-- Concurrent files -->
+    <div class="py-4 flex items-center justify-between gap-6">
       <div>
-        <span class="text-sm font-bold text-white font-mono">Одновременных файлов</span>
-        <p class="text-xs text-[#64748b] font-mono">Количество файлов, загружаемых параллельно</p>
+        <div class="text-sm font-semibold text-white">Одновременных файлов</div>
+        <div class="text-xs text-[#8e95a2] mt-0.5">Количество файлов, загружаемых параллельно</div>
       </div>
-      <div class="flex items-center gap-3">
+      <div data-nav-orientation="horizontal" class="flex items-center gap-2.5 shrink-0">
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="w-10 h-10 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center font-bold text-lg cursor-pointer transition-colors"
+          class="w-9 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
           onclick={() => adjustConcurrent(-1)}
         >
           −
         </button>
-        <span class="w-8 text-center text-lg font-mono font-bold text-sky-400 tabular-nums">{maxConcurrentFiles || 4}</span>
+        <span class="w-8 text-center text-base font-mono font-bold text-white tabular-nums">{maxConcurrentFiles || 4}</span>
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="w-10 h-10 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white flex items-center justify-center font-bold text-lg cursor-pointer transition-colors"
+          class="w-9 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
           onclick={() => adjustConcurrent(1)}
         >
           +
@@ -94,17 +96,20 @@
       </div>
     </div>
 
-    <div class="space-y-3 py-2 border-b border-white/[0.06]">
+    <!-- Download speed limit -->
+    <div class="py-4 space-y-3">
       <div>
-        <span class="text-sm font-bold text-white font-mono">Лимит скорости загрузки</span>
-        <p class="text-xs text-[#64748b] font-mono">Общий лимит входящего трафика (торренты, DDL, FTP/SFTP и P2P)</p>
+        <div class="text-sm font-semibold text-white">Лимит скорости загрузки</div>
+        <div class="text-xs text-[#8e95a2] mt-0.5">Общий лимит входящего трафика (торренты, DDL, FTP/SFTP и P2P)</div>
       </div>
-      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      <div data-nav-orientation="horizontal" class="flex flex-wrap gap-2">
         {#each SPEED_PRESETS as preset (preset.kbps)}
+          {@const active = maxSpeedKBps === preset.kbps}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {maxSpeedKBps === preset.kbps ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
+            class="h-9 px-4 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
             onclick={() => setSpeedLimit(preset.kbps)}
           >
             {preset.label}
@@ -113,17 +118,20 @@
       </div>
     </div>
 
-    <div class="space-y-3 py-2 border-b border-white/[0.06]">
+    <!-- Upload speed limit -->
+    <div class="py-4 space-y-3">
       <div>
-        <span class="text-sm font-bold text-white font-mono">Лимит скорости отдачи</span>
-        <p class="text-xs text-[#64748b] font-mono">Общий лимит отдачи для торрентов и P2P-раздач</p>
+        <div class="text-sm font-semibold text-white">Лимит скорости отдачи</div>
+        <div class="text-xs text-[#8e95a2] mt-0.5">Общий лимит отдачи для торрентов и P2P-раздач</div>
       </div>
-      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      <div data-nav-orientation="horizontal" class="flex flex-wrap gap-2">
         {#each UPLOAD_PRESETS as preset (preset.kbps)}
+          {@const active = (maxUploadSpeedKBps || 0) === preset.kbps}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="py-3 px-3 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {(maxUploadSpeedKBps || 0) === preset.kbps ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
+            class="h-9 px-4 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
             onclick={() => setUploadSpeedLimit(preset.kbps)}
           >
             {preset.label}
@@ -133,88 +141,108 @@
     </div>
 
     <!-- Auto extract -->
-    <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
+    <button
+      data-nav-item
+      data-nav-row
+      type="button"
+      aria-label="Автораспаковка архивов"
+      class="w-full py-4 flex items-center justify-between gap-6 text-left cursor-pointer transition-colors"
+      onclick={() => {
+        sound.playSelect();
+        autoExtractArchives = !autoExtractArchives;
+        onTriggerSave();
+      }}
+    >
       <div>
-        <span class="text-sm font-bold text-white font-mono">Автораспаковка архивов</span>
-        <p class="text-xs text-[#64748b] font-mono">Автоматически извлекать .rar, .zip и .7z после скачивания</p>
+        <div class="text-sm font-semibold text-white">Автораспаковка архивов</div>
+        <div data-row-muted class="text-xs text-[#8e95a2] mt-0.5">Автоматически извлекать .rar, .zip и .7z после скачивания</div>
       </div>
-      <button
-        data-nav-item
-        type="button"
-        aria-label="Автораспаковка архивов"
-        class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {autoExtractArchives ? 'bg-sky-500' : 'bg-white/10'}"
-        onclick={() => {
-          sound.playSelect();
-          autoExtractArchives = !autoExtractArchives;
-          onTriggerSave();
-        }}
+      <span
+        data-keep-color
+        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {autoExtractArchives ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {autoExtractArchives ? 'left-7' : 'left-1'}"></span>
-      </button>
-    </div>
+        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {autoExtractArchives ? 'left-6' : 'left-1'}"></span>
+      </span>
+    </button>
 
-    <!-- Console Preferences -->
-    <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
+    <!-- UI Sounds -->
+    <button
+      data-nav-item
+      data-nav-row
+      type="button"
+      aria-label="Звуки навигации"
+      class="w-full py-4 flex items-center justify-between gap-6 text-left cursor-pointer transition-colors"
+      onclick={() => bpPreferences.setSoundEnabled(!bpPreferences.soundEnabled)}
+    >
       <div>
-        <span class="text-sm font-bold text-white font-mono">Звуки навигации</span>
-        <p class="text-xs text-[#64748b] font-mono">Системные отклики при движении и выборе элементов</p>
+        <div class="text-sm font-semibold text-white">Звуки навигации</div>
+        <div data-row-muted class="text-xs text-[#8e95a2] mt-0.5">Системные отклики при движении и выборе элементов</div>
       </div>
-      <button
-        data-nav-item
-        type="button"
-        aria-label="Звуки навигации"
-        class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {bpPreferences.soundEnabled ? 'bg-sky-500' : 'bg-white/10'}"
-        onclick={() => bpPreferences.setSoundEnabled(!bpPreferences.soundEnabled)}
+      <span
+        data-keep-color
+        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {bpPreferences.soundEnabled ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {bpPreferences.soundEnabled ? 'left-7' : 'left-1'}"></span>
-      </button>
-    </div>
+        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {bpPreferences.soundEnabled ? 'left-6' : 'left-1'}"></span>
+      </span>
+    </button>
 
-    <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
+    <!-- Ambient trailers -->
+    <button
+      data-nav-item
+      data-nav-row
+      type="button"
+      aria-label="Фоновые авто-трейлеры"
+      class="w-full py-4 flex items-center justify-between gap-6 text-left cursor-pointer transition-colors"
+      onclick={() => {
+        sound.playSelect();
+        bpPreferences.setAmbientTrailersEnabled(!bpPreferences.ambientTrailersEnabled);
+      }}
+    >
       <div>
-        <span class="text-sm font-bold text-white font-mono">Фоновые авто-трейлеры</span>
-        <p class="text-xs text-[#64748b] font-mono">Автоматически запускать превью-видео на фоне при задержке</p>
+        <div class="text-sm font-semibold text-white">Фоновые авто-трейлеры</div>
+        <div data-row-muted class="text-xs text-[#8e95a2] mt-0.5">Автоматически запускать превью-видео на странице игры</div>
       </div>
-      <button
-        data-nav-item
-        type="button"
-        aria-label="Фоновые авто-трейлеры"
-        class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {bpPreferences.ambientTrailersEnabled ? 'bg-sky-500' : 'bg-white/10'}"
-        onclick={() => {
-          sound.playSelect();
-          bpPreferences.setAmbientTrailersEnabled(!bpPreferences.ambientTrailersEnabled);
-        }}
+      <span
+        data-keep-color
+        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {bpPreferences.ambientTrailersEnabled ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {bpPreferences.ambientTrailersEnabled ? 'left-7' : 'left-1'}"></span>
-      </button>
-    </div>
+        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {bpPreferences.ambientTrailersEnabled ? 'left-6' : 'left-1'}"></span>
+      </span>
+    </button>
 
-    <div class="flex items-center justify-between py-2">
+    <!-- Start in Big Picture -->
+    <button
+      data-nav-item
+      data-nav-row
+      type="button"
+      aria-label="Запуск сразу в Big Picture"
+      class="w-full py-4 flex items-center justify-between gap-6 text-left cursor-pointer transition-colors"
+      onclick={() => {
+        sound.playSelect();
+        steamDeckMode = !steamDeckMode;
+        onTriggerSave();
+      }}
+    >
       <div>
-        <span class="text-sm font-bold text-white font-mono">Запуск сразу в Big Picture</span>
-        <p class="text-xs text-[#64748b] font-mono">Открывать консольный интерфейс по умолчанию при старте Ducke</p>
+        <div class="text-sm font-semibold text-white">Запуск сразу в Big Picture</div>
+        <div data-row-muted class="text-xs text-[#8e95a2] mt-0.5">Открывать консольный интерфейс при старте Ducke</div>
       </div>
-      <button
-        data-nav-item
-        type="button"
-        aria-label="Запуск сразу в Big Picture"
-        class="w-12 h-6 rounded-full transition-colors cursor-pointer relative focus:ring-1 focus:ring-white focus:outline-none {steamDeckMode ? 'bg-sky-500' : 'bg-white/10'}"
-        onclick={() => {
-          sound.playSelect();
-          steamDeckMode = !steamDeckMode;
-          onTriggerSave();
-        }}
+      <span
+        data-keep-color
+        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {steamDeckMode ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-pure-white transition-transform absolute top-1 {steamDeckMode ? 'left-7' : 'left-1'}"></span>
-      </button>
-    </div>
+        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {steamDeckMode ? 'left-6' : 'left-1'}"></span>
+      </span>
+    </button>
 
-    <TorrentCountryFilter
-      isBigPicture={true}
-      bind:allowedCountries={torrentAllowedCountries}
-      bind:allowLan={countryAllowLan}
-      bind:strictMode={countryStrictMode}
-      onChanged={onTriggerSave}
-    />
+    <div class="pt-4">
+      <TorrentCountryFilter
+        isBigPicture={true}
+        bind:allowedCountries={torrentAllowedCountries}
+        bind:allowLan={countryAllowLan}
+        bind:strictMode={countryStrictMode}
+        onChanged={onTriggerSave}
+      />
+    </div>
   </div>
 </div>

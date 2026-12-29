@@ -75,6 +75,9 @@
   let pendingResumeTime = 0;
 
   let activeDownload = $derived(downloadsStore.getDownloadForShare(share.shareId, share.manifestHash));
+  let downloadError = $derived(
+    activeDownload?.status === 'failed' ? activeDownload.errorMessage || 'Ошибка загрузки видео' : ''
+  );
   let currentVideoIndex = $derived(
     session ? session.videos.findIndex((v) => v.relPath === session!.relPath) : -1
   );
@@ -257,6 +260,11 @@
     onToast('Ссылка на локальный поток скопирована');
   }
 
+  function retryDownloadAndPlay() {
+    playbackError = '';
+    void loadStream(session?.relPath || initialRelPath);
+  }
+
   function handleClose() {
     if (session?.relPath && currentTime > 2) {
       saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
@@ -348,6 +356,85 @@
         saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
       }
     }, 5000);
+
+    const onBtnA = (e: Event) => {
+      togglePlay();
+      e.preventDefault();
+    };
+    const onBtnX = (e: Event) => {
+      toggleMute();
+      e.preventDefault();
+    };
+    const onBtnY = (e: Event) => {
+      if (session && session.subtitles.length > 0) {
+        const nextIdx = activeSubIndex >= session.subtitles.length - 1 ? -1 : activeSubIndex + 1;
+        applySubtitleTrack(nextIdx);
+        onToast(nextIdx === -1 ? 'Субтитры выключены' : `Субтитры: ${session.subtitles[nextIdx].label}`);
+      }
+      e.preventDefault();
+    };
+    const onGamepadDir = (e: CustomEvent) => {
+      const dir = e.detail?.dir;
+      if (dir === 'LEFT') {
+        seekBy(-10);
+        e.preventDefault();
+      } else if (dir === 'RIGHT') {
+        seekBy(10);
+        e.preventDefault();
+      } else if (dir === 'UP' && videoEl) {
+        volume = Math.min(1, Number((volume + 0.1).toFixed(2)));
+        videoEl.volume = volume;
+        if (isMuted) {
+          isMuted = false;
+          videoEl.muted = false;
+        }
+        bumpControls();
+        e.preventDefault();
+      } else if (dir === 'DOWN' && videoEl) {
+        volume = Math.max(0, Number((volume - 0.1).toFixed(2)));
+        videoEl.volume = volume;
+        bumpControls();
+        e.preventDefault();
+      }
+    };
+    const onSubtabPrev = (e: Event) => {
+      seekBy(-60);
+      e.preventDefault();
+    };
+    const onSubtabNext = (e: Event) => {
+      seekBy(60);
+      e.preventDefault();
+    };
+    const onBack = (e: Event) => {
+      if (showPlayersMenu || showSubsMenu || showPlaylist) {
+        closeMenus();
+        showPlaylist = false;
+      } else {
+        handleClose();
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+
+    window.addEventListener('app:btn-a', onBtnA);
+    window.addEventListener('app:btn-x', onBtnX);
+    window.addEventListener('app:btn-y', onBtnY);
+    window.addEventListener('app:gamepad-dir', onGamepadDir as EventListener);
+    window.addEventListener('app:subtab-prev', onSubtabPrev);
+    window.addEventListener('app:subtab-next', onSubtabNext);
+    window.addEventListener('app:modal-close', onBack, true);
+    window.addEventListener('app:go-back', onBack, true);
+
+    return () => {
+      window.removeEventListener('app:btn-a', onBtnA);
+      window.removeEventListener('app:btn-x', onBtnX);
+      window.removeEventListener('app:btn-y', onBtnY);
+      window.removeEventListener('app:gamepad-dir', onGamepadDir as EventListener);
+      window.removeEventListener('app:subtab-prev', onSubtabPrev);
+      window.removeEventListener('app:subtab-next', onSubtabNext);
+      window.removeEventListener('app:modal-close', onBack, true);
+      window.removeEventListener('app:go-back', onBack, true);
+    };
   });
 
   onDestroy(() => {
@@ -369,6 +456,7 @@
 <div
   bind:this={containerEl}
   data-surface="dark"
+  data-nav-zone="modal"
   onmousemove={bumpControls}
   onmousedown={closeMenus}
   class="fixed inset-0 z-50 bg-black flex flex-col select-none text-white"
@@ -577,7 +665,12 @@
           onended={handleEnded}
           onerror={() => {
             isBuffering = false;
-            playbackError = 'Встроенный плеер не поддерживает кодек этого файла (например, AC3/DTS или AVI).';
+            if (activeDownload?.status === 'failed') {
+              playbackError = activeDownload.errorMessage || 'Ошибка записи или загрузки файла.';
+            } else {
+              playbackError =
+                'Встроенный плеер не поддерживает кодек этого файла (например, HEVC/Dolby Vision, AC3/DTS или AVI).';
+            }
           }}
           class="max-h-full max-w-full w-full h-full object-contain cursor-pointer"
         >
@@ -591,18 +684,31 @@
           {/each}
         </video>
 
-        {#if playbackError}
+        {#if playbackError || downloadError}
           <div class="absolute inset-0 bg-black/80 flex items-center justify-center p-6">
             <div class="max-w-md w-full rounded-[8px] bg-[#14171f] border border-white/10 p-5 text-center space-y-3">
               <Warning size={26} class="text-amber-400 mx-auto" />
-              <div class="text-sm font-medium text-white">Откройте во внешнем плеере</div>
-              <p class="text-xs text-white/55 leading-relaxed">{playbackError}</p>
+              <div class="text-sm font-medium text-white">
+                {downloadError ? 'Ошибка загрузки видео' : 'Откройте во внешнем плеере'}
+              </div>
+              <p class="text-xs text-white/55 leading-relaxed break-words">
+                {downloadError || playbackError}
+              </p>
               <div class="flex flex-wrap justify-center gap-2 pt-1">
+                {#if downloadError}
+                  <button
+                    type="button"
+                    onclick={retryDownloadAndPlay}
+                    class="h-8 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors cursor-pointer"
+                  >
+                    Повторить
+                  </button>
+                {/if}
                 {#each externalPlayers as pl (pl.id)}
                   <button
                     type="button"
                     onclick={() => openExternal(pl.id, pl.name)}
-                    class="h-8 px-3.5 rounded-[6px] {pl.id === externalPlayers[0]?.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.14]'} text-xs transition-colors cursor-pointer"
+                    class="h-8 px-3.5 rounded-[6px] {!downloadError && pl.id === externalPlayers[0]?.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.14]'} text-xs transition-colors cursor-pointer"
                   >
                     {pl.name}
                   </button>

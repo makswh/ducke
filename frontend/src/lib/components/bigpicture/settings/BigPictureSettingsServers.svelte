@@ -65,17 +65,18 @@
 </script>
 
 <div class="space-y-6">
-  <div class="flex items-center justify-between border-b border-white/[0.06] pb-4 gap-4">
+  <div class="flex flex-wrap items-center justify-between border-b border-white/[0.06] pb-4 gap-4">
     <div>
-      <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">FTP / SFTP Серверы</h1>
-      <p class="text-xs text-muted mt-1 font-mono">Управление удалёнными хранилищами с играми</p>
+      <h1 class="text-2xl font-bold text-white tracking-tight">FTP / SFTP серверы</h1>
+      <p class="text-xs text-[#8e95a2] mt-1">Управление удалёнными хранилищами</p>
     </div>
 
-    <div class="flex items-center gap-3">
+    <div data-nav-orientation="horizontal" class="flex items-center gap-2">
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
         onclick={() => {
           sound.playSelect();
           onImportFile();
@@ -87,8 +88,9 @@
 
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-4 py-2 rounded-[10px] bg-sky-500 hover:bg-sky-400 focus:ring-1 focus:ring-white focus:outline-none text-accent-fg text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
         onclick={onAddServer}
       >
         <Plus class="w-3.5 h-3.5" />
@@ -98,21 +100,22 @@
   </div>
 
   {#if savedServers.length > 0}
-    <div class="flex items-center gap-2.5 overflow-x-auto pb-2">
+    <div data-nav-orientation="horizontal" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
       {#each savedServers as srv (srv.id)}
         {@const isSelected = selectedServer?.id === srv.id}
         {@const isActive = activeServerId === srv.id}
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="px-4 py-2.5 rounded-[12px] text-xs font-mono transition-all cursor-pointer flex items-center gap-2.5 flex-shrink-0 focus:ring-1 focus:ring-white focus:outline-none {isSelected
-            ? 'bg-white/15 text-white font-bold'
-            : 'bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-white'}"
+          class="px-4 h-9 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected
+            ? 'bg-white/[0.14] text-white'
+            : 'bg-white/[0.05] text-[#94a3b8] hover:bg-white/[0.10] hover:text-white'}"
           onclick={() => onSelectServer(srv.id)}
         >
           <span>{srv.name || srv.host || 'Сервер'}</span>
           {#if isActive}
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span data-keep-color class="w-2 h-2 rounded-full bg-emerald-400"></span>
           {/if}
         </button>
       {/each}
@@ -120,19 +123,20 @@
   {/if}
 
   {#if selectedServer}
-    <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-5">
-      <div class="flex items-center justify-between pb-3 border-b border-white/[0.06]">
+    <div class="divide-y divide-white/[0.06]">
+      <div class="py-3 flex items-center justify-between gap-4">
         <div>
           {#if activeServerId === selectedServer.id}
-            <div class="flex items-center gap-1.5 text-emerald-400 text-xs font-mono font-bold">
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>АКТИВНЫЙ СЕРВЕР</span>
+            <div class="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
+              <CheckCircle2 class="w-4 h-4" />
+              <span>Активный сервер</span>
             </div>
           {:else}
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="px-4 py-1.5 rounded-[10px] bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 focus:ring-1 focus:ring-white focus:outline-none text-xs font-mono font-bold cursor-pointer transition-colors"
+              class="px-3.5 h-8 rounded-[4px] bg-accent/15 text-accent hover:bg-accent/25 text-xs font-semibold cursor-pointer transition-colors"
               onclick={() => onMakeActive(selectedServer!)}
             >
               Сделать активным
@@ -143,8 +147,9 @@
         {#if savedServers.length > 1}
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-3 py-1.5 rounded-[10px] text-xs font-mono text-muted hover:text-rose-400 hover:bg-rose-500/10 focus:ring-1 focus:ring-rose-400 focus:outline-none transition-colors cursor-pointer flex items-center gap-1.5"
+            class="px-3 h-8 rounded-[4px] text-xs text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-1.5"
             onclick={() => onDeleteServer(selectedServer!)}
           >
             <Trash2 class="w-3.5 h-3.5" />
@@ -153,25 +158,26 @@
         {/if}
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Название</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Название</span>
         <input
           data-nav-item
           type="text"
           bind:value={selectedServer.name}
           onchange={onTriggerSave}
           placeholder="Основной SFTP"
-          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
         />
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Протокол</span>
-        <div class="flex items-center gap-2">
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Протокол</span>
+        <div data-nav-orientation="horizontal" class="flex items-center gap-2">
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'sftp' ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
+            class="px-4 h-9 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'sftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -185,8 +191,9 @@
           </button>
           <button
             data-nav-item
+            data-nav-row
             type="button"
-            class="px-5 py-2 rounded-[10px] text-xs font-mono font-bold cursor-pointer transition-all focus:ring-1 focus:ring-white focus:outline-none {selectedServer.protocol === 'ftp' ? 'bg-sky-500 text-accent-fg' : 'bg-white/10 text-muted hover:text-white'}"
+            class="px-4 h-9 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'ftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -201,10 +208,10 @@
         </div>
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <div class="flex flex-col">
-          <span class="text-sm font-bold text-white font-mono">Хост / IP-адрес</span>
-          <span class="text-[11px] text-muted font-mono">Поддерживает URL (ftp://host/path)</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <div>
+          <div class="text-sm font-semibold text-white">Хост / IP-адрес</div>
+          <div class="text-xs text-[#8e95a2]">Поддерживает URL (ftp://host/path)</div>
         </div>
         <input
           data-nav-item
@@ -213,44 +220,45 @@
           onchange={onTriggerSave}
           onblur={onTriggerSave}
           placeholder="192.168.1.100 или ftp.example.com"
-          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
         />
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Порт</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Порт</span>
         <input
           data-nav-item
           type="number"
           bind:value={selectedServer.port}
           onchange={onTriggerSave}
-          class="w-32 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-32 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
         />
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <div class="flex flex-col">
-          <span class="text-sm font-bold text-white font-mono">Анонимный вход</span>
-          <span class="text-[11px] text-muted font-mono">Вход без пароля (для открытых FTP)</span>
+      <button
+        data-nav-item
+        data-nav-row
+        type="button"
+        class="w-full py-3.5 flex items-center justify-between gap-6 text-left cursor-pointer transition-colors"
+        onclick={onToggleAnonymous}
+        aria-label="Переключить анонимный вход"
+      >
+        <div>
+          <div class="text-sm font-semibold text-white">Анонимный вход</div>
+          <div data-row-muted class="text-xs text-[#8e95a2]">Вход без пароля (для открытых FTP)</div>
         </div>
-        <button
-          data-nav-item
-          type="button"
-          class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:ring-1 focus:ring-white focus:outline-none {isAnonymous ? 'bg-sky-500' : 'bg-white/10'}"
-          onclick={onToggleAnonymous}
-          aria-label="Переключить анонимный вход"
+        <span
+          data-keep-color
+          class="relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors {isAnonymous ? 'bg-accent' : 'bg-white/15'}"
         >
-          <span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-pure-white transition {isAnonymous ? 'translate-x-5' : 'translate-x-0'}"></span>
-        </button>
-      </div>
+          <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition-transform mt-1 {isAnonymous ? 'translate-x-6' : 'translate-x-1'}"></span>
+        </span>
+      </button>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Пользователь</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Пользователь</span>
         {#if isAnonymous}
-          <div class="flex items-center gap-2 text-xs font-mono text-muted">
-            <span class="text-white font-bold">anonymous</span>
-            <span>(гостевой доступ)</span>
-          </div>
+          <span class="text-xs font-mono text-[#94a3b8]">anonymous</span>
         {:else}
           <input
             data-nav-item
@@ -258,21 +266,22 @@
             bind:value={selectedServer.user}
             onchange={onTriggerSave}
             placeholder="Логин"
-            class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+            class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
           />
         {/if}
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Пароль</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Пароль</span>
         {#if isAnonymous}
-          <div class="text-xs font-mono text-muted py-1.5">Пароль не требуется (anonymous@)</div>
+          <span class="text-xs font-mono text-[#8e95a2]">Не требуется</span>
         {:else}
           <div class="flex items-center gap-2">
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="p-2 rounded-[8px] text-muted hover:text-white cursor-pointer"
+              class="w-9 h-9 rounded-[4px] text-[#94a3b8] hover:text-white cursor-pointer flex items-center justify-center"
               onclick={() => (showPassword = !showPassword)}
               title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
             >
@@ -288,43 +297,44 @@
               bind:value={selectedServer.password}
               onchange={onTriggerSave}
               placeholder="••••••••"
-              class="w-64 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+              class="w-60 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
             />
           </div>
         {/if}
       </div>
 
-      <div class="flex items-center justify-between py-2 border-b border-white/[0.06]">
-        <span class="text-sm font-bold text-white font-mono">Удалённый каталог</span>
+      <div class="py-3.5 flex items-center justify-between gap-4">
+        <span class="text-sm font-semibold text-white">Удалённый каталог</span>
         <input
           data-nav-item
           type="text"
           bind:value={selectedServer.remoteDir}
           onchange={onTriggerSave}
           placeholder="/public"
-          class="w-72 bg-canvas border border-white/10 text-right text-white font-mono text-xs px-3.5 py-2 rounded-[10px] focus:border-sky-400 focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
         />
       </div>
 
-      <div class="pt-3 flex items-center justify-between gap-4">
+      <div class="pt-4 flex flex-wrap items-center justify-between gap-4">
         <button
           data-nav-item
+          data-nav-row
           type="button"
           disabled={isTestingConnection}
-          class="px-5 py-2.5 rounded-[10px] bg-white/10 hover:bg-white/20 text-white text-xs font-mono font-bold cursor-pointer flex items-center gap-2.5 transition-colors disabled:opacity-50"
+          class="px-5 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer flex items-center gap-2 transition-colors disabled:opacity-50"
           onclick={onTestConnection}
         >
           {#if isTestingConnection}
-            <RefreshCw class="w-4 h-4 animate-spin text-sky-400" />
+            <RefreshCw class="w-4 h-4 animate-spin text-accent" />
             <span>Проверка подключения...</span>
           {:else}
-            <Server class="w-4 h-4 text-sky-400" />
+            <Server class="w-4 h-4 text-accent" />
             <span>Проверить соединение</span>
           {/if}
         </button>
 
         {#if testResult}
-          <div class="text-xs font-mono font-bold flex items-center gap-2 {testResult.success ? 'text-emerald-400' : 'text-rose-400'}">
+          <div class="text-xs font-medium flex items-center gap-2 {testResult.success ? 'text-emerald-400' : 'text-rose-400'}">
             <span class="w-2 h-2 rounded-full {testResult.success ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
             <span>{testResult.message}</span>
           </div>

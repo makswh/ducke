@@ -59,10 +59,11 @@
 <div class="relative">
   <button
     data-nav-item
+    data-nav-row
     type="button"
-    class="h-9 px-3.5 rounded-[10px] flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors {highlighted
+    class="h-8 px-3 rounded-[4px] flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors {highlighted
       ? 'bg-white/[0.12] text-white'
-      : 'bg-white/[0.05] hover:bg-white/[0.09] text-subtle hover:text-white'}"
+      : 'bg-white/[0.06] hover:bg-white/[0.10] text-[#cbd5e1] hover:text-white'}"
     onclick={toggle}
     {title}
   >
@@ -70,7 +71,7 @@
       {@render icon()}
     {/if}
     <span>{label}</span>
-    <ChevronDown class="w-3.5 h-3.5 transition-transform duration-200 {isOpen ? 'rotate-180' : ''}" />
+    <ChevronDown class="w-3.5 h-3.5 transition-transform duration-150 {isOpen ? 'rotate-180' : ''}" />
   </button>
 
   {#if isOpen}
@@ -83,15 +84,17 @@
 
     <div
       data-nav-zone="modal"
-      class="absolute right-0 top-full mt-2 z-50 w-56 rounded-[14px] bg-panel border border-white/10 shadow-2xl p-1.5 space-y-0.5 bp-popover-3d"
+      data-nav-orientation="vertical"
+      class="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-[6px] bg-[#0d1117] border border-white/10 py-1 bp-modal-panel"
     >
       {#each options as opt (opt.id)}
         <button
           data-nav-item
+          data-nav-row
           type="button"
-          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-[10px] text-xs transition-colors cursor-pointer {selectedId === opt.id
-            ? 'bg-white/15 text-white font-bold'
-            : 'text-muted hover:bg-white/[0.06] hover:text-white'}"
+          class="w-full text-left flex items-center justify-between px-3.5 h-10 text-xs transition-colors cursor-pointer {selectedId === opt.id
+            ? 'bg-white/[0.10] text-white font-semibold'
+            : 'text-[#cbd5e1] hover:bg-white/[0.06] hover:text-white'}"
           onclick={() => {
             sound.playSelect();
             selectedId = opt.id;
@@ -101,7 +104,7 @@
         >
           <span>{opt.label}</span>
           {#if selectedId === opt.id}
-            <Check class="w-3.5 h-3.5 text-sky-400" />
+            <Check class="w-3.5 h-3.5 text-accent" />
           {/if}
         </button>
       {/each}

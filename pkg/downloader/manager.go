@@ -179,6 +179,7 @@ func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, st
 		CommunityRoomID:       rec.CommunityRoomID,
 		CommunityShareID:      rec.CommunityShareID,
 		CommunityManifestHash: rec.CommunityManifestHash,
+		ContentCategory:       rec.ContentCategory,
 		lastSampleTime:        time.Now(),
 	}
 	task.CurrentPart.Store(int32(rec.CurrentPart))
@@ -217,6 +218,7 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 		CommunityRoomID:       t.CommunityRoomID,
 		CommunityShareID:      t.CommunityShareID,
 		CommunityManifestHash: t.CommunityManifestHash,
+		ContentCategory:       t.ContentCategory,
 	}
 }
 

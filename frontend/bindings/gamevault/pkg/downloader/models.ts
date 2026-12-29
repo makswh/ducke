@@ -38,6 +38,7 @@ export class DownloadProgressEvent {
     "communityRoomId"?: string;
     "communityShareId"?: string;
     "communityManifestHash"?: string;
+    "contentCategory"?: string;
     "p2pSeeds": number;
     "p2pPeers": number;
 

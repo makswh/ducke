@@ -36,100 +36,102 @@
   } = $props();
 </script>
 
-<div class="space-y-8">
+<div class="space-y-6">
   <div class="border-b border-white/[0.06] pb-4">
-    <h1 class="text-xl font-bold uppercase tracking-wider text-white font-mono">Управление хранилищем</h1>
-    <p class="text-xs text-muted mt-1 font-mono">Выберите накопитель и каталог для сохранения игр</p>
+    <h1 class="text-2xl font-bold text-white tracking-tight">Хранилище</h1>
+    <p class="text-xs text-[#8e95a2] mt-1">Выберите накопитель и каталог для сохранения загрузок</p>
   </div>
 
   {#if isLoadingDrives}
-    <div class="p-8 rounded-[18px] bg-panel border border-white/[0.06] flex items-center justify-center gap-3 text-xs font-mono text-muted">
-      <RefreshCw class="w-5 h-5 animate-spin text-sky-400" />
+    <div class="py-10 flex items-center gap-3 text-sm text-[#94a3b8]">
+      <RefreshCw class="w-4 h-4 animate-spin text-accent" />
       <span>Определение накопителей и свободного места...</span>
     </div>
   {:else if storageDrives.length === 0}
-    <div class="p-6 rounded-[18px] bg-panel border border-white/[0.06] space-y-4">
-      <div class="flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <HardDrive class="w-6 h-6 text-sky-400" />
-          <span class="text-base font-bold text-white font-mono">Каталог загрузки</span>
+    <div class="py-4 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <HardDrive class="w-5 h-5 text-accent shrink-0" />
+        <div class="min-w-0">
+          <div class="text-sm font-semibold text-white">Каталог загрузки</div>
+          <div class="text-xs font-mono text-[#8e95a2] truncate">{downloadPath}</div>
         </div>
-        <span class="text-xs font-mono text-muted truncate">{downloadPath}</span>
       </div>
       <button
         data-nav-item
+        data-nav-row
         type="button"
-        class="px-5 py-2.5 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
         onclick={onBrowseFolder}
       >
-        Выбрать другую папку
+        Выбрать папку
       </button>
     </div>
   {:else}
-    <div class="space-y-6">
+    <div class="divide-y divide-white/[0.06]">
       {#each storageDrives as drive (drive.path)}
         {@const total = drive.totalBytes || 1}
         {@const duckePct = Math.min(100, Math.max(0, (drive.duckeBytes / total) * 100))}
         {@const otherBytes = Math.max(0, drive.usedBytes - drive.duckeBytes)}
         {@const otherPct = Math.min(100 - duckePct, Math.max(0, (otherBytes / total) * 100))}
 
-        <div class="p-6 rounded-[18px] bg-panel border border-white/[0.08] space-y-5">
+        <div class="py-6 first:pt-2 space-y-4">
           <div class="flex items-center justify-between gap-4">
             <div class="flex items-center gap-3 min-w-0">
-              <HardDrive class="w-6 h-6 text-sky-400 flex-shrink-0" />
+              <HardDrive class="w-5 h-5 text-[#94a3b8] flex-shrink-0" />
               <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="text-base font-bold text-white font-mono truncate">{drive.label}</span>
+                <div class="flex items-center gap-2.5">
+                  <span class="text-base font-semibold text-white truncate">{drive.label}</span>
                   {#if drive.isDefault}
-                    <span class="px-2 py-0.5 rounded-[6px] text-[10px] font-mono font-bold bg-sky-500/15 text-sky-400">
-                      Основной
+                    <span class="px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-accent/15 text-accent">
+                      По умолчанию
                     </span>
                   {/if}
                 </div>
-                <span class="text-xs font-mono text-[#64748b] truncate block">
+                <span class="text-xs font-mono text-[#8e95a2] truncate block">
                   {drive.isDefault ? downloadPath : drive.path}
                 </span>
               </div>
             </div>
 
-            <div class="text-xs font-mono font-bold uppercase tracking-wider text-white flex-shrink-0">
-              {drive.freeGB} свободно из {drive.totalGB}
+            <div class="text-xs font-mono text-white flex-shrink-0 tabular-nums">
+              {drive.freeGB} свободно / {drive.totalGB}
             </div>
           </div>
 
-          <div class="w-full h-3 rounded-full bg-[#1e293b] overflow-hidden flex">
+          <div class="w-full h-2.5 rounded-full bg-white/[0.08] overflow-hidden flex">
             {#if duckePct > 0}
-              <div class="h-full bg-sky-400 transition-all duration-300" style="width: {duckePct}%;"></div>
+              <div class="h-full bg-accent transition-all duration-300" style="width: {duckePct}%;"></div>
             {/if}
             {#if otherPct > 0}
-              <div class="h-full bg-amber-400 transition-all duration-300" style="width: {otherPct}%;"></div>
+              <div class="h-full bg-white/25 transition-all duration-300" style="width: {otherPct}%;"></div>
             {/if}
           </div>
 
-          <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-mono uppercase tracking-wider">
-            <div class="flex items-center gap-2 text-sky-400">
-              <span class="text-sm leading-none">●</span>
-              <span class="text-white font-bold">DUCKE</span>
-              <span class="text-muted font-normal lowercase">{drive.duckeGB}</span>
+          <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-[2px] bg-accent"></span>
+              <span class="text-[#cbd5e1]">Ducke</span>
+              <span class="font-mono text-[#8e95a2] tabular-nums">{drive.duckeGB}</span>
             </div>
-            <div class="flex items-center gap-2 text-amber-400">
-              <span class="text-sm leading-none">●</span>
-              <span class="text-white font-bold">ДРУГИЕ ДАННЫЕ</span>
-              <span class="text-muted font-normal lowercase">{formatBytesRu(otherBytes)}</span>
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-[2px] bg-white/25"></span>
+              <span class="text-[#cbd5e1]">Другие данные</span>
+              <span class="font-mono text-[#8e95a2] tabular-nums">{formatBytesRu(otherBytes)}</span>
             </div>
-            <div class="flex items-center gap-2 text-[#64748b]">
-              <span class="text-sm leading-none">●</span>
-              <span class="text-white font-bold">СВОБОДНО</span>
-              <span class="text-muted font-normal lowercase">{drive.freeGB}</span>
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-[2px] bg-white/[0.08]"></span>
+              <span class="text-[#cbd5e1]">Свободно</span>
+              <span class="font-mono text-[#8e95a2] tabular-nums">{drive.freeGB}</span>
             </div>
           </div>
 
-          <div class="pt-2 flex flex-wrap items-center gap-3 border-t border-white/[0.04]">
+          <div data-nav-orientation="horizontal" class="pt-1 flex flex-wrap items-center gap-2">
             {#if !drive.isDefault}
               <button
                 data-nav-item
+                data-nav-row
                 type="button"
-                class="px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors"
+                class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
                 onclick={() => onSetDefaultDrive(drive)}
               >
                 Сделать основным
@@ -138,24 +140,26 @@
 
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="px-4 py-2 rounded-[10px] bg-white/10 hover:bg-white/20 focus:ring-1 focus:ring-white focus:outline-none text-white text-xs font-mono font-bold cursor-pointer transition-colors"
+              class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
               onclick={onBrowseFolder}
             >
-              Выбрать другую папку
+              Выбрать папку
             </button>
 
             <button
               data-nav-item
+              data-nav-row
               type="button"
-              class="px-4 py-2 rounded-[10px] bg-white/5 hover:bg-white/10 focus:ring-1 focus:ring-white focus:outline-none text-muted hover:text-white text-xs font-mono font-bold cursor-pointer transition-colors flex items-center gap-1.5"
+              class="px-4 h-9 rounded-[4px] bg-white/[0.05] hover:bg-white/[0.10] text-[#cbd5e1] text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5"
               onclick={() => {
                 sound.playSelect();
                 onOpenFolder(drive.isDefault ? downloadPath : drive.path);
               }}
             >
               <FolderOpen class="w-3.5 h-3.5" />
-              <span>Открыть в проводнике</span>
+              <span>Открыть</span>
             </button>
           </div>
         </div>

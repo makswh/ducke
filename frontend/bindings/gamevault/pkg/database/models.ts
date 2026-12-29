@@ -208,6 +208,7 @@ export class DownloadRecord {
     "communityRoomId"?: string;
     "communityShareId"?: string;
     "communityManifestHash"?: string;
+    "contentCategory"?: string;
     "createdAt": number;
     "updatedAt": number;
 

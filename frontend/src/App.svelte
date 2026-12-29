@@ -1017,19 +1017,20 @@
 
     // Setup Gamepad Navigation
     gamepad.onTabChange = (dir) => {
-      const tabs: ('home' | 'library' | 'storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] =
-        displayMode === 'bigpicture'
-          ? ['home', 'library', 'community', 'downloads', 'settings']
-          : (() => {
-              const list: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] = ['storefront'];
-              if (hasFtpServers) list.push('catalog');
-              if (hasTorrentSources) list.push('torrents');
-              if (hasFavorites) list.push('favorites');
-              list.push('community', 'downloads', 'settings');
-              return list;
-            })();
+      // In Big Picture (SteamOS 3 parity), LB/RB strictly switch sub-tabs,
+      // never top-level screens (those are switched via the Main Menu).
+      if (displayMode === 'bigpicture') return;
 
-      const curIdx = tabs.indexOf(activeTab);
+      const tabs: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] = (() => {
+        const list: ('storefront' | 'catalog' | 'torrents' | 'collections' | 'favorites' | 'community' | 'downloads' | 'settings')[] = ['storefront'];
+        if (hasFtpServers) list.push('catalog');
+        if (hasTorrentSources) list.push('torrents');
+        if (hasFavorites) list.push('favorites');
+        list.push('community', 'downloads', 'settings');
+        return list;
+      })();
+
+      const curIdx = tabs.indexOf(activeTab as (typeof tabs)[number]);
       if (curIdx === -1) {
         activeTab = tabs[0] || 'settings';
       } else if (dir === 'NEXT') {
@@ -1137,6 +1138,16 @@
     onTestConnection={TestConnection}
     onSelectFolder={SelectDirectory}
     onUpdateDownloadPath={handleUpdateDownloadPath}
+    onUpdateSpeedLimit={async (kbps: number) => {
+      try {
+        await UpdateSpeedLimit(kbps);
+        if (settings) {
+          settings = { ...settings, maxSpeedKBps: kbps };
+        }
+      } catch (e: any) {
+        showToast('Не удалось изменить лимит: ' + (e?.message || e));
+      }
+    }}
     onOpenFolder={handleOpenFolder}
     onOpenConfigFolder={handleOpenConfigFolder}
     onClearMetadataCache={handleClearMetadataCache}

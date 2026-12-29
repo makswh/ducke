@@ -86,6 +86,7 @@
     downloadPath: 'C:\\Ducke',
     maxConcurrentFiles: 4,
     maxSpeedKBps: 0,
+    maxUploadSpeedKBps: 0,
     theme: 'dark',
     accentColor: 'steam',
     steamDeckMode: true,
@@ -96,6 +97,8 @@
     savedServers: [],
     torrentSources: [],
     torrentAllowedCountries: [],
+    countryAllowLan: true,
+    countryStrictMode: false,
     activeServer: {
       id: 'srv_1',
       name: 'Основной сервер',
@@ -567,33 +570,26 @@
     const handleDir = (e: CustomEvent) => {
       if (gamepad.isModalActive()) return;
       const dir = e.detail?.dir;
-      const focusedEl = document.querySelector('.gamepad-focused');
+      const focusedEl = gamepad.getFocusedElement() || document.querySelector('.gamepad-focused');
       if (dir === 'RIGHT' && focusedEl?.closest('[data-nav-zone="list"]')) {
         if (gamepad.focusFirstInZone('detail')) {
           e.preventDefault();
         }
       } else if (dir === 'LEFT' && focusedEl?.closest('[data-nav-zone="detail"]')) {
-        if (gamepad.focusFirstInZone('list')) {
-          e.preventDefault();
+        if (!gamepad.hasSpatialCandidateInZone('LEFT', 'detail')) {
+          const activeBtn = document.querySelector<HTMLElement>(`[data-settings-cat="${activeCategory}"]`);
+          if (activeBtn) {
+            gamepad.setFocus(activeBtn);
+            e.preventDefault();
+          } else if (gamepad.focusFirstInZone('list')) {
+            e.preventDefault();
+          }
         }
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (gamepad.isModalActive()) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      const focusedEl = document.querySelector('.gamepad-focused') || document.activeElement;
-      if (e.key === 'ArrowRight' && focusedEl?.closest('[data-nav-zone="list"]')) {
-        if (gamepad.focusFirstInZone('detail')) e.preventDefault();
-      } else if (e.key === 'ArrowLeft' && focusedEl?.closest('[data-nav-zone="detail"]')) {
-        if (gamepad.focusFirstInZone('list')) e.preventDefault();
       }
     };
 
     window.addEventListener('app:go-back', handleGoBack as EventListener, true);
     window.addEventListener('app:gamepad-dir', handleDir as EventListener);
-    window.addEventListener('keydown', handleKeyDown);
     setTimeout(() => gamepad.retryFocusZone('list'), 80);
 
     return () => {
@@ -604,7 +600,6 @@
       if (typeof unsubErr === 'function') unsubErr();
       window.removeEventListener('app:go-back', handleGoBack as EventListener, true);
       window.removeEventListener('app:gamepad-dir', handleDir as EventListener);
-      window.removeEventListener('keydown', handleKeyDown);
     };
   });
 
@@ -616,14 +611,13 @@
 </script>
 
 <div class="flex-1 flex h-full overflow-hidden bg-canvas text-white select-none">
-  <!-- Categories Sidebar -->
-  <aside data-nav-zone="list" class="relative z-20 w-72 lg:w-80 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-panel">
-    <div class="sidebar-accent-edge" aria-hidden="true"></div>
-    <div class="px-8 pt-8 pb-6 border-b border-white/[0.04]">
-      <h2 class="text-xs font-semibold uppercase tracking-wider text-muted">Настройки</h2>
+  <!-- Categories Sidebar (SteamOS 3 flush solid-white focus rows) -->
+  <aside data-nav-zone="list" data-nav-orientation="vertical" class="relative z-20 w-64 lg:w-72 flex flex-col flex-shrink-0 h-full border-r border-white/[0.06] bg-[#0d1117]">
+    <div class="px-5 pt-6 pb-4 border-b border-white/[0.06]">
+      <h2 class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8e95a2]">Настройки</h2>
     </div>
 
-    <nav class="flex-1 px-4 py-4 space-y-1.5 overflow-y-auto">
+    <nav class="flex-1 py-2 overflow-y-auto">
       {#each [
         { id: 'storage', label: 'Хранилище', icon: HardDrive },
         { id: 'server', label: 'Серверы', icon: Server },
@@ -637,14 +631,22 @@
         {@const IconComp = item.icon}
         <button
           data-nav-item
+          data-nav-row
+          data-settings-cat={item.id}
           type="button"
-          class="w-full flex items-center gap-3.5 px-4 py-3 rounded-[12px] text-sm font-bold transition-all cursor-pointer text-left {activeCategory === item.id ? 'bg-white/15 text-white' : 'text-muted hover:text-white hover:bg-white/[0.04]'}"
-          onclick={() => selectCategory(item.id as SettingsCategory)}
+          class="w-full h-11 flex items-center gap-3 px-5 text-sm font-medium transition-colors cursor-pointer text-left border-l-[3px] {activeCategory === item.id ? 'border-accent bg-white/[0.08] text-white' : 'border-transparent text-[#cbd5e1] hover:text-white hover:bg-white/[0.05]'}"
+          onfocus={() => {
+            if (activeCategory !== item.id) selectCategory(item.id as SettingsCategory);
+          }}
+          onclick={(e) => {
+            selectCategory(item.id as SettingsCategory);
+            gamepad.setFocus(e.currentTarget as HTMLElement);
+          }}
         >
-          <IconComp class="w-5 h-5 flex-shrink-0 {activeCategory === item.id ? 'text-sky-400' : ''}" />
+          <IconComp class="w-4 h-4 flex-shrink-0 {activeCategory === item.id ? 'text-accent' : 'text-[#94a3b8]'}" />
           <span>{item.label}</span>
           {#if item.count && item.count > 0}
-            <span class="ml-auto text-xs font-mono text-muted">{item.count}</span>
+            <span data-row-muted class="ml-auto text-xs font-mono text-[#8e95a2] tabular-nums">{item.count}</span>
           {/if}
         </button>
       {/each}

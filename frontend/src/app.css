@@ -405,13 +405,41 @@
   background-color: transparent;
 }
 
-/* Gamepad Focus Ring (Tactile SteamOS Solid Focus Outline with Dynamic Accent) */
+/* Gamepad Focus Ring (Tactile SteamOS 3 two-tier focus system) */
 .gamepad-focused {
-  outline: none !important;
-  border-color: var(--game-accent, var(--color-accent)) !important;
-  box-shadow: 0 0 0 2px var(--game-accent, var(--color-accent)) !important;
-  transition: box-shadow 0.12s ease, border-color 0.12s ease;
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
   z-index: 30;
+}
+
+[data-nav-card].gamepad-focused,
+[data-nav-card]:focus-visible {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 3px !important;
+  transform: scale(1.04);
+  z-index: 30;
+}
+
+[data-nav-row].gamepad-focused,
+[data-nav-row]:focus-visible {
+  background-color: #ffffff !important;
+  color: #07080a !important;
+  outline: none !important;
+}
+
+[data-nav-row].gamepad-focused :is(svg, .text-accent, .text-white, .text-subtle, .text-muted):not([data-keep-color]):not([data-row-muted]),
+[data-nav-row]:focus-visible :is(svg, .text-accent, .text-white, .text-subtle, .text-muted):not([data-keep-color]):not([data-row-muted]) {
+  color: #07080a !important;
+}
+
+[data-nav-row].gamepad-focused [data-row-muted],
+[data-nav-row]:focus-visible [data-row-muted] {
+  color: #475569 !important;
+}
+
+.bp-focus-ring:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 /* Steam HTML Content Formatter (Responsive images, clean typography, theme harmony) */
@@ -597,46 +625,53 @@
   );
 }
 
-/* ─── Big Picture 3D Modals & Bottom Fly-Up Animations ────────── */
-@keyframes bp-modal-fly-up-3d {
-  0% {
+/* ─── Big Picture Flat SteamOS 3 Motion Utilities ────────── */
+@keyframes bp-slide-left {
+  from {
     opacity: 0;
-    transform: translateY(75px) scale(0.93) rotateX(15deg);
+    transform: translateX(-24px);
   }
-  100% {
+  to {
     opacity: 1;
-    transform: translateY(0) scale(1) rotateX(0deg);
+    transform: translateX(0);
   }
 }
 
-@keyframes bp-popover-fly-up-3d {
-  0% {
+@keyframes bp-slide-right {
+  from {
     opacity: 0;
-    transform: translateY(35px) scale(0.94) rotateX(16deg);
+    transform: translateX(24px);
   }
-  100% {
+  to {
     opacity: 1;
-    transform: translateY(0) scale(1) rotateX(0deg);
+    transform: translateX(0);
   }
 }
 
-.bp-modal-backdrop-3d {
-  perspective: 1200px;
-  perspective-origin: center bottom;
+@keyframes bp-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
-.bp-modal-content-3d {
-  transform-origin: center bottom;
-  animation: bp-modal-fly-up-3d 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.bp-drawer-left {
+  animation: bp-slide-left 150ms cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
   will-change: transform, opacity;
-  backface-visibility: hidden;
 }
 
-.bp-popover-3d {
-  transform-origin: center bottom;
-  animation: bp-popover-fly-up-3d 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.bp-drawer-right {
+  animation: bp-slide-right 150ms cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
   will-change: transform, opacity;
-  backface-visibility: hidden;
+}
+
+.bp-modal-panel {
+  animation: bp-panel-in 130ms ease-out forwards;
+  will-change: transform, opacity;
 }
 
 /* ─── Sidebar Accent Seam Highlight & Micro-Dot Wash ────────── */

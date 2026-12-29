@@ -59,6 +59,7 @@ func (d *Database) migrate() error {
 		downloaded_bytes INTEGER DEFAULT 0,
 		status TEXT DEFAULT 'queued',
 		error_message TEXT DEFAULT '',
+		content_category TEXT DEFAULT '',
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
 	);
@@ -261,6 +262,7 @@ func (d *Database) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_room_id TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_share_id TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_manifest_hash TEXT DEFAULT ''")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN content_category TEXT DEFAULT ''")
 
 	// Metadata provenance & P2P cache exchange tables
 	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source TEXT NOT NULL DEFAULT 'steam'")
