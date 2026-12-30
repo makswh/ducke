@@ -158,6 +158,40 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 	}
 	switch chatPayload.Kind {
 	case "text", "image", "file", "share_card":
+	case "msg_edit":
+		targetID := chatPayload.ReplyToMsgID
+		newBody := strings.TrimSpace(chatPayload.Body)
+		if targetID == "" || newBody == "" {
+			return false
+		}
+		target, err := s.db.GetCommunityMessage(env.RoomID, targetID)
+		if err != nil || target == nil {
+			return false
+		}
+		if target.SenderPeerID != env.SenderPeerID || target.Kind == "system" || target.Kind == "share_card" {
+			return false
+		}
+		if target.EditedAt > 0 && env.Timestamp < target.EditedAt {
+			return false
+		}
+		if err := s.db.UpdateCommunityMessageBody(env.RoomID, targetID, newBody, env.Timestamp); err != nil {
+			return false
+		}
+		if s.emit != nil {
+			s.emit("community:message:edited", map[string]any{
+				"roomId":   env.RoomID,
+				"msgId":    targetID,
+				"body":     newBody,
+				"editedAt": env.Timestamp,
+			})
+		}
+		if forward && env.TTLHops > 1 {
+			fwd := *env
+			fwd.TTLHops--
+			wire, _ := json.Marshal(WireEnvelopeKind{Type: "room_env", RoomEnv: &fwd})
+			s.mesh.BroadcastChat(roomRec.RendezvousID, wire, fromPeerID)
+		}
+		return true
 	case "system":
 		ownerID, _ := manifest.OwnerPeerID()
 		isPendingRecipient := manifest.PendingTransfer != nil && manifest.PendingTransfer.ToPeerID == env.SenderPeerID
@@ -299,6 +333,9 @@ func (s *CommunityService) SendDirectMessage(targetPeerID, kind, body, replyToMs
 	peer, err := s.db.GetCommunityPeer(targetPeerID)
 	if err != nil || peer == nil || len(peer.BoxPubKey) != 32 {
 		return database.CommunityDMRecord{}, errors.New("публичный ключ собеседника неизвестен — необходимо сначала встретиться в комнате")
+	}
+	if peer.IsBlocked {
+		return database.CommunityDMRecord{}, errors.New("Пользователь заблокирован — разблокируйте его, чтобы отправить сообщение")
 	}
 	if kind == "" {
 		kind = "text"
@@ -475,6 +512,26 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 				s.emit("community:dm:status", map[string]string{"msgId": p.AckMsgID, "status": "read"})
 			}
 		}
+	case "dm_edit":
+		newBody := strings.TrimSpace(p.Body)
+		if p.AckMsgID == "" || len(p.AckMsgID) > maxIncomingMsgIDLen || newBody == "" || len(newBody) > maxIncomingChatBodyBytes {
+			return
+		}
+		target, err := s.db.GetCommunityDM(env.SenderPeerID, p.AckMsgID)
+		if err != nil || target == nil || target.Direction != "in" {
+			return
+		}
+		if target.EditedAt > 0 && env.Timestamp < target.EditedAt {
+			return
+		}
+		if err := s.db.UpdateCommunityDMBody(env.SenderPeerID, p.AckMsgID, newBody, env.Timestamp); err == nil && s.emit != nil {
+			s.emit("community:dm:edited", map[string]any{
+				"peerId":   env.SenderPeerID,
+				"msgId":    p.AckMsgID,
+				"body":     newBody,
+				"editedAt": env.Timestamp,
+			})
+		}
 	}
 }
 
@@ -583,6 +640,22 @@ func (s *CommunityService) handleSyncRequest(peerID string, msg CtrlMessage) {
 	}
 	if len(missing) > 0 {
 		_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "sync_resp", RoomID: msg.RoomID, Envelopes: missing})
+	}
+	// Also sync active pinned messages so new/reconnecting peers see the current pin banner.
+	if pins, err := s.db.GetPinnedMessages(msg.RoomID); err == nil && len(pins) > 0 {
+		notices := make([]*MessagePinNotice, 0, len(pins))
+		for _, p := range pins {
+			if p.PinJSON == "" {
+				continue
+			}
+			var n MessagePinNotice
+			if json.Unmarshal([]byte(p.PinJSON), &n) == nil && n.MsgID != "" {
+				notices = append(notices, &n)
+			}
+		}
+		if len(notices) > 0 {
+			_ = s.mesh.SendCtrl(peerID, CtrlMessage{Type: "pin_sync", RoomID: msg.RoomID, PinNotices: notices})
+		}
 	}
 }
 
@@ -739,6 +812,7 @@ func (s *CommunityService) DeleteRoomMessage(roomID, msgID string) error {
 			"roomId": roomID,
 			"msgId":  msgID,
 		})
+		s.emit("community:pins:updated", roomID)
 	}
 	return nil
 }
@@ -776,5 +850,340 @@ func (s *CommunityService) handleMessageDelete(peerID string, msg CtrlMessage) {
 			"roomId": t.RoomID,
 			"msgId":  t.MsgID,
 		})
+		s.emit("community:pins:updated", t.RoomID)
+	}
+}
+
+// SearchRoomMessages searches room messages (Cyrillic-safe case-insensitive).
+func (s *CommunityService) SearchRoomMessages(roomID, query string, limit int) ([]database.CommunityMessageRecord, error) {
+	return s.db.SearchCommunityMessages(roomID, query, limit)
+}
+
+// SearchDMMessages searches DM messages (Cyrillic-safe case-insensitive).
+func (s *CommunityService) SearchDMMessages(peerID, query string, limit int) ([]database.CommunityDMRecord, error) {
+	return s.db.SearchCommunityDMs(peerID, query, limit)
+}
+
+// GetRoomMessagesAround returns a chronological slice around targetTs for jumping to a search/pin result.
+func (s *CommunityService) GetRoomMessagesAround(roomID string, targetTs int64) ([]database.CommunityMessageRecord, error) {
+	return s.db.GetCommunityMessagesAround(roomID, targetTs, 40)
+}
+
+// GetDMMessagesAround returns a chronological slice around targetTs for jumping to a search result in DMs.
+func (s *CommunityService) GetDMMessagesAround(peerID string, targetTs int64) ([]database.CommunityDMRecord, error) {
+	return s.db.GetCommunityDMsAround(peerID, targetTs, 40)
+}
+
+// GetRoomChatMedia returns image/file attachments from a room chat ordered newest first.
+func (s *CommunityService) GetRoomChatMedia(roomID, kind string, limit int) ([]database.CommunityMessageRecord, error) {
+	return s.db.GetRoomChatMedia(roomID, kind, limit)
+}
+
+// GetDMChatMedia returns image/file attachments from a DM thread ordered newest first.
+func (s *CommunityService) GetDMChatMedia(peerID, kind string, limit int) ([]database.CommunityDMRecord, error) {
+	return s.db.GetDMChatMedia(peerID, kind, limit)
+}
+
+// EditRoomMessage edits the body of an own room message and broadcasts an E2EE edit envelope.
+func (s *CommunityService) EditRoomMessage(roomID, msgID, newBody string) (database.CommunityMessageRecord, error) {
+	newBody = strings.TrimSpace(newBody)
+	if newBody == "" {
+		return database.CommunityMessageRecord{}, errors.New("текст сообщения не может быть пустым")
+	}
+	if len(newBody) > maxIncomingChatBodyBytes {
+		return database.CommunityMessageRecord{}, errors.New("сообщение слишком длинное")
+	}
+	roomRec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || roomRec == nil {
+		return database.CommunityMessageRecord{}, errors.New("комната не найдена")
+	}
+	msgRec, err := s.db.GetCommunityMessage(roomID, msgID)
+	if err != nil || msgRec == nil {
+		return database.CommunityMessageRecord{}, errors.New("сообщение не найдено")
+	}
+	if msgRec.SenderPeerID != s.id.PeerID {
+		return database.CommunityMessageRecord{}, errors.New("можно редактировать только свои сообщения")
+	}
+	if msgRec.Kind == "system" || msgRec.Kind == "share_card" {
+		return database.CommunityMessageRecord{}, errors.New("этот тип сообщения нельзя редактировать")
+	}
+	now := time.Now().Unix()
+	if now < msgRec.EditedAt {
+		now = msgRec.EditedAt + 1
+	}
+	if err := s.db.UpdateCommunityMessageBody(roomID, msgID, newBody, now); err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	msgRec.Body = newBody
+	msgRec.EditedAt = now
+
+	editMsgID := uuid.NewString()
+	lamport := s.nextLamport()
+	payloadBytes, _ := json.Marshal(RoomChatPayload{
+		Kind:         "msg_edit",
+		Body:         newBody,
+		ReplyToMsgID: msgID,
+		SenderNick:   s.currentNickname(),
+		SenderAvatar: s.avatarHash,
+	})
+	if env, err := crypto.EncryptRoomPayload(s.id, roomRec.RoomKey, roomID, roomRec.KeyEpoch, editMsgID, lamport, now, payloadBytes); err == nil {
+		s.mesh.MarkSeen(editMsgID)
+		wire, _ := json.Marshal(WireEnvelopeKind{Type: "room_env", RoomEnv: env})
+		s.mesh.BroadcastChat(roomRec.RendezvousID, wire, "")
+	}
+	if s.emit != nil {
+		s.emit("community:message:edited", map[string]any{
+			"roomId":   roomID,
+			"msgId":    msgID,
+			"body":     newBody,
+			"editedAt": now,
+		})
+	}
+	return *msgRec, nil
+}
+
+// EditDirectMessage edits the body of an outgoing DM and sends an encrypted dm_edit envelope.
+func (s *CommunityService) EditDirectMessage(peerID, msgID, newBody string) (database.CommunityDMRecord, error) {
+	newBody = strings.TrimSpace(newBody)
+	if newBody == "" {
+		return database.CommunityDMRecord{}, errors.New("текст сообщения не может быть пустым")
+	}
+	if len(newBody) > maxIncomingChatBodyBytes {
+		return database.CommunityDMRecord{}, errors.New("сообщение слишком длинное")
+	}
+	dmRec, err := s.db.GetCommunityDM(peerID, msgID)
+	if err != nil || dmRec == nil {
+		return database.CommunityDMRecord{}, errors.New("сообщение не найдено")
+	}
+	if dmRec.Direction != "out" {
+		return database.CommunityDMRecord{}, errors.New("можно редактировать только свои сообщения")
+	}
+	now := time.Now().Unix()
+	if now < dmRec.EditedAt {
+		now = dmRec.EditedAt + 1
+	}
+	if err := s.db.UpdateCommunityDMBody(peerID, msgID, newBody, now); err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	dmRec.Body = newBody
+	dmRec.EditedAt = now
+
+	if peer, err := s.db.GetCommunityPeer(peerID); err == nil && peer != nil && len(peer.BoxPubKey) == 32 && s.mesh.IsPeerConnected(peerID) {
+		var boxPub [32]byte
+		copy(boxPub[:], peer.BoxPubKey)
+		b, _ := json.Marshal(DMPayload{
+			Type:     "dm_edit",
+			AckMsgID: msgID,
+			Body:     newBody,
+		})
+		if env, err := crypto.EncryptPairwise(s.id, peerID, boxPub, uuid.NewString(), now, b); err == nil {
+			wire, _ := json.Marshal(WireEnvelopeKind{Type: "pairwise_env", PairEnv: env})
+			_ = s.mesh.SendChat(peerID, wire)
+		}
+	}
+	if s.emit != nil {
+		s.emit("community:dm:edited", map[string]any{
+			"peerId":   peerID,
+			"msgId":    msgID,
+			"body":     newBody,
+			"editedAt": now,
+		})
+	}
+	return *dmRec, nil
+}
+
+func messagePinSignBytes(n *MessagePinNotice) []byte {
+	pinnedStr := "0"
+	if n.Pinned {
+		pinnedStr = "1"
+	}
+	return []byte(strings.Join([]string{
+		"ducke-msg-pin-v1",
+		n.RoomID,
+		n.MsgID,
+		pinnedStr,
+		n.ActorPeerID,
+		strconv.FormatInt(n.Timestamp, 10),
+	}, "\n"))
+}
+
+func canPinMessage(manifest *crypto.RoomManifest, actorPeerID string) bool {
+	ownerID, err := manifest.OwnerPeerID()
+	if err == nil && actorPeerID == ownerID {
+		return true
+	}
+	return manifest.IsModerator(actorPeerID)
+}
+
+func verifyMessagePinNotice(n *MessagePinNotice, manifest *crypto.RoomManifest) error {
+	if n == nil || n.RoomID == "" || n.MsgID == "" || n.ActorPeerID == "" {
+		return errors.New("invalid pin notice")
+	}
+	pubBytes, err := base64.StdEncoding.DecodeString(n.ActorPubKey)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return errors.New("invalid actorPubKey")
+	}
+	if signalproto.DerivePeerID(ed25519.PublicKey(pubBytes)) != n.ActorPeerID {
+		return errors.New("actorPubKey does not match actorPeerId")
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(n.Signature)
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		return errors.New("invalid pin signature encoding")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), messagePinSignBytes(n), sigBytes) {
+		return errors.New("pin signature verification failed")
+	}
+	if !canPinMessage(manifest, n.ActorPeerID) {
+		return errors.New("unauthorized message pin")
+	}
+	return nil
+}
+
+// SetRoomMessagePinned pins or unpins a room message (owner/moderator only) and broadcasts a signed notice.
+func (s *CommunityService) SetRoomMessagePinned(roomID, msgID string, pinned bool) error {
+	roomRec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || roomRec == nil {
+		return errors.New("комната не найдена")
+	}
+	var manifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+	if !canPinMessage(&manifest, s.id.PeerID) {
+		return errors.New("закреплять сообщения могут только владелец и модераторы")
+	}
+	if pinned {
+		msgRec, err := s.db.GetCommunityMessage(roomID, msgID)
+		if err != nil || msgRec == nil {
+			return errors.New("сообщение не найдено")
+		}
+	}
+	now := time.Now().Unix()
+	notice := &MessagePinNotice{
+		MsgID:       msgID,
+		RoomID:      roomID,
+		Pinned:      pinned,
+		ActorPeerID: s.id.PeerID,
+		ActorPubKey: base64.StdEncoding.EncodeToString(s.id.SignPub),
+		Timestamp:   now,
+	}
+	notice.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(s.id.SignPriv, messagePinSignBytes(notice)))
+
+	if pinned {
+		pinJSON, _ := json.Marshal(notice)
+		if err := s.db.UpsertPinnedMessage(database.CommunityPinnedMessageRecord{
+			RoomID:   roomID,
+			MsgID:    msgID,
+			PinnedBy: s.id.PeerID,
+			PinnedAt: now,
+			PinJSON:  string(pinJSON),
+		}); err != nil {
+			return err
+		}
+	} else {
+		if err := s.db.DeletePinnedMessage(roomID, msgID); err != nil {
+			return err
+		}
+	}
+
+	s.mesh.BroadcastCtrl(roomRec.RendezvousID, CtrlMessage{
+		Type:   "msg_pin",
+		RoomID: roomID,
+		MsgPin: notice,
+	}, "")
+	if s.emit != nil {
+		s.emit("community:pins:updated", roomID)
+	}
+	return nil
+}
+
+// GetRoomPinnedMessages returns active pinned messages enriched with preview text/sender metadata.
+func (s *CommunityService) GetRoomPinnedMessages(roomID string) ([]PinnedMessageDTO, error) {
+	pins, err := s.db.GetPinnedMessages(roomID)
+	if err != nil {
+		return []PinnedMessageDTO{}, err
+	}
+	out := make([]PinnedMessageDTO, 0, len(pins))
+	for _, p := range pins {
+		msgRec, err := s.db.GetCommunityMessage(roomID, p.MsgID)
+		if err != nil || msgRec == nil {
+			continue
+		}
+		nick := msgRec.SenderPeerID
+		if len(nick) > 8 {
+			nick = nick[:8]
+		}
+		if peer, _ := s.db.GetCommunityPeer(msgRec.SenderPeerID); peer != nil && peer.Nickname != "" {
+			nick = peer.Nickname
+		}
+		out = append(out, PinnedMessageDTO{
+			RoomID:       p.RoomID,
+			MsgID:        p.MsgID,
+			PinnedBy:     p.PinnedBy,
+			PinnedAt:     p.PinnedAt,
+			SenderPeerID: msgRec.SenderPeerID,
+			SenderNick:   nick,
+			Kind:         msgRec.Kind,
+			Body:         msgRec.Body,
+			Timestamp:    msgRec.Timestamp,
+		})
+	}
+	return out, nil
+}
+
+func (s *CommunityService) applyPinNotice(peerID string, n *MessagePinNotice) bool {
+	if n == nil || n.RoomID == "" || n.MsgID == "" {
+		return false
+	}
+	roomRec, _ := s.db.GetCommunityRoom(n.RoomID)
+	if roomRec == nil {
+		return false
+	}
+	var manifest crypto.RoomManifest
+	_ = json.Unmarshal([]byte(roomRec.ManifestJSON), &manifest)
+	if manifest.IsBanned(peerID) || manifest.IsBanned(n.ActorPeerID) {
+		return false
+	}
+	if s.mesh != nil && !s.mesh.IsPeerInRendezvous(peerID, roomRec.RendezvousID) {
+		return false
+	}
+	if verifyMessagePinNotice(n, &manifest) != nil {
+		return false
+	}
+	if n.Pinned {
+		pinJSON, _ := json.Marshal(n)
+		_ = s.db.UpsertPinnedMessage(database.CommunityPinnedMessageRecord{
+			RoomID:   n.RoomID,
+			MsgID:    n.MsgID,
+			PinnedBy: n.ActorPeerID,
+			PinnedAt: n.Timestamp,
+			PinJSON:  string(pinJSON),
+		})
+	} else {
+		_ = s.db.DeletePinnedMessage(n.RoomID, n.MsgID)
+	}
+	return true
+}
+
+func (s *CommunityService) handleMessagePin(peerID string, msg CtrlMessage) {
+	if s.applyPinNotice(peerID, msg.MsgPin) && s.emit != nil {
+		s.emit("community:pins:updated", msg.MsgPin.RoomID)
+	}
+}
+
+func (s *CommunityService) handlePinSync(peerID string, msg CtrlMessage) {
+	if len(msg.PinNotices) == 0 {
+		return
+	}
+	limit := len(msg.PinNotices)
+	if limit > 50 {
+		limit = 50
+	}
+	updatedRoom := ""
+	for _, n := range msg.PinNotices[:limit] {
+		if s.applyPinNotice(peerID, n) {
+			updatedRoom = n.RoomID
+		}
+	}
+	if updatedRoom != "" && s.emit != nil {
+		s.emit("community:pins:updated", updatedRoom)
 	}
 }

@@ -567,6 +567,50 @@ export class MetadataP2PStats {
 }
 
 /**
+ * NetworkDiagnosticsDTO reports VPN/NAT hints and direct vs TURN-relayed peer counts.
+ */
+export class NetworkDiagnosticsDTO {
+    "hasVpnAdapter": boolean;
+    "vpnAdapters": string[];
+    "relayedPeers": number;
+    "directPeers": number;
+    "hint": string;
+
+    /** Creates a new NetworkDiagnosticsDTO instance. */
+    constructor($$source: Partial<NetworkDiagnosticsDTO> = {}) {
+        if (!("hasVpnAdapter" in $$source)) {
+            this["hasVpnAdapter"] = false;
+        }
+        if (!("vpnAdapters" in $$source)) {
+            this["vpnAdapters"] = [];
+        }
+        if (!("relayedPeers" in $$source)) {
+            this["relayedPeers"] = 0;
+        }
+        if (!("directPeers" in $$source)) {
+            this["directPeers"] = 0;
+        }
+        if (!("hint" in $$source)) {
+            this["hint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NetworkDiagnosticsDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NetworkDiagnosticsDTO {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("vpnAdapters" in $$parsedSource) {
+            $$parsedSource["vpnAdapters"] = $$createField1_0($$parsedSource["vpnAdapters"]);
+        }
+        return new NetworkDiagnosticsDTO($$parsedSource as Partial<NetworkDiagnosticsDTO>);
+    }
+}
+
+/**
  * PendingTransferDTO describes an active two-step ownership transfer offer for a room.
  */
 export class PendingTransferDTO {
@@ -615,6 +659,62 @@ export class PendingTransferDTO {
     static createFrom($$source: any = {}): PendingTransferDTO {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new PendingTransferDTO($$parsedSource as Partial<PendingTransferDTO>);
+    }
+}
+
+/**
+ * PinnedMessageDTO enriches a pinned message reference with message preview metadata for the UI.
+ */
+export class PinnedMessageDTO {
+    "roomId": string;
+    "msgId": string;
+    "pinnedBy": string;
+    "pinnedAt": number;
+    "senderPeerId": string;
+    "senderNick": string;
+    "kind": string;
+    "body": string;
+    "timestamp": number;
+
+    /** Creates a new PinnedMessageDTO instance. */
+    constructor($$source: Partial<PinnedMessageDTO> = {}) {
+        if (!("roomId" in $$source)) {
+            this["roomId"] = "";
+        }
+        if (!("msgId" in $$source)) {
+            this["msgId"] = "";
+        }
+        if (!("pinnedBy" in $$source)) {
+            this["pinnedBy"] = "";
+        }
+        if (!("pinnedAt" in $$source)) {
+            this["pinnedAt"] = 0;
+        }
+        if (!("senderPeerId" in $$source)) {
+            this["senderPeerId"] = "";
+        }
+        if (!("senderNick" in $$source)) {
+            this["senderNick"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+        if (!("timestamp" in $$source)) {
+            this["timestamp"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PinnedMessageDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PinnedMessageDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PinnedMessageDTO($$parsedSource as Partial<PinnedMessageDTO>);
     }
 }
 
@@ -756,6 +856,11 @@ export class RoomSummaryDTO {
     "isOwner": boolean;
     "isModerator": boolean;
     "isMeshLarge": boolean;
+
+    /**
+     * "default" | "all" | "mentions" | "muted"
+     */
+    "notifyMode": string;
     "updatedAt": number;
     "pendingTransfer"?: PendingTransferDTO | null;
 
@@ -809,6 +914,9 @@ export class RoomSummaryDTO {
         if (!("isMeshLarge" in $$source)) {
             this["isMeshLarge"] = false;
         }
+        if (!("notifyMode" in $$source)) {
+            this["notifyMode"] = "";
+        }
         if (!("updatedAt" in $$source)) {
             this["updatedAt"] = 0;
         }
@@ -823,7 +931,7 @@ export class RoomSummaryDTO {
         const $$createField5_0 = $$createType0;
         const $$createField9_0 = $$createType0;
         const $$createField10_0 = $$createType0;
-        const $$createField17_0 = $$createType3;
+        const $$createField18_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tags" in $$parsedSource) {
             $$parsedSource["tags"] = $$createField5_0($$parsedSource["tags"]);
@@ -835,7 +943,7 @@ export class RoomSummaryDTO {
             $$parsedSource["bannedPeers"] = $$createField10_0($$parsedSource["bannedPeers"]);
         }
         if ("pendingTransfer" in $$parsedSource) {
-            $$parsedSource["pendingTransfer"] = $$createField17_0($$parsedSource["pendingTransfer"]);
+            $$parsedSource["pendingTransfer"] = $$createField18_0($$parsedSource["pendingTransfer"]);
         }
         return new RoomSummaryDTO($$parsedSource as Partial<RoomSummaryDTO>);
     }
@@ -989,6 +1097,62 @@ export class ShareFileEntry {
     static createFrom($$source: any = {}): ShareFileEntry {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ShareFileEntry($$parsedSource as Partial<ShareFileEntry>);
+    }
+}
+
+/**
+ * ShareFolderDiffDTO summarizes size/path differences between an owned share manifest and its local folder.
+ */
+export class ShareFolderDiffDTO {
+    "hasChanges": boolean;
+    "missingFolder": boolean;
+    "addedFiles": number;
+    "removedFiles": number;
+    "modifiedFiles": number;
+    "currentFiles": number;
+    "currentBytes": number;
+    "prevFiles": number;
+    "prevBytes": number;
+
+    /** Creates a new ShareFolderDiffDTO instance. */
+    constructor($$source: Partial<ShareFolderDiffDTO> = {}) {
+        if (!("hasChanges" in $$source)) {
+            this["hasChanges"] = false;
+        }
+        if (!("missingFolder" in $$source)) {
+            this["missingFolder"] = false;
+        }
+        if (!("addedFiles" in $$source)) {
+            this["addedFiles"] = 0;
+        }
+        if (!("removedFiles" in $$source)) {
+            this["removedFiles"] = 0;
+        }
+        if (!("modifiedFiles" in $$source)) {
+            this["modifiedFiles"] = 0;
+        }
+        if (!("currentFiles" in $$source)) {
+            this["currentFiles"] = 0;
+        }
+        if (!("currentBytes" in $$source)) {
+            this["currentBytes"] = 0;
+        }
+        if (!("prevFiles" in $$source)) {
+            this["prevFiles"] = 0;
+        }
+        if (!("prevBytes" in $$source)) {
+            this["prevBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ShareFolderDiffDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ShareFolderDiffDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ShareFolderDiffDTO($$parsedSource as Partial<ShareFolderDiffDTO>);
     }
 }
 
@@ -1249,14 +1413,14 @@ export class StreamSessionDTO {
      * Creates a new StreamSessionDTO instance from a string or object.
      */
     static createFrom($$source: any = {}): StreamSessionDTO {
-        const $$createField11_0 = $$createType9;
-        const $$createField12_0 = $$createType11;
+        const $$createField12_0 = $$createType9;
+        const $$createField13_0 = $$createType11;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("videos" in $$parsedSource) {
-            $$parsedSource["videos"] = $$createField11_0($$parsedSource["videos"]);
+            $$parsedSource["videos"] = $$createField12_0($$parsedSource["videos"]);
         }
         if ("subtitles" in $$parsedSource) {
-            $$parsedSource["subtitles"] = $$createField12_0($$parsedSource["subtitles"]);
+            $$parsedSource["subtitles"] = $$createField13_0($$parsedSource["subtitles"]);
         }
         return new StreamSessionDTO($$parsedSource as Partial<StreamSessionDTO>);
     }

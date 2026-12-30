@@ -5,6 +5,7 @@ import {
   StartTorrentDownload,
   StartDDLDownload,
   StartCommunityShareDownload,
+  StartCommunityShareDownloadSelected,
   PauseDownload,
   ResumeDownload,
   CancelDownload,
@@ -335,8 +336,16 @@ class DownloadsStore {
   }
 
   // Lifecycle actions
-  async startP2P(roomId: string, shareId: string, destPath: string): Promise<string> {
-    const dlId = await StartCommunityShareDownload(roomId, shareId, destPath);
+  async startP2P(
+    roomId: string,
+    shareId: string,
+    destPath: string,
+    selectedFiles?: string[]
+  ): Promise<string> {
+    const dlId =
+      selectedFiles && selectedFiles.length > 0
+        ? await StartCommunityShareDownloadSelected(roomId, shareId, destPath, selectedFiles)
+        : await StartCommunityShareDownload(roomId, shareId, destPath);
     await this.refresh();
     return dlId;
   }

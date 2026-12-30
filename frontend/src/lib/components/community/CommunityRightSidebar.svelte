@@ -15,7 +15,11 @@
     LockSimple,
     Tag,
     ArrowUp,
-    ArrowDown
+    ArrowDown,
+    ArrowsClockwise,
+    DownloadSimple,
+    FolderOpen,
+    File as FileIcon
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { communityStore } from '../../stores/community.svelte';
@@ -118,6 +122,12 @@
   let actionError = $state('');
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let banConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+  let rightTab = $state<'primary' | 'media'>('primary');
+  let mediaFilter = $state<'' | 'image' | 'file'>('');
+  let chatMediaItems = $state<Array<{ msgId: string; kind: string; timestamp: number; attachmentJson?: string; body: string }>>([]);
+  let isLoadingMedia = $state(false);
+  let mediaLightboxUrl = $state('');
+  let reconnectingPeerId = $state<string | null>(null);
 
   let dmSearchQuery = $state('');
   let dmViewMode = $state<DmViewMode>(readPref(DM_VIEW_KEY, ['all', 'tags'] as const, 'all'));
@@ -136,9 +146,85 @@
     offlineToggled = null;
     dmSearchQuery = '';
     dmTagToggleState = {};
+    rightTab = 'primary';
+    chatMediaItems = [];
+    mediaLightboxUrl = '';
     void _rid;
     void _dm;
   });
+
+  async function loadChatMedia() {
+    isLoadingMedia = true;
+    try {
+      const rows =
+        mode === 'dm' && dmPeerId
+          ? await AppAPI.GetDMChatMedia(dmPeerId, mediaFilter, 100)
+          : room?.roomId
+            ? await AppAPI.GetRoomChatMedia(room.roomId, mediaFilter, 100)
+            : [];
+      const list = Array.isArray(rows) ? rows : [];
+      chatMediaItems = list;
+      const imgHashes: string[] = [];
+      const fileIds: string[] = [];
+      for (const r of list) {
+        if (!r.attachmentJson) continue;
+        try {
+          const att = JSON.parse(r.attachmentJson);
+          if (r.kind === 'image' && att.hash) imgHashes.push(att.hash);
+          if (r.kind === 'file' && att.fileId) fileIds.push(att.fileId);
+        } catch {}
+      }
+      for (const h of imgHashes) {
+        if (!communityStore.mediaCache[h]) {
+          void communityStore.loadMedia(h, mode === 'dm' ? 'dm' : 'room', mode === 'dm' ? dmPeerId : room?.roomId || '');
+        }
+      }
+      if (fileIds.length > 0) {
+        void communityStore.refreshChatFileStatuses(fileIds);
+      }
+    } catch {
+      chatMediaItems = [];
+    } finally {
+      isLoadingMedia = false;
+    }
+  }
+
+  $effect(() => {
+    const tab = rightTab;
+    const filter = mediaFilter;
+    const _rid = room?.roomId || '';
+    const _dm = dmPeerId;
+    if (tab === 'media') {
+      untrack(() => {
+        void loadChatMedia();
+      });
+    }
+    void filter;
+    void _rid;
+    void _dm;
+  });
+
+  function parseMediaAtt(raw?: string): any {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async function reconnectMember(member: RoomMember) {
+    reconnectingPeerId = member.peerId;
+    try {
+      await AppAPI.ReconnectCommunityPeer(member.peerId);
+      onToast(`Переподключение к ${member.nickname}…`);
+      setTimeout(() => onRefreshMembers(), 1200);
+    } catch (e: any) {
+      actionError = e?.message || String(e);
+    } finally {
+      reconnectingPeerId = null;
+    }
+  }
 
   function setDmViewMode(next: DmViewMode) {
     dmViewMode = next;
@@ -465,7 +551,7 @@
   {@const isOnline = m.online !== false}
   {@const isExpanded = expandedPeerId === m.peerId}
   {@const rLabel = roleLabel(m.role)}
-  <div class="rounded-[6px] transition-colors {isExpanded ? 'bg-white/[0.03]' : ''}">
+  <div class="rounded-none transition-colors {isExpanded ? 'bg-white/[0.03]' : ''}">
     <div class="group relative">
       <button
         type="button"
@@ -473,21 +559,21 @@
           actionError = '';
           expandedPeerId = isExpanded ? null : m.peerId;
         }}
-        class="w-full h-9 px-2 rounded-[6px] flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer {isExpanded
+        class="w-full h-9 px-2 rounded-none flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer {isExpanded
           ? 'text-white'
           : 'hover:bg-white/[0.04]'}"
       >
         <div
-          class="w-[26px] h-[26px] rounded-full flex-shrink-0 relative flex items-center justify-center {isOnline ? '' : 'opacity-55'}"
+          class="w-[26px] h-[26px] squircle flex-shrink-0 relative flex items-center justify-center {isOnline ? '' : 'opacity-55'}"
           style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
         >
           {#if avatarUrl}
-            <img src={avatarUrl} alt={m.nickname} class="w-full h-full rounded-full object-cover" />
+            <img src={avatarUrl} alt={m.nickname} class="w-full h-full squircle object-cover" />
           {:else}
             <span class="text-[9.5px] font-semibold">{peerInitials(m.nickname)}</span>
           {/if}
           <span
-            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-canvas {isOnline
+            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-panel {isOnline
               ? 'bg-accent'
               : 'bg-white/20'}"
           ></span>
@@ -506,7 +592,7 @@
             />
           {/if}
           {#if entry.hasActiveUpload}
-            <span class="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" title="Отдача"></span>
+            <span class="w-1.5 h-1.5 rounded-none bg-accent flex-shrink-0" title="Отдача"></span>
           {/if}
         </div>
 
@@ -528,7 +614,7 @@
           }}
           title="Написать"
           aria-label="Написать {m.nickname}"
-          class="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-[5px] flex items-center justify-center text-white/45 hover:text-accent hover:bg-white/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+          class="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-none flex items-center justify-center text-white/45 hover:text-accent hover:bg-white/[0.08] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
         >
           <ChatCircleText size={13} />
         </button>
@@ -562,7 +648,7 @@
               <button
                 type="button"
                 onclick={() => handleSelectShare(sh)}
-                class="w-full px-1.5 py-1 rounded-[5px] hover:bg-white/[0.06] flex items-center gap-1.5 text-left transition-colors cursor-pointer"
+                class="w-full px-2 py-1.5 rounded-none hover:bg-white/[0.06] flex items-center gap-1.5 text-left transition-colors cursor-pointer"
               >
                 <CategoryIcon category={sh.category} steamAppId={sh.steamAppId} size={12} class="text-accent flex-shrink-0" />
                 <span class="text-white/80 truncate flex-1">{sh.title}</span>
@@ -592,10 +678,20 @@
             <button
               type="button"
               onclick={() => onOpenDM(m.peerId)}
-              class="flex-1 h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-white/85 hover:text-white flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              class="flex-1 h-7 px-2 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/85 hover:text-white flex items-center justify-center gap-1 transition-colors cursor-pointer"
             >
               <ChatCircleText size={12} />
               <span>Написать</span>
+            </button>
+            <button
+              type="button"
+              disabled={reconnectingPeerId === m.peerId}
+              onclick={() => void reconnectMember(m)}
+              title="Переподключить P2P"
+              aria-label="Переподключить P2P"
+              class="h-7 w-7 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <ArrowsClockwise size={12} class={reconnectingPeerId === m.peerId ? 'animate-spin' : ''} />
             </button>
             {#if room?.isOwner && m.role !== 'owner'}
               <button
@@ -603,7 +699,7 @@
                 onclick={() => toggleModerator(m)}
                 title={m.role === 'moderator' ? 'Снять модератора' : 'Назначить модератором'}
                 aria-label={m.role === 'moderator' ? 'Снять модератора' : 'Назначить модератором'}
-                class="h-6 w-6 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.11] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                class="h-7 w-7 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-white/55 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Shield size={12} weight={m.role === 'moderator' ? 'fill' : 'regular'} />
               </button>
@@ -615,9 +711,9 @@
                 onclick={() => banMember(m)}
                 title={confirmingBan ? 'Нажмите ещё раз для бана' : 'Забанить'}
                 aria-label="Забанить участника"
-                class="h-6 rounded-[5px] flex items-center justify-center gap-1 transition-colors cursor-pointer {confirmingBan
+                class="h-7 rounded-none flex items-center justify-center gap-1 transition-colors cursor-pointer {confirmingBan
                   ? 'px-2 bg-rose-500/20 text-rose-300 text-[10.5px] font-medium'
-                  : 'w-6 bg-white/[0.06] hover:bg-rose-500/15 text-white/55 hover:text-rose-300'}"
+                  : 'w-7 bg-white/[0.05] hover:bg-rose-500/15 text-white/55 hover:text-rose-300'}"
               >
                 <Prohibit size={12} />
                 {#if confirmingBan}
@@ -641,9 +737,9 @@
     type="button"
     onclick={() => handleSelectShare(sh)}
     title={`${sh.title} · ${formatBytes(sh.totalBytes)}${fullDate ? ` · ${fullDate}` : ''}`}
-    class="w-full px-2 py-1.5 rounded-[6px] text-left transition-colors duration-150 cursor-pointer group {isSelected
+    class="w-full px-3.5 py-2 rounded-none text-left transition-colors duration-150 cursor-pointer group {isSelected
       ? 'bg-accent/12 text-white'
-      : 'hover:bg-white/[0.05]'}"
+      : 'hover:bg-white/[0.04]'}"
   >
     <div class="flex items-center gap-2 min-w-0">
       <CategoryIcon
@@ -690,10 +786,106 @@
   </button>
 {/snippet}
 
+{#snippet chatMediaPanel()}
+  <div class="border-b border-white/[0.06] flex items-stretch gap-3 px-3.5 h-8 text-[11px] flex-shrink-0">
+    {#each [
+      { id: '', label: 'Все' },
+      { id: 'image', label: 'Фото' },
+      { id: 'file', label: 'Файлы' }
+    ] as opt (opt.id)}
+      <button
+        type="button"
+        onclick={() => (mediaFilter = opt.id as '' | 'image' | 'file')}
+        class="relative h-full cursor-pointer transition-colors {mediaFilter === opt.id
+          ? 'text-white font-medium'
+          : 'text-white/40 hover:text-white/80'}"
+      >
+        {opt.label}
+        {#if mediaFilter === opt.id}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
+      </button>
+    {/each}
+  </div>
+
+  <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2.5">
+    {#if isLoadingMedia}
+      <div class="py-8 text-center text-[11.5px] text-white/35">Загрузка…</div>
+    {:else if chatMediaItems.length === 0}
+      <div class="py-8 text-center text-[11.5px] text-white/30">Нет медиа или файлов</div>
+    {:else}
+      {@const photos = chatMediaItems.filter((x) => x.kind === 'image')}
+      {@const docs = chatMediaItems.filter((x) => x.kind === 'file')}
+      <div class="space-y-3">
+        {#if photos.length > 0}
+          <div class="grid grid-cols-3 gap-1">
+            {#each photos as p (p.msgId)}
+              {@const att = parseMediaAtt(p.attachmentJson)}
+              {@const url = att?.hash ? communityStore.mediaCache[att.hash] : ''}
+              <button
+                type="button"
+                onclick={() => url && (mediaLightboxUrl = url)}
+                class="aspect-square bg-white/[0.04] overflow-hidden cursor-pointer hover:opacity-85 transition-opacity"
+              >
+                {#if url}
+                  <img src={url} alt={att?.name || 'Фото'} class="w-full h-full object-cover" />
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if docs.length > 0}
+          <div class="space-y-0.5 -mx-1">
+            {#each docs as doc (doc.msgId)}
+              {@const att = parseMediaAtt(doc.attachmentJson)}
+              {@const fStatus = att?.fileId ? communityStore.chatFileStatuses[att.fileId] : null}
+              <div class="px-2 py-2 hover:bg-white/[0.04] flex items-center gap-2 min-w-0">
+                <FileIcon size={14} class="text-white/45 flex-shrink-0" />
+                <div class="min-w-0 flex-1">
+                  <div class="text-[11.5px] text-white/85 truncate" title={att?.name || 'Файл'}>
+                    {att?.name || 'Файл'}
+                  </div>
+                  <div class="text-[10px] font-mono tabular-nums text-white/35">
+                    {formatBytes(att?.size || 0)}
+                    {#if doc.timestamp}
+                      · {formatShareDate(doc.timestamp)}
+                    {/if}
+                  </div>
+                </div>
+                {#if fStatus?.localExists && fStatus?.localPath}
+                  <button
+                    type="button"
+                    onclick={() => void AppAPI.RevealChatFileInFolder(fStatus.localPath!)}
+                    title="Показать в папке"
+                    aria-label="Показать в папке"
+                    class="p-1 text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer flex-shrink-0"
+                  >
+                    <FolderOpen size={13} />
+                  </button>
+                {:else if att?.fileId}
+                  <button
+                    type="button"
+                    onclick={() => void AppAPI.StartChatFileDownload(att.fileId)}
+                    title="Скачать"
+                    aria-label="Скачать"
+                    class="p-1 text-accent hover:text-white hover:bg-white/[0.08] cursor-pointer flex-shrink-0"
+                  >
+                    <DownloadSimple size={13} />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
 <aside
   class="{mode === 'dm'
     ? 'w-[264px] lg:w-[288px]'
-    : 'w-[240px] lg:w-[256px]'} flex-shrink-0 bg-canvas theme-sidebar-surface-right border-l border-white/[0.06] hidden md:flex flex-col select-none"
+    : 'w-[240px] lg:w-[256px]'} flex-shrink-0 bg-panel/60 theme-sidebar-surface-right border-l border-white/[0.06] hidden md:flex flex-col select-none"
 >
   {#if mode === 'dm' && dmPeerId}
     {@const dmColor = peerColorForTheme(dmPeerId, isLight)}
@@ -704,135 +896,154 @@
         ? connFullLabel(dmMember.connType)
         : 'В сети'
       : 'Офлайн'}
-    <div class="px-3.5 pt-3 pb-2.5 border-b border-white/[0.06] space-y-2 flex-shrink-0">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div
-          class="w-9 h-9 rounded-full flex-shrink-0 relative flex items-center justify-center"
-          style={dmAvatarUrl ? '' : `background-color: ${dmColor}20; color: ${dmColor}`}
-        >
-          {#if dmAvatarUrl}
-            <img src={dmAvatarUrl} alt={dmNickname} class="w-full h-full rounded-full object-cover" />
-          {:else}
-            <span class="text-[11px] font-semibold">{peerInitials(dmNickname)}</span>
-          {/if}
-          <span
-            class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-canvas {dmOnline
-              ? 'bg-accent'
-              : 'bg-white/25'}"
-          ></span>
-        </div>
-        <div class="min-w-0 flex-1">
-          <div class="text-[13.5px] font-semibold text-white truncate">{dmNickname}</div>
-          <div class="flex items-center gap-1.5 text-[10.5px] text-white/45 min-w-0">
-            <span class="truncate">{dmStatusLabel}</span>
-            <span class="text-white/20">·</span>
-            <button
-              type="button"
-              onclick={(e) => copyPeerId(dmPeerId, e)}
-              title={dmPeerId}
-              class="inline-flex items-center gap-1 font-mono text-white/40 hover:text-white transition-colors cursor-pointer flex-shrink-0"
-            >
-              <span>{dmPeerId.slice(0, 10)}…</span>
-              {#if copiedId === dmPeerId}
-                <Check size={10} weight="bold" class="text-accent" />
-              {:else}
-                <Copy size={10} />
-              {/if}
-            </button>
-          </div>
+    <div class="h-[48px] px-3.5 border-b border-white/[0.06] flex items-center gap-2.5 min-w-0 flex-shrink-0">
+      <div
+        class="w-7 h-7 squircle flex-shrink-0 relative flex items-center justify-center"
+        style={dmAvatarUrl ? '' : `background-color: ${dmColor}20; color: ${dmColor}`}
+      >
+        {#if dmAvatarUrl}
+          <img src={dmAvatarUrl} alt={dmNickname} class="w-full h-full squircle object-cover" />
+        {:else}
+          <span class="text-[10px] font-semibold">{peerInitials(dmNickname)}</span>
+        {/if}
+        <span
+          class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-panel {dmOnline
+            ? 'bg-accent'
+            : 'bg-white/25'}"
+        ></span>
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="text-[12.5px] font-semibold text-white truncate leading-tight">{dmNickname}</div>
+        <div class="flex items-center gap-1.5 text-[10px] text-white/45 min-w-0 leading-tight mt-0.5">
+          <span class="truncate">{dmStatusLabel}</span>
+          <span class="text-white/20">·</span>
+          <button
+            type="button"
+            onclick={(e) => copyPeerId(dmPeerId, e)}
+            title={dmPeerId}
+            class="inline-flex items-center gap-1 font-mono text-white/40 hover:text-white transition-colors cursor-pointer flex-shrink-0"
+          >
+            <span>{dmPeerId.slice(0, 8)}…</span>
+            {#if copiedId === dmPeerId}
+              <Check size={10} weight="bold" class="text-accent" />
+            {:else}
+              <Copy size={10} />
+            {/if}
+          </button>
         </div>
       </div>
+    </div>
 
-      {#if dmShares.length > 0}
-        <div class="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-          <span class="text-white/45 truncate">
-            {dmShares.length} {pluralizeRu(dmShares.length, 'раздача', 'раздачи', 'раздач')} · {formatBytes(dmTotalBytes)}
-          </span>
-          {#if dmSearchQuery.trim()}
-            <span class="text-[10.5px] text-accent flex-shrink-0">
-              {filteredDmShares.length} из {dmShares.length}
-            </span>
-          {/if}
-        </div>
+    <div class="border-b border-white/[0.06] flex items-stretch gap-3 px-3.5 h-8 text-[11px] flex-shrink-0">
+      <button
+        type="button"
+        onclick={() => (rightTab = 'primary')}
+        class="relative h-full cursor-pointer transition-colors {rightTab === 'primary'
+          ? 'text-white font-medium'
+          : 'text-white/40 hover:text-white/80'}"
+      >
+        Раздачи
+        {#if rightTab === 'primary'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        onclick={() => (rightTab = 'media')}
+        class="relative h-full cursor-pointer transition-colors {rightTab === 'media'
+          ? 'text-white font-medium'
+          : 'text-white/40 hover:text-white/80'}"
+      >
+        Медиа
+        {#if rightTab === 'media'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
+      </button>
+    </div>
+
+    {#if rightTab === 'media'}
+      {@render chatMediaPanel()}
+    {:else}
+    <div class="h-9 px-3 bg-canvas/50 flex items-center gap-1.5 flex-shrink-0">
+      <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
+      <input
+        type="text"
+        bind:value={dmSearchQuery}
+        onkeydown={(e) => {
+          if (e.key === 'Escape' && dmSearchQuery) {
+            e.stopPropagation();
+            dmSearchQuery = '';
+          }
+        }}
+        placeholder="Поиск раздач…"
+        aria-label="Поиск раздач"
+        class="flex-1 min-w-0 bg-transparent text-[11.5px] text-white placeholder:text-white/30 focus:outline-none"
+      />
+      {#if dmSearchQuery}
+        <button
+          type="button"
+          onclick={() => (dmSearchQuery = '')}
+          aria-label="Очистить поиск"
+          class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
+        >
+          <X size={11} />
+        </button>
       {/if}
     </div>
 
-    <div class="px-3 py-2 border-b border-white/[0.06] space-y-2 flex-shrink-0">
-      <div class="h-7 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2 flex items-center gap-1.5 transition-colors">
-        <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
-        <input
-          type="text"
-          bind:value={dmSearchQuery}
-          onkeydown={(e) => {
-            if (e.key === 'Escape' && dmSearchQuery) {
-              e.stopPropagation();
-              dmSearchQuery = '';
-            }
-          }}
-          placeholder="Поиск раздач…"
-          aria-label="Поиск раздач"
-          class="flex-1 min-w-0 bg-transparent text-[11.5px] text-white placeholder:text-white/30 focus:outline-none"
-        />
-        {#if dmSearchQuery}
-          <button
-            type="button"
-            onclick={() => (dmSearchQuery = '')}
-            aria-label="Очистить поиск"
-            class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
-          >
-            <X size={11} />
-          </button>
-        {/if}
+    <div class="border-b border-white/[0.06] flex items-stretch justify-between flex-shrink-0 h-8 px-3">
+      <div class="flex items-stretch gap-3 text-[11px] flex-shrink-0">
+        <button
+          type="button"
+          onclick={() => setDmViewMode('all')}
+          class="relative h-full transition-colors duration-150 cursor-pointer {dmViewMode === 'all'
+            ? 'text-white font-medium'
+            : 'text-white/40 hover:text-white/80'}"
+        >
+          Все
+          {#if dmViewMode === 'all'}
+            <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+          {/if}
+        </button>
+        <button
+          type="button"
+          onclick={() => setDmViewMode('tags')}
+          class="relative h-full transition-colors duration-150 cursor-pointer {dmViewMode === 'tags'
+            ? 'text-white font-medium'
+            : 'text-white/40 hover:text-white/80'}"
+        >
+          Теги
+          {#if dmViewMode === 'tags'}
+            <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+          {/if}
+        </button>
       </div>
 
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5 text-[11px] flex-shrink-0">
-          <button
-            type="button"
-            onclick={() => setDmViewMode('all')}
-            class="pb-0.5 border-b-[1.5px] transition-colors duration-150 cursor-pointer {dmViewMode === 'all'
-              ? 'text-white font-medium border-accent'
-              : 'text-white/35 hover:text-white/75 border-transparent'}"
-          >
-            Все
-          </button>
-          <button
-            type="button"
-            onclick={() => setDmViewMode('tags')}
-            class="pb-0.5 border-b-[1.5px] transition-colors duration-150 cursor-pointer {dmViewMode === 'tags'
-              ? 'text-white font-medium border-accent'
-              : 'text-white/35 hover:text-white/75 border-transparent'}"
-          >
-            Теги
-          </button>
-        </div>
-
+      <div class="flex items-center gap-2 text-[10.5px] min-w-0">
         {#if dmViewMode === 'all'}
-          <div class="flex items-center gap-2 text-[10.5px] min-w-0">
-            {#each [
-              { id: 'name', label: 'Название' },
-              { id: 'size', label: 'Размер' },
-              { id: 'date', label: 'Дата' }
-            ] as opt (opt.id)}
-              {@const active = dmSortBy === opt.id}
-              <button
-                type="button"
-                onclick={() => setDmSort(opt.id as DmSortBy)}
-                class="transition-colors duration-150 cursor-pointer whitespace-nowrap {active
-                  ? 'text-accent font-medium inline-flex items-center gap-0.5'
-                  : 'text-white/35 hover:text-white/75'}"
-              >
-                <span>{opt.label}</span>
-                {#if active}
-                  {#if dmSortDir === 'asc'}
-                    <ArrowUp size={9} weight="bold" class="flex-shrink-0" />
-                  {:else}
-                    <ArrowDown size={9} weight="bold" class="flex-shrink-0" />
-                  {/if}
+          {#each [
+            { id: 'name', label: 'Название' },
+            { id: 'size', label: 'Размер' },
+            { id: 'date', label: 'Дата' }
+          ] as opt (opt.id)}
+            {@const active = dmSortBy === opt.id}
+            <button
+              type="button"
+              onclick={() => setDmSort(opt.id as DmSortBy)}
+              class="transition-colors duration-150 cursor-pointer whitespace-nowrap {active
+                ? 'text-accent font-medium inline-flex items-center gap-0.5'
+                : 'text-white/35 hover:text-white/75'}"
+            >
+              <span>{opt.label}</span>
+              {#if active}
+                {#if dmSortDir === 'asc'}
+                  <ArrowUp size={9} weight="bold" class="flex-shrink-0" />
+                {:else}
+                  <ArrowDown size={9} weight="bold" class="flex-shrink-0" />
                 {/if}
-              </button>
-            {/each}
-          </div>
+              {/if}
+            </button>
+          {/each}
         {:else if dmTagGroups.length >= 2 && !dmSearchQuery.trim()}
           <button
             type="button"
@@ -845,37 +1056,50 @@
       </div>
     </div>
 
-    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-2">
+    {#if dmShares.length > 0}
+      <div class="px-3.5 py-1.5 bg-canvas/45 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums flex-shrink-0">
+        <span class="text-white/45 truncate">
+          {dmShares.length} {pluralizeRu(dmShares.length, 'раздача', 'раздачи', 'раздач')} · {formatBytes(dmTotalBytes)}
+        </span>
+        {#if dmSearchQuery.trim()}
+          <span class="text-accent flex-shrink-0">
+            {filteredDmShares.length} из {dmShares.length}
+          </span>
+        {/if}
+      </div>
+    {/if}
+
+    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-0 py-0">
       {#if dmShares.length === 0}
-        <div class="px-2 py-8 text-center text-[11.5px] text-white/30">
+        <div class="px-3.5 py-8 text-center text-[11.5px] text-white/30">
           Нет раздач
         </div>
       {:else if filteredDmShares.length === 0}
-        <div class="px-2 py-8 text-center space-y-2">
+        <div class="px-3.5 py-8 text-center space-y-2">
           <div class="text-[11.5px] text-white/35">Нет совпадений</div>
           <button
             type="button"
             onclick={() => (dmSearchQuery = '')}
-            class="h-6 px-2.5 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-white/80 hover:text-white transition-colors cursor-pointer"
+            class="h-7 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/80 hover:text-white transition-colors cursor-pointer"
           >
             Сбросить
           </button>
         </div>
       {:else if dmViewMode === 'all'}
-        <div class="space-y-0.5">
+        <div>
           {#each sortedDmShares as sh (sh.shareId)}
             {@render dmShareRow(sh)}
           {/each}
         </div>
       {:else}
-        <div class="space-y-1">
+        <div>
           {#each dmTagGroups as group (group.key)}
             {@const expanded = isTagExpanded(group.key)}
             <section>
               <button
                 type="button"
                 onclick={() => toggleTagGroup(group.key)}
-                class="w-full h-7 px-2 rounded-[5px] hover:bg-white/[0.05] flex items-center gap-1.5 text-left transition-colors cursor-pointer"
+                class="w-full pt-2.5 pb-1 px-3.5 rounded-none hover:bg-white/[0.04] flex items-center gap-1.5 text-left transition-colors cursor-pointer"
               >
                 {#if expanded}
                   <CaretDown size={10} weight="bold" class="text-white/35 flex-shrink-0" />
@@ -887,7 +1111,7 @@
                   class="flex-shrink-0 {group.untagged ? 'text-white/25' : 'text-white/45'}"
                 />
                 <span
-                  class="text-[12px] font-medium truncate flex-1 {group.untagged
+                  class="text-[11.5px] font-medium truncate flex-1 {group.untagged
                     ? 'text-white/45'
                     : 'text-white/80'}"
                 >
@@ -898,7 +1122,7 @@
                 </span>
               </button>
               {#if expanded}
-                <div class="ml-[11px] pl-2 border-l border-white/[0.06] space-y-0.5 py-0.5">
+                <div>
                   {#each group.shares as sh (sh.shareId)}
                     {@render dmShareRow(sh)}
                   {/each}
@@ -909,84 +1133,113 @@
         </div>
       {/if}
     </div>
+    {/if}
 
     <div class="flex-shrink-0 h-[53px] px-3.5 border-t border-white/[0.06] flex items-center gap-1.5 text-[10px] font-mono text-white/35">
       <LockSimple size={11} class="flex-shrink-0" />
       <span>E2EE · P2P</span>
     </div>
   {:else if room}
-    <!-- Single Compact Header Row -->
-    <div class="flex-shrink-0 px-3 py-2.5 border-b border-white/[0.06] space-y-2">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-[10.5px] font-medium uppercase tracking-wider text-white/40">
-          Участники · {members.length}
-        </span>
-        <div class="flex items-center gap-1">
-          {#if seedersCount > 0 || seedersOnly}
-            <button
-              type="button"
-              onclick={() => (seedersOnly = !seedersOnly)}
-              class="h-5 px-1.5 rounded-[4px] text-[10px] transition-colors cursor-pointer {seedersOnly
-                ? 'bg-accent/15 text-accent font-medium'
-                : 'text-white/40 hover:text-white/85 hover:bg-white/[0.05]'}"
-            >
-              Раздают
-            </button>
-          {/if}
-          {#if members.length <= 10}
-            <button
-              type="button"
-              onclick={() => {
-                searchOpen = !searchOpen;
-                if (!searchOpen) searchQuery = '';
-              }}
-              aria-label="Поиск участников"
-              class="w-5 h-5 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer {showSearchInput
-                ? 'bg-white/[0.08] text-white'
-                : 'text-white/35 hover:text-white hover:bg-white/[0.05]'}"
-            >
-              <MagnifyingGlass size={11} />
-            </button>
-          {/if}
-        </div>
-      </div>
-
-      {#if showSearchInput}
-        <div class="h-7 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2 flex items-center gap-1.5 transition-colors">
-          <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
-          <input
-            type="text"
-            bind:value={searchQuery}
-            onkeydown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                e.stopPropagation();
-                searchQuery = '';
-              }
+    <!-- Exact 48px Flush Header Row -->
+    <div class="flex-shrink-0 h-[48px] px-3.5 border-b border-white/[0.06] flex items-center justify-between gap-2">
+      <span class="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-white/45">
+        Участники · {members.length}
+      </span>
+      <div class="flex items-center gap-1">
+        {#if seedersCount > 0 || seedersOnly}
+          <button
+            type="button"
+            onclick={() => (seedersOnly = !seedersOnly)}
+            class="h-6 px-2 rounded-none text-[10px] transition-colors cursor-pointer {seedersOnly
+              ? 'bg-accent/15 text-accent font-medium'
+              : 'bg-white/[0.04] text-white/50 hover:text-white hover:bg-white/[0.08]'}"
+          >
+            Раздают
+          </button>
+        {/if}
+        {#if members.length <= 10}
+          <button
+            type="button"
+            onclick={() => {
+              searchOpen = !searchOpen;
+              if (!searchOpen) searchQuery = '';
             }}
-            placeholder="Поиск…"
             aria-label="Поиск участников"
-            class="flex-1 min-w-0 bg-transparent text-[11.5px] text-white placeholder:text-white/30 focus:outline-none"
-          />
-          {#if searchQuery}
-            <button
-              type="button"
-              onclick={() => (searchQuery = '')}
-              aria-label="Очистить поиск"
-              class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
-            >
-              <X size={11} />
-            </button>
-          {/if}
-        </div>
-      {/if}
+            class="w-6 h-6 rounded-none flex items-center justify-center transition-colors cursor-pointer {showSearchInput
+              ? 'bg-white/[0.12] text-white'
+              : 'text-white/45 hover:text-white hover:bg-white/[0.06]'}"
+          >
+            <MagnifyingGlass size={11} />
+          </button>
+        {/if}
+      </div>
     </div>
 
-    <!-- Clean Single-Line Members List -->
-    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-2 space-y-2.5">
+    <div class="border-b border-white/[0.06] flex items-stretch gap-3 px-3.5 h-8 text-[11px] flex-shrink-0">
+      <button
+        type="button"
+        onclick={() => (rightTab = 'primary')}
+        class="relative h-full cursor-pointer transition-colors {rightTab === 'primary'
+          ? 'text-white font-medium'
+          : 'text-white/40 hover:text-white/80'}"
+      >
+        Участники
+        {#if rightTab === 'primary'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        onclick={() => (rightTab = 'media')}
+        class="relative h-full cursor-pointer transition-colors {rightTab === 'media'
+          ? 'text-white font-medium'
+          : 'text-white/40 hover:text-white/80'}"
+      >
+        Медиа
+        {#if rightTab === 'media'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
+      </button>
+    </div>
+
+    {#if rightTab === 'media'}
+      {@render chatMediaPanel()}
+    {:else}
+    {#if showSearchInput}
+      <div class="h-9 px-3 bg-canvas/50 flex items-center gap-1.5 flex-shrink-0">
+        <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
+        <input
+          type="text"
+          bind:value={searchQuery}
+          onkeydown={(e) => {
+            if (e.key === 'Escape' && searchQuery) {
+              e.stopPropagation();
+              searchQuery = '';
+            }
+          }}
+          placeholder="Поиск…"
+          aria-label="Поиск участников"
+          class="flex-1 min-w-0 bg-transparent text-[11.5px] text-white placeholder:text-white/30 focus:outline-none"
+        />
+        {#if searchQuery}
+          <button
+            type="button"
+            onclick={() => (searchQuery = '')}
+            aria-label="Очистить поиск"
+            class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
+          >
+            <X size={11} />
+          </button>
+        {/if}
+      </div>
+    {/if}
+
+    <!-- Clean Flush Members List -->
+    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-0 py-0">
       {#if onlineGroup.length > 0}
-        <section class="space-y-0.5">
+        <section>
           {#if offlineGroup.length > 0}
-            <div class="px-2 pb-0.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-white/30">
+            <div class="px-3.5 pt-3 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-white/35">
               <span>В сети</span>
               <span class="font-mono tabular-nums">{onlineGroup.length}</span>
             </div>
@@ -998,13 +1251,13 @@
       {/if}
 
       {#if offlineGroup.length > 0}
-        <section class="space-y-0.5">
+        <section>
           <button
             type="button"
             onclick={() => (offlineToggled = !isOfflineCollapsed)}
-            class="w-full px-2 py-0.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-white/30 hover:text-white/55 transition-colors cursor-pointer"
+            class="w-full px-3.5 pt-3 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-white/35 hover:text-white/60 transition-colors cursor-pointer"
           >
-            <span class="flex items-center gap-1">
+            <span class="flex items-center gap-1.5">
               {#if isOfflineCollapsed}
                 <CaretRight size={10} weight="bold" />
               {:else}
@@ -1023,19 +1276,20 @@
       {/if}
 
       {#if filteredEntries.length === 0}
-        <div class="px-2 py-6 text-center text-[11.5px] text-white/30">
+        <div class="px-3.5 py-6 text-center text-[11.5px] text-white/30">
           {seedersOnly ? 'Никто не раздаёт' : 'Нет совпадений'}
         </div>
       {/if}
     </div>
+    {/if}
 
-    <!-- Minimal Bottom Activity / Catalog Strip -->
-    <div class="flex-shrink-0 h-[53px] px-2.5 border-t border-white/[0.06] flex items-center">
+    <!-- Minimal Flush Bottom Activity / Catalog Strip (exact 53px) -->
+    <div class="flex-shrink-0 h-[53px] border-t border-white/[0.06] flex items-stretch">
       {#if activeUploads.length > 0 || activeRoomDownloads.length > 0 || activeIndexing.length > 0}
         <button
           type="button"
           onclick={() => onOpenRoomTab('activity')}
-          class="w-full h-7 px-2 rounded-[5px] hover:bg-white/[0.06] flex items-center justify-between gap-2 text-[11px] transition-colors cursor-pointer"
+          class="w-full h-full px-3.5 rounded-none hover:bg-white/[0.05] flex items-center justify-between gap-2 text-[11px] transition-colors cursor-pointer"
         >
           <span class="flex items-center gap-1.5 min-w-0">
             <ArrowsLeftRight size={12} class="text-accent flex-shrink-0" />
@@ -1063,7 +1317,7 @@
         <button
           type="button"
           onclick={() => onOpenRoomTab('shares')}
-          class="w-full h-7 px-2 rounded-[5px] hover:bg-white/[0.06] flex items-center gap-1.5 text-[11px] text-white/50 hover:text-white transition-colors cursor-pointer"
+          class="w-full h-full px-3.5 rounded-none hover:bg-white/[0.05] flex items-center gap-1.5 text-[11px] text-white/50 hover:text-white transition-colors cursor-pointer"
         >
           <FolderSimple size={12} class="flex-shrink-0" />
           <span>Раздачи · {shares.length}</span>
@@ -1072,3 +1326,14 @@
     </div>
   {/if}
 </aside>
+
+{#if mediaLightboxUrl}
+  <button
+    type="button"
+    onclick={() => (mediaLightboxUrl = '')}
+    aria-label="Закрыть просмотр"
+    class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-6 cursor-zoom-out"
+  >
+    <img src={mediaLightboxUrl} alt="Просмотр" class="max-w-full max-h-full object-contain" />
+  </button>
+{/if}

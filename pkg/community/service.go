@@ -775,6 +775,10 @@ func (s *CommunityService) handleCtrl(peerID string, msg CtrlMessage) {
 		s.handleFullManifestChunk(peerID, msg)
 	case "msg_delete":
 		s.handleMessageDelete(peerID, msg)
+	case "msg_pin":
+		s.handleMessagePin(peerID, msg)
+	case "pin_sync":
+		s.handlePinSync(peerID, msg)
 	case "chat_file_manifest_req":
 		s.handleChatFileManifestRequest(peerID, msg)
 	case "chat_file_manifest_resp":
@@ -1174,6 +1178,10 @@ func (s *CommunityService) roomRecordToDTO(r database.CommunityRoomRecord) RoomS
 	if m.BannedPeers == nil {
 		m.BannedPeers = []string{}
 	}
+	notifyMode := r.NotifyMode
+	if notifyMode == "" {
+		notifyMode = "default"
+	}
 	return RoomSummaryDTO{
 		RoomID:          r.RoomID,
 		RendezvousID:    r.RendezvousID,
@@ -1191,9 +1199,133 @@ func (s *CommunityService) roomRecordToDTO(r database.CommunityRoomRecord) RoomS
 		IsOwner:         ownerID == s.id.PeerID,
 		IsModerator:     m.IsModerator(s.id.PeerID),
 		IsMeshLarge:     isLarge,
+		NotifyMode:      notifyMode,
 		UpdatedAt:       r.UpdatedAt,
 		PendingTransfer: s.buildPendingTransferDTO(&m, time.Now().Unix()),
 	}
+}
+
+// SetRoomNotifyMode updates the per-room notification preference ("default" | "all" | "mentions" | "muted").
+func (s *CommunityService) SetRoomNotifyMode(roomID, mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "default", "all", "mentions", "muted":
+	default:
+		return errors.New("некорректный режим уведомлений комнаты")
+	}
+	rec, err := s.db.GetCommunityRoom(roomID)
+	if err != nil || rec == nil {
+		return errors.New("комната не найдена")
+	}
+	if err := s.db.UpdateCommunityRoomNotifyMode(roomID, mode); err != nil {
+		return err
+	}
+	if s.emit != nil {
+		s.emit("community:room:updated", roomID)
+	}
+	return nil
+}
+
+// ReconnectPeer triggers a fresh WebRTC offer/ICE negotiation with peerID.
+func (s *CommunityService) ReconnectPeer(peerID string) error {
+	if s.mesh == nil {
+		return errors.New("сеть сообщества не запущена")
+	}
+	return s.mesh.ReconnectPeer(peerID)
+}
+
+// ReconnectRelayedRoomPeers restarts direct P2P connections for peers currently routed via TURN relay in roomID.
+func (s *CommunityService) ReconnectRelayedRoomPeers(roomID string) (int, error) {
+	if s.mesh == nil {
+		return 0, errors.New("сеть сообщества не запущена")
+	}
+	rid := ""
+	if roomID != "" {
+		rec, err := s.db.GetCommunityRoom(roomID)
+		if err != nil || rec == nil {
+			return 0, errors.New("комната не найдена")
+		}
+		rid = rec.RendezvousID
+	}
+	return s.mesh.ReconnectRelayedPeers(rid), nil
+}
+
+// DiagnoseNetwork reports VPN adapter detection and direct vs TURN-relayed peer counts.
+func (s *CommunityService) DiagnoseNetwork() NetworkDiagnosticsDTO {
+	adapters := DetectVPNAdapters()
+	if adapters == nil {
+		adapters = []string{}
+	}
+	direct := 0
+	relayed := 0
+	if s.mesh != nil {
+		s.mesh.RefreshConnectionTypes()
+		direct = len(s.mesh.DirectConnectedPeers())
+		total := s.mesh.ConnectedPeersCount()
+		if total > direct {
+			relayed = total - direct
+		}
+	}
+	hint := ""
+	switch {
+	case len(adapters) > 0 && relayed > 0:
+		hint = "Обнаружен VPN/TUN-адаптер (" + strings.Join(adapters, ", ") + ") и TURN-релей. Попробуйте отключить VPN или включить UPnP на роутере."
+	case len(adapters) > 0:
+		hint = "Обнаружен активный VPN/TUN-адаптер: " + strings.Join(adapters, ", ") + ". Он может мешать прямому P2P-соединению."
+	case relayed > 0:
+		hint = "Часть пиров подключена через TURN-релей (Symmetric NAT). Включите UPnP на роутере или нажмите «Переподключить P2P»."
+	}
+	return NetworkDiagnosticsDTO{
+		HasVPNAdapter: len(adapters) > 0,
+		VPNAdapters:   adapters,
+		RelayedPeers:  relayed,
+		DirectPeers:   direct,
+		Hint:          hint,
+	}
+}
+
+// SetPeerBlocked sets the local DM/chat block state for a peer.
+func (s *CommunityService) SetPeerBlocked(peerID string, blocked bool) error {
+	if peerID == "" || peerID == s.id.PeerID {
+		return errors.New("некорректный peerId")
+	}
+	if err := s.db.SetCommunityPeerBlocked(peerID, blocked); err != nil {
+		return err
+	}
+	s.emitPeersUpdate()
+	return nil
+}
+
+// GetBlockedPeers returns locally blocked peers.
+func (s *CommunityService) GetBlockedPeers() ([]BannedPeerDTO, error) {
+	peers, err := s.db.GetBlockedCommunityPeers()
+	if err != nil {
+		return []BannedPeerDTO{}, err
+	}
+	out := make([]BannedPeerDTO, 0, len(peers))
+	for _, p := range peers {
+		out = append(out, BannedPeerDTO{
+			PeerID:     p.PeerID,
+			Nickname:   p.Nickname,
+			AvatarHash: p.AvatarHash,
+		})
+	}
+	return out, nil
+}
+
+// DeleteDMConversation deletes local DM history with peerID and stops seeding DM-scoped files.
+func (s *CommunityService) DeleteDMConversation(peerID string) error {
+	if peerID == "" {
+		return errors.New("некорректный peerId")
+	}
+	if err := s.db.DeleteCommunityDMConversation(peerID); err != nil {
+		return err
+	}
+	if s.emit != nil {
+		s.emit("community:dm:deleted", peerID)
+	}
+	s.emitPeersUpdate()
+	return nil
 }
 
 // GetRoomMembers returns online and cached room members with roles and connection types.

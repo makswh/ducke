@@ -264,6 +264,23 @@ func (d *Database) migrate() error {
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN community_manifest_hash TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN content_category TEXT DEFAULT ''")
 	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN is_directory INTEGER DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE downloads ADD COLUMN selected_files_json TEXT DEFAULT ''")
+
+	// Community messenger & room notification columns / tables
+	_, _ = d.db.Exec("ALTER TABLE community_rooms ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'default'")
+	_, _ = d.db.Exec("ALTER TABLE community_messages ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec("ALTER TABLE community_dms ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS community_pinned_messages (
+			room_id TEXT NOT NULL,
+			msg_id TEXT NOT NULL,
+			pinned_by TEXT NOT NULL,
+			pinned_at INTEGER NOT NULL,
+			pin_json TEXT DEFAULT '',
+			PRIMARY KEY (room_id, msg_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_comm_pinned_room ON community_pinned_messages(room_id, pinned_at DESC);
+	`)
 
 	// Metadata provenance & P2P cache exchange tables
 	_, _ = d.db.Exec("ALTER TABLE steam_metadata ADD COLUMN source TEXT NOT NULL DEFAULT 'steam'")

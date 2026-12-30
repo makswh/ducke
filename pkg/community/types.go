@@ -104,6 +104,7 @@ type RoomSummaryDTO struct {
 	IsOwner         bool                `json:"isOwner"`
 	IsModerator     bool                `json:"isModerator"`
 	IsMeshLarge     bool                `json:"isMeshLarge"`
+	NotifyMode      string              `json:"notifyMode"` // "default" | "all" | "mentions" | "muted"
 	UpdatedAt       int64               `json:"updatedAt"`
 	PendingTransfer *PendingTransferDTO `json:"pendingTransfer,omitempty"`
 }
@@ -134,6 +135,52 @@ type MessageTombstone struct {
 	DeletedByPubKey string `json:"deletedByPubKey"`
 	DeletedAt       int64  `json:"deletedAt"`
 	Signature       string `json:"signature"`
+}
+
+// MessagePinNotice is a signed Ed25519 pin/unpin record for a room chat message.
+type MessagePinNotice struct {
+	MsgID       string `json:"msgId"`
+	RoomID      string `json:"roomId"`
+	Pinned      bool   `json:"pinned"`
+	ActorPeerID string `json:"actorPeerId"`
+	ActorPubKey string `json:"actorPubKey"`
+	Timestamp   int64  `json:"timestamp"`
+	Signature   string `json:"signature"`
+}
+
+// PinnedMessageDTO enriches a pinned message reference with message preview metadata for the UI.
+type PinnedMessageDTO struct {
+	RoomID       string `json:"roomId"`
+	MsgID        string `json:"msgId"`
+	PinnedBy     string `json:"pinnedBy"`
+	PinnedAt     int64  `json:"pinnedAt"`
+	SenderPeerID string `json:"senderPeerId"`
+	SenderNick   string `json:"senderNick"`
+	Kind         string `json:"kind"`
+	Body         string `json:"body"`
+	Timestamp    int64  `json:"timestamp"`
+}
+
+// ShareFolderDiffDTO summarizes size/path differences between an owned share manifest and its local folder.
+type ShareFolderDiffDTO struct {
+	HasChanges    bool  `json:"hasChanges"`
+	MissingFolder bool  `json:"missingFolder"`
+	AddedFiles    int   `json:"addedFiles"`
+	RemovedFiles  int   `json:"removedFiles"`
+	ModifiedFiles int   `json:"modifiedFiles"`
+	CurrentFiles  int   `json:"currentFiles"`
+	CurrentBytes  int64 `json:"currentBytes"`
+	PrevFiles     int   `json:"prevFiles"`
+	PrevBytes     int64 `json:"prevBytes"`
+}
+
+// NetworkDiagnosticsDTO reports VPN/NAT hints and direct vs TURN-relayed peer counts.
+type NetworkDiagnosticsDTO struct {
+	HasVPNAdapter bool     `json:"hasVpnAdapter"`
+	VPNAdapters   []string `json:"vpnAdapters"`
+	RelayedPeers  int      `json:"relayedPeers"`
+	DirectPeers   int      `json:"directPeers"`
+	Hint          string   `json:"hint"`
 }
 
 // CreateRoomRequest defines parameters for creating a new room.
@@ -190,9 +237,11 @@ type CtrlMessage struct {
 	ManifestHash string            `json:"manifestHash,omitempty"`
 	ShareJSON    []byte            `json:"shareJson,omitempty"`
 	IsSeeding    bool              `json:"isSeeding,omitempty"`
-	Tombstone    *ShareTombstone   `json:"tombstone,omitempty"`
-	MsgTombstone *MessageTombstone `json:"msgTombstone,omitempty"`
-	ChunkIndex   int               `json:"chunkIndex,omitempty"`
+	Tombstone    *ShareTombstone     `json:"tombstone,omitempty"`
+	MsgTombstone *MessageTombstone   `json:"msgTombstone,omitempty"`
+	MsgPin       *MessagePinNotice   `json:"msgPin,omitempty"`
+	PinNotices   []*MessagePinNotice `json:"pinNotices,omitempty"`
+	ChunkIndex   int                 `json:"chunkIndex,omitempty"`
 	TotalChunks  int               `json:"totalChunks,omitempty"`
 	Compressed   bool              `json:"compressed,omitempty"`
 	// media requests

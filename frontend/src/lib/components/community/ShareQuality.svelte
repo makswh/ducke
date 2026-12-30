@@ -218,11 +218,11 @@
 
   {#if alternatives.length}
     {#if view?.ActiveRoom === share.roomId && !view?.Scores[share.shareId]?.Online}
-      <p class="px-3 py-2 rounded-[6px] bg-white/[0.03] border border-white/[0.06] text-xs text-white/70">
+      <p class="px-3 py-2 rounded-none bg-white/[0.03] border border-white/[0.06] text-xs text-white/70">
         Нет доступных источников. Выберите другую комнату, чтобы продолжить загрузку.
       </p>
     {/if}
-    <div class="rounded-[8px] bg-white/[0.025] border border-white/[0.06] overflow-hidden">
+    <div class="rounded-none bg-white/[0.025] border border-white/[0.06] overflow-hidden">
       <button
         type="button"
         data-nav-item
@@ -244,7 +244,7 @@
               type="button"
               data-nav-item
               onclick={() => onSource?.(s)}
-              class="w-full px-2.5 py-2 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.07] text-left text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+              class="w-full px-2.5 py-2 rounded-none bg-white/[0.03] hover:bg-white/[0.07] text-left text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
             >
               {roomTitle(s.roomId)} · {s.ownerNickname} · {sources[s.shareId] ?? '…'}
             </button>
@@ -260,14 +260,14 @@
         type="button"
         data-nav-item
         onclick={() => begin('switch')}
-        class="h-8 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.06] text-xs font-medium text-white/85 hover:text-white transition-colors duration-150 cursor-pointer"
+        class="h-8 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.06] text-xs font-medium text-white/85 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         Продолжить загрузку из этой комнаты
       </button>
     {/if}
 
     {#if view.Versions.length > 1}
-      <div class="relative inline-flex items-center h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-[11.5px] text-white/80 transition-colors duration-150 cursor-pointer max-w-full">
+      <div class="relative inline-flex items-center h-8 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-[11.5px] text-white/80 transition-colors duration-150 cursor-pointer max-w-full">
         <span class="truncate pr-1.5">{versionLabel(score)}</span>
         <CaretDown size={11} class="text-white/45 shrink-0 pointer-events-none" />
         <select
@@ -290,7 +290,7 @@
     {/if}
 
     <!-- Overview card -->
-    <div class="rounded-[8px] bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
+    <div class="rounded-none bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
       {#if score.Count}
         <div class="stats-grid">
           <div class="flex flex-col items-start gap-1">
@@ -309,14 +309,14 @@
               <div class="grid grid-cols-[1ch_1fr_minmax(2ch,auto)] items-center gap-2 text-[11px] text-white/55 text-right">
                 <span>{n}</span>
                 <div
-                  class="h-1.5 bg-white/[0.08] rounded-full overflow-hidden"
+                  class="h-1.5 bg-white/[0.08] rounded-none overflow-hidden"
                   role="meter"
                   aria-label={`Оценка ${n} из 5`}
                   aria-valuemin={0}
                   aria-valuemax={score.Count}
                   aria-valuenow={count}
                 >
-                  <div class="h-full bg-amber-400 rounded-full" style:width={`${(100 * count) / score.Count}%`}></div>
+                  <div class="h-full bg-amber-400 rounded-none" style:width={`${(100 * count) / score.Count}%`}></div>
                 </div>
                 <span>{count}</span>
               </div>
@@ -365,14 +365,14 @@
             data-nav-item
             aria-pressed={active}
             onclick={() => (trait = active ? '' : tag)}
-            class="h-7 px-2.5 rounded-[6px] text-[11.5px] inline-flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer {active
+            class="h-7 px-2.5 rounded-none text-[11.5px] inline-flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer {active
               ? neg
                 ? 'bg-white/[0.09] border-rose-400/70 text-white font-medium'
                 : 'bg-white/[0.09] border-emerald-400/70 text-white font-medium'
               : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06] text-white/70 hover:text-white'}"
           >
             <span
-              class="w-1.5 h-1.5 rounded-full shrink-0 {neg ? 'bg-rose-400' : 'bg-emerald-400'}"
+              class="w-1.5 h-1.5 rounded-none shrink-0 {neg ? 'bg-rose-400' : 'bg-emerald-400'}"
               aria-hidden="true"
             ></span>
             <span>{formatTraitLabel(tag)} · {count}</span>
@@ -387,7 +387,7 @@
           type="button"
           data-nav-item
           onclick={() => begin('vote')}
-          class="h-8 px-3 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+          class="h-8 px-3 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
         >
           <Star size={14} weight="bold" />
           <span>{votesByActor.has(view.Me) ? 'Изменить оценку' : 'Оценить'}</span>
@@ -397,7 +397,7 @@
         type="button"
         data-nav-item
         onclick={() => begin('review')}
-        class="h-8 px-3 rounded-[6px] inline-flex items-center gap-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer {share.isOwner || !view.Rights.OK
+        class="h-8 px-3 rounded-none inline-flex items-center gap-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer {share.isOwner || !view.Rights.OK
           ? 'bg-white text-canvas hover:bg-white/90'
           : 'bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.06] text-white/80 hover:text-white'}"
       >
@@ -408,7 +408,7 @@
         type="button"
         data-nav-item
         onclick={() => begin('report')}
-        class="h-8 px-2.5 rounded-[6px] text-xs text-white/45 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1.5 ml-auto transition-colors duration-150 cursor-pointer"
+        class="h-8 px-2.5 rounded-none text-xs text-white/45 hover:text-rose-300 hover:bg-rose-500/10 inline-flex items-center gap-1.5 ml-auto transition-colors duration-150 cursor-pointer"
       >
         <Flag size={13} />
         <span>Пожаловаться</span>
@@ -438,7 +438,7 @@
     {/if}
 
     {#if score.Count}
-      <div class="rounded-[8px] bg-white/[0.025] border border-white/[0.06] overflow-hidden">
+      <div class="rounded-none bg-white/[0.025] border border-white/[0.06] overflow-hidden">
         <button
           type="button"
           data-nav-item
@@ -486,7 +486,7 @@
         type="button"
         data-nav-item
         onclick={() => (trait = '')}
-        class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+        class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         Сбросить фильтр · {formatTraitLabel(trait)} ×
       </button>
@@ -497,11 +497,11 @@
         {@const rating = votesByActor.get(r.Actor)}
         {@const replies = repliesByReview.get(r.Key) ?? []}
         {@const repliesExpanded = !!openReplies[r.Key]}
-        <article class="rounded-[8px] bg-white/[0.025] border border-white/[0.06] p-3.5 space-y-2">
+        <article class="rounded-none bg-white/[0.025] border border-white/[0.06] p-3.5 space-y-2">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <strong class="font-medium text-white/90">{r.Name}</strong>
             {#if r.Actor === share.ownerPeerId}
-              <span class="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] text-[10.5px] text-white/60">
+              <span class="px-1.5 py-0.5 rounded-none bg-white/[0.06] text-[10.5px] text-white/60">
                 Автор раздачи
               </span>
             {/if}
@@ -576,7 +576,7 @@
               </button>
 
               {#if repliesExpanded}
-                <div class="mt-2.5 pl-3 border-l-2 border-white/[0.08] space-y-2.5">
+                <div class="mt-2.5 pl-3 border-l border-white/[0.08] space-y-2.5">
                   {#each replies as a (a.Key)}
                     <div class="space-y-1">
                       <div class="flex flex-wrap items-center gap-1.5 text-[11.5px]">
@@ -627,7 +627,7 @@
         type="button"
         data-nav-item
         onclick={() => (rowLimit += 10)}
-        class="h-8 px-3.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-xs text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+        class="h-8 px-3.5 rounded-none bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-xs text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         Ещё отзывы
       </button>

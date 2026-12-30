@@ -196,7 +196,7 @@
 >
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
-    class="w-full max-w-[460px] rounded-[10px] bg-elevated border border-white/[0.10] overflow-hidden"
+    class="w-full max-w-[460px] rounded-none bg-elevated border border-white/[0.10] overflow-hidden"
     onclick={(e) => e.stopPropagation()}
   >
     <!-- Header -->
@@ -217,7 +217,7 @@
         type="button"
         onclick={onClose}
         aria-label="Закрыть"
-        class="p-1 rounded-[6px] text-white/40 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+        class="p-1 rounded-none text-white/40 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
       >
         <X size={16} />
       </button>
@@ -232,13 +232,13 @@
           Локальная история чата и ключи этой комнаты будут удалены на вашем компьютере. Сама комната и раздачи остальных участников продолжат работать.
         </p>
         {#if errorMsg}
-          <div class="px-3 py-2 rounded-[6px] bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
+          <div class="px-3 py-2 rounded-none bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
         {/if}
         <div class="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onclick={onClose}
-            class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
+            class="h-8 px-3.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
           >
             Отмена
           </button>
@@ -246,7 +246,7 @@
             type="button"
             disabled={busy || !status?.canLeave}
             onclick={confirmLeave}
-            class="h-8 px-3.5 rounded-[6px] bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium text-rose-300 transition-colors cursor-pointer disabled:opacity-40"
+            class="h-8 px-3.5 rounded-none bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium text-rose-300 transition-colors cursor-pointer disabled:opacity-40"
           >
             {busy ? 'Выход…' : 'Покинуть комнату'}
           </button>
@@ -254,7 +254,7 @@
 
       {:else if currentMode === 'transfer'}
         {#if status?.pendingTransfer}
-          <div class="px-3.5 py-3 rounded-[8px] bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
+          <div class="px-3.5 py-3 rounded-none bg-white/[0.04] border border-white/[0.08] space-y-1.5 text-xs">
             <div class="text-white/90 font-medium">
               Активное предложение для <span class="text-accent">{status.pendingTransfer.toNickname}</span>
             </div>
@@ -263,13 +263,13 @@
             </p>
           </div>
           {#if errorMsg}
-            <div class="px-3 py-2 rounded-[6px] bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
+            <div class="px-3 py-2 rounded-none bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
           {/if}
           <div class="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onclick={onClose}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
             >
               Закрыть
             </button>
@@ -277,7 +277,7 @@
               type="button"
               disabled={busy}
               onclick={cancelOffer}
-              class="h-8 px-3.5 rounded-[6px] bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+              class="h-8 px-3.5 rounded-none bg-rose-500/15 hover:bg-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
             >
               <ArrowCounterClockwise size={13} />
               <span>{busy ? 'Отзыв…' : 'Отозвать предложение'}</span>
@@ -294,7 +294,7 @@
               type="text"
               bind:value={search}
               placeholder="Поиск участника…"
-              class="w-full h-8 pl-8 pr-3 rounded-[6px] bg-white/[0.04] border border-white/[0.08] text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-accent/50"
+              class="w-full h-8 pl-8 pr-3 rounded-none bg-white/[0.04] border border-white/[0.08] text-xs text-white placeholder:text-white/35 focus:outline-none focus:border-accent/50"
             />
           </div>
 
@@ -310,13 +310,13 @@
                 <button
                   type="button"
                   onclick={() => (selectedPeerId = cand.peerId)}
-                  class="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-[7px] text-left transition-colors cursor-pointer border {active
+                  class="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-none text-left transition-colors cursor-pointer border {active
                     ? 'bg-accent/15 border-accent/40'
                     : 'bg-white/[0.02] border-transparent hover:bg-white/[0.05]'}"
                 >
                   <div class="flex items-center gap-2.5 min-w-0">
                     <div
-                      class="w-7 h-7 rounded-full flex items-center justify-center text-[10.5px] font-semibold flex-shrink-0"
+                      class="w-7 h-7 squircle flex items-center justify-center text-[10.5px] font-semibold flex-shrink-0"
                       style="background-color: {color}20; color: {color}"
                     >
                       {peerInitials(cand.nickname)}
@@ -337,14 +337,14 @@
           </div>
 
           {#if errorMsg}
-            <div class="px-3 py-2 rounded-[6px] bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
+            <div class="px-3 py-2 rounded-none bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
           {/if}
 
           <div class="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onclick={onClose}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
             >
               Отмена
             </button>
@@ -352,7 +352,7 @@
               type="button"
               disabled={busy || !selectedPeerId}
               onclick={sendOffer}
-              class="h-8 px-3.5 rounded-[6px] bg-accent text-accent-fg hover:opacity-90 text-xs font-medium transition-opacity cursor-pointer disabled:opacity-40"
+              class="h-8 px-3.5 rounded-none bg-accent text-accent-fg hover:opacity-90 text-xs font-medium transition-opacity cursor-pointer disabled:opacity-40"
             >
               {busy ? 'Отправка…' : 'Отправить предложение'}
             </button>
@@ -361,14 +361,14 @@
 
       {:else if currentMode === 'delete'}
         {#if !status?.canDelete}
-          <div class="px-3.5 py-3 rounded-[8px] bg-amber-500/10 text-xs text-amber-300 leading-relaxed">
+          <div class="px-3.5 py-3 rounded-none bg-amber-500/10 text-xs text-amber-300 leading-relaxed">
             Нельзя удалить комнату, пока в ней есть другие участники ({status?.otherMembersCount || 0}). Сначала передайте права владельца другому участнику.
           </div>
           <div class="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onclick={onClose}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
             >
               Закрыть
             </button>
@@ -378,7 +378,7 @@
                 errorMsg = '';
                 currentMode = 'transfer';
               }}
-              class="h-8 px-3.5 rounded-[6px] bg-accent text-accent-fg hover:opacity-90 text-xs font-medium flex items-center gap-1.5 transition-opacity cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-accent text-accent-fg hover:opacity-90 text-xs font-medium flex items-center gap-1.5 transition-opacity cursor-pointer"
             >
               <Crown size={13} />
               <span>Передать права владельца</span>
@@ -408,19 +408,19 @@
               bind:value={typedTitle}
               placeholder={status?.roomTitle || room.title}
               autocomplete="off"
-              class="w-full h-8 px-3 rounded-[6px] bg-white/[0.04] border border-white/[0.08] text-xs text-white placeholder:text-white/25 focus:outline-none focus:border-rose-400/60"
+              class="w-full h-8 px-3 rounded-none bg-white/[0.04] border border-white/[0.08] text-xs text-white placeholder:text-white/25 focus:outline-none focus:border-rose-400/60"
             />
           </div>
 
           {#if errorMsg}
-            <div class="px-3 py-2 rounded-[6px] bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
+            <div class="px-3 py-2 rounded-none bg-rose-500/10 text-xs text-rose-300">{errorMsg}</div>
           {/if}
 
           <div class="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
               onclick={onClose}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/75 hover:text-white transition-colors cursor-pointer"
             >
               Отмена
             </button>
@@ -428,7 +428,7 @@
               type="button"
               disabled={busy || !deleteArmed || countdown > 0}
               onclick={confirmDelete}
-              class="h-8 px-3.5 rounded-[6px] bg-rose-500/25 hover:bg-rose-500/35 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+              class="h-8 px-3.5 rounded-none bg-rose-500/25 hover:bg-rose-500/35 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
             >
               <Trash size={13} />
               <span>

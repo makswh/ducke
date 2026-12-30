@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,7 @@ type CommunityRoomRecord struct {
 	IsPublic        bool   `json:"isPublic"`
 	UnreadCount     int    `json:"unreadCount"`
 	LastReadTs      int64  `json:"lastReadTs"`
+	NotifyMode      string `json:"notifyMode"` // "default" | "all" | "mentions" | "muted"
 	JoinedAt        int64  `json:"joinedAt"`
 	UpdatedAt       int64  `json:"updatedAt"`
 }
@@ -47,6 +49,7 @@ type CommunityMessageRecord struct {
 	AttachmentJSON string `json:"attachmentJson,omitempty"`
 	RawEnvelope    []byte `json:"-"`
 	CreatedAt      int64  `json:"createdAt"`
+	EditedAt       int64  `json:"editedAt,omitempty"`
 }
 
 // CommunityDMRecord stores direct messages and pending outbox envelopes.
@@ -61,6 +64,16 @@ type CommunityDMRecord struct {
 	AttachmentJSON string `json:"attachmentJson,omitempty"`
 	DeliveryStatus string `json:"deliveryStatus"` // "pending" | "sent" | "delivered" | "read"
 	RawEnvelope    []byte `json:"-"`
+	EditedAt       int64  `json:"editedAt,omitempty"`
+}
+
+// CommunityPinnedMessageRecord stores a signed pinned message reference for a room.
+type CommunityPinnedMessageRecord struct {
+	RoomID   string `json:"roomId"`
+	MsgID    string `json:"msgId"`
+	PinnedBy string `json:"pinnedBy"`
+	PinnedAt int64  `json:"pinnedAt"`
+	PinJSON  string `json:"pinJson,omitempty"`
 }
 
 // CommunityDMConversation summarises the latest message in a DM thread.
@@ -72,6 +85,7 @@ type CommunityDMConversation struct {
 	LastTimestamp int64  `json:"lastTimestamp"`
 	LastKind      string `json:"lastKind"`
 	UnreadCount   int    `json:"unreadCount"`
+	IsBlocked     bool   `json:"isBlocked"`
 }
 
 // CommunityShareRecord stores announced shared game folders and local seeding state.
@@ -144,7 +158,7 @@ func (d *Database) GetCommunityRooms() ([]CommunityRoomRecord, error) {
 	rows, err := d.db.Query(`
 		SELECT room_id, rendezvous_id, signal_url, room_key_enc, key_epoch,
 		       manifest_json, manifest_version, is_public, unread_count, last_read_ts,
-		       joined_at, updated_at
+		       COALESCE(notify_mode, 'default'), joined_at, updated_at
 		FROM community_rooms
 		ORDER BY updated_at DESC
 	`)
@@ -158,8 +172,11 @@ func (d *Database) GetCommunityRooms() ([]CommunityRoomRecord, error) {
 		var isPub int
 		if err := rows.Scan(&r.RoomID, &r.RendezvousID, &r.SignalURL, &r.RoomKey, &r.KeyEpoch,
 			&r.ManifestJSON, &r.ManifestVersion, &isPub, &r.UnreadCount, &r.LastReadTs,
-			&r.JoinedAt, &r.UpdatedAt); err != nil {
+			&r.NotifyMode, &r.JoinedAt, &r.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if r.NotifyMode == "" {
+			r.NotifyMode = "default"
 		}
 		r.IsPublic = isPub == 1
 		out = append(out, r)
@@ -171,18 +188,21 @@ func (d *Database) GetCommunityRoom(roomID string) (*CommunityRoomRecord, error)
 	row := d.db.QueryRow(`
 		SELECT room_id, rendezvous_id, signal_url, room_key_enc, key_epoch,
 		       manifest_json, manifest_version, is_public, unread_count, last_read_ts,
-		       joined_at, updated_at
+		       COALESCE(notify_mode, 'default'), joined_at, updated_at
 		FROM community_rooms WHERE room_id = ?
 	`, roomID)
 	var r CommunityRoomRecord
 	var isPub int
 	if err := row.Scan(&r.RoomID, &r.RendezvousID, &r.SignalURL, &r.RoomKey, &r.KeyEpoch,
 		&r.ManifestJSON, &r.ManifestVersion, &isPub, &r.UnreadCount, &r.LastReadTs,
-		&r.JoinedAt, &r.UpdatedAt); err != nil {
+		&r.NotifyMode, &r.JoinedAt, &r.UpdatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
+	}
+	if r.NotifyMode == "" {
+		r.NotifyMode = "default"
 	}
 	r.IsPublic = isPub == 1
 	return &r, nil
@@ -191,11 +211,21 @@ func (d *Database) GetCommunityRoom(roomID string) (*CommunityRoomRecord, error)
 func (d *Database) DeleteCommunityRoom(roomID string) error {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
+	_, _ = d.db.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ?`, roomID)
 	_, _ = d.db.Exec(`DELETE FROM community_messages WHERE room_id = ?`, roomID)
 	_, _ = d.db.Exec(`DELETE FROM community_shares WHERE room_id = ?`, roomID)
 	_, _ = d.db.Exec(`DELETE FROM community_share_tombstones WHERE room_id = ?`, roomID)
 	_, err := d.db.Exec(`DELETE FROM community_rooms WHERE room_id = ?`, roomID)
 	return err
+}
+
+func (d *Database) UpdateCommunityRoomNotifyMode(roomID, mode string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`UPDATE community_rooms SET notify_mode = ? WHERE room_id = ?`, mode, roomID)
+		return err
+	}, 3)
 }
 
 func (d *Database) UpdateCommunityRoomUnread(roomID string, unread int, lastReadTs int64) error {
@@ -308,7 +338,7 @@ func (d *Database) GetCommunityMessages(roomID string, beforeTs int64, limit int
 	if beforeTs > 0 {
 		rows, err = d.db.Query(`
 			SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
-			       kind, body, reply_to_msg_id, attachment_json, created_at
+			       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
 			FROM community_messages
 			WHERE room_id = ? AND timestamp < ?
 			ORDER BY timestamp DESC, lamport_clock DESC
@@ -317,7 +347,7 @@ func (d *Database) GetCommunityMessages(roomID string, beforeTs int64, limit int
 	} else {
 		rows, err = d.db.Query(`
 			SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
-			       kind, body, reply_to_msg_id, attachment_json, created_at
+			       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
 			FROM community_messages
 			WHERE room_id = ?
 			ORDER BY timestamp DESC, lamport_clock DESC
@@ -332,7 +362,7 @@ func (d *Database) GetCommunityMessages(roomID string, beforeTs int64, limit int
 	for rows.Next() {
 		var m CommunityMessageRecord
 		if err := rows.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
-			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt); err != nil {
+			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -348,13 +378,13 @@ func (d *Database) GetCommunityMessages(roomID string, beforeTs int64, limit int
 func (d *Database) GetCommunityMessage(roomID, msgID string) (*CommunityMessageRecord, error) {
 	row := d.db.QueryRow(`
 		SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
-		       kind, body, reply_to_msg_id, attachment_json, created_at
+		       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
 		FROM community_messages
 		WHERE room_id = ? AND msg_id = ?
 	`, roomID, msgID)
 	var m CommunityMessageRecord
 	if err := row.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
-		&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt); err != nil {
+		&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -368,6 +398,7 @@ func (d *Database) DeleteCommunityMessage(roomID, msgID string) error {
 	return withRetry(func() error {
 		d.writeMu.Lock()
 		defer d.writeMu.Unlock()
+		_, _ = d.db.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
 		_, err := d.db.Exec(`DELETE FROM community_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
 		return err
 	}, 3)
@@ -448,7 +479,7 @@ func (d *Database) GetCommunityDMs(peerID string, beforeTs int64, limit int) ([]
 	if beforeTs > 0 {
 		rows, err = d.db.Query(`
 			SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
-			       attachment_json, delivery_status
+			       attachment_json, delivery_status, COALESCE(edited_at, 0)
 			FROM community_dms
 			WHERE peer_id = ? AND timestamp < ?
 			ORDER BY timestamp DESC
@@ -457,7 +488,7 @@ func (d *Database) GetCommunityDMs(peerID string, beforeTs int64, limit int) ([]
 	} else {
 		rows, err = d.db.Query(`
 			SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
-			       attachment_json, delivery_status
+			       attachment_json, delivery_status, COALESCE(edited_at, 0)
 			FROM community_dms
 			WHERE peer_id = ?
 			ORDER BY timestamp DESC
@@ -472,7 +503,7 @@ func (d *Database) GetCommunityDMs(peerID string, beforeTs int64, limit int) ([]
 	for rows.Next() {
 		var m CommunityDMRecord
 		if err := rows.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
-			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus); err != nil {
+			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -532,7 +563,8 @@ func (d *Database) GetCommunityDMConversations() ([]CommunityDMConversation, err
 	rows, err := d.db.Query(`
 		SELECT d.peer_id, COALESCE(p.nickname, ''), COALESCE(p.avatar_hash, ''),
 		       d.body, d.timestamp, d.kind,
-		       (SELECT COUNT(*) FROM community_dms u WHERE u.peer_id = d.peer_id AND u.direction = 'in' AND u.delivery_status != 'read')
+		       (SELECT COUNT(*) FROM community_dms u WHERE u.peer_id = d.peer_id AND u.direction = 'in' AND u.delivery_status != 'read'),
+		       COALESCE(p.is_blocked, 0)
 		FROM community_dms d
 		LEFT JOIN community_peers p ON p.peer_id = d.peer_id
 		WHERE d.rowid IN (
@@ -547,9 +579,11 @@ func (d *Database) GetCommunityDMConversations() ([]CommunityDMConversation, err
 	out := make([]CommunityDMConversation, 0)
 	for rows.Next() {
 		var c CommunityDMConversation
-		if err := rows.Scan(&c.PeerID, &c.Nickname, &c.AvatarHash, &c.LastMessage, &c.LastTimestamp, &c.LastKind, &c.UnreadCount); err != nil {
+		var blocked int
+		if err := rows.Scan(&c.PeerID, &c.Nickname, &c.AvatarHash, &c.LastMessage, &c.LastTimestamp, &c.LastKind, &c.UnreadCount, &blocked); err != nil {
 			return nil, err
 		}
+		c.IsBlocked = blocked == 1
 		out = append(out, c)
 	}
 	return out, nil
@@ -1065,4 +1099,441 @@ func (d *Database) GetKnownRoomPeerIDs(roomID string) ([]string, error) {
 		out = append(out, pid)
 	}
 	return out, nil
+}
+
+// UpdateCommunityMessageBody updates the body and edited_at timestamp for an existing room message.
+func (d *Database) UpdateCommunityMessageBody(roomID, msgID, newBody string, editedAt int64) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`
+			UPDATE community_messages SET body = ?, edited_at = ?
+			WHERE room_id = ? AND msg_id = ?
+		`, newBody, editedAt, roomID, msgID)
+		return err
+	}, 3)
+}
+
+// UpdateCommunityDMBody updates the body and edited_at timestamp for an existing DM.
+func (d *Database) UpdateCommunityDMBody(peerID, msgID, newBody string, editedAt int64) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`
+			UPDATE community_dms SET body = ?, edited_at = ?
+			WHERE peer_id = ? AND msg_id = ?
+		`, newBody, editedAt, peerID, msgID)
+		return err
+	}, 3)
+}
+
+// GetCommunityDM returns a single DM record by conversation partner and message ID.
+func (d *Database) GetCommunityDM(peerID, msgID string) (*CommunityDMRecord, error) {
+	row := d.db.QueryRow(`
+		SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+		       attachment_json, delivery_status, COALESCE(edited_at, 0)
+		FROM community_dms
+		WHERE peer_id = ? AND msg_id = ?
+	`, peerID, msgID)
+	var m CommunityDMRecord
+	if err := row.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
+		&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &m, nil
+}
+
+// UpsertPinnedMessage inserts or updates a pinned message entry for a room.
+func (d *Database) UpsertPinnedMessage(r CommunityPinnedMessageRecord) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`
+			INSERT INTO community_pinned_messages (room_id, msg_id, pinned_by, pinned_at, pin_json)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(room_id, msg_id) DO UPDATE SET
+				pinned_by = excluded.pinned_by,
+				pinned_at = excluded.pinned_at,
+				pin_json = excluded.pin_json
+		`, r.RoomID, r.MsgID, r.PinnedBy, r.PinnedAt, r.PinJSON)
+		return err
+	}, 3)
+}
+
+// DeletePinnedMessage removes a pinned message entry from a room.
+func (d *Database) DeletePinnedMessage(roomID, msgID string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, err := d.db.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
+		return err
+	}, 3)
+}
+
+// GetPinnedMessages returns all pinned messages for a room ordered newest-pinned first.
+func (d *Database) GetPinnedMessages(roomID string) ([]CommunityPinnedMessageRecord, error) {
+	rows, err := d.db.Query(`
+		SELECT room_id, msg_id, pinned_by, pinned_at, COALESCE(pin_json, '')
+		FROM community_pinned_messages
+		WHERE room_id = ?
+		ORDER BY pinned_at DESC
+	`, roomID)
+	if err != nil {
+		return []CommunityPinnedMessageRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityPinnedMessageRecord, 0)
+	for rows.Next() {
+		var r CommunityPinnedMessageRecord
+		if err := rows.Scan(&r.RoomID, &r.MsgID, &r.PinnedBy, &r.PinnedAt, &r.PinJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func attachmentMatchesQuery(attachmentJSON, lowerQ string) bool {
+	if attachmentJSON == "" || lowerQ == "" {
+		return false
+	}
+	var att struct {
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	}
+	if json.Unmarshal([]byte(attachmentJSON), &att) != nil {
+		return false
+	}
+	return (att.Name != "" && strings.Contains(strings.ToLower(att.Name), lowerQ)) ||
+		(att.Title != "" && strings.Contains(strings.ToLower(att.Title), lowerQ))
+}
+
+// SearchCommunityMessages performs a Cyrillic-safe case-insensitive search over recent room messages.
+func (d *Database) SearchCommunityMessages(roomID, query string, limit int) ([]CommunityMessageRecord, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return []CommunityMessageRecord{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := d.db.Query(`
+		SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+		       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
+		FROM community_messages
+		WHERE room_id = ? AND kind != 'system'
+		ORDER BY timestamp DESC, lamport_clock DESC
+		LIMIT 5000
+	`, roomID)
+	if err != nil {
+		return []CommunityMessageRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityMessageRecord, 0)
+	for rows.Next() {
+		var m CommunityMessageRecord
+		if err := rows.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
+			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		if strings.Contains(strings.ToLower(m.Body), q) || attachmentMatchesQuery(m.AttachmentJSON, q) {
+			out = append(out, m)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// SearchCommunityDMs performs a Cyrillic-safe case-insensitive search over recent DM messages.
+func (d *Database) SearchCommunityDMs(peerID, query string, limit int) ([]CommunityDMRecord, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return []CommunityDMRecord{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := d.db.Query(`
+		SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+		       attachment_json, delivery_status, COALESCE(edited_at, 0)
+		FROM community_dms
+		WHERE peer_id = ?
+		ORDER BY timestamp DESC
+		LIMIT 5000
+	`, peerID)
+	if err != nil {
+		return []CommunityDMRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityDMRecord, 0)
+	for rows.Next() {
+		var m CommunityDMRecord
+		if err := rows.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
+			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		if strings.Contains(strings.ToLower(m.Body), q) || attachmentMatchesQuery(m.AttachmentJSON, q) {
+			out = append(out, m)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// GetCommunityMessagesAround returns a chronological window of room messages around targetTs.
+func (d *Database) GetCommunityMessagesAround(roomID string, targetTs int64, halfWindow int) ([]CommunityMessageRecord, error) {
+	if halfWindow <= 0 || halfWindow > 100 {
+		halfWindow = 40
+	}
+	beforeRows, err := d.db.Query(`
+		SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+		       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
+		FROM community_messages
+		WHERE room_id = ? AND timestamp <= ?
+		ORDER BY timestamp DESC, lamport_clock DESC
+		LIMIT ?
+	`, roomID, targetTs, halfWindow)
+	if err != nil {
+		return []CommunityMessageRecord{}, err
+	}
+	before := make([]CommunityMessageRecord, 0)
+	for beforeRows.Next() {
+		var m CommunityMessageRecord
+		if err := beforeRows.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
+			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
+			beforeRows.Close()
+			return nil, err
+		}
+		before = append(before, m)
+	}
+	beforeRows.Close()
+	for i, j := 0, len(before)-1; i < j; i, j = i+1, j-1 {
+		before[i], before[j] = before[j], before[i]
+	}
+
+	afterRows, err := d.db.Query(`
+		SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+		       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
+		FROM community_messages
+		WHERE room_id = ? AND timestamp > ?
+		ORDER BY timestamp ASC, lamport_clock ASC
+		LIMIT ?
+	`, roomID, targetTs, halfWindow)
+	if err != nil {
+		return before, nil
+	}
+	defer afterRows.Close()
+	for afterRows.Next() {
+		var m CommunityMessageRecord
+		if err := afterRows.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
+			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		before = append(before, m)
+	}
+	return before, nil
+}
+
+// GetCommunityDMsAround returns a chronological window of DM messages around targetTs.
+func (d *Database) GetCommunityDMsAround(peerID string, targetTs int64, halfWindow int) ([]CommunityDMRecord, error) {
+	if halfWindow <= 0 || halfWindow > 100 {
+		halfWindow = 40
+	}
+	beforeRows, err := d.db.Query(`
+		SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+		       attachment_json, delivery_status, COALESCE(edited_at, 0)
+		FROM community_dms
+		WHERE peer_id = ? AND timestamp <= ?
+		ORDER BY timestamp DESC
+		LIMIT ?
+	`, peerID, targetTs, halfWindow)
+	if err != nil {
+		return []CommunityDMRecord{}, err
+	}
+	before := make([]CommunityDMRecord, 0)
+	for beforeRows.Next() {
+		var m CommunityDMRecord
+		if err := beforeRows.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
+			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
+			beforeRows.Close()
+			return nil, err
+		}
+		before = append(before, m)
+	}
+	beforeRows.Close()
+	for i, j := 0, len(before)-1; i < j; i, j = i+1, j-1 {
+		before[i], before[j] = before[j], before[i]
+	}
+
+	afterRows, err := d.db.Query(`
+		SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+		       attachment_json, delivery_status, COALESCE(edited_at, 0)
+		FROM community_dms
+		WHERE peer_id = ? AND timestamp > ?
+		ORDER BY timestamp ASC
+		LIMIT ?
+	`, peerID, targetTs, halfWindow)
+	if err != nil {
+		return before, nil
+	}
+	defer afterRows.Close()
+	for afterRows.Next() {
+		var m CommunityDMRecord
+		if err := afterRows.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
+			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		before = append(before, m)
+	}
+	return before, nil
+}
+
+// GetRoomChatMedia returns image/file messages in a room ordered newest first.
+func (d *Database) GetRoomChatMedia(roomID, kind string, limit int) ([]CommunityMessageRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if kind == "image" || kind == "file" {
+		rows, err = d.db.Query(`
+			SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+			       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
+			FROM community_messages
+			WHERE room_id = ? AND kind = ?
+			ORDER BY timestamp DESC, lamport_clock DESC
+			LIMIT ?
+		`, roomID, kind, limit)
+	} else {
+		rows, err = d.db.Query(`
+			SELECT msg_id, room_id, sender_peer_id, key_epoch, lamport_clock, timestamp,
+			       kind, body, reply_to_msg_id, attachment_json, created_at, COALESCE(edited_at, 0)
+			FROM community_messages
+			WHERE room_id = ? AND kind IN ('image', 'file')
+			ORDER BY timestamp DESC, lamport_clock DESC
+			LIMIT ?
+		`, roomID, limit)
+	}
+	if err != nil {
+		return []CommunityMessageRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityMessageRecord, 0)
+	for rows.Next() {
+		var m CommunityMessageRecord
+		if err := rows.Scan(&m.MsgID, &m.RoomID, &m.SenderPeerID, &m.KeyEpoch, &m.LamportClock, &m.Timestamp,
+			&m.Kind, &m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.CreatedAt, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// GetDMChatMedia returns image/file messages in a DM thread ordered newest first.
+func (d *Database) GetDMChatMedia(peerID, kind string, limit int) ([]CommunityDMRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if kind == "image" || kind == "file" {
+		rows, err = d.db.Query(`
+			SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+			       attachment_json, delivery_status, COALESCE(edited_at, 0)
+			FROM community_dms
+			WHERE peer_id = ? AND kind = ?
+			ORDER BY timestamp DESC
+			LIMIT ?
+		`, peerID, kind, limit)
+	} else {
+		rows, err = d.db.Query(`
+			SELECT msg_id, peer_id, direction, timestamp, kind, body, reply_to_msg_id,
+			       attachment_json, delivery_status, COALESCE(edited_at, 0)
+			FROM community_dms
+			WHERE peer_id = ? AND kind IN ('image', 'file')
+			ORDER BY timestamp DESC
+			LIMIT ?
+		`, peerID, limit)
+	}
+	if err != nil {
+		return []CommunityDMRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityDMRecord, 0)
+	for rows.Next() {
+		var m CommunityDMRecord
+		if err := rows.Scan(&m.MsgID, &m.PeerID, &m.Direction, &m.Timestamp, &m.Kind,
+			&m.Body, &m.ReplyToMsgID, &m.AttachmentJSON, &m.DeliveryStatus, &m.EditedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// SetCommunityPeerBlocked sets the local DM/chat block flag for a peer.
+func (d *Database) SetCommunityPeerBlocked(peerID string, blocked bool) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		val := 0
+		if blocked {
+			val = 1
+		}
+		res, err := d.db.Exec(`UPDATE community_peers SET is_blocked = ? WHERE peer_id = ?`, val, peerID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			_, err = d.db.Exec(`
+				INSERT INTO community_peers (peer_id, sign_pub_key, box_pub_key, nickname, avatar_hash, last_seen_at, is_blocked)
+				VALUES (?, X'', X'', '', '', ?, ?)
+			`, peerID, time.Now().Unix(), val)
+			return err
+		}
+		return nil
+	}, 3)
+}
+
+// GetBlockedCommunityPeers returns all locally blocked peers.
+func (d *Database) GetBlockedCommunityPeers() ([]CommunityPeerRecord, error) {
+	rows, err := d.db.Query(`
+		SELECT peer_id, sign_pub_key, box_pub_key, nickname, avatar_hash, last_seen_at, is_blocked
+		FROM community_peers WHERE is_blocked = 1
+		ORDER BY last_seen_at DESC
+	`)
+	if err != nil {
+		return []CommunityPeerRecord{}, err
+	}
+	defer rows.Close()
+	out := make([]CommunityPeerRecord, 0)
+	for rows.Next() {
+		var p CommunityPeerRecord
+		var blocked int
+		if err := rows.Scan(&p.PeerID, &p.SignPubKey, &p.BoxPubKey, &p.Nickname, &p.AvatarHash, &p.LastSeenAt, &blocked); err != nil {
+			return nil, err
+		}
+		p.IsBlocked = blocked == 1
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// DeleteCommunityDMConversation deletes all local DM messages with peerID and stops seeding DM-scoped files.
+func (d *Database) DeleteCommunityDMConversation(peerID string) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		_, _ = d.db.Exec(`UPDATE community_chat_files SET is_seeding = 0 WHERE scope = 'dm' AND peer_id = ?`, peerID)
+		_, err := d.db.Exec(`DELETE FROM community_dms WHERE peer_id = ?`, peerID)
+		return err
+	}, 3)
 }

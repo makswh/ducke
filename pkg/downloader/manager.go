@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"strings"
@@ -193,6 +194,12 @@ func (dm *DownloadManager) restoreTaskFromRecord(rec database.DownloadRecord, st
 		lastSampleTime:        time.Now(),
 	}
 	task.CurrentPart.Store(int32(rec.CurrentPart))
+	if rec.SelectedFilesJSON != "" {
+		var sel []string
+		if json.Unmarshal([]byte(rec.SelectedFilesJSON), &sel) == nil && len(sel) > 0 {
+			task.SelectedFiles = cleanSelectedFiles(sel)
+		}
+	}
 	if gameEntity != nil && len(gameEntity.URIs) > 0 {
 		task.URIs = gameEntity.URIs
 	}
@@ -207,6 +214,12 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 	dlBytes := t.DownloadedBytes.Load()
 	if status == StatusCompleted && t.TotalBytes > 0 && dlBytes < t.TotalBytes {
 		dlBytes = t.TotalBytes
+	}
+	var selJSON string
+	if len(t.SelectedFiles) > 0 {
+		if b, err := json.Marshal(t.SelectedFiles); err == nil {
+			selJSON = string(b)
+		}
 	}
 	return database.DownloadRecord{
 		ID:                    t.ID,
@@ -230,6 +243,7 @@ func (t *DownloadTask) ToRecord(status DownloadStatus) database.DownloadRecord {
 		CommunityShareID:      t.CommunityShareID,
 		CommunityManifestHash: t.CommunityManifestHash,
 		ContentCategory:       t.ContentCategory,
+		SelectedFilesJSON:     selJSON,
 	}
 }
 

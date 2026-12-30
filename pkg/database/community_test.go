@@ -216,3 +216,115 @@ func TestCommunityDB_SharesAndP2PDownloadRecord(t *testing.T) {
 		t.Fatalf("P2P download record round-trip mismatch: %+v err=%v", gotDL, err)
 	}
 }
+
+func TestCommunityDB_WaveFeatures(t *testing.T) {
+	db, err := InitDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Room notify mode
+	if err := db.UpsertCommunityRoom(CommunityRoomRecord{
+		RoomID: "rm1", RendezvousID: "rv1", RoomKey: []byte("12345678901234567890123456789012"),
+		KeyEpoch: 1, ManifestJSON: `{}`, ManifestVersion: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateCommunityRoomNotifyMode("rm1", "muted"); err != nil {
+		t.Fatal(err)
+	}
+	rm, err := db.GetCommunityRoom("rm1")
+	if err != nil || rm == nil || rm.NotifyMode != "muted" {
+		t.Fatalf("expected notify_mode=muted, got %+v err=%v", rm, err)
+	}
+
+	// Messages + Cyrillic search + around + media + edit
+	_, _ = db.SaveCommunityMessage(CommunityMessageRecord{MsgID: "m1", RoomID: "rm1", SenderPeerID: "alice", Timestamp: 100, Kind: "text", Body: "Привет, как дела?"})
+	_, _ = db.SaveCommunityMessage(CommunityMessageRecord{MsgID: "m2", RoomID: "rm1", SenderPeerID: "bob", Timestamp: 200, Kind: "image", Body: "", AttachmentJSON: `{"hash":"abc"}`})
+	_, _ = db.SaveCommunityMessage(CommunityMessageRecord{MsgID: "m3", RoomID: "rm1", SenderPeerID: "alice", Timestamp: 300, Kind: "file", Body: "", AttachmentJSON: `{"fileId":"f1","name":"Архив_Сериал.zip"}`})
+
+	hits, err := db.SearchCommunityMessages("rm1", "привет", 20)
+	if err != nil || len(hits) != 1 || hits[0].MsgID != "m1" {
+		t.Fatalf("expected Cyrillic search hit m1, got %+v err=%v", hits, err)
+	}
+	fileHits, err := db.SearchCommunityMessages("rm1", "сериал", 20)
+	if err != nil || len(fileHits) != 1 || fileHits[0].MsgID != "m3" {
+		t.Fatalf("expected attachment search hit m3, got %+v err=%v", fileHits, err)
+	}
+	media, err := db.GetRoomChatMedia("rm1", "", 20)
+	if err != nil || len(media) != 2 {
+		t.Fatalf("expected 2 media items, got %d err=%v", len(media), err)
+	}
+	imgs, _ := db.GetRoomChatMedia("rm1", "image", 20)
+	if len(imgs) != 1 || imgs[0].MsgID != "m2" {
+		t.Fatalf("expected 1 image item, got %+v", imgs)
+	}
+
+	around, err := db.GetCommunityMessagesAround("rm1", 200, 10)
+	if err != nil || len(around) != 3 {
+		t.Fatalf("expected 3 messages around ts=200, got %d err=%v", len(around), err)
+	}
+
+	if err := db.UpdateCommunityMessageBody("rm1", "m1", "Привет, отредактировано", 500); err != nil {
+		t.Fatal(err)
+	}
+	m1, _ := db.GetCommunityMessage("rm1", "m1")
+	if m1 == nil || m1.Body != "Привет, отредактировано" || m1.EditedAt != 500 {
+		t.Fatalf("expected edited message, got %+v", m1)
+	}
+
+	// Pinning + delete cascade
+	if err := db.UpsertPinnedMessage(CommunityPinnedMessageRecord{RoomID: "rm1", MsgID: "m1", PinnedBy: "alice", PinnedAt: 600, PinJSON: `{"msgId":"m1"}`}); err != nil {
+		t.Fatal(err)
+	}
+	pins, err := db.GetPinnedMessages("rm1")
+	if err != nil || len(pins) != 1 || pins[0].MsgID != "m1" {
+		t.Fatalf("expected 1 pinned message, got %+v err=%v", pins, err)
+	}
+	_ = db.DeleteCommunityMessage("rm1", "m1")
+	pins, _ = db.GetPinnedMessages("rm1")
+	if len(pins) != 0 {
+		t.Fatalf("expected pin cascade delete, got %d", len(pins))
+	}
+
+	// Peer blocking & DM deletion
+	if err := db.SetCommunityPeerBlocked("mallory", true); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := db.GetBlockedCommunityPeers()
+	if err != nil || len(blocked) != 1 || blocked[0].PeerID != "mallory" {
+		t.Fatalf("expected mallory blocked, got %+v err=%v", blocked, err)
+	}
+	_, _ = db.SaveCommunityDM(CommunityDMRecord{MsgID: "dm1", PeerID: "mallory", Direction: "in", Timestamp: 10, Kind: "text", Body: "Спам", DeliveryStatus: "delivered"})
+	convs, _ := db.GetCommunityDMConversations()
+	if len(convs) != 1 || !convs[0].IsBlocked {
+		t.Fatalf("expected IsBlocked=true on conversation, got %+v", convs)
+	}
+	dmHits, _ := db.SearchCommunityDMs("mallory", "спам", 10)
+	if len(dmHits) != 1 {
+		t.Fatalf("expected 1 DM hit, got %d", len(dmHits))
+	}
+	if err := db.DeleteCommunityDMConversation("mallory"); err != nil {
+		t.Fatal(err)
+	}
+	convs, _ = db.GetCommunityDMConversations()
+	if len(convs) != 0 {
+		t.Fatalf("expected 0 conversations after delete, got %d", len(convs))
+	}
+
+	// SelectedFilesJSON persistence on DownloadRecord
+	dl := DownloadRecord{
+		ID: "p2p-sel", GameTitle: "Season 1", RemotePath: "p2p://rm1/sh-sel",
+		LocalPath: `C:\Videos\Season1`, Status: "paused", IsP2P: true, IsDirectory: true,
+		CommunityRoomID: "rm1", CommunityShareID: "sh-sel", CommunityManifestHash: "mh-sel",
+		SelectedFilesJSON: `["ep1.mkv","ep2.mkv"]`,
+	}
+	if err := db.SaveDownloadRecord(dl); err != nil {
+		t.Fatal(err)
+	}
+	gotDL, _ := db.GetDownloadRecord("p2p-sel")
+	if gotDL == nil || gotDL.SelectedFilesJSON != dl.SelectedFilesJSON {
+		t.Fatalf("SelectedFilesJSON mismatch: %+v", gotDL)
+	}
+}

@@ -68,11 +68,15 @@ func (te *TransferEngine) StopStreamJob(manifestHash string) {
 	if te == nil || manifestHash == "" {
 		return
 	}
-	te.mu.RLock()
-	job := te.activeJobs[manifestHash]
-	te.mu.RUnlock()
-	if job != nil && job.streamOnly && job.cancelFunc != nil {
-		job.cancelFunc()
+	var cancel context.CancelFunc
+	te.mu.Lock()
+	if job := te.activeJobs[manifestHash]; job != nil && job.streamOnly {
+		delete(te.activeJobs, manifestHash)
+		cancel = job.cancelFunc
+	}
+	te.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -88,7 +92,9 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 		sentAt time.Time
 	}
 	inFlight := make(map[int]inFlightEntry)
+	retryAt := make(map[int]time.Time)
 	var nextQueue []int
+	var relayedOnlySince time.Time
 
 	defer func() {
 		for idx, ent := range inFlight {
@@ -156,7 +162,6 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 	}
 
 	maxPipeline := budgetedCount(16<<20, manifest.PieceSize, 2, 6)
-	var reqSeq uint32
 	seederRR := 0
 	lastQuery := time.Now()
 
@@ -176,8 +181,7 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 			}
 			pid := seeders[seederRR%len(seeders)]
 			seederRR++
-			reqSeq++
-			thisReq := reqSeq
+			thisReq := te.nextReqID()
 			job.asmMu.Lock()
 			job.activeReqs[uint32(idx)] = thisReq
 			job.asmMu.Unlock()
@@ -194,6 +198,19 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 		}
 	}
 
+	dropSeeder := func(peerID string) {
+		if peerID == "" {
+			return
+		}
+		kept := seeders[:0]
+		for _, pid := range seeders {
+			if pid != peerID {
+				kept = append(kept, pid)
+			}
+		}
+		seeders = kept
+	}
+
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -202,19 +219,26 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 		case <-ctx.Done():
 			return
 		case prio := <-job.priorityCh:
-			prioSet := make(map[int]struct{}, len(prio))
-			desired := make([]int, 0, len(prio))
-			for _, idx := range prio {
+			waiters := job.activeWaiterPieces()
+			prioSet := make(map[int]struct{}, len(prio)+len(waiters))
+			desired := make([]int, 0, len(prio)+len(waiters))
+			addDesired := func(idx int) {
 				if idx < 0 || idx >= manifest.PieceCount {
-					continue
+					return
 				}
 				if _, dup := prioSet[idx]; dup {
-					continue
+					return
 				}
 				prioSet[idx] = struct{}{}
 				desired = append(desired, idx)
 			}
-			// Cancel in-flight pieces outside the new seek window so seeders switch immediately.
+			for _, idx := range prio {
+				addDesired(idx)
+			}
+			for _, idx := range waiters {
+				addDesired(idx)
+			}
+			// Cancel in-flight pieces outside the new seek + active waiter window so seeders switch immediately.
 			for idx, ent := range inFlight {
 				if _, keep := prioSet[idx]; keep {
 					continue
@@ -231,6 +255,10 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 				if _, active := inFlight[idx]; active {
 					continue
 				}
+				if until, cooling := retryAt[idx]; cooling && time.Now().Before(until) {
+					continue
+				}
+				delete(retryAt, idx)
 				nextQueue = append(nextQueue, idx)
 			}
 			if len(seeders) == 0 {
@@ -247,7 +275,12 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 			clearAsm(idx, ent.reqID)
 
 			if del.errText != "" || idx < 0 || idx >= manifest.PieceCount || idx >= len(manifest.PieceHashes) {
-				nextQueue = append(nextQueue, idx)
+				if del.errText == "direct_p2p_required" {
+					dropSeeder(del.fromPeerID)
+				}
+				if !job.isPieceReady(idx) {
+					retryAt[idx] = time.Now().Add(500 * time.Millisecond)
+				}
 				dispatch()
 				continue
 			}
@@ -264,16 +297,21 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 			plain, derr := crypto.DecryptFileChunkInPlace(roomKey, manifestHash, del.pieceIdx, sealed)
 			sealed = nil
 			if derr != nil {
-				nextQueue = append(nextQueue, idx)
+				if !job.isPieceReady(idx) {
+					retryAt[idx] = time.Now().Add(500 * time.Millisecond)
+				}
 				dispatch()
 				continue
 			}
 			sum := blake3.Sum256(plain)
 			if hex.EncodeToString(sum[:]) != manifest.PieceHashes[idx] {
-				nextQueue = append(nextQueue, idx)
+				if !job.isPieceReady(idx) {
+					retryAt[idx] = time.Now().Add(500 * time.Millisecond)
+				}
 				dispatch()
 				continue
 			}
+			delete(retryAt, idx)
 			job.storeMemPiece(idx, plain)
 			job.markPieceReady(idx)
 			dispatch()
@@ -289,6 +327,63 @@ func (te *TransferEngine) runStreamOnlyJob(ctx context.Context, job *activeSwarm
 			} else if now.Sub(lastQuery) >= 5*time.Second {
 				seeders = querySeeders()
 				lastQuery = now
+			}
+			if len(seeders) == 0 {
+				all := te.OnlineSeedersFor(manifestHash)
+				hasRemote := false
+				for _, pid := range all {
+					if pid != te.svc.id.PeerID {
+						hasRemote = true
+						break
+					}
+				}
+				if hasRemote {
+					if relayedOnlySince.IsZero() {
+						relayedOnlySince = now
+					} else if now.Sub(relayedOnlySince) > 10*time.Second {
+						job.setError(errors.New("прямое P2P-соединение с сидером недоступно (подключение через TURN-релей; передача видео через сервер запрещена)"))
+						return
+					}
+				} else {
+					relayedOnlySince = time.Time{}
+				}
+			} else {
+				relayedOnlySince = time.Time{}
+			}
+			// Flush due retry cooldowns back into nextQueue.
+			for idx, until := range retryAt {
+				if !now.Before(until) {
+					delete(retryAt, idx)
+					if !job.isPieceReady(idx) {
+						nextQueue = append([]int{idx}, nextQueue...)
+					}
+				}
+			}
+			// Guarantee no active waiter piece is ever stranded outside inFlight/nextQueue/retryAt.
+			if waiters := job.activeWaiterPieces(); len(waiters) > 0 {
+				inQueue := make(map[int]struct{}, len(nextQueue))
+				for _, qIdx := range nextQueue {
+					inQueue[qIdx] = struct{}{}
+				}
+				var missing []int
+				for _, wIdx := range waiters {
+					if job.isPieceReady(wIdx) {
+						continue
+					}
+					if _, active := inFlight[wIdx]; active {
+						continue
+					}
+					if _, queued := inQueue[wIdx]; queued {
+						continue
+					}
+					if _, cooling := retryAt[wIdx]; cooling {
+						continue
+					}
+					missing = append(missing, wIdx)
+				}
+				if len(missing) > 0 {
+					nextQueue = append(missing, nextQueue...)
+				}
 			}
 			job.asmMu.Lock()
 			peerLastRecv := make(map[string]time.Time, len(job.peerLastRecv))

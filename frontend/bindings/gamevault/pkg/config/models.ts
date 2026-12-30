@@ -188,6 +188,9 @@ export class CommunitySettings {
     "catchupHistoryDays": number;
     "muteNotifySound": boolean;
     "muteDesktopNotify": boolean;
+    "customVideoPlayerPath"?: string;
+    "preferredVideoPlayerId"?: string;
+    "alwaysExternalForMkv"?: boolean;
 
     /** Creates a new CommunitySettings instance. */
     constructor($$source: Partial<CommunitySettings> = {}) {

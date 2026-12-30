@@ -155,7 +155,29 @@ func resolvePlayerBinary(spec playerSpec) string {
 
 // DetectExternalVideoPlayers returns installed external video players plus the OS default handler.
 func DetectExternalVideoPlayers() []ExternalPlayerDTO {
-	out := make([]ExternalPlayerDTO, 0, 4)
+	return DetectExternalVideoPlayersWithCustom("")
+}
+
+// DetectExternalVideoPlayersWithCustom prepends a user-specified executable path if valid.
+func DetectExternalVideoPlayersWithCustom(customPath string) []ExternalPlayerDTO {
+	out := make([]ExternalPlayerDTO, 0, 5)
+	cleanCustom := strings.TrimSpace(customPath)
+	if cleanCustom != "" {
+		cleanCustom = filepath.Clean(cleanCustom)
+		if info, err := os.Stat(cleanCustom); err == nil && !info.IsDir() {
+			base := filepath.Base(cleanCustom)
+			ext := filepath.Ext(base)
+			label := strings.TrimSuffix(base, ext)
+			if label == "" {
+				label = base
+			}
+			out = append(out, ExternalPlayerDTO{
+				ID:   "custom",
+				Name: label + " (свой)",
+				Path: cleanCustom,
+			})
+		}
+	}
 	for _, spec := range hostPlayerSpecs() {
 		if bin := resolvePlayerBinary(spec); bin != "" {
 			out = append(out, ExternalPlayerDTO{
@@ -174,6 +196,11 @@ func DetectExternalVideoPlayers() []ExternalPlayerDTO {
 
 // OpenInExternalPlayer launches a loopback stream URL in the requested external video player.
 func OpenInExternalPlayer(playerID, streamURL, title string) error {
+	return OpenInExternalPlayerWithCustom(playerID, streamURL, title, "")
+}
+
+// OpenInExternalPlayerWithCustom launches a loopback stream URL in a detected, system, or custom player binary.
+func OpenInExternalPlayerWithCustom(playerID, streamURL, title, customPath string) error {
 	cleanURL, err := validateLoopbackStreamURL(streamURL)
 	if err != nil {
 		return err
@@ -184,6 +211,35 @@ func OpenInExternalPlayer(playerID, streamURL, title string) error {
 
 	if id == "" || id == "system" {
 		return openURLWithOSDefault(cleanURL)
+	}
+
+	if id == "custom" {
+		cleanCustom := strings.TrimSpace(customPath)
+		if cleanCustom == "" {
+			return errors.New("путь к пользовательскому плееру не задан")
+		}
+		cleanCustom = filepath.Clean(cleanCustom)
+		info, err := os.Stat(cleanCustom)
+		if err != nil || info.IsDir() {
+			return errors.New("файл пользовательского плеера не найден")
+		}
+		base := strings.ToLower(filepath.Base(cleanCustom))
+		var args []string
+		switch {
+		case strings.Contains(base, "mpv"):
+			if cleanTitle != "" {
+				args = append(args, "--force-media-title="+cleanTitle)
+			}
+			args = append(args, "--", cleanURL)
+		case strings.Contains(base, "vlc"):
+			if cleanTitle != "" {
+				args = append(args, "--meta-title="+cleanTitle)
+			}
+			args = append(args, "--", cleanURL)
+		default:
+			args = append(args, cleanURL)
+		}
+		return exec.Command(cleanCustom, args...).Start()
 	}
 
 	var matched *playerSpec

@@ -657,18 +657,47 @@ func (a *App) StopCommunityVideoStream(token string) {
 	}
 }
 
-// GetExternalVideoPlayers returns installed external video players plus the OS default handler.
+// GetExternalVideoPlayers returns installed external video players (plus any user-configured path) and the OS default handler.
 func (a *App) GetExternalVideoPlayers() []community.ExternalPlayerDTO {
-	return community.DetectExternalVideoPlayers()
+	customPath := ""
+	if a.cfgManager != nil {
+		customPath = a.cfgManager.GetSettings().Community.CustomVideoPlayerPath
+	}
+	return community.DetectExternalVideoPlayersWithCustom(customPath)
+}
+
+// SelectExternalVideoPlayer opens a native file picker to choose a custom external video player executable.
+func (a *App) SelectExternalVideoPlayer() (string, error) {
+	if runtime.GOOS == "windows" {
+		return a.openFileDialog(
+			"Выберите видеоплеер",
+			"",
+			fileFilter{DisplayName: "Исполняемые файлы (*.exe)", Pattern: "*.exe"},
+		)
+	}
+	return a.openFileDialog(
+		"Выберите видеоплеер",
+		"",
+		fileFilter{DisplayName: "Все файлы (*)", Pattern: "*"},
+	)
 }
 
 // OpenStreamInExternalPlayer launches a local loopback stream URL in the selected external video player.
 func (a *App) OpenStreamInExternalPlayer(playerID, streamURL, title string) error {
-	return community.OpenInExternalPlayer(playerID, streamURL, title)
+	customPath := ""
+	if a.cfgManager != nil {
+		customPath = a.cfgManager.GetSettings().Community.CustomVideoPlayerPath
+	}
+	return community.OpenInExternalPlayerWithCustom(playerID, streamURL, title, customPath)
 }
 
 // StartCommunityShareDownload enqueues a community shared folder inside DownloadManager.
 func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (string, error) {
+	return a.StartCommunityShareDownloadSelected(roomID, shareID, destPath, nil)
+}
+
+// StartCommunityShareDownloadSelected enqueues a full or selective community shared-folder download inside DownloadManager.
+func (a *App) StartCommunityShareDownloadSelected(roomID, shareID, destPath string, selectedFiles []string) (string, error) {
 	rec, err := a.db.GetCommunityShare(shareID)
 	if err != nil || rec == nil || rec.RoomID != roomID {
 		return "", errors.New("раздача не найдена")
@@ -695,7 +724,178 @@ func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (str
 		TotalBytes:      rec.TotalBytes,
 		FileCount:       rec.FileCount,
 		DestDir:         destPath,
+		SelectedFiles:   selectedFiles,
 	})
+}
+
+// CheckCommunityShareChanges checks whether an owned share's local folder has added, removed, or resized files.
+func (a *App) CheckCommunityShareChanges(shareID string) (*community.ShareFolderDiffDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return nil, err
+	}
+	return c.CheckShareLocalChanges(shareID)
+}
+
+// ReindexSharedFolder starts a background re-indexing job for an owned share while preserving its ShareID and metadata.
+func (a *App) ReindexSharedFolder(roomID, shareID string, postInChat bool) (community.IndexTaskDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return community.IndexTaskDTO{}, err
+	}
+	return c.ReindexSharedFolder(roomID, shareID, postInChat)
+}
+
+// ReconnectCommunityPeer triggers a fresh WebRTC handshake/ICE negotiation with peerID.
+func (a *App) ReconnectCommunityPeer(peerID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.ReconnectPeer(peerID)
+}
+
+// ReconnectRelayedRoomPeers restarts P2P links for all peers currently routed via TURN relay in roomID.
+func (a *App) ReconnectRelayedRoomPeers(roomID string) (int, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return 0, err
+	}
+	return c.ReconnectRelayedRoomPeers(roomID)
+}
+
+// GetCommunityNetworkDiagnostics reports VPN/TUN adapter hints and direct vs relayed peer counts.
+func (a *App) GetCommunityNetworkDiagnostics() community.NetworkDiagnosticsDTO {
+	if a.community == nil {
+		return community.NetworkDiagnosticsDTO{VPNAdapters: []string{}}
+	}
+	return a.community.DiagnoseNetwork()
+}
+
+// SetRoomNotifyMode updates the per-room notification preference ("default" | "all" | "mentions" | "muted").
+func (a *App) SetRoomNotifyMode(roomID, mode string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.SetRoomNotifyMode(roomID, mode)
+}
+
+// SearchRoomMessages performs Cyrillic-safe keyword search inside a room's chat history.
+func (a *App) SearchRoomMessages(roomID, query string, limit int) ([]database.CommunityMessageRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityMessageRecord{}, err
+	}
+	return c.SearchRoomMessages(roomID, query, limit)
+}
+
+// SearchDMMessages performs Cyrillic-safe keyword search inside a DM thread.
+func (a *App) SearchDMMessages(peerID, query string, limit int) ([]database.CommunityDMRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityDMRecord{}, err
+	}
+	return c.SearchDMMessages(peerID, query, limit)
+}
+
+// GetRoomMessagesAround returns a chronological slice of room messages centered around targetTs.
+func (a *App) GetRoomMessagesAround(roomID string, targetTs int64) ([]database.CommunityMessageRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityMessageRecord{}, err
+	}
+	return c.GetRoomMessagesAround(roomID, targetTs)
+}
+
+// GetDMMessagesAround returns a chronological slice of DM messages centered around targetTs.
+func (a *App) GetDMMessagesAround(peerID string, targetTs int64) ([]database.CommunityDMRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityDMRecord{}, err
+	}
+	return c.GetDMMessagesAround(peerID, targetTs)
+}
+
+// GetRoomChatMedia returns image/file attachments shared inside a room chat.
+func (a *App) GetRoomChatMedia(roomID, kind string, limit int) ([]database.CommunityMessageRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityMessageRecord{}, err
+	}
+	return c.GetRoomChatMedia(roomID, kind, limit)
+}
+
+// GetDMChatMedia returns image/file attachments shared inside a DM thread.
+func (a *App) GetDMChatMedia(peerID, kind string, limit int) ([]database.CommunityDMRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []database.CommunityDMRecord{}, err
+	}
+	return c.GetDMChatMedia(peerID, kind, limit)
+}
+
+// EditRoomMessage edits an own room message and broadcasts an encrypted edit envelope.
+func (a *App) EditRoomMessage(roomID, msgID, newBody string) (database.CommunityMessageRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	return c.EditRoomMessage(roomID, msgID, newBody)
+}
+
+// EditDirectMessage edits an outgoing DM message and notifies the peer if online.
+func (a *App) EditDirectMessage(peerID, msgID, newBody string) (database.CommunityDMRecord, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	return c.EditDirectMessage(peerID, msgID, newBody)
+}
+
+// SetRoomMessagePinned pins or unpins a room message (owner/moderator only).
+func (a *App) SetRoomMessagePinned(roomID, msgID string, pinned bool) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.SetRoomMessagePinned(roomID, msgID, pinned)
+}
+
+// GetRoomPinnedMessages returns active pinned messages for a room.
+func (a *App) GetRoomPinnedMessages(roomID string) ([]community.PinnedMessageDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []community.PinnedMessageDTO{}, err
+	}
+	return c.GetRoomPinnedMessages(roomID)
+}
+
+// SetCommunityPeerBlocked blocks or unblocks a peer locally for direct messages.
+func (a *App) SetCommunityPeerBlocked(peerID string, blocked bool) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.SetPeerBlocked(peerID, blocked)
+}
+
+// GetBlockedCommunityPeers returns locally blocked peers.
+func (a *App) GetBlockedCommunityPeers() ([]community.BannedPeerDTO, error) {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return []community.BannedPeerDTO{}, err
+	}
+	return c.GetBlockedPeers()
+}
+
+// DeleteDMConversation deletes local DM history with peerID and stops seeding DM-scoped files.
+func (a *App) DeleteDMConversation(peerID string) error {
+	c, err := a.requireCommunity()
+	if err != nil {
+		return err
+	}
+	return c.DeleteDMConversation(peerID)
 }
 
 // InspectShareFolder inspects a local folder to suggest category, title, cover, and metadata hints.

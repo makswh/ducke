@@ -78,9 +78,12 @@ type CommunitySettings struct {
 	MaxUploadKBps      int      `json:"maxUploadKBps"`
 	MaxActiveSeeding   int      `json:"maxActiveSeeding"`
 	CatchupHistoryDays int      `json:"catchupHistoryDays"`
-	MuteNotifySound    bool     `json:"muteNotifySound"`
-	MuteDesktopNotify  bool     `json:"muteDesktopNotify"`
-	initialized        bool
+	MuteNotifySound        bool     `json:"muteNotifySound"`
+	MuteDesktopNotify      bool     `json:"muteDesktopNotify"`
+	CustomVideoPlayerPath  string   `json:"customVideoPlayerPath,omitempty"`
+	PreferredVideoPlayerID string   `json:"preferredVideoPlayerId,omitempty"`
+	AlwaysExternalForMKV   bool     `json:"alwaysExternalForMkv,omitempty"`
+	initialized            bool
 }
 
 // NotificationSettings configures native OS notifications and sound alerts.
@@ -432,6 +435,11 @@ func (c *CommunitySettings) Sanitize() {
 	} else if c.CatchupHistoryDays > 90 {
 		c.CatchupHistoryDays = 90
 	}
+	c.CustomVideoPlayerPath = strings.TrimSpace(c.CustomVideoPlayerPath)
+	if c.CustomVideoPlayerPath != "" {
+		c.CustomVideoPlayerPath = filepath.Clean(c.CustomVideoPlayerPath)
+	}
+	c.PreferredVideoPlayerID = strings.ToLower(strings.TrimSpace(c.PreferredVideoPlayerID))
 }
 
 func sanitizeAccentColor(raw string) string {

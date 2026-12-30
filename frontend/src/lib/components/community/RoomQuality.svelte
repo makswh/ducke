@@ -112,7 +112,7 @@
 
 <div class="space-y-2.5 text-xs text-white/70">
   <!-- Moderation Cases & Audit Log -->
-  <div class="rounded-[8px] bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+  <div class="rounded-none bg-white/[0.03] border border-white/[0.06] overflow-hidden">
     <button
       type="button"
       data-nav-item
@@ -141,7 +141,7 @@
           {@const result = findRelated('result', c.Key)}
           {@const isAudit = c.Kind === 'audit'}
           {@const available = hasIndependentModerator(c, s?.ownerPeerId)}
-          <article class="rounded-[8px] bg-white/[0.025] border border-white/[0.06] p-3.5 space-y-2">
+          <article class="rounded-none bg-white/[0.025] border border-white/[0.06] p-3.5 space-y-2">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
               <strong class="font-medium text-white/90">{caseTitle(c, s?.title ?? c.Share)}</strong>
               <span class="text-[11px] text-white/45 tabular-nums">
@@ -170,7 +170,7 @@
                           data-nav-item
                           disabled={busy}
                           onclick={() => decide(c, 'taking')}
-                          class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white disabled:opacity-45 transition-colors duration-150 cursor-pointer"
+                          class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white disabled:opacity-45 transition-colors duration-150 cursor-pointer"
                         >
                           Взять в работу
                         </button>
@@ -182,7 +182,7 @@
                           selected = c.Key;
                           reason = '';
                         }}
-                        class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+                        class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
                       >
                         Рассмотреть
                       </button>
@@ -198,7 +198,7 @@
                   selected = c.Key;
                   reason = '';
                 }}
-                class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+                class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
               >
                 Обжаловать один раз
               </button>
@@ -212,7 +212,7 @@
                   placeholder="Укажите обоснование"
                   maxlength="2000"
                   rows="2"
-                  class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
+                  class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
                 ></textarea>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button
@@ -220,7 +220,7 @@
                     data-nav-item
                     disabled={busy || !reason.trim()}
                     onclick={() => decide(c, isAudit ? 'appeal' : 'result', isAudit ? '' : 'accept')}
-                    class="h-8 px-3 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
+                    class="h-8 px-3 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
                   >
                     {acceptActionLabel(c)}
                   </button>
@@ -230,7 +230,7 @@
                       data-nav-item
                       disabled={busy || !reason.trim()}
                       onclick={() => decide(c, 'result', 'reject')}
-                      class="h-8 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
+                      class="h-8 px-3 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
                     >
                       Отклонить
                     </button>
@@ -239,7 +239,7 @@
                     type="button"
                     data-nav-item
                     onclick={() => (selected = '')}
-                    class="h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-xs text-white/60 hover:text-white transition-colors duration-150 cursor-pointer"
+                    class="h-8 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.09] text-xs text-white/60 hover:text-white transition-colors duration-150 cursor-pointer"
                   >
                     Отмена
                   </button>
@@ -255,7 +255,7 @@
   </div>
 
   <!-- Author Reputation & Room Settings -->
-  <div class="rounded-[8px] bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+  <div class="rounded-none bg-white/[0.03] border border-white/[0.06] overflow-hidden">
     <button
       type="button"
       data-nav-item
@@ -311,7 +311,7 @@
                 disabled={busy}
                 aria-pressed={enabled}
                 onclick={() => toggleNotificationKind(kind)}
-                class="h-7 px-2.5 rounded-[6px] text-[11.5px] border transition-colors duration-150 cursor-pointer disabled:opacity-45 {enabled
+                class="h-7 px-2.5 rounded-none text-[11.5px] border transition-colors duration-150 cursor-pointer disabled:opacity-45 {enabled
                   ? 'bg-white/[0.09] border-white/15 text-white font-medium'
                   : 'bg-white/[0.03] border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.06]'}"
               >
@@ -335,7 +335,7 @@
                   value={data.Policy.Formed}
                   min="1"
                   required
-                  class="w-16 h-8 px-2 rounded-[6px] bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
+                  class="w-16 h-8 px-2 rounded-none bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
                 />
                 <span>участников</span>
               </label>
@@ -347,7 +347,7 @@
                   value={data.Policy.Trusted}
                   min="1"
                   required
-                  class="w-16 h-8 px-2 rounded-[6px] bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
+                  class="w-16 h-8 px-2 rounded-none bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
                 />
                 <span>участников</span>
               </label>
@@ -361,7 +361,7 @@
                   max="5"
                   step="0.1"
                   required
-                  class="w-16 h-8 px-2 rounded-[6px] bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
+                  class="w-16 h-8 px-2 rounded-none bg-white/[0.04] border border-white/[0.06] focus:border-white/20 text-xs font-mono tabular-nums text-white focus:outline-none"
                 />
                 <Star size={12} weight="fill" class="text-amber-400" />
               </label>
@@ -372,13 +372,13 @@
               value={data.Policy.Extra?.join('\n') ?? ''}
               rows="3"
               placeholder="Дополнительные характеристики, по одной в строке"
-              class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
+              class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
             ></textarea>
             <button
               type="submit"
               data-nav-item
               disabled={busy}
-              class="h-8 px-3.5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
             >
               Сохранить настройки комнаты
             </button>

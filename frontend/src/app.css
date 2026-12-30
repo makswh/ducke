@@ -375,7 +375,7 @@
 :root[data-theme="light"] .focus\:border-white\/25:not([data-surface="dark"]):not([data-surface="dark"] *):focus {
   border-color: rgba(15, 23, 42, 0.38);
 }
-:root[data-theme="light"] :is(.divide-white\/\[0\.05\], .divide-white\/\[0\.06\]):not([data-surface="dark"]):not([data-surface="dark"] *) > :not(:last-child) {
+:root[data-theme="light"] :is(.divide-white\/\[0\.05\], .divide-white\/\[0\.06\], .divide-white\/\[0\.08\]):not([data-surface="dark"]):not([data-surface="dark"] *) > :not(:last-child) {
   border-color: rgba(15, 23, 42, 0.10);
 }
 
@@ -758,4 +758,16 @@
 :root[data-theme="light"] .chat-pattern-bg {
   background-color: color-mix(in oklab, #475569 80%, var(--color-accent));
   opacity: 0.075;
+}
+
+/* ─── Squircle utility (superellipse in Chromium 139+ / WebView2, smooth fallback elsewhere) ─── */
+.squircle {
+  border-radius: 26%;
+}
+
+@supports (corner-shape: squircle) {
+  .squircle {
+    border-radius: 34%;
+    corner-shape: squircle;
+  }
 }

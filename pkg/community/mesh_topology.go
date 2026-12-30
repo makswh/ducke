@@ -1,6 +1,7 @@
 package community
 
 import (
+	"errors"
 	"log"
 	"time"
 
@@ -399,4 +400,78 @@ func (m *MeshManager) DisconnectPeer(peerID string) {
 	if pl != nil {
 		m.closeLinkAsync(pl, wasCurrent && wasReady)
 	}
+}
+
+// ReconnectPeer tears down any existing WebRTC connection to peerID and initiates a fresh offer.
+func (m *MeshManager) ReconnectPeer(peerID string) error {
+	if peerID == "" || peerID == m.localID {
+		return errors.New("некорректный peerId")
+	}
+	if m.closed.Load() {
+		return errors.New("сеть сообщества остановлена")
+	}
+	var primaryRid string
+	purpose := signalproto.PurposeDM
+	var closing *peerLink
+	var notify bool
+
+	m.mu.Lock()
+	for rid, set := range m.roomPeers {
+		if _, ok := set[peerID]; ok {
+			primaryRid = rid
+			purpose = signalproto.PurposeMesh
+			break
+		}
+	}
+	pl := m.peers[peerID]
+	if pl != nil {
+		if primaryRid == "" {
+			pl.mu.Lock()
+			for rid := range pl.rooms {
+				primaryRid = rid
+				purpose = signalproto.PurposeMesh
+				break
+			}
+			pl.mu.Unlock()
+		}
+		wasCurrent, wasReady := m.detachLinkLocked(peerID, pl)
+		closing = pl
+		notify = wasCurrent && wasReady
+	}
+	delete(m.earlyICE, peerID)
+	m.mu.Unlock()
+
+	if closing != nil {
+		m.closeLinkAsync(closing, notify)
+	}
+	m.getOrCreateLink(peerID, primaryRid, purpose, true)
+	return nil
+}
+
+// ReconnectRelayedPeers triggers a fresh direct P2P handshake for all relayed peers in rendezvousID (or all rooms if empty).
+func (m *MeshManager) ReconnectRelayedPeers(rendezvousID string) int {
+	var targets []string
+	m.mu.RLock()
+	for pid, pl := range m.peers {
+		if !pl.ready.Load() || !pl.relayed.Load() {
+			continue
+		}
+		if rendezvousID != "" {
+			pl.mu.Lock()
+			_, inRoom := pl.rooms[rendezvousID]
+			pl.mu.Unlock()
+			if !inRoom {
+				continue
+			}
+		}
+		targets = append(targets, pid)
+	}
+	m.mu.RUnlock()
+	count := 0
+	for _, pid := range targets {
+		if m.ReconnectPeer(pid) == nil {
+			count++
+		}
+	}
+	return count
 }

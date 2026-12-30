@@ -170,7 +170,7 @@
         <button
           type="button"
           onclick={() => onSwitchMode('create')}
-          class="h-8 px-3 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer {mode === 'create'
+          class="h-8 px-3 rounded-none text-xs transition-colors duration-150 cursor-pointer {mode === 'create'
             ? 'bg-white text-canvas font-medium'
             : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
         >
@@ -179,7 +179,7 @@
         <button
           type="button"
           onclick={() => onSwitchMode('join')}
-          class="h-8 px-3 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer {mode === 'join'
+          class="h-8 px-3 rounded-none text-xs transition-colors duration-150 cursor-pointer {mode === 'join'
             ? 'bg-white text-canvas font-medium'
             : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
         >
@@ -188,7 +188,7 @@
         <button
           type="button"
           onclick={() => onSwitchMode('public')}
-          class="h-8 px-3 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer {mode === 'public'
+          class="h-8 px-3 rounded-none text-xs transition-colors duration-150 cursor-pointer {mode === 'public'
             ? 'bg-white text-canvas font-medium'
             : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
         >
@@ -198,7 +198,7 @@
     </div>
 
     {#if errorMsg}
-      <div class="px-3.5 py-2.5 rounded-[8px] bg-rose-500/10 text-xs text-rose-300">
+      <div class="px-3.5 py-2.5 rounded-none bg-rose-500/10 text-xs text-rose-300">
         {errorMsg}
       </div>
     {/if}
@@ -212,7 +212,7 @@
             bind:value={title}
             maxlength="80"
             placeholder="Например: Вечерний кооператив"
-            class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+            class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
           />
         </label>
 
@@ -223,7 +223,7 @@
             rows="3"
             maxlength="400"
             placeholder="Тематика комнаты, правила, заметки..."
-            class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
+            class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
           ></textarea>
         </label>
 
@@ -233,7 +233,7 @@
             type="text"
             bind:value={tagsInput}
             placeholder="coop, indie, mods"
-            class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+            class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
           />
         </label>
 
@@ -244,7 +244,7 @@
               type="button"
               onclick={() => (isPublic = false)}
               aria-pressed={!isPublic}
-              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {!isPublic
+              class="px-3.5 py-2.5 rounded-none border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {!isPublic
                 ? 'bg-white/[0.08] border-accent/60 text-white'
                 : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
             >
@@ -259,7 +259,7 @@
               type="button"
               onclick={() => (isPublic = true)}
               aria-pressed={isPublic}
-              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {isPublic
+              class="px-3.5 py-2.5 rounded-none border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {isPublic
                 ? 'bg-white/[0.08] border-accent/60 text-white'
                 : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
             >
@@ -282,7 +282,7 @@
             type="button"
             disabled={isBusy}
             onclick={handleCreate}
-            class="h-9 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+            class="h-9 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
           >
             {isBusy ? 'Создание...' : 'Создать комнату'}
           </button>
@@ -290,7 +290,7 @@
             <button
               type="button"
               onclick={onClose}
-              class="h-9 px-4 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+              class="h-9 px-4 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
             >
               Отмена
             </button>
@@ -305,7 +305,7 @@
             bind:value={inviteCode}
             rows="4"
             placeholder="ducke://room/..."
-            class="w-full px-3 py-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
+            class="w-full px-3 py-2.5 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
           ></textarea>
         </label>
 
@@ -318,7 +318,7 @@
             type="button"
             disabled={isBusy}
             onclick={handleJoin}
-            class="h-9 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+            class="h-9 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
           >
             {isBusy ? 'Вход...' : 'Войти в комнату'}
           </button>
@@ -326,7 +326,7 @@
             <button
               type="button"
               onclick={onClose}
-              class="h-9 px-4 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+              class="h-9 px-4 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
             >
               Отмена
             </button>
@@ -343,13 +343,13 @@
               bind:value={searchQuery}
               onkeydown={(e) => e.key === 'Enter' && loadPublicRooms()}
               placeholder="Поиск по названию..."
-              class="w-full h-9 pl-9 pr-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+              class="w-full h-9 pl-9 pr-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
             />
           </div>
           <button
             type="button"
             onclick={loadPublicRooms}
-            class="h-9 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white transition-colors duration-150 cursor-pointer"
+            class="h-9 px-4 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white transition-colors duration-150 cursor-pointer"
           >
             Найти
           </button>
@@ -364,7 +364,7 @@
         {:else}
           <div class="-mx-3 space-y-1">
             {#each publicRooms as room}
-              <div class="px-3 py-3 rounded-[8px] hover:bg-white/[0.04] transition-colors duration-150 flex items-center justify-between gap-4">
+              <div class="px-3 py-3 rounded-none hover:bg-white/[0.04] transition-colors duration-150 flex items-center justify-between gap-4">
                 <div class="min-w-0">
                   <div class="text-[13.5px] font-medium text-white truncate">{room.title}</div>
                   {#if room.description}
@@ -376,12 +376,12 @@
                       {room.onlineCount || 0}
                     </span>
                     {#if room.requiresPassword}
-                      <span class="flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] bg-white/[0.05] text-white/55">
+                      <span class="flex items-center gap-1 px-1.5 py-0.5 rounded-none bg-white/[0.05] text-white/55">
                         <Lock size={11} /> Пароль
                       </span>
                     {/if}
                     {#each room.tags || [] as tag}
-                      <span class="px-1.5 py-0.5 rounded-[4px] bg-white/[0.05] text-white/55">{tag}</span>
+                      <span class="px-1.5 py-0.5 rounded-none bg-white/[0.05] text-white/55">{tag}</span>
                     {/each}
                   </div>
                 </div>
@@ -389,7 +389,7 @@
                   type="button"
                   disabled={isBusy}
                   onclick={() => handleJoinPublic(room)}
-                  class="h-8 px-3.5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 flex-shrink-0 transition-colors duration-150 cursor-pointer"
+                  class="h-8 px-3.5 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 flex-shrink-0 transition-colors duration-150 cursor-pointer"
                 >
                   Войти
                 </button>
@@ -405,13 +405,13 @@
               bind:value={roomPassword}
               placeholder="Пароль для «{passwordTarget.title}»"
               onkeydown={(e) => e.key === 'Enter' && passwordTarget && handleJoinPublic(passwordTarget, roomPassword)}
-              class="flex-1 min-w-[200px] h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+              class="flex-1 min-w-[200px] h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
             />
             <button
               type="button"
               disabled={isBusy}
               onclick={() => passwordTarget && handleJoinPublic(passwordTarget, roomPassword)}
-              class="h-9 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors duration-150 cursor-pointer"
+              class="h-9 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors duration-150 cursor-pointer"
             >
               Войти
             </button>
@@ -421,7 +421,7 @@
                 passwordTarget = null;
                 roomPassword = '';
               }}
-              class="h-9 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/70 hover:text-white transition-colors duration-150 cursor-pointer"
+              class="h-9 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/70 hover:text-white transition-colors duration-150 cursor-pointer"
             >
               Отмена
             </button>

@@ -497,8 +497,25 @@ func (a *App) ShowCommunityMessageNotification(msgID, kind, roomID, peerID, titl
 			return nil
 		}
 	case "room":
-		if !((mentioned && cfg.RoomMentions) || cfg.RoomAllMessages) {
+		notifyMode := "default"
+		if a.db != nil && roomID != "" {
+			if rec, err := a.db.GetCommunityRoom(roomID); err == nil && rec != nil && rec.NotifyMode != "" {
+				notifyMode = rec.NotifyMode
+			}
+		}
+		switch notifyMode {
+		case "muted":
 			return nil
+		case "mentions":
+			if !mentioned {
+				return nil
+			}
+		case "all":
+			// allowed regardless of roomAllMessages
+		default:
+			if !((mentioned && cfg.RoomMentions) || cfg.RoomAllMessages) {
+				return nil
+			}
 		}
 	default:
 		return nil

@@ -53,6 +53,7 @@ export interface RoomSummary {
   isOwner: boolean;
   isModerator: boolean;
   isMeshLarge: boolean;
+  notifyMode?: 'default' | 'all' | 'mentions' | 'muted';
   updatedAt: number;
   pendingTransfer?: PendingTransferDTO;
 }
@@ -85,6 +86,7 @@ export interface CommunityMessage {
   replyToMsgId?: string;
   attachmentJson?: string;
   createdAt: number;
+  editedAt?: number;
 }
 
 export interface CommunityDM {
@@ -97,6 +99,7 @@ export interface CommunityDM {
   replyToMsgId?: string;
   attachmentJson?: string;
   deliveryStatus: 'pending' | 'sent' | 'delivered' | 'read';
+  editedAt?: number;
 }
 
 export interface DMConversation {
@@ -107,6 +110,39 @@ export interface DMConversation {
   lastTimestamp: number;
   lastKind: string;
   unreadCount: number;
+  isBlocked?: boolean;
+}
+
+export interface PinnedMessageDTO {
+  roomId: string;
+  msgId: string;
+  pinnedBy: string;
+  pinnedAt: number;
+  senderPeerId: string;
+  senderNick: string;
+  kind: string;
+  body: string;
+  timestamp: number;
+}
+
+export interface ShareFolderDiffDTO {
+  hasChanges: boolean;
+  missingFolder: boolean;
+  addedFiles: number;
+  removedFiles: number;
+  modifiedFiles: number;
+  currentFiles: number;
+  currentBytes: number;
+  prevFiles: number;
+  prevBytes: number;
+}
+
+export interface NetworkDiagnosticsDTO {
+  hasVpnAdapter: boolean;
+  vpnAdapters: string[];
+  relayedPeers: number;
+  directPeers: number;
+  hint: string;
 }
 
 export interface ShareFileEntry {

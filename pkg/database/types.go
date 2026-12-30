@@ -156,6 +156,7 @@ type DownloadRecord struct {
 	CommunityShareID      string `json:"communityShareId,omitempty"`
 	CommunityManifestHash string `json:"communityManifestHash,omitempty"`
 	ContentCategory       string `json:"contentCategory,omitempty"`
+	SelectedFilesJSON     string `json:"selectedFilesJson,omitempty"`
 	CreatedAt             int64  `json:"createdAt"`
 	UpdatedAt             int64  `json:"updatedAt"`
 }

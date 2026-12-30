@@ -285,3 +285,74 @@ func TestReverifyLocalPieces_SkipsUncompletedWhenSavedStatePresent(t *testing.T)
 		t.Fatalf("expected completed=[1,0] when hasSavedState=true, got %v", state.Completed)
 	}
 }
+
+func TestActiveWaiterPiecesAndCancelDedup(t *testing.T) {
+	job := &activeSwarmJob{
+		pieceWaiters: map[int][]chan struct{}{
+			9: {make(chan struct{})},
+			2: {make(chan struct{}), make(chan struct{})},
+			5: {},
+		},
+	}
+	got := job.activeWaiterPieces()
+	if len(got) != 2 || got[0] != 2 || got[1] != 9 {
+		t.Fatalf("expected active waiter pieces [2 9], got %v", got)
+	}
+
+	// Verify cancelling an older request ID does not cancel a newer request ID for the same piece.
+	pipe := &peerUploadPipe{
+		queued:    make(map[string]uint32),
+		cancelled: make(map[string]uint32),
+	}
+	key := pieceDedupKey("abc", 3)
+	pipe.markCancelled(key, 1)
+	if !pipe.consumeCancelled(key, 1) {
+		t.Fatal("expected reqID=1 to be consumed as cancelled")
+	}
+	pipe.markCancelled(key, 1)
+	if pipe.consumeCancelled(key, 2) {
+		t.Fatal("expected reqID=2 NOT to be cancelled by stale cancel for reqID=1")
+	}
+}
+
+func TestTransferEngine_NextReqIDUniqueAndStopStreamJobSync(t *testing.T) {
+	te := &TransferEngine{
+		activeJobs: make(map[string]*activeSwarmJob),
+	}
+	seen := make(map[uint32]bool)
+	for i := 0; i < 16; i++ {
+		id := te.nextReqID()
+		if id == 0 {
+			t.Fatal("nextReqID returned 0")
+		}
+		if seen[id] {
+			t.Fatalf("nextReqID returned duplicate id %d", id)
+		}
+		seen[id] = true
+	}
+
+	cancelled := false
+	te.activeJobs["stream-hash"] = &activeSwarmJob{
+		manifestHash: "stream-hash",
+		streamOnly:   true,
+		cancelFunc:   func() { cancelled = true },
+	}
+	te.StopStreamJob("stream-hash")
+	if !cancelled {
+		t.Fatal("expected streamOnly job cancelFunc to be called")
+	}
+	if te.ActiveJob("stream-hash") != nil {
+		t.Fatal("expected streamOnly job to be synchronously removed from activeJobs")
+	}
+
+	diskCancelled := false
+	te.activeJobs["disk-hash"] = &activeSwarmJob{
+		manifestHash: "disk-hash",
+		streamOnly:   false,
+		cancelFunc:   func() { diskCancelled = true },
+	}
+	te.StopStreamJob("disk-hash")
+	if diskCancelled || te.ActiveJob("disk-hash") == nil {
+		t.Fatal("expected disk-backed job to remain untouched by StopStreamJob")
+	}
+}

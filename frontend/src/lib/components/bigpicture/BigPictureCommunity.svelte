@@ -503,6 +503,7 @@
   <CommunityVideoPlayer
     roomId={playingShare.roomId}
     share={playingShare}
+    preserveTitleBar={false}
     onClose={stopWatching}
     onToast={onNotify}
   />

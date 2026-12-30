@@ -201,7 +201,7 @@
     {:else if favorites.length === 0}
       <!-- Empty State -->
       <div class="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4 select-none">
-        <div class="w-12 h-12 rounded-[10px] bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#64748b]">
+        <div class="w-12 h-12 squircle bg-white/[0.04] border border-white/10 flex items-center justify-center text-[#64748b]">
           <BookmarkSimple size={24} weight="regular" class="text-[#64748b]" />
         </div>
         <div class="space-y-1 max-w-sm">
@@ -213,7 +213,7 @@
         <button
           data-nav-item
           type="button"
-          class="px-4 py-2 rounded-[6px] bg-white text-canvas text-xs font-semibold hover:bg-white/90 transition-colors active:scale-[0.98] cursor-pointer flex items-center gap-2"
+          class="px-5 py-2.5 rounded-none bg-white text-canvas text-xs font-bold uppercase tracking-[0.08em] hover:bg-white/90 transition-colors cursor-pointer flex items-center gap-2"
           onclick={() => onOpenCatalog()}
         >
           <SquaresFour size={15} weight="bold" />

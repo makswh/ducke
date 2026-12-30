@@ -402,7 +402,7 @@
     </div>
 
     {#if errorMsg}
-      <div class="px-3.5 py-2.5 rounded-[8px] bg-rose-500/10 text-xs text-rose-300">
+      <div class="px-3.5 py-2.5 rounded-none bg-rose-500/10 text-xs text-rose-300">
         {errorMsg}
       </div>
     {/if}
@@ -416,12 +416,12 @@
         class="flex items-center gap-2.5 text-xs text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         <span
-          class="w-10 h-5 rounded-full transition-colors duration-150 relative flex-shrink-0 {replaceFiles
+          class="w-10 h-5 rounded-none transition-colors duration-150 relative flex-shrink-0 {replaceFiles
             ? 'bg-accent'
             : 'bg-white/[0.10]'}"
         >
           <span
-            class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {replaceFiles
+            class="w-3.5 h-3.5 rounded-none bg-pure-white transition-all duration-150 absolute top-[3px] {replaceFiles
               ? 'left-[22px]'
               : 'left-[3px]'}"
           ></span>
@@ -444,12 +444,12 @@
             readonly
             value={localPath}
             placeholder="Выберите папку..."
-            class="flex-1 h-9 px-3 rounded-[6px] bg-white/[0.04] text-xs text-white placeholder:text-white/30 focus:outline-none"
+            class="flex-1 h-9 px-3 rounded-none bg-white/[0.04] text-xs text-white placeholder:text-white/30 focus:outline-none"
           />
           <button
             type="button"
             onclick={pickFolder}
-            class="h-9 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+            class="h-9 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
           >
             <FolderOpen size={14} class="text-white/60" />
             <span>Обзор</span>
@@ -469,7 +469,7 @@
             data-nav-item
             aria-pressed={active}
             onclick={() => setCategory(cat.id)}
-            class="h-8 px-2.5 rounded-[6px] text-xs inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {active
+            class="h-8 px-2.5 rounded-none text-xs inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {active
               ? 'bg-white text-canvas font-medium'
               : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/65 hover:text-white'}"
           >
@@ -488,7 +488,7 @@
         value={meta.subcategory || ''}
         oninput={(e) => setMetaField('subcategory', (e.currentTarget as HTMLInputElement).value)}
         placeholder="Выберите ниже или введите свою…"
-        class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+        class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
       />
       {#if categoryDef.subcategories.length > 0}
         <div class="flex flex-wrap gap-1">
@@ -497,7 +497,7 @@
             <button
               type="button"
               onclick={() => setMetaField('subcategory', selected ? '' : preset)}
-              class="h-5 px-2 rounded-[4px] text-[10.5px] transition-colors cursor-pointer {selected
+              class="h-5 px-2 rounded-none text-[10.5px] transition-colors cursor-pointer {selected
                 ? 'bg-accent/20 text-accent font-medium'
                 : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/50 hover:text-white/90'}"
             >
@@ -515,7 +515,7 @@
           type="text"
           bind:value={title}
           placeholder="Название игры, программы, фильма или сборки"
-          class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+          class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
         />
       </label>
       <label class="space-y-1.5">
@@ -524,7 +524,7 @@
           type="text"
           bind:value={version}
           placeholder="v1.0"
-          class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+          class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
         />
       </label>
     </div>
@@ -540,7 +540,7 @@
               value={meta[field.key] || ''}
               oninput={(e) => setMetaField(field.key, (e.currentTarget as HTMLInputElement).value)}
               placeholder={field.placeholder}
-              class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+              class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
             />
             {#if field.presets?.length}
               <div class="flex flex-wrap gap-1">
@@ -549,7 +549,7 @@
                   <button
                     type="button"
                     onclick={() => setMetaField(field.key, selected ? '' : preset)}
-                    class="h-5 px-1.5 rounded-[4px] text-[10.5px] transition-colors cursor-pointer {selected
+                    class="h-5 px-1.5 rounded-none text-[10.5px] transition-colors cursor-pointer {selected
                       ? 'bg-accent/20 text-accent font-medium'
                       : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/45 hover:text-white/85'}"
                   >
@@ -569,7 +569,7 @@
         bind:value={description}
         rows="4"
         placeholder="Описание, заметки, инструкция по запуску или установке..."
-        class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
+        class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-none"
       ></textarea>
     </label>
 
@@ -579,7 +579,7 @@
         type="text"
         bind:value={tagsInput}
         placeholder="Portable, 4K, Без рекламы, Co-op"
-        class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+        class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
       />
     </label>
 
@@ -597,39 +597,39 @@
               bind:value={mediaQuery}
               onkeydown={(e) => e.key === 'Enter' && searchMedia()}
               placeholder={categoryDef.searchPlaceholder}
-              class="w-full h-9 pl-9 pr-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
+              class="w-full h-9 pl-9 pr-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150"
             />
           </div>
           <button
             type="button"
             disabled={isSearchingMedia}
             onclick={searchMedia}
-            class="h-9 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+            class="h-9 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white disabled:opacity-50 transition-colors duration-150 cursor-pointer"
           >
             {isSearchingMedia ? 'Поиск…' : 'Поиск'}
           </button>
           {#if category === 'game' && steamAppId > 0}
-            <span class="h-9 px-2.5 rounded-[6px] bg-accent/15 text-[11.5px] font-mono text-accent flex items-center tabular-nums">
+            <span class="h-9 px-2.5 rounded-none bg-accent/15 text-[11.5px] font-mono text-accent flex items-center tabular-nums">
               #{steamAppId}
             </span>
           {/if}
         </div>
         {#if mediaResults.length > 0}
-          <div class="rounded-[8px] bg-white/[0.03] p-1 space-y-0.5 max-h-56 overflow-y-auto custom-scrollbar">
+          <div class="rounded-none bg-white/[0.03] p-1 space-y-0.5 max-h-56 overflow-y-auto custom-scrollbar">
             {#each mediaResults as item (`${item.source}-${item.appId || item.title}-${item.year || ''}`)}
               <button
                 type="button"
                 onclick={() => applyMediaResult(item)}
-                class="w-full px-2.5 py-2 rounded-[6px] flex items-center gap-3 text-left hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
+                class="w-full px-2.5 py-2 rounded-none flex items-center gap-3 text-left hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
               >
                 {#if item.coverUrl}
                   <img
                     src={item.coverUrl}
                     alt={item.title}
-                    class="w-9 h-9 rounded-[4px] object-cover bg-panel flex-shrink-0"
+                    class="w-9 h-9 squircle object-cover bg-panel flex-shrink-0"
                   />
                 {:else}
-                  <div class="w-9 h-9 rounded-[4px] bg-white/[0.05] flex items-center justify-center text-white/40 flex-shrink-0">
+                  <div class="w-9 h-9 squircle bg-white/[0.05] flex items-center justify-center text-white/40 flex-shrink-0">
                     <CategoryIcon {category} size={14} />
                   </div>
                 {/if}
@@ -655,7 +655,7 @@
       }}
       ondragleave={() => (isDraggingCover = false)}
       ondrop={handleCoverDrop}
-      class="rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-3 transition-colors {isDraggingCover
+      class="rounded-none p-3 flex flex-wrap items-center justify-between gap-3 transition-colors {isDraggingCover
         ? 'bg-accent/10 border border-dashed border-accent/60'
         : 'bg-white/[0.03] border border-white/[0.06]'}"
     >
@@ -664,10 +664,10 @@
           <img
             src={coverPreviewUrl}
             alt="Обложка"
-            class="w-12 h-12 rounded-[5px] object-cover bg-panel flex-shrink-0"
+            class="w-12 h-12 squircle object-cover bg-panel flex-shrink-0"
           />
         {:else}
-          <div class="w-12 h-12 rounded-[5px] bg-white/[0.05] flex items-center justify-center text-white/35 flex-shrink-0">
+          <div class="w-12 h-12 squircle bg-white/[0.05] flex items-center justify-center text-white/35 flex-shrink-0">
             <ImageIcon size={18} />
           </div>
         {/if}
@@ -695,7 +695,7 @@
         <button
           type="button"
           onclick={pickCover}
-          class="h-8 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
+          class="h-8 px-3 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white transition-colors duration-150 cursor-pointer"
         >
           Выбрать
         </button>
@@ -704,7 +704,7 @@
             type="button"
             onclick={clearSelectedCover}
             aria-label="Убрать обложку"
-            class="h-8 w-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.10] text-white/45 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+            class="h-8 w-8 rounded-none bg-white/[0.04] hover:bg-white/[0.10] text-white/45 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
           >
             <X size={13} />
           </button>
@@ -721,12 +721,12 @@
           class="flex items-center gap-2.5 text-xs text-white/70 hover:text-white transition-colors duration-150 cursor-pointer"
         >
           <span
-            class="w-10 h-5 rounded-full transition-colors duration-150 relative flex-shrink-0 {postInChat
+            class="w-10 h-5 rounded-none transition-colors duration-150 relative flex-shrink-0 {postInChat
               ? 'bg-accent'
               : 'bg-white/[0.10]'}"
           >
             <span
-              class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {postInChat
+              class="w-3.5 h-3.5 rounded-none bg-pure-white transition-all duration-150 absolute top-[3px] {postInChat
                 ? 'left-[22px]'
                 : 'left-[3px]'}"
             ></span>
@@ -741,14 +741,14 @@
         type="button"
         disabled={isBusy}
         onclick={handleSave}
-        class="h-9 px-5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
+        class="h-9 px-5 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-50 transition-colors duration-150 cursor-pointer"
       >
         {isBusy ? 'Индексация...' : editingShare ? 'Сохранить' : 'Опубликовать'}
       </button>
       <button
         type="button"
         onclick={onClose}
-        class="h-9 px-4 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+        class="h-9 px-4 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
       >
         Отмена
       </button>

@@ -25,7 +25,12 @@
     Warning,
     Prohibit,
     Pause,
-    Play
+    Play,
+    PencilSimple,
+    PushPinSimple,
+    MagnifyingGlass,
+    CaretUp,
+    CaretDown
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { BrowserOpenURL, OnFileDrop } from '../../wails/runtime';
@@ -59,6 +64,9 @@
     roomTitle = '',
     isRoomOwner = false,
     canModerate = false,
+    isBlocked = false,
+    searchOpen = $bindable(false),
+    onUnblock = undefined as (() => void) | undefined,
     onOpenShareById = (_shareId: string) => {},
     onOpenDM = undefined as ((peerId: string) => void) | undefined
   }: {
@@ -67,6 +75,9 @@
     roomTitle?: string;
     isRoomOwner?: boolean;
     canModerate?: boolean;
+    isBlocked?: boolean;
+    searchOpen?: boolean;
+    onUnblock?: () => void;
     onOpenShareById?: (shareId: string) => void;
     onOpenDM?: (peerId: string) => void;
   } = $props();
@@ -85,6 +96,7 @@
     replyToMsgId?: string;
     attachmentJson?: string;
     deliveryStatus?: 'pending' | 'sent' | 'delivered' | 'read';
+    editedAt?: number;
   }
 
   const EMOJI_TABS: { id: EmojiTab; label: string }[] = [
@@ -108,6 +120,14 @@
 
   let draft = $state('');
   let replyTo = $state<{ msgId: string; sender: string; body: string } | null>(null);
+  let editingMsg = $state<{ msgId: string; body: string } | null>(null);
+  let searchQuery = $state('');
+  let searchResults = $state<StreamItem[]>([]);
+  let searchIdx = $state(0);
+  let isSearching = $state(false);
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let searchInputEl: HTMLInputElement | null = $state(null);
+  let pinsDropdownOpen = $state(false);
   let lightboxUrl = $state('');
   let listEl: HTMLElement | null = $state(null);
   let textareaEl: HTMLTextAreaElement | null = $state(null);
@@ -154,7 +174,8 @@
         kind: m.kind,
         body: m.body,
         replyToMsgId: m.replyToMsgId,
-        attachmentJson: m.attachmentJson
+        attachmentJson: m.attachmentJson,
+        editedAt: m.editedAt
       }));
     }
     const selfId = communityStore.status.peerId || 'self';
@@ -173,7 +194,8 @@
         body: m.body,
         replyToMsgId: m.replyToMsgId,
         attachmentJson: m.attachmentJson,
-        deliveryStatus: m.deliveryStatus
+        deliveryStatus: m.deliveryStatus,
+        editedAt: m.editedAt
       };
     });
   });
@@ -185,6 +207,10 @@
       lastTargetKey = key;
       lastItemCount = 0;
       replyTo = null;
+      editingMsg = null;
+      searchQuery = '';
+      searchResults = [];
+      pinsDropdownOpen = false;
       pendingFile = null;
       warningDownloadAtt = null;
       errorMsg = '';
@@ -248,18 +274,164 @@
     isNearBottom = true;
   }
 
-  function jumpToMessage(msgId: string) {
-    if (!listEl || !msgId) return;
-    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(msgId) : msgId;
-    const el = listEl.querySelector(`[data-msg-id="${escaped}"]`) as HTMLElement | null;
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    highlightedMsgId = msgId;
-    if (highlightTimer) clearTimeout(highlightTimer);
-    highlightTimer = setTimeout(() => {
-      if (highlightedMsgId === msgId) highlightedMsgId = null;
-    }, 1400);
+  async function jumpToMessage(msgId: string, targetTs?: number) {
+    if (!msgId) return;
+    if (listEl) {
+      const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(msgId) : msgId;
+      const el = listEl.querySelector(`[data-msg-id="${escaped}"]`) as HTMLElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        highlightedMsgId = msgId;
+        if (highlightTimer) clearTimeout(highlightTimer);
+        highlightTimer = setTimeout(() => {
+          if (highlightedMsgId === msgId) highlightedMsgId = null;
+        }, 1800);
+        return;
+      }
+    }
+    if (targetTs && targetTs > 0 && targetId) {
+      try {
+        if (mode === 'room') {
+          const ctxMsgs = await AppAPI.GetRoomMessagesAround(targetId, targetTs);
+          if (Array.isArray(ctxMsgs) && ctxMsgs.length > 0) {
+            communityStore.roomMessages = ctxMsgs as CommunityMessage[];
+          }
+        } else {
+          const ctxMsgs = await AppAPI.GetDMMessagesAround(targetId, targetTs);
+          if (Array.isArray(ctxMsgs) && ctxMsgs.length > 0) {
+            communityStore.dmMessages = ctxMsgs as CommunityDM[];
+          }
+        }
+        isNearBottom = false;
+        queueMicrotask(() => {
+          setTimeout(() => {
+            if (!listEl) return;
+            const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(msgId) : msgId;
+            const el = listEl.querySelector(`[data-msg-id="${escaped}"]`) as HTMLElement | null;
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              highlightedMsgId = msgId;
+              if (highlightTimer) clearTimeout(highlightTimer);
+              highlightTimer = setTimeout(() => {
+                if (highlightedMsgId === msgId) highlightedMsgId = null;
+              }, 1800);
+            }
+          }, 40);
+        });
+      } catch {}
+    }
   }
+
+  function scheduleSearch(q: string) {
+    searchQuery = q;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    const trimmed = q.trim();
+    if (!trimmed || !targetId) {
+      searchResults = [];
+      searchIdx = 0;
+      return;
+    }
+    searchDebounceTimer = setTimeout(() => {
+      void runSearch(trimmed);
+    }, 200);
+  }
+
+  async function runSearch(q: string) {
+    isSearching = true;
+    try {
+      if (mode === 'room') {
+        const rows = (await AppAPI.SearchRoomMessages(targetId, q, 50)) as CommunityMessage[];
+        searchResults = (Array.isArray(rows) ? rows : []).map((m) => ({
+          msgId: m.msgId,
+          senderPeerId: m.senderPeerId,
+          senderName: communityStore.peerNickname(m.senderPeerId),
+          isSelf: m.senderPeerId === communityStore.status.peerId,
+          role: communityStore.peerRole(m.senderPeerId),
+          timestamp: m.timestamp,
+          kind: m.kind,
+          body: m.body,
+          replyToMsgId: m.replyToMsgId,
+          attachmentJson: m.attachmentJson,
+          editedAt: m.editedAt
+        }));
+      } else {
+        const rows = (await AppAPI.SearchDMMessages(targetId, q, 50)) as CommunityDM[];
+        const selfId = communityStore.status.peerId || 'self';
+        const selfNick = communityStore.status.nickname || 'Вы';
+        const peerNick = communityStore.peerNickname(targetId);
+        searchResults = (Array.isArray(rows) ? rows : []).map((m) => ({
+          msgId: m.msgId,
+          senderPeerId: m.direction === 'out' ? selfId : targetId,
+          senderName: m.direction === 'out' ? selfNick : peerNick,
+          isSelf: m.direction === 'out',
+          role: 'member',
+          timestamp: m.timestamp,
+          kind: m.kind,
+          body: m.body,
+          replyToMsgId: m.replyToMsgId,
+          attachmentJson: m.attachmentJson,
+          deliveryStatus: m.deliveryStatus,
+          editedAt: m.editedAt
+        }));
+      }
+      searchIdx = 0;
+    } catch {
+      searchResults = [];
+    } finally {
+      isSearching = false;
+    }
+  }
+
+  function stepSearchResult(delta: number) {
+    if (searchResults.length === 0) return;
+    searchIdx = (searchIdx + delta + searchResults.length) % searchResults.length;
+    const hit = searchResults[searchIdx];
+    if (hit) void jumpToMessage(hit.msgId, hit.timestamp);
+  }
+
+  function canEditMessage(item: StreamItem): boolean {
+    if (!item.isSelf || item.kind === 'system' || item.kind === 'share_card') return false;
+    return true;
+  }
+
+  function startEditMessage(item: StreamItem) {
+    replyTo = null;
+    pendingFile = null;
+    editingMsg = { msgId: item.msgId, body: item.body || '' };
+    draft = item.body || '';
+    queueMicrotask(() => {
+      if (textareaEl) {
+        textareaEl.focus();
+        textareaEl.setSelectionRange(draft.length, draft.length);
+      }
+    });
+  }
+
+  function cancelEdit() {
+    editingMsg = null;
+    draft = '';
+  }
+
+  function isMessagePinned(msgId: string): boolean {
+    return communityStore.pinnedMessages.some((p) => p.msgId === msgId);
+  }
+
+  async function togglePinMessage(item: StreamItem) {
+    if (mode !== 'room' || !targetId) return;
+    try {
+      const next = !isMessagePinned(item.msgId);
+      await AppAPI.SetRoomMessagePinned(targetId, item.msgId, next);
+      await communityStore.refreshPinnedMessages(targetId);
+    } catch (e: any) {
+      errorMsg = e?.message || String(e);
+    }
+  }
+
+  $effect(() => {
+    if (searchOpen) {
+      queueMicrotask(() => searchInputEl?.focus());
+    }
+  });
 
   async function loadOlder() {
     if (isLoadingOlder || !hasMoreHistory || !targetId || !listEl) return;
@@ -472,6 +644,12 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А')) {
+      e.preventDefault();
+      searchOpen = true;
+      queueMicrotask(() => searchInputEl?.focus());
+      return;
+    }
     if (e.key !== 'Escape') return;
     if (warningDownloadAtt) {
       warningDownloadAtt = null;
@@ -479,6 +657,14 @@
       lightboxUrl = '';
     } else if (emojiOpen) {
       emojiOpen = false;
+    } else if (editingMsg) {
+      cancelEdit();
+    } else if (pinsDropdownOpen) {
+      pinsDropdownOpen = false;
+    } else if (searchOpen) {
+      searchOpen = false;
+      searchQuery = '';
+      searchResults = [];
     } else if (pendingFile) {
       pendingFile = null;
     } else if (replyTo) {
@@ -595,6 +781,26 @@
 
   async function send() {
     if (!targetId || isSending) return;
+    if (editingMsg) {
+      const nextBody = draft.trim();
+      if (!nextBody) return;
+      isSending = true;
+      errorMsg = '';
+      try {
+        if (mode === 'room') {
+          await AppAPI.EditRoomMessage(targetId, editingMsg.msgId, nextBody);
+        } else {
+          await AppAPI.EditDirectMessage(targetId, editingMsg.msgId, nextBody);
+        }
+        editingMsg = null;
+        draft = '';
+      } catch (e: any) {
+        errorMsg = e?.message || String(e);
+      } finally {
+        isSending = false;
+      }
+      return;
+    }
     if (pendingFile) {
       if (!pendingFile.info.canSend || pendingFile.info.riskLevel === 'blocked') {
         errorMsg = pendingFile.info.riskReason || 'Файл заблокирован';
@@ -767,7 +973,7 @@
     <button
       type="button"
       onclick={() => onOpenShareById(att.shareId)}
-      class="group/embed mt-1 w-full max-w-[390px] rounded-[6px] overflow-hidden bg-panel hover:bg-elevated transition-colors duration-150 text-left cursor-pointer block"
+      class="group/embed mt-1 w-full max-w-[390px] rounded-none overflow-hidden bg-panel hover:bg-elevated transition-colors duration-150 text-left cursor-pointer block"
     >
       <div class="px-3 py-2 flex items-center gap-3">
         {#if hasCover}
@@ -775,10 +981,10 @@
             src={cover}
             alt={title}
             onerror={() => (failedEmbedCovers = { ...failedEmbedCovers, [coverKey]: true })}
-            class="w-[68px] h-[38px] rounded-[4px] {catDef.aspect === 'wide' ? 'object-cover' : 'object-contain'} bg-canvas/40 flex-shrink-0"
+            class="w-[68px] h-[38px] rounded-none {catDef.aspect === 'wide' ? 'object-cover' : 'object-contain'} bg-canvas/40 flex-shrink-0"
           />
         {:else}
-          <div class="w-9 h-9 rounded-[5px] bg-white/[0.04] flex items-center justify-center text-accent flex-shrink-0">
+          <div class="w-9 h-9 squircle bg-white/[0.04] flex items-center justify-center text-accent flex-shrink-0">
             <CategoryIcon category={shareCat} steamAppId={shareSteamId} size={17} />
           </div>
         {/if}
@@ -805,7 +1011,7 @@
     {#if item.body}
       {@render richText(item.body)}
     {/if}
-    <div class="mt-1.5 w-full max-w-[400px] rounded-[6px] bg-panel px-3 py-2 space-y-2">
+    <div class="mt-1.5 w-full max-w-[400px] rounded-none bg-panel px-3 py-2 space-y-2">
       <div class="flex items-center gap-3 min-w-0">
         <div class="flex-shrink-0 {fRisk.level === 'blocked' ? 'text-rose-400' : fRisk.level === 'warning' ? 'text-amber-400' : 'text-accent'}">
           {#if fRisk.level === 'blocked'}
@@ -843,7 +1049,7 @@
               type="button"
               onclick={() => (dl.status === 'paused' ? downloadsStore.resume(dl.downloadId) : downloadsStore.pause(dl.downloadId))}
               title={dl.status === 'paused' ? 'Продолжить' : 'Пауза'}
-              class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              class="h-7 w-7 rounded-none bg-white/[0.06] hover:bg-white/[0.12] text-white/75 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               {#if dl.status === 'paused'}
                 <Play size={13} weight="fill" />
@@ -855,7 +1061,7 @@
               type="button"
               onclick={() => downloadsStore.cancel(dl.downloadId)}
               title="Отменить"
-              class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
+              class="h-7 w-7 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-300 flex items-center justify-center transition-colors cursor-pointer"
             >
               <X size={13} />
             </button>
@@ -863,7 +1069,7 @@
             <button
               type="button"
               onclick={() => revealSavedFile(fStatus.localPath!)}
-              class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.12] text-[11.5px] font-medium text-white/85 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <FolderOpen size={13} />
               <span>Показать в папке</span>
@@ -872,7 +1078,7 @@
             <button
               type="button"
               onclick={() => initiateFileDownload(fAtt)}
-              class="h-7 px-2.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              class="h-7 px-2.5 rounded-none bg-white text-canvas hover:bg-white/90 text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <DownloadSimple size={13} weight="bold" />
               <span>Скачать</span>
@@ -883,7 +1089,7 @@
 
       {#if isActiveDl && dl}
         <div class="space-y-1">
-          <div class="h-[3px] w-full rounded-[2px] bg-white/[0.08] overflow-hidden">
+          <div class="h-[3px] w-full rounded-none bg-white/[0.08] overflow-hidden">
             <div
               class="h-full transition-all duration-150 {dl.status === 'paused' ? 'bg-white/35' : 'bg-accent'}"
               style="width: {dlPct}%"
@@ -918,12 +1124,12 @@
       <button
         type="button"
         onclick={() => openImage(att.hash)}
-        class="mt-1 block rounded-[6px] overflow-hidden max-w-[360px] cursor-pointer"
+        class="mt-1 block rounded-none overflow-hidden max-w-[360px] cursor-pointer"
       >
         <img src={url} alt={att.name || 'Фото'} class="max-h-[300px] max-w-full object-contain bg-panel" />
       </button>
     {:else}
-      <div class="mt-1 inline-block px-3 py-3 rounded-[6px] bg-white/[0.035] text-[11.5px] text-white/35">
+      <div class="mt-1 inline-block px-3 py-3 rounded-none bg-white/[0.035] text-[11.5px] text-white/35">
         Загрузка…
       </div>
     {/if}
@@ -966,12 +1172,160 @@
   }}
 >
   {#if isDragOver}
-    <div class="absolute inset-2 z-40 rounded-[6px] border border-dashed border-accent/55 bg-canvas/95 flex flex-col items-center justify-center gap-1.5 pointer-events-none select-none">
+    <div class="absolute inset-2 z-40 rounded-none border border-dashed border-accent/55 bg-canvas/95 flex flex-col items-center justify-center gap-1.5 pointer-events-none select-none">
       <Paperclip size={24} class="text-accent" />
       <span class="text-[13px] font-medium text-white">Отпустите файл, чтобы прикрепить</span>
     </div>
   {/if}
   <div class="chat-pattern-bg" aria-hidden="true"></div>
+
+  {#if searchOpen}
+    <div class="relative z-20 flex-shrink-0 border-b border-white/[0.06] bg-panel/95 px-4 py-2 space-y-1.5">
+      <div class="flex items-center gap-2">
+        <MagnifyingGlass size={13} class="text-white/40 flex-shrink-0" />
+        <input
+          bind:this={searchInputEl}
+          type="text"
+          value={searchQuery}
+          oninput={(e) => scheduleSearch((e.currentTarget as HTMLInputElement).value)}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              stepSearchResult(e.shiftKey ? -1 : 1);
+            }
+          }}
+          placeholder="Поиск по сообщениям…"
+          class="flex-1 min-w-0 bg-transparent text-xs text-white placeholder:text-white/30 focus:outline-none"
+        />
+        {#if searchQuery.trim()}
+          <span class="text-[10.5px] font-mono tabular-nums text-white/45 flex-shrink-0">
+            {isSearching ? '…' : searchResults.length > 0 ? `${searchIdx + 1} / ${searchResults.length}` : '0'}
+          </span>
+          {#if searchResults.length > 1}
+            <button
+              type="button"
+              onclick={() => stepSearchResult(-1)}
+              aria-label="Предыдущий результат"
+              class="p-1 rounded-none text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+            >
+              <CaretUp size={12} />
+            </button>
+            <button
+              type="button"
+              onclick={() => stepSearchResult(1)}
+              aria-label="Следующий результат"
+              class="p-1 rounded-none text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+            >
+              <CaretDown size={12} />
+            </button>
+          {/if}
+        {/if}
+        <button
+          type="button"
+          onclick={() => {
+            searchOpen = false;
+            searchQuery = '';
+            searchResults = [];
+          }}
+          aria-label="Закрыть поиск"
+          class="p-1 rounded-none text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+        >
+          <X size={13} />
+        </button>
+      </div>
+      {#if searchResults.length > 0}
+        <div class="max-h-40 overflow-y-auto custom-scrollbar -mx-2 px-1 space-y-0.5">
+          {#each searchResults.slice(0, 12) as hit, i (hit.msgId)}
+            <button
+              type="button"
+              onclick={() => {
+                searchIdx = i;
+                void jumpToMessage(hit.msgId, hit.timestamp);
+              }}
+              class="w-full px-2 py-1 rounded-none text-left flex items-center justify-between gap-2 text-[11.5px] transition-colors cursor-pointer {i === searchIdx
+                ? 'bg-white/[0.09] text-white'
+                : 'text-white/65 hover:bg-white/[0.05] hover:text-white'}"
+            >
+              <span class="truncate flex-1">
+                <span class="font-medium text-white/85 mr-1.5">{hit.senderName}:</span>
+                <span class="text-white/60">{hit.body || (hit.kind === 'image' ? '[фото]' : '[файл]')}</span>
+              </span>
+              <span class="text-[10px] font-mono text-white/35 tabular-nums flex-shrink-0">
+                {formatTime(hit.timestamp)}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if mode === 'room' && communityStore.pinnedMessages.length > 0}
+    {@const topPin = communityStore.pinnedMessages[0]}
+    <div class="relative z-10 flex-shrink-0 h-9 border-b border-white/[0.06] bg-panel/75 px-4 flex items-center justify-between gap-2">
+      <button
+        type="button"
+        onclick={() => void jumpToMessage(topPin.msgId, topPin.timestamp)}
+        class="flex-1 min-w-0 flex items-center gap-2 text-left text-[11.5px] cursor-pointer"
+      >
+        <PushPinSimple size={12} weight="fill" class="text-accent flex-shrink-0" />
+        <span class="font-medium text-white/80 flex-shrink-0">{topPin.senderNick}:</span>
+        <span class="truncate text-white/55">{topPin.body || (topPin.kind === 'image' ? '[фото]' : '[файл]')}</span>
+      </button>
+      <div class="flex items-center gap-1 flex-shrink-0">
+        {#if communityStore.pinnedMessages.length > 1}
+          <button
+            type="button"
+            onclick={() => (pinsDropdownOpen = !pinsDropdownOpen)}
+            class="h-6 px-2 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[10.5px] font-mono tabular-nums text-white/65 hover:text-white cursor-pointer"
+          >
+            {communityStore.pinnedMessages.length}
+          </button>
+        {/if}
+        {#if isRoomOwner || canModerate}
+          <button
+            type="button"
+            onclick={() => void AppAPI.SetRoomMessagePinned(targetId, topPin.msgId, false)}
+            title="Открепить сообщение"
+            aria-label="Открепить сообщение"
+            class="p-1 rounded-none text-white/40 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+          >
+            <X size={12} />
+          </button>
+        {/if}
+      </div>
+      {#if pinsDropdownOpen}
+        <div class="absolute right-4 top-full w-80 max-w-[90%] rounded-none bg-[#14171f] border border-white/10 p-1 z-30 space-y-0.5">
+          {#each communityStore.pinnedMessages as pin (pin.msgId)}
+            <div class="flex items-center gap-1 px-2 py-1.5 rounded-none hover:bg-white/[0.06]">
+              <button
+                type="button"
+                onclick={() => {
+                  pinsDropdownOpen = false;
+                  void jumpToMessage(pin.msgId, pin.timestamp);
+                }}
+                class="flex-1 min-w-0 text-left text-[11.5px] cursor-pointer"
+              >
+                <span class="font-medium text-white/85 mr-1">{pin.senderNick}:</span>
+                <span class="text-white/55 truncate block">{pin.body || (pin.kind === 'image' ? '[фото]' : '[файл]')}</span>
+              </button>
+              {#if isRoomOwner || canModerate}
+                <button
+                  type="button"
+                  onclick={() => void AppAPI.SetRoomMessagePinned(targetId, pin.msgId, false)}
+                  aria-label="Открепить"
+                  class="p-1 text-white/35 hover:text-rose-300 cursor-pointer flex-shrink-0"
+                >
+                  <X size={11} />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <!-- Open, Box-Free Message Stream (unified for Room & DM) -->
   <div
     bind:this={listEl}
@@ -984,7 +1338,7 @@
           type="button"
           disabled={isLoadingOlder}
           onclick={loadOlder}
-          class="h-6 px-3 rounded-[5px] text-[11px] text-white/40 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer disabled:opacity-40"
+          class="h-6 px-3 rounded-none text-[11px] text-white/40 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer disabled:opacity-40"
         >
           {isLoadingOlder ? 'Загрузка…' : 'Показать ранние'}
         </button>
@@ -1039,7 +1393,7 @@
           >
             <!-- Floating Hover Actions -->
             <div
-              class="absolute right-5 {i === 0 ? 'top-0.5' : '-top-3'} opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-100 z-10 flex items-center bg-elevated rounded-[6px] p-0.5"
+              class="absolute right-5 {i === 0 ? 'top-0.5' : '-top-3'} opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-100 z-10 flex items-center bg-elevated rounded-none p-0.5"
             >
               <button
                 type="button"
@@ -1060,7 +1414,7 @@
                 }}
                 title="Ответить"
                 aria-label="Ответить"
-                class="p-1 rounded-[4px] text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                class="p-1 rounded-none text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               >
                 <ArrowBendUpLeft size={13} />
               </button>
@@ -1070,7 +1424,7 @@
                   onclick={() => copyMessageText(item.msgId, item.body)}
                   title="Копировать"
                   aria-label="Копировать"
-                  class="p-1 rounded-[4px] transition-colors cursor-pointer {copiedMsgId === item.msgId
+                  class="p-1 rounded-none transition-colors cursor-pointer {copiedMsgId === item.msgId
                     ? 'text-accent'
                     : 'text-white/50 hover:text-white hover:bg-white/[0.08]'}"
                 >
@@ -1081,6 +1435,31 @@
                   {/if}
                 </button>
               {/if}
+              {#if canEditMessage(item)}
+                <button
+                  type="button"
+                  onclick={() => startEditMessage(item)}
+                  title="Редактировать"
+                  aria-label="Редактировать"
+                  class="p-1 rounded-none text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <PencilSimple size={13} />
+                </button>
+              {/if}
+              {#if mode === 'room' && (isRoomOwner || canModerate)}
+                {@const pinnedNow = isMessagePinned(item.msgId)}
+                <button
+                  type="button"
+                  onclick={() => void togglePinMessage(item)}
+                  title={pinnedNow ? 'Открепить сообщение' : 'Закрепить сообщение'}
+                  aria-label={pinnedNow ? 'Открепить сообщение' : 'Закрепить сообщение'}
+                  class="p-1 rounded-none transition-colors cursor-pointer {pinnedNow
+                    ? 'text-accent hover:bg-white/[0.08]'
+                    : 'text-white/50 hover:text-white hover:bg-white/[0.08]'}"
+                >
+                  <PushPinSimple size={13} weight={pinnedNow ? 'fill' : 'regular'} />
+                </button>
+              {/if}
               {#if canDeleteMessage(item)}
                 {@const confirmingDel = confirmDeleteMsgId === item.msgId}
                 <button
@@ -1088,7 +1467,7 @@
                   onclick={() => handleDeleteMessage(item.msgId)}
                   title={confirmingDel ? 'Нажмите ещё раз для удаления' : 'Удалить сообщение'}
                   aria-label="Удалить сообщение"
-                  class="p-1 rounded-[4px] flex items-center gap-1 transition-colors cursor-pointer {confirmingDel
+                  class="p-1 rounded-none flex items-center gap-1 transition-colors cursor-pointer {confirmingDel
                     ? 'bg-rose-500/20 text-rose-300 px-1.5 text-[10.5px]'
                     : 'text-white/50 hover:text-rose-300 hover:bg-rose-500/15'}"
                 >
@@ -1121,7 +1500,7 @@
                     type="button"
                     onclick={() => onOpenDM?.(item.senderPeerId)}
                     title="Написать {item.senderName}"
-                    class="w-8 h-8 rounded-full flex-shrink-0 mt-0.5 overflow-hidden flex items-center justify-center select-none cursor-pointer transition-opacity hover:opacity-85"
+                    class="w-8 h-8 squircle flex-shrink-0 mt-0.5 overflow-hidden flex items-center justify-center select-none cursor-pointer transition-opacity hover:opacity-85"
                     style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
                   >
                     {#if avatarUrl}
@@ -1132,7 +1511,7 @@
                   </button>
                 {:else}
                   <div
-                    class="w-8 h-8 rounded-full flex-shrink-0 mt-0.5 overflow-hidden flex items-center justify-center select-none"
+                    class="w-8 h-8 squircle flex-shrink-0 mt-0.5 overflow-hidden flex items-center justify-center select-none"
                     style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
                   >
                     {#if avatarUrl}
@@ -1175,6 +1554,9 @@
                     >
                       {formatTime(item.timestamp)}
                     </span>
+                    {#if item.editedAt && item.editedAt > 0}
+                      <span class="text-[10px] text-white/30">изм.</span>
+                    {/if}
 
                     {#if mode === 'dm' && item.isSelf}
                       {@render dmStatusIcon(item.deliveryStatus)}
@@ -1216,7 +1598,7 @@
       type="button"
       onclick={scrollToBottom}
       aria-label="Вниз к последним сообщениям"
-      class="absolute right-5 bottom-[72px] z-20 h-8 px-2.5 rounded-[6px] bg-elevated text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+      class="absolute right-5 bottom-[72px] z-20 h-8 px-2.5 rounded-none bg-elevated text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
     >
       <ArrowDown size={13} weight="bold" />
       {#if unseenCount > 0}
@@ -1228,7 +1610,7 @@
   {/if}
 
   {#if errorMsg}
-    <div class="relative z-[1] mx-5 mb-2 px-3 py-1.5 rounded-[6px] bg-rose-500/10 text-[11.5px] text-rose-300 flex items-center justify-between gap-2">
+    <div class="relative z-[1] mx-5 mb-2 px-3 py-1.5 rounded-none bg-rose-500/10 text-[11.5px] text-rose-300 flex items-center justify-between gap-2">
       <span class="truncate">{errorMsg}</span>
       <button type="button" onclick={() => (errorMsg = '')} class="text-rose-300/70 hover:text-rose-300 cursor-pointer">
         <X size={12} />
@@ -1240,7 +1622,7 @@
   <div bind:this={emojiWrapEl} class="relative z-10 bg-canvas flex-shrink-0 border-t border-white/[0.06]">
     {#if emojiOpen}
       <div
-        class="absolute left-5 bottom-full mb-2 z-30 w-[356px] rounded-[6px] bg-elevated p-2 select-none"
+        class="absolute left-5 bottom-full mb-2 z-30 w-[356px] rounded-none bg-elevated p-2 select-none"
         role="dialog"
         aria-label="Стикеры и эмодзи"
       >
@@ -1249,7 +1631,7 @@
             <button
               type="button"
               onclick={() => (emojiCategory = tab.id)}
-              class="px-2 py-1 rounded-[5px] text-[11px] font-medium whitespace-nowrap transition-colors duration-100 cursor-pointer {emojiCategory === tab.id
+              class="px-2 py-1 rounded-none text-[11px] font-medium whitespace-nowrap transition-colors duration-100 cursor-pointer {emojiCategory === tab.id
                 ? 'bg-white/[0.09] text-white'
                 : 'text-white/45 hover:text-white/80'}"
             >
@@ -1263,7 +1645,7 @@
               <button
                 type="button"
                 onclick={() => insertEmoji(emoji, false)}
-                class="h-8 w-8 rounded-[6px] hover:bg-white/[0.08] text-[18px] flex items-center justify-center transition-colors duration-100 cursor-pointer"
+                class="h-8 w-8 rounded-none hover:bg-white/[0.08] text-[18px] flex items-center justify-center transition-colors duration-100 cursor-pointer"
                 style={EMOJI_FONT_STYLE}
               >
                 {emoji}
@@ -1286,7 +1668,7 @@
                 }}
                 title="{item.label} ({item.code})"
                 aria-label={item.label}
-                class="h-11 rounded-[6px] hover:bg-white/[0.08] flex items-center justify-center transition-colors duration-100 cursor-pointer"
+                class="h-11 rounded-none hover:bg-white/[0.08] flex items-center justify-center transition-colors duration-100 cursor-pointer"
               >
                 <RetroSticker
                   sticker={item}
@@ -1300,7 +1682,23 @@
       </div>
     {/if}
 
-    {#if replyTo}
+    {#if editingMsg}
+      <div class="px-5 pt-2 flex items-center justify-between gap-2 text-[11.5px] text-white/60">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <PencilSimple size={11} class="text-accent flex-shrink-0" />
+          <span class="text-white/85 font-medium flex-shrink-0">Редактирование</span>
+          <span class="truncate text-white/40">{editingMsg.body}</span>
+        </div>
+        <button
+          type="button"
+          onclick={cancelEdit}
+          aria-label="Отменить редактирование"
+          class="text-white/40 hover:text-white p-0.5 transition-colors cursor-pointer flex-shrink-0"
+        >
+          <X size={13} />
+        </button>
+      </div>
+    {:else if replyTo}
       <div class="px-5 pt-2 flex items-center justify-between gap-2 text-[11.5px] text-white/50">
         <div class="flex items-center gap-1.5 min-w-0">
           <ArrowBendUpLeft size={11} class="text-accent/70 flex-shrink-0" />
@@ -1356,7 +1754,7 @@
             {#if isSending && communityStore.chatFileIndexing}
               {@const idx = communityStore.chatFileIndexing}
               <div class="space-y-1 pt-0.5">
-                <div class="h-[3px] w-full rounded-[2px] bg-white/[0.08] overflow-hidden">
+                <div class="h-[3px] w-full rounded-none bg-white/[0.08] overflow-hidden">
                   <div class="h-full bg-accent transition-all duration-150" style="width: {Math.min(100, idx.percent)}%"></div>
                 </div>
                 <div class="text-[10.5px] font-mono text-white/45 tabular-nums">
@@ -1369,13 +1767,30 @@
       </div>
     {/if}
 
+    {#if mode === 'dm' && isBlocked}
+      <div class="h-[53px] px-5 flex items-center justify-between gap-3 text-xs text-white/55">
+        <div class="flex items-center gap-2 min-w-0">
+          <Prohibit size={14} class="text-rose-400 flex-shrink-0" />
+          <span class="truncate">Пользователь заблокирован</span>
+        </div>
+        {#if onUnblock}
+          <button
+            type="button"
+            onclick={onUnblock}
+            class="h-7 px-3 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-[11.5px] font-medium cursor-pointer flex-shrink-0"
+          >
+            Разблокировать
+          </button>
+        {/if}
+      </div>
+    {:else}
     <div class="min-h-[52px] px-3.5 py-2.5 flex items-end gap-1">
       <button
         type="button"
         onclick={pickChatFile}
         title="Прикрепить файл"
         aria-label="Прикрепить файл"
-        class="h-8 w-8 rounded-[6px] hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {pendingFile ? 'bg-white/[0.08] text-accent' : ''}"
+        class="h-8 w-8 rounded-none hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {pendingFile ? 'bg-white/[0.08] text-accent' : ''}"
       >
         <Paperclip size={17} />
       </button>
@@ -1385,7 +1800,7 @@
         onclick={pickAndSendImage}
         title="Изображение (до 4 МБ)"
         aria-label="Отправить изображение"
-        class="h-8 w-8 rounded-[6px] hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer"
+        class="h-8 w-8 rounded-none hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer"
       >
         <ImageIcon size={17} />
       </button>
@@ -1395,7 +1810,7 @@
         onclick={() => (emojiOpen = !emojiOpen)}
         title="Стикеры и эмодзи"
         aria-label="Открыть панель стикеров"
-        class="h-8 w-8 rounded-[6px] flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {emojiOpen
+        class="h-8 w-8 rounded-none flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {emojiOpen
           ? 'bg-white/[0.08] text-white'
           : 'hover:bg-white/[0.06] text-white/45 hover:text-white'}"
       >
@@ -1406,7 +1821,7 @@
         bind:this={textareaEl}
         bind:value={draft}
         rows="1"
-        placeholder={mode === 'room' && roomTitle ? `Написать в #${roomTitle}` : 'Сообщение…'}
+        placeholder={editingMsg ? 'Измените текст сообщения…' : mode === 'room' && roomTitle ? `Написать в #${roomTitle}` : 'Сообщение…'}
         onkeydown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
@@ -1422,11 +1837,12 @@
         disabled={isSending || (!draft.trim() && !(pendingFile && pendingFile.info.canSend))}
         onclick={send}
         aria-label="Отправить"
-        class="h-8 w-8 rounded-[6px] text-accent hover:bg-white/[0.06] flex items-center justify-center flex-shrink-0 disabled:text-white/20 disabled:hover:bg-transparent transition-colors cursor-pointer"
+        class="h-8 w-8 rounded-none text-accent hover:bg-white/[0.06] flex items-center justify-center flex-shrink-0 disabled:text-white/20 disabled:hover:bg-transparent transition-colors cursor-pointer"
       >
         <PaperPlaneRight size={16} weight="fill" />
       </button>
     </div>
+    {/if}
   </div>
 </div>
 
@@ -1441,7 +1857,7 @@
     }}
   >
     <div
-      class="w-full max-w-[420px] rounded-[8px] bg-elevated p-5 space-y-4"
+      class="w-full max-w-[420px] rounded-none bg-elevated p-5 space-y-4"
       role="dialog"
       aria-modal="true"
       aria-label="Проверка файла"
@@ -1481,14 +1897,14 @@
         <button
           type="button"
           onclick={() => (warningDownloadAtt = null)}
-          class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
+          class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
         >
           Отмена
         </button>
         <button
           type="button"
           onclick={() => confirmFileDownload(wAtt.fileId)}
-          class="h-8 px-3.5 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer"
+          class="h-8 px-3.5 rounded-none bg-white text-canvas hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer"
         >
           Скачать
         </button>
@@ -1509,10 +1925,10 @@
       type="button"
       onclick={() => (lightboxUrl = '')}
       aria-label="Закрыть просмотр"
-      class="absolute top-5 right-5 p-2 rounded-[6px] bg-white/[0.10] text-white/80 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
+      class="absolute top-5 right-5 p-2 rounded-none bg-white/[0.10] text-white/80 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
     >
       <X size={20} />
     </button>
-    <img src={lightboxUrl} alt="Просмотр" class="max-h-full max-w-full object-contain rounded-[6px]" />
+    <img src={lightboxUrl} alt="Просмотр" class="max-h-full max-w-full object-contain rounded-none" />
   </div>
 {/if}

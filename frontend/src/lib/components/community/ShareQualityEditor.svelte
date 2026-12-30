@@ -52,7 +52,7 @@
   }
 </script>
 
-<div class="rounded-[8px] bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
+<div class="rounded-none bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
   {#if mode === 'switch'}
     <p class="text-xs text-white/70 leading-relaxed">
       Проверенные части сохранятся. Голосовать можно только в комнате, подтвердившей хотя бы 80%
@@ -64,7 +64,7 @@
         <button
           type="button"
           data-nav-item
-          class="p-1.5 rounded-[6px] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer {stars >= n
+          class="p-1.5 rounded-none hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer {stars >= n
             ? 'text-amber-400'
             : 'text-white/30 hover:text-amber-400/80'}"
           aria-label={`${n} из 5`}
@@ -84,14 +84,14 @@
           data-nav-item
           aria-pressed={active}
           onclick={() => toggleTag(tag, i)}
-          class="h-7 px-2.5 rounded-[6px] text-[11.5px] inline-flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer {active
+          class="h-7 px-2.5 rounded-none text-[11.5px] inline-flex items-center gap-1.5 border transition-colors duration-150 cursor-pointer {active
             ? neg
               ? 'bg-white/[0.09] border-rose-400/70 text-white font-medium'
               : 'bg-white/[0.09] border-emerald-400/70 text-white font-medium'
             : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06] text-white/70 hover:text-white'}"
         >
           <span
-            class="w-1.5 h-1.5 rounded-full shrink-0 {neg ? 'bg-rose-400' : 'bg-emerald-400'}"
+            class="w-1.5 h-1.5 rounded-none shrink-0 {neg ? 'bg-rose-400' : 'bg-emerald-400'}"
             aria-hidden="true"
           ></span>
           <span>{formatTraitLabel(tag)}</span>
@@ -108,7 +108,7 @@
       placeholder={mode === 'report'
         ? 'Опишите нарушение и причину обращения'
         : 'Напишите о раздаче'}
-      class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
+      class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] border border-white/[0.06] focus:border-white/20 text-xs text-white placeholder:text-white/30 focus:outline-none transition-colors duration-150 resize-y"
     ></textarea>
   {/if}
   <div class="flex items-center gap-2">
@@ -117,7 +117,7 @@
       data-nav-item
       disabled={submitDisabled}
       onclick={onSubmit}
-      class="h-8 px-3.5 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
+      class="h-8 px-3.5 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-45 disabled:cursor-default transition-colors duration-150 cursor-pointer"
     >
       {submitLabel}
     </button>
@@ -125,7 +125,7 @@
       type="button"
       data-nav-item
       onclick={onCancel}
-      class="h-8 px-3 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
+      class="h-8 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
     >
       Отмена
     </button>

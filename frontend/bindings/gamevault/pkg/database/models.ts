@@ -16,6 +16,7 @@ export class CommunityDMConversation {
     "lastTimestamp": number;
     "lastKind": string;
     "unreadCount": number;
+    "isBlocked": boolean;
 
     /** Creates a new CommunityDMConversation instance. */
     constructor($$source: Partial<CommunityDMConversation> = {}) {
@@ -39,6 +40,9 @@ export class CommunityDMConversation {
         }
         if (!("unreadCount" in $$source)) {
             this["unreadCount"] = 0;
+        }
+        if (!("isBlocked" in $$source)) {
+            this["isBlocked"] = false;
         }
 
         Object.assign(this, $$source);
@@ -82,6 +86,7 @@ export class CommunityDMRecord {
      * "pending" | "sent" | "delivered" | "read"
      */
     "deliveryStatus": string;
+    "editedAt"?: number;
 
     /** Creates a new CommunityDMRecord instance. */
     constructor($$source: Partial<CommunityDMRecord> = {}) {
@@ -138,6 +143,7 @@ export class CommunityMessageRecord {
     "replyToMsgId"?: string;
     "attachmentJson"?: string;
     "createdAt": number;
+    "editedAt"?: number;
 
     /** Creates a new CommunityMessageRecord instance. */
     constructor($$source: Partial<CommunityMessageRecord> = {}) {
@@ -205,10 +211,12 @@ export class DownloadRecord {
     "currentPart"?: number;
     "totalParts"?: number;
     "isP2p": boolean;
+    "isDirectory": boolean;
     "communityRoomId"?: string;
     "communityShareId"?: string;
     "communityManifestHash"?: string;
     "contentCategory"?: string;
+    "selectedFilesJson"?: string;
     "createdAt": number;
     "updatedAt": number;
 
@@ -249,6 +257,9 @@ export class DownloadRecord {
         }
         if (!("isP2p" in $$source)) {
             this["isP2p"] = false;
+        }
+        if (!("isDirectory" in $$source)) {
+            this["isDirectory"] = false;
         }
         if (!("createdAt" in $$source)) {
             this["createdAt"] = 0;

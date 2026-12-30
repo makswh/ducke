@@ -889,6 +889,108 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 	return &dto, nil
 }
 
+// CheckShareLocalChanges quickly compares file paths and sizes in an owned share's local folder against its manifest.
+func (s *CommunityService) CheckShareLocalChanges(shareID string) (*ShareFolderDiffDTO, error) {
+	rec, err := s.db.GetCommunityShare(shareID)
+	if err != nil || rec == nil {
+		return nil, errors.New("раздача не найдена")
+	}
+	if rec.OwnerPeerID != s.id.PeerID {
+		return nil, errors.New("только владелец может проверять изменения локальной папки")
+	}
+	var manifest SharedFolderManifest
+	if err := json.Unmarshal([]byte(rec.ManifestJSON), &manifest); err != nil {
+		return nil, errors.New("повреждённый манифест раздачи")
+	}
+	diff := &ShareFolderDiffDTO{
+		PrevFiles: len(manifest.Files),
+		PrevBytes: manifest.TotalBytes,
+	}
+	if rec.LocalPath == "" {
+		diff.MissingFolder = true
+		return diff, nil
+	}
+	info, err := os.Stat(rec.LocalPath)
+	if err != nil || !info.IsDir() {
+		diff.MissingFolder = true
+		return diff, nil
+	}
+	prevMap := make(map[string]int64, len(manifest.Files))
+	for _, fe := range manifest.Files {
+		prevMap[fe.RelPath] = fe.Size
+	}
+	seen := make(map[string]struct{}, len(manifest.Files))
+	_ = filepath.WalkDir(rec.LocalPath, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.Name() == ".ducke.p2p.state" {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(rec.LocalPath, p)
+		if err != nil {
+			return nil
+		}
+		safeRel, err := SanitizeShareRelPath(filepath.ToSlash(rel))
+		if err != nil {
+			return nil
+		}
+		diff.CurrentFiles++
+		diff.CurrentBytes += fi.Size()
+		seen[safeRel] = struct{}{}
+		prevSize, existed := prevMap[safeRel]
+		if !existed {
+			diff.AddedFiles++
+		} else if prevSize != fi.Size() {
+			diff.ModifiedFiles++
+		}
+		return nil
+	})
+	for rel := range prevMap {
+		if _, ok := seen[rel]; !ok {
+			diff.RemovedFiles++
+		}
+	}
+	diff.HasChanges = diff.AddedFiles > 0 || diff.RemovedFiles > 0 || diff.ModifiedFiles > 0
+	return diff, nil
+}
+
+// ReindexSharedFolder starts a background re-indexing job for an owned share while keeping its ShareID and metadata.
+func (s *CommunityService) ReindexSharedFolder(roomID, shareID string, postInChat bool) (IndexTaskDTO, error) {
+	rec, err := s.db.GetCommunityShare(shareID)
+	if err != nil || rec == nil || rec.RoomID != roomID {
+		return IndexTaskDTO{}, errors.New("раздача не найдена")
+	}
+	if rec.OwnerPeerID != s.id.PeerID {
+		return IndexTaskDTO{}, errors.New("только владелец может переиндексировать раздачу")
+	}
+	if rec.LocalPath == "" {
+		return IndexTaskDTO{}, errors.New("локальная папка раздачи не указана")
+	}
+	if info, err := os.Stat(rec.LocalPath); err != nil || !info.IsDir() {
+		return IndexTaskDTO{}, errors.New("локальная папка раздачи недоступна")
+	}
+	var manifest SharedFolderManifest
+	_ = json.Unmarshal([]byte(rec.ManifestJSON), &manifest)
+	return s.StartIndexAndPublishFolder(CreateShareRequest{
+		ReplaceShareID: shareID,
+		RoomID:         roomID,
+		LocalPath:      rec.LocalPath,
+		Title:          rec.Title,
+		Description:    rec.Description,
+		Version:        rec.Version,
+		Tags:           rec.Tags,
+		Category:       manifest.Category,
+		Meta:           manifest.Meta,
+		SteamAppID:     rec.SteamAppID,
+		PostInChat:     postInChat,
+	})
+}
+
 // UpdateSharedFolder updates editable metadata of an owned share and re-broadcasts.
 func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO, error) {
 	rec, err := s.db.GetCommunityShare(req.ShareID)
@@ -1639,7 +1741,7 @@ func (s *CommunityService) FetchFullManifest(ctx context.Context, roomID, shareI
 	}
 	idleTimer := time.NewTimer(20 * time.Second)
 	defer idleTimer.Stop()
-	retryTimer := time.NewTimer(10 * time.Second)
+	retryTimer := time.NewTimer(3 * time.Second)
 	defer retryTimer.Stop()
 	maxTimer := time.NewTimer(120 * time.Second)
 	defer maxTimer.Stop()
@@ -1655,7 +1757,7 @@ func (s *CommunityService) FetchFullManifest(ctx context.Context, roomID, shareI
 			resetTimer(retryTimer, 12*time.Second)
 		case <-retryTimer.C:
 			sendReq()
-			resetTimer(retryTimer, 10*time.Second)
+			resetTimer(retryTimer, 3*time.Second)
 		case <-idleTimer.C:
 			return nil, errors.New("таймаут получения манифеста от сидеров")
 		case <-maxTimer.C:

@@ -14,7 +14,9 @@
     Copy,
     Check,
     Gear,
-    SidebarSimple
+    SidebarSimple,
+    BellSlash,
+    Prohibit
   } from 'phosphor-svelte';
   import { communityStore } from '../../stores/community.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -289,20 +291,17 @@
   {@const pinned = pinnedRoomSet.has(room.roomId)}
   {@const hasUnread = room.unreadCount > 0}
   <div class="group relative">
-    {#if active}
-      <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-4 bg-accent rounded-r-full z-10"></span>
-    {/if}
     <button
       type="button"
       onclick={() => onSelectRoom(room.roomId)}
       title={room.title}
-      class="w-full h-9 pl-2 pr-2 rounded-[6px] text-left flex items-center gap-2 transition-colors duration-150 cursor-pointer {active
-        ? 'bg-white/[0.08] text-white'
+      class="w-full h-10 px-3.5 rounded-none text-left flex items-center gap-2.5 transition-colors duration-150 cursor-pointer {active
+        ? 'bg-white/[0.10] text-white'
         : 'text-white/65 hover:bg-white/[0.04] hover:text-white/95'}"
     >
       <div
-        class="w-[26px] h-[26px] rounded-[5px] flex-shrink-0 flex items-center justify-center transition-colors {active
-          ? 'bg-white/[0.09] text-accent'
+        class="w-[26px] h-[26px] squircle flex-shrink-0 flex items-center justify-center transition-colors {active
+          ? 'bg-white/[0.10] text-accent'
           : 'bg-white/[0.04] text-white/40 group-hover:text-white/70'}"
       >
         {#if room.isPublic}
@@ -320,11 +319,14 @@
         {room.title}
       </span>
 
+      {#if room.notifyMode === 'muted'}
+        <BellSlash size={11} class="text-white/25 flex-shrink-0 group-hover:opacity-0 transition-opacity" />
+      {/if}
       {#if pinned}
         <PushPinSimple size={10} weight="fill" class="text-white/30 flex-shrink-0 group-hover:opacity-0 transition-opacity" />
       {/if}
       {#if hasUnread}
-        <span class="min-w-[17px] text-center px-1 rounded-full bg-accent text-accent-fg text-[10px] font-semibold tabular-nums leading-[16px] flex-shrink-0 group-hover:opacity-0 transition-opacity">
+        <span class="min-w-[18px] text-center px-1 rounded-none bg-accent text-accent-fg font-mono text-[10px] font-semibold tabular-nums leading-[16px] flex-shrink-0 group-hover:opacity-0 transition-opacity">
           {room.unreadCount > 99 ? '99+' : room.unreadCount}
         </span>
       {:else if room.onlineCount > 0}
@@ -339,9 +341,9 @@
       onclick={(e) => togglePinRoom(room.roomId, e)}
       title={pinned ? 'Открепить' : 'Закрепить'}
       aria-label={pinned ? 'Открепить комнату' : 'Закрепить комнату'}
-      class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[4px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer {pinned
-        ? 'text-accent hover:bg-white/[0.08]'
-        : 'text-white/35 hover:text-white hover:bg-white/[0.08]'}"
+      class="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-none flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer {pinned
+        ? 'text-accent hover:bg-white/[0.10]'
+        : 'text-white/35 hover:text-white hover:bg-white/[0.10]'}"
     >
       <PushPinSimple size={11} weight={pinned ? 'fill' : 'regular'} />
     </button>
@@ -361,25 +363,22 @@
   {@const preview = conv.lastKind === 'image' ? '[фото]' : conv.lastKind === 'file' ? '[файл]' : conv.lastMessage || ''}
   {@const timeStr = formatCompactTime(conv.lastTimestamp)}
   <div class="group relative">
-    {#if active}
-      <span class="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-4 bg-accent rounded-r-full z-10"></span>
-    {/if}
     <button
       type="button"
       onclick={() => onSelectDM(conv.peerId)}
-      class="w-full pl-2 pr-2 py-1.5 rounded-[6px] text-left flex items-center gap-2 transition-colors duration-150 cursor-pointer {active
-        ? 'bg-white/[0.08] text-white'
+      class="w-full px-3.5 py-2 rounded-none text-left flex items-center gap-2.5 transition-colors duration-150 cursor-pointer {active
+        ? 'bg-white/[0.10] text-white'
         : 'text-white/65 hover:bg-white/[0.04] hover:text-white/95'}"
     >
       <div
-        class="w-[28px] h-[28px] rounded-full flex-shrink-0 relative flex items-center justify-center"
+        class="w-[28px] h-[28px] squircle flex-shrink-0 relative flex items-center justify-center"
         style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
       >
         {#if avatarUrl}
           <img
             src={avatarUrl}
             alt={conv.nickname}
-            class="w-full h-full rounded-full object-cover"
+            class="w-full h-full squircle object-cover"
           />
         {:else}
           <span class="text-[10px] font-semibold">
@@ -387,7 +386,7 @@
           </span>
         {/if}
         {#if isOnline}
-          <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent ring-2 ring-canvas"></span>
+          <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent ring-2 ring-panel"></span>
         {/if}
       </div>
 
@@ -396,10 +395,15 @@
           <span
             class="text-[12.5px] truncate leading-tight {active || hasUnread
               ? 'font-semibold text-white'
-              : 'font-medium'}"
+              : conv.isBlocked
+                ? 'font-medium text-white/40'
+                : 'font-medium'}"
           >
             {conv.nickname || conv.peerId.slice(0, 8)}
           </span>
+          {#if conv.isBlocked}
+            <Prohibit size={11} class="text-rose-400/75 flex-shrink-0" />
+          {/if}
           {#if pinned || timeStr}
             <div class="flex items-center gap-1 flex-shrink-0 group-hover:opacity-0 transition-opacity">
               {#if pinned}
@@ -419,7 +423,7 @@
               {preview}
             </span>
             {#if hasUnread}
-              <span class="min-w-[16px] text-center px-1 rounded-full bg-accent text-accent-fg text-[10px] font-semibold tabular-nums leading-[15px] flex-shrink-0 group-hover:opacity-0 transition-opacity">
+              <span class="min-w-[18px] text-center px-1 rounded-none bg-accent text-accent-fg font-mono text-[10px] font-semibold tabular-nums leading-[15px] flex-shrink-0 group-hover:opacity-0 transition-opacity">
                 {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
               </span>
             {/if}
@@ -433,35 +437,34 @@
       onclick={(e) => togglePinDm(conv.peerId, e)}
       title={pinned ? 'Открепить' : 'Закрепить'}
       aria-label={pinned ? 'Открепить диалог' : 'Закрепить диалог'}
-      class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[4px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer {pinned
-        ? 'text-accent hover:bg-white/[0.08]'
-        : 'text-white/35 hover:text-white hover:bg-white/[0.08]'}"
+      class="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-none flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer {pinned
+        ? 'text-accent hover:bg-white/[0.10]'
+        : 'text-white/35 hover:text-white hover:bg-white/[0.10]'}"
     >
       <PushPinSimple size={11} weight={pinned ? 'fill' : 'regular'} />
     </button>
   </div>
 {/snippet}
 
-<aside class="relative z-20 {isCollapsed ? 'w-[56px]' : 'w-[256px] lg:w-[268px]'} flex-shrink-0 bg-canvas theme-sidebar-surface flex flex-col select-none transition-[width] duration-150">
-  <div class="sidebar-accent-edge" aria-hidden="true"></div>
+<aside class="relative z-20 {isCollapsed ? 'w-[52px]' : 'w-[260px] lg:w-[272px]'} flex-shrink-0 bg-panel border-r border-white/[0.06] theme-sidebar-surface flex flex-col select-none transition-[width] duration-150">
 
   {#if isCollapsed}
     <!-- Compact Icon Rail Header (aligned with 48px main header) -->
-    <div class="flex-shrink-0 h-[48px] border-b border-white/[0.06] flex items-center justify-center">
+    <div class="flex-shrink-0 h-[48px] border-b border-white/[0.06] flex items-stretch">
       <button
         type="button"
         onclick={toggleCollapsed}
         title="Развернуть панель"
         aria-label="Развернуть боковую панель"
         aria-expanded="false"
-        class="w-8 h-8 rounded-[6px] flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
+        class="w-full h-full rounded-none flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
       >
         <SidebarSimple size={16} />
       </button>
     </div>
 
     <!-- Compact Scrollable List -->
-    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-1.5 py-2 flex flex-col items-center gap-1">
+    <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar py-1.5 flex flex-col items-center gap-1">
       {#each orderedAllRooms as room (room.roomId)}
         {@const active =
           roomActionView === null &&
@@ -473,29 +476,22 @@
           onclick={() => onSelectRoom(room.roomId)}
           title={room.onlineCount > 0 ? `${room.title} · ${room.onlineCount}` : room.title}
           aria-label={room.title}
-          class="relative w-9 h-9 rounded-[6px] flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {active
-            ? 'bg-white/[0.09] text-accent'
-            : 'bg-white/[0.04] text-white/45 hover:bg-white/[0.08] hover:text-white'}"
+          class="relative w-[36px] h-[36px] squircle flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {active
+            ? 'bg-white/[0.11] text-accent'
+            : 'bg-transparent text-white/45 hover:bg-white/[0.06] hover:text-white'}"
         >
-          {#if active}
-            <span class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[2px] h-4 bg-accent rounded-r-full"></span>
-          {/if}
           {#if room.isPublic}
             <Globe size={15} weight={active ? 'fill' : 'regular'} />
           {:else}
             <LockSimple size={15} weight={active ? 'fill' : 'regular'} />
           {/if}
           {#if hasUnread}
-            <span class="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-fg text-[9px] font-semibold tabular-nums leading-[14px] text-center">
+            <span class="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-fg font-mono text-[9px] font-semibold tabular-nums leading-[14px] text-center">
               {room.unreadCount > 99 ? '99+' : room.unreadCount}
             </span>
           {/if}
         </button>
       {/each}
-
-      {#if orderedAllRooms.length > 0 && orderedAllDms.length > 0}
-        <div class="w-6 h-px bg-white/[0.08] my-1 flex-shrink-0"></div>
-      {/if}
 
       {#each orderedAllDms as conv (conv.peerId)}
         {@const active =
@@ -512,65 +508,55 @@
           onclick={() => onSelectDM(conv.peerId)}
           title={dmLabel}
           aria-label={dmLabel}
-          class="relative w-9 h-9 rounded-[6px] flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {active
-            ? 'bg-white/[0.08]'
-            : 'hover:bg-white/[0.05]'}"
+          class="relative w-[36px] h-[36px] squircle flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {active
+            ? 'bg-white/[0.11]'
+            : 'hover:bg-white/[0.06]'}"
         >
-          {#if active}
-            <span class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[2px] h-4 bg-accent rounded-r-full"></span>
-          {/if}
           <div
-            class="w-[28px] h-[28px] rounded-full relative flex items-center justify-center"
+            class="w-[26px] h-[26px] squircle relative flex items-center justify-center"
             style={avatarUrl ? '' : `background-color: ${color}20; color: ${color}`}
           >
             {#if avatarUrl}
-              <img src={avatarUrl} alt={dmLabel} class="w-full h-full rounded-full object-cover" />
+              <img src={avatarUrl} alt={dmLabel} class="w-full h-full squircle object-cover" />
             {:else}
               <span class="text-[10px] font-semibold">{peerInitials(dmLabel)}</span>
             {/if}
             {#if isOnline}
-              <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent ring-2 ring-canvas"></span>
+              <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent ring-2 ring-panel"></span>
             {/if}
           </div>
           {#if hasUnread}
-            <span class="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-fg text-[9px] font-semibold tabular-nums leading-[14px] text-center">
+            <span class="absolute top-0.5 right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-accent-fg font-mono text-[9px] font-semibold tabular-nums leading-[14px] text-center">
               {conv.unreadCount > 99 ? '99+' : conv.unreadCount}
             </span>
           {/if}
         </button>
       {/each}
 
-      {#if orderedAllRooms.length > 0 || orderedAllDms.length > 0}
-        <div class="w-6 h-px bg-white/[0.08] my-1 flex-shrink-0"></div>
-      {/if}
-
       <button
         type="button"
         onclick={() => onOpenAction('create')}
         title="Создать комнату"
         aria-label="Создать комнату"
-        class="relative w-9 h-9 rounded-[6px] flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {roomActionView === 'create'
-          ? 'bg-white/[0.10] text-accent'
+        class="relative w-[36px] h-[36px] squircle flex-shrink-0 flex items-center justify-center transition-colors duration-150 cursor-pointer {roomActionView === 'create'
+          ? 'bg-white/[0.11] text-accent'
           : 'text-white/40 hover:text-white hover:bg-white/[0.06]'}"
       >
-        {#if roomActionView === 'create'}
-          <span class="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[2px] h-4 bg-accent rounded-r-full"></span>
-        {/if}
         <Plus size={15} weight="bold" />
       </button>
     </div>
 
     <!-- Compact Bottom Profile Bar (aligned with 53px bottom panels) -->
-    <div class="flex-shrink-0 h-[53px] border-t border-white/[0.06] flex items-center justify-center">
+    <div class="flex-shrink-0 h-[53px] border-t border-white/[0.06] flex items-stretch">
       <button
         type="button"
         onclick={onOpenSettings}
         title="{communityStore.status.nickname || 'Ducke User'} · {statusTooltip}"
         aria-label="Настройки сообщества"
-        class="w-9 h-9 rounded-[6px] hover:bg-white/[0.06] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+        class="w-full h-full rounded-none hover:bg-white/[0.06] flex items-center justify-center transition-colors duration-150 cursor-pointer"
       >
         <div
-          class="w-7 h-7 rounded-full flex-shrink-0 relative flex items-center justify-center"
+          class="w-7 h-7 squircle flex-shrink-0 relative flex items-center justify-center"
           style={communityStore.status.avatarHash && communityStore.mediaCache[communityStore.status.avatarHash]
             ? ''
             : `background-color: ${peerColorForTheme(communityStore.status.peerId, isLight)}20; color: ${peerColorForTheme(communityStore.status.peerId, isLight)}`}
@@ -579,7 +565,7 @@
             <img
               src={communityStore.mediaCache[communityStore.status.avatarHash]}
               alt={communityStore.status.nickname || 'Ducke User'}
-              class="w-full h-full rounded-full object-cover"
+              class="w-full h-full squircle object-cover"
             />
           {:else}
             <span class="text-[10px] font-semibold">
@@ -587,7 +573,7 @@
             </span>
           {/if}
           <span
-            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-canvas {communityStore.status.state === 'connected'
+            class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-panel {communityStore.status.state === 'connected'
               ? 'bg-accent'
               : communityStore.status.state === 'connecting'
                 ? 'bg-amber-400'
@@ -597,118 +583,125 @@
       </button>
     </div>
   {:else}
-    <!-- Compact Pinned Header: Collapse + Search + Actions + Filter Tabs -->
-    <div class="flex-shrink-0 px-2.5 pt-2.5 pb-2 space-y-2 border-b border-white/[0.06]">
-      <div class="flex items-center gap-1">
-        <button
-          type="button"
-          onclick={toggleCollapsed}
-          title="Свернуть панель"
-          aria-label="Свернуть боковую панель"
-          aria-expanded="true"
-          class="w-7 h-8 rounded-[6px] flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer flex-shrink-0"
-        >
-          <SidebarSimple size={15} weight="fill" />
-        </button>
+    <!-- Band 1: Flush 48px Top Bar (Collapse + Search + Actions) -->
+    <div class="flex-shrink-0 h-[48px] border-b border-white/[0.06] flex items-stretch">
+      <button
+        type="button"
+        onclick={toggleCollapsed}
+        title="Свернуть панель"
+        aria-label="Свернуть боковую панель"
+        aria-expanded="true"
+        class="w-10 h-full rounded-none flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer flex-shrink-0"
+      >
+        <SidebarSimple size={15} weight="fill" />
+      </button>
 
-        <div class="flex-1 min-w-0 h-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2.5 flex items-center gap-1.5 transition-colors duration-150">
-          <MagnifyingGlass size={13} class="text-white/35 flex-shrink-0" />
-          <input
-            type="text"
-            bind:value={searchQuery}
-            onkeydown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                e.stopPropagation();
-                searchQuery = '';
-              }
-            }}
-            placeholder="Поиск…"
-            aria-label="Поиск комнат и диалогов"
-            class="flex-1 min-w-0 bg-transparent text-[12px] text-white placeholder:text-white/30 focus:outline-none"
-          />
-          {#if searchQuery}
-            <button
-              type="button"
-              onclick={() => (searchQuery = '')}
-              aria-label="Очистить поиск"
-              class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
-            >
-              <X size={11} />
-            </button>
-          {/if}
-        </div>
-
-        <button
-          type="button"
-          onclick={() => onOpenAction('public')}
-          title="Публичные комнаты"
-          aria-label="Публичные комнаты"
-          class="w-[26px] h-8 rounded-[6px] flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'public'
-            ? 'bg-white/[0.10] text-accent'
-            : 'text-white/40 hover:text-white hover:bg-white/[0.06]'}"
-        >
-          <Globe size={14} />
-        </button>
-        <button
-          type="button"
-          onclick={() => onOpenAction('join')}
-          title="Войти по инвайту"
-          aria-label="Войти по инвайту"
-          class="w-[26px] h-8 rounded-[6px] flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'join'
-            ? 'bg-white/[0.10] text-accent'
-            : 'text-white/40 hover:text-white hover:bg-white/[0.06]'}"
-        >
-          <SignIn size={14} />
-        </button>
-        <button
-          type="button"
-          onclick={() => onOpenAction('create')}
-          title="Создать комнату"
-          aria-label="Создать комнату"
-          class="w-[26px] h-8 rounded-[6px] flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'create'
-            ? 'bg-white/[0.10] text-accent'
-            : 'text-white/40 hover:text-white hover:bg-white/[0.06]'}"
-        >
-          <Plus size={14} weight="bold" />
-        </button>
+      <div class="flex-1 min-w-0 px-2.5 bg-transparent focus-within:bg-white/[0.04] flex items-center gap-1.5 transition-colors duration-150">
+        <MagnifyingGlass size={13} class="text-white/35 flex-shrink-0" />
+        <input
+          type="text"
+          bind:value={searchQuery}
+          onkeydown={(e) => {
+            if (e.key === 'Escape' && searchQuery) {
+              e.stopPropagation();
+              searchQuery = '';
+            }
+          }}
+          placeholder="Поиск…"
+          aria-label="Поиск комнат и диалогов"
+          class="flex-1 min-w-0 bg-transparent text-[12px] text-white placeholder:text-white/30 focus:outline-none"
+        />
+        {#if searchQuery}
+          <button
+            type="button"
+            onclick={() => (searchQuery = '')}
+            aria-label="Очистить поиск"
+            class="text-white/35 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
+          >
+            <X size={11} />
+          </button>
+        {/if}
       </div>
 
-    <div class="flex items-center gap-1">
-      <div class="flex-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-[6px] bg-white/[0.035]">
-        <button
-          type="button"
-          onclick={() => (activeTab = 'all')}
-          class="h-6 px-1.5 rounded-[5px] text-[11px] transition-colors cursor-pointer truncate {activeTab === 'all'
-            ? 'bg-white/[0.09] text-white font-medium'
-            : 'text-white/45 hover:text-white/85'}"
-        >
-          Все
-        </button>
-        <button
-          type="button"
-          onclick={() => (activeTab = 'rooms')}
-          class="h-6 px-1.5 rounded-[5px] text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 min-w-0 {activeTab === 'rooms'
-            ? 'bg-white/[0.09] text-white font-medium'
-            : 'text-white/45 hover:text-white/85'}"
-        >
-          <span class="truncate">Комнаты</span>
-          {#if totalRoomUnread > 0}
-            <span class="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0"></span>
-          {/if}
-        </button>
-        <button
-          type="button"
-          onclick={() => (activeTab = 'dms')}
-          class="h-6 px-1.5 rounded-[5px] text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 min-w-0 {activeTab === 'dms'
-            ? 'bg-white/[0.09] text-white font-medium'
-            : 'text-white/45 hover:text-white/85'}"
-        >
-          <span class="truncate">Диалоги</span>
-          {#if totalDmUnread > 0}
-            <span class="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0"></span>
-          {/if}
-        </button>
-      </div>
+      <button
+        type="button"
+        onclick={() => onOpenAction('public')}
+        title="Публичные комнаты"
+        aria-label="Публичные комнаты"
+        class="w-9 h-full rounded-none flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'public'
+          ? 'bg-white/[0.10] text-accent'
+          : 'text-white/45 hover:text-white hover:bg-white/[0.06]'}"
+      >
+        <Globe size={14} />
+      </button>
+      <button
+        type="button"
+        onclick={() => onOpenAction('join')}
+        title="Войти по инвайту"
+        aria-label="Войти по инвайту"
+        class="w-9 h-full rounded-none flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'join'
+          ? 'bg-white/[0.10] text-accent'
+          : 'text-white/45 hover:text-white hover:bg-white/[0.06]'}"
+      >
+        <SignIn size={14} />
+      </button>
+      <button
+        type="button"
+        onclick={() => onOpenAction('create')}
+        title="Создать комнату"
+        aria-label="Создать комнату"
+        class="w-9 h-full rounded-none flex items-center justify-center transition-colors duration-150 cursor-pointer flex-shrink-0 {roomActionView === 'create'
+          ? 'bg-white/[0.10] text-accent'
+          : 'text-white/45 hover:text-white hover:bg-white/[0.06]'}"
+      >
+        <Plus size={14} weight="bold" />
+      </button>
+    </div>
+
+    <!-- Band 2: Flush Filter Tabs -->
+    <div class="flex-shrink-0 h-9 border-b border-white/[0.06] flex items-stretch">
+      <button
+        type="button"
+        onclick={() => (activeTab = 'all')}
+        class="relative flex-1 rounded-none text-[11px] transition-colors cursor-pointer truncate {activeTab === 'all'
+          ? 'bg-white/[0.07] text-white font-medium'
+          : 'text-white/45 hover:text-white/85 hover:bg-white/[0.03]'}"
+      >
+        Все
+        {#if activeTab === 'all'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white pointer-events-none"></span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        onclick={() => (activeTab = 'rooms')}
+        class="relative flex-1 rounded-none text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 min-w-0 {activeTab === 'rooms'
+          ? 'bg-white/[0.07] text-white font-medium'
+          : 'text-white/45 hover:text-white/85 hover:bg-white/[0.03]'}"
+      >
+        <span class="truncate">Комнаты</span>
+        {#if totalRoomUnread > 0}
+          <span class="w-1.5 h-1.5 rounded-none bg-accent flex-shrink-0"></span>
+        {/if}
+        {#if activeTab === 'rooms'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white pointer-events-none"></span>
+        {/if}
+      </button>
+      <button
+        type="button"
+        onclick={() => (activeTab = 'dms')}
+        class="relative flex-1 rounded-none text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 min-w-0 {activeTab === 'dms'
+          ? 'bg-white/[0.07] text-white font-medium'
+          : 'text-white/45 hover:text-white/85 hover:bg-white/[0.03]'}"
+      >
+        <span class="truncate">Диалоги</span>
+        {#if totalDmUnread > 0}
+          <span class="w-1.5 h-1.5 rounded-none bg-accent flex-shrink-0"></span>
+        {/if}
+        {#if activeTab === 'dms'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white pointer-events-none"></span>
+        {/if}
+      </button>
 
       {#if hasAnyUnread || unreadOnly}
         <button
@@ -717,25 +710,24 @@
           title="Непрочитанные"
           aria-label="Только непрочитанные"
           aria-pressed={unreadOnly}
-          class="h-7 w-7 rounded-[6px] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0 {unreadOnly
+          class="w-9 h-full rounded-none flex items-center justify-center transition-colors cursor-pointer flex-shrink-0 {unreadOnly
             ? 'bg-accent/15 text-accent'
-            : 'bg-white/[0.035] text-white/40 hover:text-white/85 hover:bg-white/[0.07]'}"
+            : 'bg-transparent text-white/40 hover:text-white/85 hover:bg-white/[0.05]'}"
         >
           <EnvelopeSimple size={13} weight={unreadOnly ? 'fill' : 'regular'} />
         </button>
       {/if}
     </div>
-  </div>
 
   <!-- Scalable Scrollable List -->
-  <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2 py-2 space-y-2.5">
+  <div class="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-0 py-0">
     {#if activeTab === 'all'}
       {#if hasPinnedSection}
-        <section class="space-y-0.5">
+        <section>
           <button
             type="button"
             onclick={() => (collapsedPinned = !collapsedPinned)}
-            class="w-full px-1.5 py-0.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-white/35 hover:text-white/60 transition-colors cursor-pointer"
+            class="w-full px-3.5 pt-3 pb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/40 hover:text-white/70 transition-colors cursor-pointer"
           >
             {#if collapsedPinned}
               <CaretRight size={10} weight="bold" />
@@ -756,13 +748,13 @@
       {/if}
 
       {#if !isFiltering || orderedAllRooms.length > 0}
-        <section class="space-y-0.5">
+        <section>
           <button
             type="button"
             onclick={() => (collapsedRooms = !collapsedRooms)}
-            class="w-full px-1.5 py-0.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-white/35 hover:text-white/60 transition-colors cursor-pointer"
+            class="w-full px-3.5 pt-3 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-white/40 hover:text-white/70 transition-colors cursor-pointer"
           >
-            <span class="flex items-center gap-1">
+            <span class="flex items-center gap-1.5">
               {#if collapsedRooms}
                 <CaretRight size={10} weight="bold" />
               {:else}
@@ -780,7 +772,7 @@
                 {@render roomRow(room)}
               {/each}
             {:else if visibleRoomsInAllTab.length === 0 && pinnedRooms.length === 0}
-              <div class="px-2 py-1 text-[11px] text-white/25">Пусто</div>
+              <div class="px-3.5 py-2 text-[11px] text-white/30">Пусто</div>
             {:else}
               {#each visibleRoomsInAllTab as room (room.roomId)}
                 {@render roomRow(room)}
@@ -789,7 +781,7 @@
                 <button
                   type="button"
                   onclick={() => (activeTab = 'rooms')}
-                  class="w-full px-2 py-1 rounded-[5px] text-[11px] text-white/40 hover:text-white hover:bg-white/[0.04] text-left transition-colors cursor-pointer"
+                  class="w-full px-3.5 py-2 rounded-none text-[11px] text-white/45 hover:text-white hover:bg-white/[0.04] text-left transition-colors cursor-pointer"
                 >
                   Все комнаты · {orderedAllRooms.length}
                 </button>
@@ -800,13 +792,13 @@
       {/if}
 
       {#if !isFiltering || orderedAllDms.length > 0}
-        <section class="space-y-0.5">
+        <section>
           <button
             type="button"
             onclick={() => (collapsedDms = !collapsedDms)}
-            class="w-full px-1.5 py-0.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-white/35 hover:text-white/60 transition-colors cursor-pointer"
+            class="w-full px-3.5 pt-3 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-white/40 hover:text-white/70 transition-colors cursor-pointer"
           >
-            <span class="flex items-center gap-1">
+            <span class="flex items-center gap-1.5">
               {#if collapsedDms}
                 <CaretRight size={10} weight="bold" />
               {:else}
@@ -824,7 +816,7 @@
                 {@render dmRow(conv)}
               {/each}
             {:else if visibleDmsInAllTab.length === 0 && pinnedDms.length === 0}
-              <div class="px-2 py-1 text-[11px] text-white/25">Пусто</div>
+              <div class="px-3.5 py-2 text-[11px] text-white/30">Пусто</div>
             {:else}
               {#each visibleDmsInAllTab as conv (conv.peerId)}
                 {@render dmRow(conv)}
@@ -833,7 +825,7 @@
                 <button
                   type="button"
                   onclick={() => (activeTab = 'dms')}
-                  class="w-full px-2 py-1 rounded-[5px] text-[11px] text-white/40 hover:text-white hover:bg-white/[0.04] text-left transition-colors cursor-pointer"
+                  class="w-full px-3.5 py-2 rounded-none text-[11px] text-white/45 hover:text-white hover:bg-white/[0.04] text-left transition-colors cursor-pointer"
                 >
                   Все диалоги · {orderedAllDms.length}
                 </button>
@@ -844,21 +836,21 @@
       {/if}
 
       {#if isFiltering && orderedAllRooms.length === 0 && orderedAllDms.length === 0}
-        <div class="px-2.5 py-8 text-center space-y-2">
+        <div class="px-3.5 py-8 text-center space-y-2">
           <div class="text-[12px] text-white/35">Нет совпадений</div>
           <button
             type="button"
             onclick={resetFilters}
-            class="h-6 px-2.5 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
+            class="h-7 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
           >
             Сбросить
           </button>
         </div>
       {/if}
     {:else if activeTab === 'rooms'}
-      <section class="space-y-0.5">
+      <section>
         {#if orderedAllRooms.length === 0}
-          <div class="px-2.5 py-8 text-center space-y-2">
+          <div class="px-3.5 py-8 text-center space-y-2">
             <div class="text-[12px] text-white/35">
               {isFiltering ? 'Нет совпадений' : 'Пусто'}
             </div>
@@ -866,7 +858,7 @@
               <button
                 type="button"
                 onclick={resetFilters}
-                class="h-6 px-2.5 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
+                class="h-7 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
               >
                 Сбросить
               </button>
@@ -879,9 +871,9 @@
         {/if}
       </section>
     {:else}
-      <section class="space-y-0.5">
+      <section>
         {#if orderedAllDms.length === 0}
-          <div class="px-2.5 py-8 text-center space-y-2">
+          <div class="px-3.5 py-8 text-center space-y-2">
             <div class="text-[12px] text-white/35">
               {isFiltering ? 'Нет совпадений' : 'Пусто'}
             </div>
@@ -889,7 +881,7 @@
               <button
                 type="button"
                 onclick={resetFilters}
-                class="h-6 px-2.5 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
+                class="h-7 px-3 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white transition-colors cursor-pointer"
               >
                 Сбросить
               </button>
@@ -904,53 +896,55 @@
     {/if}
   </div>
 
-  <!-- Quiet Bottom Profile Bar -->
-  <div class="flex-shrink-0 h-[53px] px-2.5 border-t border-white/[0.06] flex items-center gap-2">
-    <div
-      class="w-7 h-7 rounded-full flex-shrink-0 relative flex items-center justify-center"
-      style={communityStore.status.avatarHash && communityStore.mediaCache[communityStore.status.avatarHash]
-        ? ''
-        : `background-color: ${peerColorForTheme(communityStore.status.peerId, isLight)}20; color: ${peerColorForTheme(communityStore.status.peerId, isLight)}`}
-    >
-      {#if communityStore.status.avatarHash && communityStore.mediaCache[communityStore.status.avatarHash]}
-        <img
-          src={communityStore.mediaCache[communityStore.status.avatarHash]}
-          alt={communityStore.status.nickname || 'Ducke User'}
-          class="w-full h-full rounded-full object-cover"
-        />
-      {:else}
-        <span class="text-[10px] font-semibold">
-          {peerInitials(communityStore.status.nickname || 'Ducke User')}
-        </span>
-      {/if}
-      <span
-        class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-canvas {communityStore.status.state === 'connected'
-          ? 'bg-accent'
-          : communityStore.status.state === 'connecting'
-            ? 'bg-amber-400'
-            : 'bg-white/25'}"
-      ></span>
+  <!-- Quiet Bottom Profile Bar (exact 53px aligned with NavRail & right sidebar) -->
+  <div class="flex-shrink-0 h-[53px] border-t border-white/[0.06] flex items-stretch">
+    <div class="flex-1 min-w-0 px-3 flex items-center gap-2.5">
+      <div
+        class="w-7 h-7 squircle flex-shrink-0 relative flex items-center justify-center"
+        style={communityStore.status.avatarHash && communityStore.mediaCache[communityStore.status.avatarHash]
+          ? ''
+          : `background-color: ${peerColorForTheme(communityStore.status.peerId, isLight)}20; color: ${peerColorForTheme(communityStore.status.peerId, isLight)}`}
+      >
+        {#if communityStore.status.avatarHash && communityStore.mediaCache[communityStore.status.avatarHash]}
+          <img
+            src={communityStore.mediaCache[communityStore.status.avatarHash]}
+            alt={communityStore.status.nickname || 'Ducke User'}
+            class="w-full h-full squircle object-cover"
+          />
+        {:else}
+          <span class="text-[10px] font-semibold">
+            {peerInitials(communityStore.status.nickname || 'Ducke User')}
+          </span>
+        {/if}
+        <span
+          class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-panel {communityStore.status.state === 'connected'
+            ? 'bg-accent'
+            : communityStore.status.state === 'connecting'
+              ? 'bg-amber-400'
+              : 'bg-white/25'}"
+        ></span>
+      </div>
+
+      <div class="min-w-0 flex-1" title={statusTooltip}>
+        <div class="text-[12px] font-semibold text-white truncate leading-tight">
+          {communityStore.status.nickname || 'Ducke User'}
+        </div>
+        <div class="text-[10px] text-white/40 truncate leading-tight mt-0.5">
+          {statusLabel}
+        </div>
+      </div>
     </div>
 
-    <div class="min-w-0 flex-1" title={statusTooltip}>
-      <div class="text-[12px] font-semibold text-white truncate leading-tight">
-        {communityStore.status.nickname || 'Ducke User'}
-      </div>
-      <div class="text-[10px] text-white/40 truncate leading-tight mt-0.5">
-        {statusLabel}
-      </div>
-    </div>
-
-    <div class="flex items-center gap-0.5 flex-shrink-0">
+    <div class="flex items-stretch flex-shrink-0">
       <button
         type="button"
         onclick={copySelfPeerId}
         disabled={!communityStore.status.peerId}
         title={copiedPeerId ? 'Скопировано' : 'Копировать PeerID'}
         aria-label="Копировать PeerID"
-        class="w-6 h-6 rounded-[5px] flex items-center justify-center transition-colors duration-150 cursor-pointer disabled:opacity-30 {copiedPeerId
-          ? 'text-accent bg-white/[0.06]'
-          : 'text-white/40 hover:text-white hover:bg-white/[0.06]'}"
+        class="w-10 h-full rounded-none flex items-center justify-center transition-colors duration-150 cursor-pointer disabled:opacity-30 {copiedPeerId
+          ? 'text-accent bg-white/[0.08]'
+          : 'text-white/45 hover:text-white hover:bg-white/[0.06]'}"
       >
         {#if copiedPeerId}
           <Check size={13} weight="bold" />
@@ -963,7 +957,7 @@
         onclick={onOpenSettings}
         title="Настройки"
         aria-label="Настройки сообщества"
-        class="w-6 h-6 rounded-[5px] flex items-center justify-center text-white/40 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
+        class="w-10 h-full rounded-none flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer"
       >
         <Gear size={13} />
       </button>

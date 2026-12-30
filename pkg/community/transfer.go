@@ -3,6 +3,7 @@ package community
 import (
 	"container/list"
 	"context"
+	crand "crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -278,10 +279,11 @@ type localSeedEntry struct {
 }
 
 type p2pDownloadState struct {
-	ManifestHash string `json:"manifestHash"`
-	TotalBytes   int64  `json:"totalBytes"`
-	PieceCount   int    `json:"pieceCount"`
-	Completed    []byte `json:"completed"` // 1 byte per piece (0 or 1)
+	ManifestHash  string   `json:"manifestHash"`
+	TotalBytes    int64    `json:"totalBytes"`
+	PieceCount    int      `json:"pieceCount"`
+	Completed     []byte   `json:"completed"` // 1 byte per piece (0 or 1)
+	SelectedFiles []string `json:"selectedFiles,omitempty"`
 }
 
 type pieceDelivery struct {
@@ -431,6 +433,23 @@ func (j *activeSwarmJob) hasWaiters(idx int) bool {
 	j.readyMu.Lock()
 	defer j.readyMu.Unlock()
 	return len(j.pieceWaiters[idx]) > 0
+}
+
+func (j *activeSwarmJob) activeWaiterPieces() []int {
+	j.readyMu.Lock()
+	if len(j.pieceWaiters) == 0 {
+		j.readyMu.Unlock()
+		return nil
+	}
+	out := make([]int, 0, len(j.pieceWaiters))
+	for idx, waiters := range j.pieceWaiters {
+		if len(waiters) > 0 {
+			out = append(out, idx)
+		}
+	}
+	j.readyMu.Unlock()
+	sort.Ints(out)
+	return out
 }
 
 func (j *activeSwarmJob) getMemPiece(idx int) ([]byte, bool) {
@@ -718,6 +737,15 @@ type TransferEngine struct {
 
 	uploadLimiter   *downloader.RateLimiter
 	cancelledPieces atomic.Int64
+	reqSeq          atomic.Uint32
+}
+
+func (te *TransferEngine) nextReqID() uint32 {
+	for {
+		if id := te.reqSeq.Add(1); id != 0 {
+			return id
+		}
+	}
 }
 
 // NewTransferEngine constructs the P2P swarm & seeding engine.
@@ -733,6 +761,12 @@ func NewTransferEngine(svc *CommunityService) *TransferEngine {
 		uploads:         make(map[string]*uploadTracker),
 		roomAuthCache:   make(map[string]cachedRoomAuth),
 		uploadLimiter:   downloader.NewRateLimiter(maxUp),
+	}
+	var seed [4]byte
+	if _, err := crand.Read(seed[:]); err == nil {
+		if v := binary.BigEndian.Uint32(seed[:]); v != 0 {
+			te.reqSeq.Store(v)
+		}
 	}
 	te.loadExistingSeeders()
 	return te
@@ -1661,6 +1695,10 @@ func (te *TransferEngine) runUploadPrepStage(pipe *peerUploadPipe) {
 			resetTimer(idle, 30*time.Second)
 			resetTimer(handleIdle, 250*time.Millisecond)
 			key := pieceDedupKey(req.manifestHash, req.pieceIdx)
+			if pipe.consumeCancelled(key, req.reqID) {
+				te.cancelledPieces.Add(1)
+				continue
+			}
 			pipe.dedupMu.Lock()
 			if latestReqID, ok := pipe.queued[key]; ok {
 				req.reqID = latestReqID
@@ -2015,6 +2053,10 @@ func writeLogicalPiece(rootDir string, m *SharedFolderManifest, pieceIdx int, da
 }
 
 func canWritePieceWithoutZeroFill(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, dataLen int) (bool, error) {
+	return canWritePieceWithoutZeroFillSelected(rootDir, m, offsets, cache, pieceIdx, dataLen, nil)
+}
+
+func canWritePieceWithoutZeroFillSelected(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, dataLen int, selectedSet map[string]bool) (bool, error) {
 	if cache == nil || dataLen <= 0 {
 		return true, nil
 	}
@@ -2034,6 +2076,9 @@ func canWritePieceWithoutZeroFill(rootDir string, m *SharedFolderManifest, offse
 		if fileEnd <= pieceStart {
 			continue
 		}
+		if len(selectedSet) > 0 && !selectedSet[fe.RelPath] {
+			continue
+		}
 		writeStart := pieceStart - cursor
 		if writeStart < 0 {
 			writeStart = 0
@@ -2051,6 +2096,10 @@ func canWritePieceWithoutZeroFill(rootDir string, m *SharedFolderManifest, offse
 }
 
 func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, data []byte) error {
+	return writeLogicalPieceWithCacheSelected(rootDir, m, offsets, cache, pieceIdx, data, nil)
+}
+
+func writeLogicalPieceWithCacheSelected(rootDir string, m *SharedFolderManifest, offsets []int64, cache *fileHandleCache, pieceIdx int, data []byte, selectedSet map[string]bool) error {
 	if len(offsets) != len(m.Files) {
 		offsets = computeFileOffsets(m.Files)
 	}
@@ -2079,6 +2128,11 @@ func writeLogicalPieceWithCache(rootDir string, m *SharedFolderManifest, offsets
 		}
 		chunkLen := int(writeEnd - writeStart)
 		if chunkLen <= 0 {
+			continue
+		}
+
+		if len(selectedSet) > 0 && !selectedSet[fe.RelPath] {
+			dataOffset += chunkLen
 			continue
 		}
 
@@ -2131,6 +2185,50 @@ func (te *TransferEngine) DownloadShare(
 	localDir string,
 	limiter *downloader.RateLimiter,
 	onProgress func(downloader.P2PProgressUpdate),
+) error {
+	return te.downloadShareInternal(ctx, roomID, shareID, manifestHash, localDir, nil, limiter, onProgress)
+}
+
+// DownloadShareSelected implements downloader.P2PSelectiveTransferEngine, downloading and verifying only selectedFiles.
+// Partial downloads do not register as full-manifest local seeders.
+func (te *TransferEngine) DownloadShareSelected(
+	ctx context.Context,
+	roomID string,
+	shareID string,
+	manifestHash string,
+	localDir string,
+	selectedFiles []string,
+	limiter *downloader.RateLimiter,
+	onProgress func(downloader.P2PProgressUpdate),
+) error {
+	return te.downloadShareInternal(ctx, roomID, shareID, manifestHash, localDir, selectedFiles, limiter, onProgress)
+}
+
+func sameSelectionSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, s := range a {
+		set[s] = struct{}{}
+	}
+	for _, s := range b {
+		if _, ok := set[s]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (te *TransferEngine) downloadShareInternal(
+	ctx context.Context,
+	roomID string,
+	shareID string,
+	manifestHash string,
+	localDir string,
+	selectedFiles []string,
+	limiter *downloader.RateLimiter,
+	onProgress func(downloader.P2PProgressUpdate),
 ) (retErr error) {
 	roomRec, err := te.svc.db.GetCommunityRoom(roomID)
 	if err != nil || roomRec == nil {
@@ -2174,12 +2272,47 @@ func (te *TransferEngine) DownloadShare(
 	}
 
 	hasExisting := false
+	var selectedSet map[string]bool
+	var selectedNormalized []string
+	if len(selectedFiles) > 0 {
+		reqSet := make(map[string]bool, len(selectedFiles))
+		for _, raw := range selectedFiles {
+			if safe, err := SanitizeShareRelPath(raw); err == nil {
+				reqSet[safe] = true
+			}
+		}
+		selectedSet = make(map[string]bool, len(reqSet))
+		for _, fe := range manifest.Files {
+			if reqSet[fe.RelPath] {
+				selectedSet[fe.RelPath] = true
+				selectedNormalized = append(selectedNormalized, fe.RelPath)
+			}
+		}
+		if len(selectedSet) == 0 {
+			return errors.New("выбранные файлы не найдены в раздаче")
+		}
+	}
+	isPartial := len(selectedSet) > 0 && len(selectedSet) < len(manifest.Files)
+	targetTotalFiles := manifest.FileCount
+	targetTotalBytes := manifest.TotalBytes
+	if isPartial {
+		targetTotalFiles = len(selectedSet)
+		targetTotalBytes = 0
+		for _, fe := range manifest.Files {
+			if selectedSet[fe.RelPath] {
+				targetTotalBytes += fe.Size
+			}
+		}
+	}
 
-	// Pre-create empty zero-byte files so folder structure is complete.
+	// Pre-create parent dirs & empty zero-byte files (only for selected files when partial).
 	for _, fe := range manifest.Files {
 		safe, err := SanitizeShareRelPath(fe.RelPath)
 		if err != nil {
 			return err
+		}
+		if isPartial && !selectedSet[safe] {
+			continue
 		}
 		fp := filepath.Join(localDir, filepath.FromSlash(safe))
 		if !hasExisting && fe.Size > 0 {
@@ -2201,17 +2334,20 @@ func (te *TransferEngine) DownloadShare(
 	// Load or initialize resume state (.ducke.p2p.state).
 	statePath := filepath.Join(localDir, stateFileName)
 	state := p2pDownloadState{
-		ManifestHash: manifestHash,
-		TotalBytes:   manifest.TotalBytes,
-		PieceCount:   manifest.PieceCount,
-		Completed:    make([]byte, manifest.PieceCount),
+		ManifestHash:  manifestHash,
+		TotalBytes:    manifest.TotalBytes,
+		PieceCount:    manifest.PieceCount,
+		Completed:     make([]byte, manifest.PieceCount),
+		SelectedFiles: selectedNormalized,
 	}
 	hasSavedState := false
 	if b, err := os.ReadFile(statePath); err == nil {
 		var saved p2pDownloadState
 		if json.Unmarshal(b, &saved) == nil && saved.ManifestHash == manifestHash && len(saved.Completed) == manifest.PieceCount {
-			state = saved
-			hasSavedState = true
+			if !isPartial || sameSelectionSlices(saved.SelectedFiles, selectedNormalized) {
+				state = saved
+				hasSavedState = true
+			}
 		}
 	}
 	saveState := func() {
@@ -2224,21 +2360,79 @@ func (te *TransferEngine) DownloadShare(
 	}
 
 	offsets := computeFileOffsets(manifest.Files)
-	// Recheck local ranges before trusting a resume bitmap or reusing an old version.
-	if err := reverifyLocalPieces(ctx, localDir, manifest, offsets, &state, hasExisting, hasSavedState); err != nil {
-		return err
+	var wantedPieces []bool
+	if isPartial {
+		wantedPieces = make([]bool, manifest.PieceCount)
+		for i, fe := range manifest.Files {
+			if !selectedSet[fe.RelPath] || fe.Size <= 0 {
+				continue
+			}
+			fStart := offsets[i]
+			fEnd := fStart + fe.Size
+			pStart := int(fStart / manifest.PieceSize)
+			pEnd := int((fEnd - 1) / manifest.PieceSize)
+			if pStart < 0 {
+				pStart = 0
+			}
+			if pEnd >= manifest.PieceCount {
+				pEnd = manifest.PieceCount - 1
+			}
+			for p := pStart; p <= pEnd; p++ {
+				wantedPieces[p] = true
+			}
+		}
+		if hasExisting && !hasSavedState {
+			// Verify already-present selected files individually without touching unselected neighbors.
+			for i, fe := range manifest.Files {
+				if !selectedSet[fe.RelPath] || fe.Size <= 0 {
+					continue
+				}
+				fp := filepath.Join(localDir, filepath.FromSlash(fe.RelPath))
+				if info, err := os.Stat(fp); err == nil && info.Size() == fe.Size {
+					if verifySingleFileBLAKE3(fp, fe.Size, fe.BLAKE3) == nil {
+						fStart := offsets[i]
+						fEnd := fStart + fe.Size
+						pStart := int(fStart / manifest.PieceSize)
+						pEnd := int((fEnd - 1) / manifest.PieceSize)
+						for p := pStart; p <= pEnd; p++ {
+							pByteStart := int64(p) * manifest.PieceSize
+							pByteEnd := pByteStart + pieceLength(manifest, p)
+							if pByteStart >= fStart && pByteEnd <= fEnd {
+								state.Completed[p] = 1
+							}
+						}
+					}
+				}
+			}
+		}
+	} else {
+		// Recheck local ranges before trusting a resume bitmap or reusing an old version.
+		if err := reverifyLocalPieces(ctx, localDir, manifest, offsets, &state, hasExisting, hasSavedState); err != nil {
+			return err
+		}
 	}
 	var downloadedBytes int64
+	wantedTotalCount := 0
 	remaining := make([]int, 0, manifest.PieceCount)
 	for i := 0; i < manifest.PieceCount; i++ {
+		if isPartial && !wantedPieces[i] {
+			continue
+		}
+		wantedTotalCount++
 		if state.Completed[i] == 1 {
 			downloadedBytes += pieceLength(manifest, i)
 		} else {
 			remaining = append(remaining, i)
 		}
 	}
+	if isPartial && downloadedBytes > targetTotalBytes {
+		downloadedBytes = targetTotalBytes
+	}
 
-	required := manifest.TotalBytes - downloadedBytes
+	required := targetTotalBytes - downloadedBytes
+	if required < 0 {
+		required = 0
+	}
 	if free, _, err := downloader.GetDiskSpace(localDir); err == nil && free > 0 && free < required {
 		return fmt.Errorf("недостаточно места на диске (требуется %s)", downloader.FormatBytes(required))
 	}
@@ -2401,7 +2595,7 @@ func (te *TransferEngine) DownloadShare(
 				if d := testWriteDelay.Load(); d > 0 {
 					time.Sleep(time.Duration(d))
 				}
-				canWrite, checkErr := canWritePieceWithoutZeroFill(localDir, manifest, offsets, writeCache, wr.pieceIdx, len(wr.plain))
+				canWrite, checkErr := canWritePieceWithoutZeroFillSelected(localDir, manifest, offsets, writeCache, wr.pieceIdx, len(wr.plain), selectedSet)
 				if checkErr == nil && !canWrite {
 					plainLen := int64(len(wr.plain))
 					evicted := job.storeMemPiece(wr.pieceIdx, wr.plain)
@@ -2434,7 +2628,7 @@ func (te *TransferEngine) DownloadShare(
 					continue
 				}
 				plainLen := int64(len(wr.plain))
-				werr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, wr.pieceIdx, wr.plain)
+				werr := writeLogicalPieceWithCacheSelected(localDir, manifest, offsets, writeCache, wr.pieceIdx, wr.plain, selectedSet)
 				wr.plain = nil
 				var flushed []int
 				if werr == nil && len(deferredPieces) > 0 {
@@ -2444,9 +2638,9 @@ func (te *TransferEngine) DownloadShare(
 						if !ok {
 							continue
 						}
-						okWrite, cErr := canWritePieceWithoutZeroFill(localDir, manifest, offsets, writeCache, dIdx, len(buf))
+						okWrite, cErr := canWritePieceWithoutZeroFillSelected(localDir, manifest, offsets, writeCache, dIdx, len(buf), selectedSet)
 						if cErr == nil && okWrite {
-							if ferr := writeLogicalPieceWithCache(localDir, manifest, offsets, writeCache, dIdx, buf); ferr != nil {
+							if ferr := writeLogicalPieceWithCacheSelected(localDir, manifest, offsets, writeCache, dIdx, buf, selectedSet); ferr != nil {
 								werr = ferr
 								break
 							}
@@ -2530,7 +2724,7 @@ func (te *TransferEngine) DownloadShare(
 	minPipeline := 2
 	pipelinePerSeeder := minPipeline
 	completedSinceGrow := 0
-	completedPieces := manifest.PieceCount - len(remaining)
+	completedPieces := wantedTotalCount - len(remaining)
 	retryCount := 0
 	timeoutCount := 0
 
@@ -2566,7 +2760,6 @@ func (te *TransferEngine) DownloadShare(
 		job.asmMu.Unlock()
 	}
 
-	var reqSeq uint32
 	scheduleRetry := func(idx int, delay time.Duration) {
 		if _, already := retryQueue[idx]; !already {
 			retryQueue[idx] = time.Now().Add(delay)
@@ -2590,8 +2783,7 @@ func (te *TransferEngine) DownloadShare(
 			}
 			peerID := seeders[seederRR%len(seeders)]
 			seederRR++
-			reqSeq++
-			thisReq := reqSeq
+			thisReq := te.nextReqID()
 			job.asmMu.Lock()
 			job.activeReqs[uint32(idx)] = thisReq
 			job.asmMu.Unlock()
@@ -2623,13 +2815,17 @@ func (te *TransferEngine) DownloadShare(
 			fName = ""
 			fIdx = 0
 		}
+		repDownloaded := downloadedBytes
+		if isPartial && repDownloaded > targetTotalBytes {
+			repDownloaded = targetTotalBytes
+		}
 		onProgress(downloader.P2PProgressUpdate{
-			DownloadedBytes: downloadedBytes,
+			DownloadedBytes: repDownloaded,
 			WireBytes:       job.wireBytes.Load(),
-			TotalBytes:      manifest.TotalBytes,
+			TotalBytes:      targetTotalBytes,
 			CurrentFile:     fName,
 			FileIndex:       fIdx,
-			TotalFiles:      manifest.FileCount,
+			TotalFiles:      targetTotalFiles,
 			Seeds:           len(seeders),
 			Peers:           len(te.svc.mesh.ConnectedRoomPeers(roomRec.RendezvousID)),
 			StatusNote:      note,
@@ -2683,24 +2879,31 @@ func (te *TransferEngine) DownloadShare(
 		case change := <-job.source:
 			return change
 		case prio := <-job.priorityCh:
-			seen := make(map[int]struct{}, len(prio))
-			front := make([]int, 0, len(prio))
-			for _, idx := range prio {
+			waiters := job.activeWaiterPieces()
+			seen := make(map[int]struct{}, len(prio)+len(waiters))
+			front := make([]int, 0, len(prio)+len(waiters))
+			addPrio := func(idx int) {
 				if idx < 0 || idx >= manifest.PieceCount {
-					continue
+					return
 				}
 				if _, dup := seen[idx]; dup {
-					continue
+					return
 				}
 				seen[idx] = struct{}{}
 				if state.Completed[idx] == 1 || writingSet[idx] || deferredSet[idx] {
-					continue
+					return
 				}
 				if _, inf := inFlight[idx]; inf {
-					continue
+					return
 				}
 				delete(retryQueue, idx)
 				front = append(front, idx)
+			}
+			for _, idx := range prio {
+				addPrio(idx)
+			}
+			for _, idx := range waiters {
+				addPrio(idx)
 			}
 			if len(front) > 0 {
 				var cancelled []int
@@ -2949,7 +3152,7 @@ func (te *TransferEngine) DownloadShare(
 				flushCache.closeAll()
 				return fmt.Errorf("внутренний буфер куска %d потерян до записи на диск", idx)
 			}
-			if err := writeLogicalPieceWithCache(localDir, manifest, offsets, flushCache, idx, buf); err != nil {
+			if err := writeLogicalPieceWithCacheSelected(localDir, manifest, offsets, flushCache, idx, buf, selectedSet); err != nil {
 				flushCache.closeAll()
 				return err
 			}
@@ -2957,6 +3160,18 @@ func (te *TransferEngine) DownloadShare(
 			state.Completed[idx] = 1
 		}
 		flushCache.closeAll()
+	}
+
+	if isPartial {
+		if err := VerifySelectedFilesMatchManifest(localDir, manifest, selectedSet); err != nil {
+			return err
+		}
+		completed = true
+		_ = os.Remove(statePath)
+		if te.svc.emit != nil {
+			te.svc.emit("community:shares:updated", roomID)
+		}
+		return nil
 	}
 
 	if err := VerifyFolderMatchesManifest(localDir, manifest); err != nil {
@@ -3192,7 +3407,6 @@ func (te *TransferEngine) DownloadChatFile(
 	}
 	inFlight := make(map[int]inFlightEntry)
 	nextQueue := append([]int(nil), remaining...)
-	var reqSeq uint32
 	seederRR := 0
 	lastQuery := time.Now()
 	lastStateSave := time.Now()
@@ -3249,8 +3463,7 @@ func (te *TransferEngine) DownloadChatFile(
 			}
 			pid := seeders[seederRR%len(seeders)]
 			seederRR++
-			reqSeq++
-			thisReq := reqSeq
+			thisReq := te.nextReqID()
 			job.asmMu.Lock()
 			job.activeReqs[uint32(idx)] = thisReq
 			job.asmMu.Unlock()
@@ -3452,9 +3665,38 @@ func (te *TransferEngine) DownloadChatFile(
 
 // VerifyFolderMatchesManifest helper for tests/verification.
 func VerifyFolderMatchesManifest(rootDir string, m *SharedFolderManifest) error {
+	return VerifySelectedFilesMatchManifest(rootDir, m, nil)
+}
+
+func verifySingleFileBLAKE3(fp string, wantSize int64, wantBLAKE3 string) error {
+	f, err := os.Open(fp)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	buf := make([]byte, 1024*1024)
+	h := blake3.New()
+	n, err := io.CopyBuffer(h, f, buf)
+	if err != nil {
+		return err
+	}
+	if n != wantSize {
+		return fmt.Errorf("size mismatch for %s: got %d want %d", filepath.Base(fp), n, wantSize)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != wantBLAKE3 {
+		return fmt.Errorf("BLAKE3 mismatch for %s", filepath.Base(fp))
+	}
+	return nil
+}
+
+// VerifySelectedFilesMatchManifest verifies BLAKE3 hashes for selectedSet (or all files if selectedSet is nil/empty).
+func VerifySelectedFilesMatchManifest(rootDir string, m *SharedFolderManifest, selectedSet map[string]bool) error {
 	buf := make([]byte, 1024*1024)
 	h := blake3.New()
 	for _, fe := range m.Files {
+		if len(selectedSet) > 0 && !selectedSet[fe.RelPath] {
+			continue
+		}
 		fp := filepath.Join(rootDir, filepath.FromSlash(fe.RelPath))
 		f, err := os.Open(fp)
 		if err != nil {

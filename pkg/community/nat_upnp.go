@@ -3,6 +3,8 @@ package community
 import (
 	"context"
 	"log"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,4 +110,47 @@ func (nm *natMapper) Close() {
 	for _, m := range active {
 		_ = m.dev.DeletePortMapping(upnp.UDP, m.port)
 	}
+}
+
+var vpnNameKeywords = []string{
+	"wg", "wireguard", "tun", "tap", "vpn", "tailscale", "zerotier",
+	"wintun", "sing-box", "nekobox", "clash", "v2ray", "openvpn",
+	"radmin", "hamachi", "amnezia", "xray",
+}
+
+// DetectVPNAdapters returns names of active network interfaces that look like VPN/TUN adapters.
+func DetectVPNAdapters() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	_, benchNet, _ := net.ParseCIDR("198.18.0.0/15")
+	var out []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		lower := strings.ToLower(iface.Name)
+		matched := false
+		for _, kw := range vpnNameKeywords {
+			if strings.Contains(lower, kw) {
+				matched = true
+				break
+			}
+		}
+		if !matched && benchNet != nil {
+			if addrs, err := iface.Addrs(); err == nil {
+				for _, addr := range addrs {
+					if ipNet, ok := addr.(*net.IPNet); ok && benchNet.Contains(ipNet.IP) {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if matched {
+			out = append(out, iface.Name)
+		}
+	}
+	return out
 }

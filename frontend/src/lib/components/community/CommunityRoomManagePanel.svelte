@@ -405,7 +405,7 @@
     </div>
 
     {#if errorMsg}
-      <div class="px-3.5 py-2.5 rounded-[8px] bg-rose-500/10 text-xs text-rose-300 flex items-center justify-between gap-2">
+      <div class="px-3.5 py-2.5 rounded-none bg-rose-500/10 text-xs text-rose-300 flex items-center justify-between gap-2">
         <span>{errorMsg}</span>
         <button type="button" onclick={() => (errorMsg = '')} class="text-rose-300/70 hover:text-rose-300 cursor-pointer">
           <X size={13} />
@@ -421,7 +421,7 @@
             type="text"
             bind:value={editTitle}
             maxlength="80"
-            class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors"
+            class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors"
           />
         </label>
 
@@ -432,7 +432,7 @@
             rows="3"
             maxlength="400"
             placeholder="Правила, тематика, заметки…"
-            class="w-full px-3 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors resize-none"
+            class="w-full px-3 py-2 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors resize-none"
           ></textarea>
         </label>
 
@@ -442,7 +442,7 @@
             type="text"
             bind:value={editTags}
             placeholder="coop, indie, mods"
-            class="w-full h-9 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors"
+            class="w-full h-9 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-[13px] text-white placeholder:text-white/30 focus:outline-none transition-colors"
           />
         </label>
 
@@ -453,7 +453,7 @@
               type="button"
               onclick={() => (editIsPublic = false)}
               aria-pressed={!editIsPublic}
-              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {!editIsPublic
+              class="px-3.5 py-2.5 rounded-none border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {!editIsPublic
                 ? 'bg-white/[0.08] border-accent/60 text-white'
                 : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
             >
@@ -468,7 +468,7 @@
               type="button"
               onclick={() => (editIsPublic = true)}
               aria-pressed={editIsPublic}
-              class="px-3.5 py-2.5 rounded-[8px] border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {editIsPublic
+              class="px-3.5 py-2.5 rounded-none border text-left transition-colors duration-150 cursor-pointer flex items-start gap-2.5 {editIsPublic
                 ? 'bg-white/[0.08] border-accent/60 text-white'
                 : 'bg-white/[0.03] border-white/[0.06] text-white/55 hover:bg-white/[0.05] hover:text-white/85'}"
             >
@@ -491,7 +491,7 @@
             type="button"
             disabled={isSavingInfo || !isDirty || !editTitle.trim()}
             onclick={saveGeneralSettings}
-            class="h-9 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-40 transition-colors cursor-pointer"
+            class="h-9 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 disabled:opacity-40 transition-colors cursor-pointer"
           >
             {isSavingInfo ? 'Сохранение…' : 'Сохранить'}
           </button>
@@ -499,7 +499,7 @@
             <button
               type="button"
               onclick={() => syncFormFromRoom(room)}
-              class="h-9 px-3 rounded-[6px] text-xs text-white/45 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer"
+              class="h-9 px-3 rounded-none text-xs text-white/45 hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer"
             >
               Сбросить
             </button>
@@ -519,10 +519,10 @@
           <div class="space-y-0.5 -mx-2">
             {#if ownerMember}
               {@const color = peerColorForTheme(ownerMember.peerId, isLight)}
-              <div class="px-2 py-2 rounded-[6px] flex items-center justify-between gap-3">
+              <div class="px-2 py-2 rounded-none flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <div
-                    class="w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center text-[10px] font-semibold"
+                    class="w-7 h-7 squircle flex-shrink-0 flex items-center justify-center text-[10px] font-semibold"
                     style="background-color: {color}20; color: {color}"
                   >
                     {peerInitials(ownerMember.nickname)}
@@ -541,10 +541,10 @@
 
             {#each moderatorMembers as mod (mod.peerId)}
               {@const color = peerColorForTheme(mod.peerId, isLight)}
-              <div class="px-2 py-2 rounded-[6px] hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
+              <div class="px-2 py-2 rounded-none hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <div
-                    class="w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center text-[10px] font-semibold"
+                    class="w-7 h-7 squircle flex-shrink-0 flex items-center justify-center text-[10px] font-semibold"
                     style="background-color: {color}20; color: {color}"
                   >
                     {peerInitials(mod.nickname)}
@@ -564,7 +564,7 @@
                       type="button"
                       disabled={busyKey === `mod:${mod.peerId}`}
                       onclick={() => setModerator(mod.peerId, false)}
-                      class="h-6 px-2 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+                      class="h-6 px-2 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/75 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
                     >
                       Снять
                     </button>
@@ -580,10 +580,10 @@
               <div class="space-y-0.5 -mx-2 max-h-48 overflow-y-auto custom-scrollbar">
                 {#each promotableMembers as m (m.peerId)}
                   {@const color = peerColorForTheme(m.peerId, isLight)}
-                  <div class="px-2 py-1.5 rounded-[6px] hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
+                  <div class="px-2 py-1.5 rounded-none hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
                     <div class="flex items-center gap-2.5 min-w-0">
                       <div
-                        class="w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-[9.5px] font-semibold"
+                        class="w-6 h-6 rounded-none flex-shrink-0 flex items-center justify-center text-[9.5px] font-semibold"
                         style="background-color: {color}20; color: {color}"
                       >
                         {peerInitials(m.nickname)}
@@ -595,7 +595,7 @@
                       type="button"
                       disabled={busyKey === `mod:${m.peerId}`}
                       onclick={() => setModerator(m.peerId, true)}
-                      class="h-6 px-2.5 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/80 hover:text-white disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
+                      class="h-6 px-2.5 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11px] text-white/80 hover:text-white disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
                     >
                       Назначить
                     </button>
@@ -624,13 +624,13 @@
                 }
               }}
               placeholder="PeerID для блокировки…"
-              class="flex-1 min-w-0 h-8 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors"
+              class="flex-1 min-w-0 h-8 px-3 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] text-xs font-mono text-white placeholder:text-white/30 focus:outline-none transition-colors"
             />
             <button
               type="button"
               disabled={!manualBanPeerId.trim() || busyKey === `ban:${manualBanPeerId.trim()}`}
               onclick={() => banByPeerId(manualBanPeerId)}
-              class="h-8 px-3 rounded-[6px] text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 flex-shrink-0 {confirmBanPeerId && confirmBanPeerId === manualBanPeerId.trim()
+              class="h-8 px-3 rounded-none text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 flex-shrink-0 {confirmBanPeerId && confirmBanPeerId === manualBanPeerId.trim()
                 ? 'bg-rose-500/20 text-rose-300 font-medium'
                 : 'bg-white/[0.06] hover:bg-rose-500/15 text-white/80 hover:text-rose-300'}"
             >
@@ -647,9 +647,9 @@
             <div class="space-y-0.5 -mx-2">
               {#each bannedPeers as bp (bp.peerId)}
                 {@const label = bp.nickname || bp.peerId.slice(0, 12)}
-                <div class="px-2 py-2 rounded-[6px] hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
+                <div class="px-2 py-2 rounded-none hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-7 h-7 rounded-full bg-white/[0.06] text-white/45 flex-shrink-0 flex items-center justify-center text-[10px] font-semibold">
+                    <div class="w-7 h-7 squircle bg-white/[0.06] text-white/45 flex-shrink-0 flex items-center justify-center text-[10px] font-semibold">
                       {peerInitials(label)}
                     </div>
                     <div class="min-w-0">
@@ -672,7 +672,7 @@
                     type="button"
                     disabled={busyKey === `unban:${bp.peerId}`}
                     onclick={() => unbanPeer(bp.peerId)}
-                    class="h-7 px-2.5 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-white/80 hover:text-white flex items-center gap-1 disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
+                    class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-white/80 hover:text-white flex items-center gap-1 disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
                   >
                     <ArrowCounterClockwise size={12} />
                     <span>Разбанить</span>
@@ -690,7 +690,7 @@
               Раздачи · {shares.length}
             </h4>
             {#if shares.length > 5}
-              <div class="h-7 w-52 rounded-[5px] bg-white/[0.04] px-2 flex items-center gap-1.5">
+              <div class="h-7 w-52 rounded-none bg-white/[0.04] px-2 flex items-center gap-1.5">
                 <MagnifyingGlass size={12} class="text-white/35 flex-shrink-0" />
                 <input
                   type="text"
@@ -710,7 +710,7 @@
             <div class="space-y-0.5 -mx-2">
               {#each filteredShares as sh (sh.shareId)}
                 {@const confirming = confirmDeleteShareId === sh.shareId}
-                <div class="px-2 py-2 rounded-[6px] hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
+                <div class="px-2 py-2 rounded-none hover:bg-white/[0.04] flex items-center justify-between gap-3 transition-colors">
                   <div class="flex items-center gap-2.5 min-w-0">
                     <FolderSimple size={14} class="text-accent/80 flex-shrink-0" />
                     <div class="min-w-0">
@@ -724,7 +724,7 @@
                     type="button"
                     disabled={busyKey === `share:${sh.shareId}`}
                     onclick={() => deleteShare(sh)}
-                    class="h-7 px-2.5 rounded-[5px] text-[11px] flex items-center gap-1 disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0 {confirming
+                    class="h-7 px-2.5 rounded-none text-[11px] flex items-center gap-1 disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0 {confirming
                       ? 'bg-rose-500/20 text-rose-300 font-medium'
                       : 'bg-white/[0.05] text-white/55 hover:text-rose-300 hover:bg-rose-500/15'}"
                   >
@@ -748,12 +748,12 @@
                 type="text"
                 readonly
                 value={inviteLink}
-                class="flex-1 min-w-0 h-9 px-3 rounded-[6px] bg-white/[0.04] text-xs font-mono text-white/80 focus:outline-none"
+                class="flex-1 min-w-0 h-9 px-3 rounded-none bg-white/[0.04] text-xs font-mono text-white/80 focus:outline-none"
               />
               <button
                 type="button"
                 onclick={() => copyText('invite', inviteLink, 'Инвайт-ссылка скопирована')}
-                class="h-9 px-3 rounded-[6px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-white flex items-center gap-1.5 transition-colors cursor-pointer flex-shrink-0"
+                class="h-9 px-3 rounded-none bg-white/[0.07] hover:bg-white/[0.12] text-xs text-white flex items-center gap-1.5 transition-colors cursor-pointer flex-shrink-0"
               >
                 {#if copiedKey === 'invite'}
                   <Check size={13} weight="bold" class="text-accent" />
@@ -768,7 +768,7 @@
               type="button"
               disabled={isLoadingInvite}
               onclick={loadInviteLink}
-              class="h-8 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+              class="h-8 px-3 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
             >
               {isLoadingInvite ? 'Генерация…' : 'Показать инвайт-ссылку'}
             </button>
@@ -788,7 +788,7 @@
             type="button"
             disabled={busyKey === 'rotate'}
             onclick={rotateKey}
-            class="h-8 px-3.5 rounded-[6px] text-xs font-medium flex items-center gap-1.5 disabled:opacity-40 transition-colors cursor-pointer {confirmRotate
+            class="h-8 px-3.5 rounded-none text-xs font-medium flex items-center gap-1.5 disabled:opacity-40 transition-colors cursor-pointer {confirmRotate
               ? 'bg-accent text-accent-fg'
               : 'bg-white/[0.06] hover:bg-white/[0.11] text-white/85 hover:text-white'}"
           >
@@ -812,7 +812,7 @@
                 type="button"
                 disabled={busyKey === 'cancel-transfer'}
                 onclick={cancelPendingTransfer}
-                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/15 text-xs font-medium text-white/75 hover:text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-rose-500/15 text-xs font-medium text-white/75 hover:text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
               >
                 <ArrowCounterClockwise size={13} />
                 <span>Отозвать предложение</span>
@@ -824,7 +824,7 @@
               <button
                 type="button"
                 onclick={onOpenTransferModal}
-                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/85 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-white/85 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Crown size={13} />
                 <span>Выбрать нового владельца…</span>
@@ -847,7 +847,7 @@
               <button
                 type="button"
                 onclick={onOpenTransferModal}
-                class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Crown size={13} />
                 <span>Передать права и выйти…</span>
@@ -859,7 +859,7 @@
               <button
                 type="button"
                 onclick={onOpenDeleteModal}
-                class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="h-8 px-3.5 rounded-none bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Trash size={13} />
                 <span>Удалить комнату…</span>
@@ -872,7 +872,7 @@
             <button
               type="button"
               onclick={onOpenLeaveModal}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.05] text-white/60 hover:bg-rose-500/15 hover:text-rose-300 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <SignOut size={13} />
               <span>Покинуть комнату…</span>

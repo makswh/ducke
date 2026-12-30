@@ -93,6 +93,7 @@ type DownloadTask struct {
 	CommunityShareID      string
 	CommunityManifestHash string
 	ContentCategory       string
+	SelectedFiles         []string
 	P2PSeeds              int
 	P2PPeers              int
 	p2pWireBytes          atomic.Int64

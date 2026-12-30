@@ -450,6 +450,7 @@ func (ss *StreamServer) handleStream(w http.ResponseWriter, r *http.Request) {
 		ctx:               r.Context(),
 		svc:               ss.svc,
 		te:                ss.svc.transfer,
+		roomID:            sess.roomID,
 		shareID:           sess.shareID,
 		manifest:          sess.manifest,
 		offsets:           sess.offsets,
@@ -494,6 +495,7 @@ func (ss *StreamServer) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		ctx:               r.Context(),
 		svc:               ss.svc,
 		te:                ss.svc.transfer,
+		roomID:            sess.roomID,
 		shareID:           sess.shareID,
 		manifest:          sess.manifest,
 		offsets:           sess.offsets,
@@ -689,9 +691,29 @@ func (s *CommunityService) StartVideoStream(ctx context.Context, roomID, shareID
 	if !isLocal && manifest.PieceSize > 0 && manifest.PieceCount > 0 && s.transfer != nil {
 		job := s.transfer.ActiveJob(manifest.ManifestHash)
 		if job == nil && downloadID == "" {
+			if s.mesh != nil {
+				s.mesh.RefreshConnectionTypes()
+				allSeeders := s.transfer.OnlineSeedersFor(manifest.ManifestHash)
+				directCount, relayedCount := 0, 0
+				for _, pid := range allSeeders {
+					if s.id != nil && pid == s.id.PeerID {
+						continue
+					}
+					if s.mesh.IsRelayed(pid) {
+						relayedCount++
+					} else {
+						directCount++
+					}
+				}
+				if relayedCount > 0 && directCount == 0 {
+					ss.removeSession(token)
+					return nil, errors.New("прямое P2P-соединение с сидером недоступно (подключение через TURN-релей; передача видео через сервер запрещена)")
+				}
+			}
 			var jErr error
 			job, jErr = s.transfer.EnsureStreamJob(roomID, shareID, &manifest)
 			if jErr != nil {
+				ss.removeSession(token)
 				return nil, jErr
 			}
 			streamOnly = true
@@ -792,6 +814,7 @@ type p2pFileReader struct {
 	ctx               context.Context
 	svc               *CommunityService
 	te                *TransferEngine
+	roomID            string
 	shareID           string
 	manifest          *SharedFolderManifest
 	offsets           []int64
@@ -883,7 +906,14 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 		if lp := r.resolveLocalFilePath(); lp != "" {
 			return r.readAtPath(lp, p[:toRead])
 		}
-		// Wait for a freshly queued progressive download job to start.
+		if r.te != nil && r.roomID != "" && r.manifest.PieceSize > 0 && r.manifest.PieceCount > 0 {
+			if streamJob, jErr := r.te.EnsureStreamJob(r.roomID, r.shareID, r.manifest); jErr == nil && streamJob != nil {
+				job = streamJob
+			}
+		}
+	}
+	if job == nil {
+		// Wait briefly for a freshly queued progressive download job to start.
 		deadline := time.Now().Add(30 * time.Second)
 		for job == nil && time.Now().Before(deadline) {
 			select {
@@ -911,6 +941,7 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 	}
 	globalPos := r.fileStartOffset + r.pos
 	pieceIdx := int(globalPos / pieceSize)
+	firstFilePiece := int(r.fileStartOffset / pieceSize)
 	lastFileByte := r.fileStartOffset + max(int64(0), r.fileEntry.Size-1)
 	lastFilePiece := int(lastFileByte / pieceSize)
 
@@ -926,7 +957,7 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 		if pieceSize > 2*1024*1024 {
 			lookahead = 3
 		} else if pieceSize > 1024*1024 {
-			lookahead = 4
+			lookahead = 5
 		}
 		if job.IsStreamOnly() {
 			capBytes := job.cacheCapBytes
@@ -941,26 +972,61 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 				lookahead = maxAhead
 			}
 		}
-		if !job.isPieceReady(pieceIdx) || pieceIdx != r.lastPrefetchPiece {
-			r.lastPrefetchPiece = pieceIdx
-			prio := make([]int, 0, lookahead+1)
+		buildPrio := func() []int {
+			prio := make([]int, 0, lookahead+3)
 			for i := 0; i <= lookahead && pieceIdx+i <= lastFilePiece; i++ {
 				prio = append(prio, pieceIdx+i)
 			}
-			job.requestPriority(prio)
+			// Preserve MKV Cues / MP4 moov tail prefetch during initial head read.
+			if pieceIdx == firstFilePiece && lastFilePiece > firstFilePiece && !job.isPieceReady(lastFilePiece) {
+				if lastFilePiece > firstFilePiece+lookahead {
+					prio = append(prio, lastFilePiece)
+				}
+				if lastFilePiece-1 > firstFilePiece+lookahead && !job.isPieceReady(lastFilePiece-1) {
+					prio = append(prio, lastFilePiece-1)
+				}
+			}
+			return prio
+		}
+		if !job.isPieceReady(pieceIdx) || pieceIdx != r.lastPrefetchPiece {
+			r.lastPrefetchPiece = pieceIdx
+			job.requestPriority(buildPrio())
 		}
 
 		if !job.isPieceReady(pieceIdx) {
-			ready, err := job.waitForPiece(r.ctx, pieceIdx)
+			ready := false
+			var err error
+			for waitTry := 0; waitTry < 10; waitTry++ {
+				waitCtx, waitCancel := context.WithTimeout(r.ctx, 6*time.Second)
+				ready, err = job.waitForPiece(waitCtx, pieceIdx)
+				waitCancel()
+				if err == nil || r.ctx.Err() != nil {
+					break
+				}
+				if !errors.Is(err, context.DeadlineExceeded) {
+					break
+				}
+				if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
+					break
+				}
+				job.requestPriority(buildPrio())
+			}
 			if err != nil {
 				if lp := r.resolveLocalFilePath(); lp != "" {
 					return r.readAtPath(lp, p[:toRead])
 				}
-				if r.te != nil {
+				if r.ctx.Err() == nil && r.te != nil {
 					if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
 						job = cur
 						r.lastPrefetchPiece = -1
 						continue
+					}
+					if r.te.ActiveJob(r.manifest.ManifestHash) == nil && r.roomID != "" && r.manifest.PieceSize > 0 && r.manifest.PieceCount > 0 {
+						if streamJob, jErr := r.te.EnsureStreamJob(r.roomID, r.shareID, r.manifest); jErr == nil && streamJob != nil {
+							job = streamJob
+							r.lastPrefetchPiece = -1
+							continue
+						}
 					}
 				}
 				return 0, err
@@ -969,11 +1035,18 @@ func (r *p2pFileReader) Read(p []byte) (int, error) {
 				if lp := r.resolveLocalFilePath(); lp != "" {
 					return r.readAtPath(lp, p[:toRead])
 				}
-				if r.te != nil {
+				if r.ctx.Err() == nil && r.te != nil {
 					if cur := r.te.ActiveJob(r.manifest.ManifestHash); cur != nil && cur != job {
 						job = cur
 						r.lastPrefetchPiece = -1
 						continue
+					}
+					if r.te.ActiveJob(r.manifest.ManifestHash) == nil && r.roomID != "" && r.manifest.PieceSize > 0 && r.manifest.PieceCount > 0 {
+						if streamJob, jErr := r.te.EnsureStreamJob(r.roomID, r.shareID, r.manifest); jErr == nil && streamJob != nil {
+							job = streamJob
+							r.lastPrefetchPiece = -1
+							continue
+						}
 					}
 				}
 				return 0, io.ErrUnexpectedEOF

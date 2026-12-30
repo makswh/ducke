@@ -83,12 +83,12 @@
   let isStatusDropdownOpen = $state<boolean>(false);
   let imageLoadFailed = $state<Record<string, boolean>>({});
 
-  // Virtualization constants
-  const ITEM_HEIGHT = 64;
-  const GAP = 6;
+  // Virtualization constants (flush zero-gap SteamOS 3 rows)
+  const ITEM_HEIGHT = 60;
+  const GAP = 0;
   const ITEM_SLOT = ITEM_HEIGHT + GAP;
-  const HEADER_FIRST_HEIGHT = 36;
-  const HEADER_HEIGHT = 42;
+  const HEADER_FIRST_HEIGHT = 30;
+  const HEADER_HEIGHT = 34;
 
   interface VirtualRow {
     key: string;
@@ -443,181 +443,178 @@
   });
 </script>
 
-<!-- SIDEBAR: Master Game List (Dark Tactile Control Panel Style) -->
+<!-- SIDEBAR: Flush SteamOS 3 Master Game List -->
 <aside
   data-nav-zone="list"
-  class="panel-master relative z-20 w-[360px] min-w-[360px] max-w-[360px] flex flex-col flex-shrink-0 h-full select-none bg-panel border-r border-white/[0.06] font-sans"
+  class="panel-master relative z-20 w-[356px] min-w-[356px] max-w-[356px] flex flex-col flex-shrink-0 h-full select-none bg-panel border-r border-white/[0.06] font-sans"
 >
-  <div class="sidebar-accent-edge" aria-hidden="true"></div>
-  <!-- Compact Flat Controls Header -->
-  <div class="px-3 pt-3 pb-2.5 flex flex-col gap-2 flex-shrink-0 border-b border-white/[0.06]">
-    <!-- Row 1: Title + Count & Sort Selector -->
-    <div class="flex items-center justify-between gap-2 w-full">
-      <div class="flex items-baseline gap-1.5 min-w-0 flex-shrink-0">
-        <span class="text-xs font-bold uppercase tracking-wider text-white">{title}</span>
-        <span class="text-[11px] font-mono text-muted">{games.length.toLocaleString('ru-RU')}</span>
-      </div>
-
-      <!-- Sort Selector -->
-      <div class="h-7 rounded-[5px] bg-white/[0.04] px-2 flex items-center gap-1.5 relative cursor-pointer hover:bg-white/[0.08] transition-colors min-w-0">
-        <ArrowsDownUp size={12} weight="regular" class="text-muted flex-shrink-0 pointer-events-none" />
-        <span class="text-[11px] font-medium text-white/85 truncate max-w-[140px]">{getSortLabel(selectedSort)}</span>
-        <CaretDown size={10} weight="regular" class="text-white/40 flex-shrink-0 pointer-events-none" />
-        <select
-          data-nav-item
-          bind:value={selectedSort}
-          onchange={(e) => onSortChange((e.target as HTMLSelectElement).value)}
-          class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-          title="Сортировка"
-        >
-          {#each sortOptions as opt}
-            <option value={opt.id} class="bg-panel text-white">{opt.label}</option>
-          {/each}
-        </select>
-      </div>
+  <!-- Band 1: Title + Flush Sort Trigger -->
+  <div class="h-11 flex items-stretch justify-between flex-shrink-0">
+    <div class="px-4 flex items-baseline gap-2 min-w-0 flex-shrink-0 self-center">
+      <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-white">{title}</span>
+      <span class="text-[11px] font-mono text-white/40 tabular-nums">{games.length.toLocaleString('ru-RU')}</span>
     </div>
 
-    <!-- Row 2: Always-visible Search Input + Filter Button -->
-    <div class="flex items-center gap-1.5 w-full">
-      <div class="relative flex-1 flex items-center h-8 rounded-[6px] bg-white/[0.03] border border-white/[0.06] focus-within:border-white/20 focus-within:bg-white/[0.05] px-2.5 transition-colors">
-        <MagnifyingGlass size={14} weight="regular" class="text-muted mr-2 flex-shrink-0 pointer-events-none" />
-        <input
-          type="text"
-          data-nav-item
-          data-nav-search
-          bind:value={searchQuery}
-          placeholder={searchPlaceholder}
-          class="w-full bg-transparent text-white placeholder-white/30 text-xs font-normal focus:outline-none"
-        />
-        {#if searchQuery}
-          <button
-            type="button"
-            class="w-5 h-5 rounded-[4px] flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 cursor-pointer transition-colors flex-shrink-0"
-            onclick={() => (searchQuery = '')}
-            title="Очистить поиск"
-          >
-            <X size={12} weight="regular" />
-          </button>
-        {/if}
-      </div>
+    <div class="h-full px-3 rounded-none bg-transparent hover:bg-white/[0.06] flex items-center gap-1.5 relative cursor-pointer transition-colors min-w-0">
+      <ArrowsDownUp size={12} weight="regular" class="text-white/50 flex-shrink-0 pointer-events-none" />
+      <span class="text-[11px] font-medium text-white/80 truncate max-w-[138px]">{getSortLabel(selectedSort)}</span>
+      <CaretDown size={10} weight="regular" class="text-white/40 flex-shrink-0 pointer-events-none" />
+      <select
+        data-nav-item
+        bind:value={selectedSort}
+        onchange={(e) => onSortChange((e.target as HTMLSelectElement).value)}
+        class="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+        title="Сортировка"
+      >
+        {#each sortOptions as opt}
+          <option value={opt.id} class="bg-panel text-white">{opt.label}</option>
+        {/each}
+      </select>
+    </div>
+  </div>
 
-      {#if hasFilters}
+  <!-- Band 2: Edge-to-Edge Search + Flush Filter Square -->
+  <div class="h-10 flex items-stretch flex-shrink-0 border-b border-white/[0.06] bg-canvas/50">
+    <div class="relative flex-1 flex items-center px-3.5 focus-within:bg-white/[0.04] transition-colors">
+      <MagnifyingGlass size={14} weight="regular" class="text-white/45 mr-2 flex-shrink-0 pointer-events-none" />
+      <input
+        type="text"
+        data-nav-item
+        data-nav-search
+        bind:value={searchQuery}
+        placeholder={searchPlaceholder}
+        class="w-full bg-transparent text-white placeholder-white/30 text-xs font-normal focus:outline-none"
+      />
+      {#if searchQuery}
         <button
           type="button"
-          data-nav-item
-          data-nav-filter
-          onclick={onOpenFilters}
-          class="h-8 px-2.5 flex-shrink-0 rounded-[6px] flex items-center justify-center gap-1.5 relative transition-colors cursor-pointer {activeFilterCount > 0 ? 'bg-white/[0.12] text-white' : 'bg-white/[0.04] text-muted hover:text-white hover:bg-white/[0.08]'}"
-          title="Фильтры"
+          class="w-6 h-6 rounded-none flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 cursor-pointer transition-colors flex-shrink-0"
+          onclick={() => (searchQuery = '')}
+          title="Очистить поиск"
         >
-          <Sliders size={14} weight="regular" />
-          {#if activeFilterCount > 0}
-            <span class="text-[10px] font-mono font-bold text-accent">{activeFilterCount}</span>
-          {/if}
+          <X size={12} weight="regular" />
         </button>
       {/if}
     </div>
 
-    <!-- Optional Status Chips Row (e.g. for Favorites: Все, Планы, Прохожу, Прошел) -->
-    {#if statusFilterOptions.length > 0}
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-        {#each statusFilterOptions as st}
-          <button
-            type="button"
-            onclick={() => {
-              selectedStatus = st.id;
-              onSelectStatus(st.id);
-            }}
-            class="px-2.5 py-1 rounded-[5px] text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap {selectedStatus === st.id ? 'bg-white/[0.12] text-white border border-white/15' : 'bg-white/[0.03] text-muted hover:text-white hover:bg-white/[0.06] border border-transparent'}"
-          >
-            <span>{st.label}</span>
-            {#if st.count !== undefined}
-              <span class="ml-1 text-[10px] font-mono opacity-70">{st.count}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
-    {/if}
-
-    <!-- Bento Row 4: «НЕДАВНО ЗАПУЩЕНО» (if present and not searching) -->
-    {#if !searchQuery && recentGame}
-      {@const isRecentSelected = selectedGameId === recentGame.id}
-      {@const recentDl = getGameDownloadProgress(recentGame.id)}
-      {@const recentArt = recentGame.headerImage || recentGame.capsuleImage || recentGame.iconUrl}
-      <div
+    {#if hasFilters}
+      <button
+        type="button"
         data-nav-item
-        role="button"
-        tabindex="0"
-        class="group relative h-[88px] overflow-hidden rounded-[8px] p-2.5 px-3 flex items-center gap-3 transition-all duration-[160ms] ease-out cursor-pointer select-none border {isRecentSelected ? 'bg-sky-500/[0.12] border-sky-400/50' : 'bg-sky-500/[0.06] hover:bg-sky-500/[0.10] border-sky-500/20'}"
-        onclick={() => {
-          selectedGameId = recentGame.id;
-          onSelectGame(recentGame);
-        }}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') {
-            selectedGameId = recentGame.id;
-            onSelectGame(recentGame);
-          }
-        }}
+        data-nav-filter
+        onclick={onOpenFilters}
+        class="w-11 flex-shrink-0 rounded-none flex items-center justify-center gap-1 relative transition-colors cursor-pointer {activeFilterCount > 0 ? 'bg-white text-canvas font-semibold' : 'bg-transparent text-white/55 hover:text-white hover:bg-white/[0.06]'}"
+        title="Фильтры"
       >
-        <div class="w-[2px] h-[28px] rounded-full flex-shrink-0 -ml-1 {isRecentSelected ? 'bg-sky-300' : 'bg-sky-400'}"></div>
-
-        <div class="w-[64px] h-[64px] rounded-[6px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.02]">
-          {#if recentArt && !imageLoadFailed[recentArt]}
-            <img
-              src={recentArt}
-              alt=""
-              decoding="async"
-              style="filter: saturate(0.8) brightness(0.88);"
-              class="w-full h-full object-cover"
-              onerror={() => {
-                if (recentArt) {
-                  imageLoadFailed[recentArt] = true;
-                }
-              }}
-            />
-          {:else}
-            <div class="w-full h-full rounded-[6px] bg-white/[0.03]"></div>
-          {/if}
-        </div>
-
-        <div class="flex-1 min-w-0 flex flex-col justify-center gap-[2px]">
-          <div class="text-[11px] font-medium text-sky-400/80 leading-tight">
-            Недавно запущено
-          </div>
-          <div
-            class="text-white/[0.95] font-medium break-words"
-            style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13.5px; line-height: 1.25;"
-          >
-            {getDisplayTitle(recentGame)}
-          </div>
-          {#if getGameSubtitle(recentGame)}
-            <div class="text-[11px] text-white/[0.50] leading-tight truncate">
-              {getGameSubtitle(recentGame)}
-            </div>
-          {/if}
-        </div>
-
-        <div class="w-[72px] min-w-[72px] flex items-center justify-end text-right mr-4 flex-shrink-0 gap-1">
-          {#if recentDl && recentDl.isDownloading}
-            <ArrowDown size={14} weight="regular" class="text-white/70 flex-shrink-0" />
-            <span class="text-[12px] font-normal text-white tabular-nums whitespace-nowrap">
-              {Math.round(recentDl.percent)}%
-            </span>
-          {:else if formatSizeDisplay(recentGame)}
-            <span class="text-[12px] font-light text-white/[0.42] tabular-nums whitespace-nowrap">
-              {formatSizeDisplay(recentGame)}
-            </span>
-          {/if}
-        </div>
-      </div>
-    {/if}
-
-    <!-- Optional Filter Chips Tray -->
-    {#if filterChipsSnippet}
-      {@render filterChipsSnippet()}
+        <Sliders size={14} weight="regular" />
+        {#if activeFilterCount > 0}
+          <span class="text-[10px] font-mono font-bold leading-none">{activeFilterCount}</span>
+        {/if}
+      </button>
     {/if}
   </div>
+
+  <!-- Band 3: Flush Status Filter Tabs -->
+  {#if statusFilterOptions.length > 0}
+    <div class="flex items-stretch flex-shrink-0 border-b border-white/[0.06] overflow-x-auto no-scrollbar">
+      {#each statusFilterOptions as st}
+        {@const isActiveStatus = selectedStatus === st.id}
+        <button
+          type="button"
+          onclick={() => {
+            selectedStatus = st.id;
+            onSelectStatus(st.id);
+          }}
+          class="relative flex-1 h-9 px-2.5 rounded-none text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-1 {isActiveStatus ? 'bg-white/[0.08] text-white' : 'bg-transparent text-white/50 hover:text-white hover:bg-white/[0.03]'}"
+        >
+          <span>{st.label}</span>
+          {#if st.count !== undefined}
+            <span class="text-[10px] font-mono opacity-65 tabular-nums">{st.count}</span>
+          {/if}
+          {#if isActiveStatus}
+            <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white pointer-events-none"></span>
+          {/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  <!-- Band 4: Flush «Недавно запущено» Row -->
+  {#if !searchQuery && recentGame}
+    {@const isRecentSelected = selectedGameId === recentGame.id}
+    {@const recentDl = getGameDownloadProgress(recentGame.id)}
+    {@const recentArt = recentGame.headerImage || recentGame.capsuleImage || recentGame.iconUrl}
+    <div
+      data-nav-item
+      role="button"
+      tabindex="0"
+      class="group relative h-[76px] flex-shrink-0 overflow-hidden rounded-none border-b border-white/[0.06] px-3.5 pr-6 flex items-center gap-3 transition-colors duration-100 cursor-pointer select-none {isRecentSelected ? 'bg-white/[0.10]' : 'bg-white/[0.03] hover:bg-white/[0.06]'}"
+      onclick={() => {
+        selectedGameId = recentGame.id;
+        onSelectGame(recentGame);
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Enter') {
+          selectedGameId = recentGame.id;
+          onSelectGame(recentGame);
+        }
+      }}
+    >
+      <div class="w-[50px] h-[50px] squircle overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.04]">
+        {#if recentArt && !imageLoadFailed[recentArt]}
+          <img
+            src={recentArt}
+            alt=""
+            decoding="async"
+            style="filter: saturate(0.85) brightness(0.9);"
+            class="w-full h-full object-cover"
+            onerror={() => {
+              if (recentArt) {
+                imageLoadFailed[recentArt] = true;
+              }
+            }}
+          />
+        {:else}
+          <div class="w-full h-full squircle bg-white/[0.04]"></div>
+        {/if}
+      </div>
+
+      <div class="flex-1 min-w-0 flex flex-col justify-center gap-[2px]">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-accent leading-tight">
+          Недавно запущено
+        </div>
+        <div
+          class="text-white/[0.95] font-medium break-words"
+          style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.22;"
+        >
+          {getDisplayTitle(recentGame)}
+        </div>
+        {#if getGameSubtitle(recentGame)}
+          <div class="text-[11px] text-white/45 leading-tight truncate">
+            {getGameSubtitle(recentGame)}
+          </div>
+        {/if}
+      </div>
+
+      <div class="w-[62px] min-w-[62px] flex items-center justify-end text-right flex-shrink-0 gap-1 font-mono text-[11px] tabular-nums">
+        {#if recentDl && recentDl.isDownloading}
+          <ArrowDown size={13} weight="regular" class="text-accent flex-shrink-0" />
+          <span class="text-accent whitespace-nowrap">
+            {Math.round(recentDl.percent)}%
+          </span>
+        {:else if formatSizeDisplay(recentGame)}
+          <span class="text-white/45 whitespace-nowrap">
+            {formatSizeDisplay(recentGame)}
+          </span>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <!-- Band 5: Optional Filter Chips Tray -->
+  {#if filterChipsSnippet}
+    {@render filterChipsSnippet()}
+  {/if}
 
   <!-- Optional Offcanvas Filter Panel Slot -->
   {#if filterPanelSnippet}
@@ -626,7 +623,7 @@
 
   <!-- Master Game List Items with Tactile Ruler Gauge & Bottom Fade -->
   <div class="relative flex-1 min-h-0">
-    <!-- Functional Tactile Vertical Ruler Gauge (Shifted to the very right edge of the sidebar) -->
+    <!-- Functional Tactile Vertical Ruler Gauge -->
     <div
       bind:this={rulerTrackEl}
       role="scrollbar"
@@ -638,54 +635,54 @@
       tabindex="-1"
       onpointerdown={handleRulerPointerDown}
       onwheel={handleRulerWheel}
-      class="group/ruler absolute right-0 top-2 bottom-10 w-[24px] z-30 select-none flex items-stretch justify-end pr-[2px] {isDraggingRuler ? 'cursor-grabbing' : 'cursor-pointer'}"
+      class="group/ruler absolute right-0 top-2 bottom-10 w-[20px] z-30 select-none flex items-stretch justify-end pr-[2px] {isDraggingRuler ? 'cursor-grabbing' : 'cursor-pointer'}"
       title="Шкала прокрутки: нажмите или перетащите для навигации"
     >
       <div class="w-[10px] h-full flex flex-col justify-between items-end py-1 pointer-events-none">
         {#each Array(rulerTickCount) as _, i}
           {#if (i + 1) % 5 === 0}
-            <div class="w-[9px] h-[1px] bg-white/[0.18] transition-colors group-hover/ruler:bg-white/[0.28]"></div>
+            <div class="w-[8px] h-[1px] bg-white/[0.18] transition-colors group-hover/ruler:bg-white/[0.32]"></div>
           {:else}
-            <div class="w-[5px] h-[1px] bg-white/[0.10] transition-colors group-hover/ruler:bg-white/[0.18]"></div>
+            <div class="w-[4px] h-[1px] bg-white/[0.10] transition-colors group-hover/ruler:bg-white/[0.20]"></div>
           {/if}
         {/each}
       </div>
 
       <div
-        class="absolute right-[2px] w-[14px] rounded-full pointer-events-none transition-all duration-75 {isDraggingRuler ? 'h-[5px] bg-sky-300' : 'h-[3px] bg-sky-400 group-hover/ruler:bg-sky-300 group-hover/ruler:h-[5px]'}"
+        class="absolute right-[2px] w-[12px] rounded-none pointer-events-none transition-all duration-75 {isDraggingRuler ? 'h-[4px] bg-accent' : 'h-[2px] bg-accent group-hover/ruler:h-[4px]'}"
         style="top: {scrollMarkerTop}px;"
       ></div>
     </div>
 
-    <!-- Bottom Fade (64px linear-gradient to #0d1117) -->
+    <!-- Bottom Fade -->
     <div
-      class="absolute bottom-0 left-0 right-0 h-[64px] pointer-events-none z-10"
+      class="absolute bottom-0 left-0 right-0 h-[56px] pointer-events-none z-10"
       style="background: linear-gradient(to bottom, transparent, var(--color-panel));"
     ></div>
 
-    <!-- Scrollable Virtual List (Native scrollbar completely hidden, px-3 aligns perfectly with upper controls) -->
+    <!-- Scrollable Virtual List (Flush edge-to-edge, zero horizontal padding) -->
     <div
       id="master-game-list"
       bind:this={listContainer}
       onscroll={handleScroll}
       style="scrollbar-width: none; -ms-overflow-style: none;"
-      class="h-full overflow-y-auto px-3 select-none no-scrollbar"
+      class="h-full overflow-y-auto px-0 select-none no-scrollbar"
     >
       {#if isLoading && games.length === 0}
-        <div class="px-3 py-2 mb-1 text-[11px] text-white/40 font-light tracking-wider truncate">
+        <div class="px-4 py-2.5 text-[10px] uppercase tracking-wider text-white/40 font-mono truncate">
           {loadingStatusText || 'Загрузка...'}
         </div>
-        <div class="flex flex-col gap-[6px] w-full pointer-events-none select-none">
+        <div class="flex flex-col w-full pointer-events-none select-none">
           {#each Array(10) as _, i}
-            {@const opacity = (Math.max(0.04, 1 - Math.pow(i / 9, 1.25) * 0.96)).toFixed(3)}
+            {@const opacity = (Math.max(0.06, 1 - Math.pow(i / 9, 1.25) * 0.94)).toFixed(3)}
             <div
-              class="h-[64px] rounded-[8px] bg-white/[0.025] border border-white/[0.04] p-2 flex items-center gap-3 transition-opacity duration-300"
+              class="h-[60px] rounded-none px-3.5 flex items-center gap-3 transition-opacity duration-300"
               style="animation-delay: {i * 60}ms; opacity: {opacity};"
             >
-              <div class="w-[48px] h-[48px] rounded-[6px] bg-white/[0.03]"></div>
+              <div class="w-[42px] h-[42px] squircle bg-white/[0.04]"></div>
               <div class="flex-1 space-y-1.5">
-                <div class="h-2 w-16 rounded-[4px] bg-white/[0.03]"></div>
-                <div class="h-3 w-3/4 rounded-[4px] bg-white/[0.05]"></div>
+                <div class="h-2 w-16 rounded-none bg-white/[0.04]"></div>
+                <div class="h-3 w-3/4 rounded-none bg-white/[0.06]"></div>
               </div>
             </div>
           {/each}
@@ -693,10 +690,9 @@
       {:else if games.length === 0}
         <div class="p-8 text-center text-xs text-white/40 space-y-2">
           <Layers class="w-6 h-6 mx-auto text-white/30" />
-          <p class="font-light">Игр не найдено</p>
+          <p class="font-normal">Игр не найдено</p>
         </div>
       {:else}
-        <!-- Fully Virtualized Game List with Absolute Positioning (renders only visible rows) -->
         <div
           style="height: {totalListHeight}px; position: relative; width: 100%;"
           class="select-none"
@@ -705,15 +701,109 @@
             {#if item.type === 'header'}
               <div
                 style="position: absolute; top: {item.top}px; left: 0; right: 0; height: {item.height}px;"
-                class="text-[12px] font-light text-white/[0.50] pl-3 flex items-end pb-2 select-none pointer-events-none"
+                class="px-4 pt-2 flex items-center text-[10px] font-semibold uppercase tracking-[0.12em] text-white/40 select-none pointer-events-none"
               >
                 {item.label}
               </div>
             {:else if item.game}
+              {@const g = item.game}
+              {@const isSelected = selectedGameId === g.id}
+              {@const dl = getGameDownloadProgress(g.id)}
               <div
-                style="position: absolute; top: {item.top}px; left: 0; right: 0; height: 64px;"
+                style="position: absolute; top: {item.top}px; left: 0; right: 0; height: 60px;"
               >
-                {@render gameCard(item.game)}
+                <div
+                  data-nav-item
+                  role="button"
+                  tabindex="0"
+                  class="group relative h-[60px] min-h-[60px] max-h-[60px] overflow-hidden rounded-none cursor-pointer transition-colors duration-100 select-none outline-none focus:outline-none focus-visible:outline-none {isSelected
+                    ? 'bg-white/[0.11] text-white'
+                    : 'bg-transparent hover:bg-white/[0.05]'}"
+                  onclick={() => {
+                    selectedGameId = g.id;
+                    onSelectGame(g);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') {
+                      selectedGameId = g.id;
+                      onSelectGame(g);
+                    }
+                  }}
+                >
+                  <!-- Downloading Progress Layer -->
+                  {#if dl && dl.isDownloading}
+                    <div
+                      class="absolute inset-y-0 left-0 bg-accent/[0.10] rounded-none pointer-events-none transition-all duration-300 overflow-hidden"
+                      style="width: {Math.max(0, Math.min(100, dl.percent))}%;"
+                    >
+                      <div class="absolute right-0 top-0 bottom-0 w-[1px] bg-accent/50 pointer-events-none"></div>
+                    </div>
+                  {/if}
+
+                  <!-- Card Content -->
+                  <div class="relative z-10 px-3.5 pr-6 h-full flex items-center gap-3">
+                    <!-- 42px Sharp Thumbnail -->
+                    <div class="w-[42px] h-[42px] squircle overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.04]">
+                      {#if g.iconUrl && !imageLoadFailed[g.iconUrl]}
+                        <img
+                          src={g.iconUrl}
+                          alt=""
+                          decoding="async"
+                          style="filter: saturate(0.85) brightness(0.9);"
+                          class="w-full h-full object-cover"
+                          onerror={() => {
+                            if (g.iconUrl) {
+                              imageLoadFailed[g.iconUrl] = true;
+                            }
+                          }}
+                        />
+                      {:else if (g.headerImage || g.capsuleImage) && !imageLoadFailed[g.headerImage || g.capsuleImage || '']}
+                        {@const fallbackArt = g.headerImage || g.capsuleImage || ''}
+                        <img
+                          src={fallbackArt}
+                          alt=""
+                          decoding="async"
+                          style="filter: saturate(0.85) brightness(0.9);"
+                          class="w-full h-full object-cover"
+                          onerror={() => {
+                            imageLoadFailed[fallbackArt] = true;
+                          }}
+                        />
+                      {:else}
+                        <div class="w-full h-full rounded-none bg-white/[0.03]"></div>
+                      {/if}
+                    </div>
+
+                    <!-- Text Block -->
+                    <div class="flex-1 min-w-0 flex flex-col justify-center gap-[2px]">
+                      {#if getGameSubtitle(g)}
+                        <div class="text-[11px] font-normal text-white/45 leading-tight truncate">
+                          {getGameSubtitle(g)}
+                        </div>
+                      {/if}
+                      <div
+                        class="font-medium break-words {isSelected ? 'text-white' : 'text-white/90 group-hover:text-white'}"
+                        style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.22;"
+                      >
+                        {getDisplayTitle(g)}
+                      </div>
+                    </div>
+
+                    <!-- Right Column: Tabular Size / Progress -->
+                    <div class="w-[62px] min-w-[62px] max-w-[62px] flex-shrink-0 flex items-center justify-end text-right gap-1 font-mono text-[11px] tabular-nums">
+                      {#if dl && dl.isDownloading}
+                        <ArrowDown size={13} weight="regular" class="text-accent flex-shrink-0" />
+                        <span class="text-accent whitespace-nowrap">
+                          {Math.round(dl.percent)}%
+                        </span>
+                      {:else if formatSizeDisplay(g)}
+                        <span class="whitespace-nowrap {isSelected ? 'text-white/75' : 'text-white/40'}">
+                          {formatSizeDisplay(g)}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
               </div>
             {/if}
           {/each}
@@ -722,104 +812,6 @@
     </div>
   </div>
 </aside>
-
-{#snippet gameCard(game: GameEntity)}
-  {@const isSelected = selectedGameId === game.id}
-  {@const dl = getGameDownloadProgress(game.id)}
-
-  <div
-    data-nav-item
-    role="button"
-    tabindex="0"
-    class="group relative h-[64px] min-h-[64px] max-h-[64px] overflow-hidden rounded-[8px] cursor-pointer transition-all duration-[160ms] ease-out select-none outline-none focus:outline-none focus-visible:outline-none {isSelected
-      ? 'bg-white/[0.10] text-white'
-      : 'bg-transparent hover:bg-white/[0.05]'}"
-    onclick={() => {
-      selectedGameId = game.id;
-      onSelectGame(game);
-    }}
-    onkeydown={(e) => {
-      if (e.key === 'Enter') {
-        selectedGameId = game.id;
-        onSelectGame(game);
-      }
-    }}
-  >
-    <!-- Downloading Progress Layer (Fill 0.07, right border line 1px 0.18) -->
-    {#if dl && dl.isDownloading}
-      <div
-        class="absolute inset-y-0 left-0 bg-white/[0.07] rounded-l-[8px] pointer-events-none transition-all duration-300 overflow-hidden"
-        style="width: {Math.max(0, Math.min(100, dl.percent))}%;"
-      >
-        <div class="absolute right-0 top-0 bottom-0 w-[1px] bg-white/[0.18] pointer-events-none"></div>
-      </div>
-    {/if}
-
-    <!-- Card Content (align-items:center, padding: 10px 12px) -->
-    <div class="relative z-10 px-3 py-2.5 h-full flex items-center gap-3">
-      <!-- 48px Icon with subtle rounded edges (filter: saturate(0.8) brightness(0.88)) -->
-      <div class="w-[48px] h-[48px] rounded-[6px] overflow-hidden flex-shrink-0 flex items-center justify-center bg-white/[0.03]">
-        {#if game.iconUrl && !imageLoadFailed[game.iconUrl]}
-          <img
-            src={game.iconUrl}
-            alt=""
-            decoding="async"
-            style="filter: saturate(0.8) brightness(0.88);"
-            class="w-full h-full object-cover"
-            onerror={() => {
-              if (game.iconUrl) {
-                imageLoadFailed[game.iconUrl] = true;
-              }
-            }}
-          />
-        {:else if (game.headerImage || game.capsuleImage) && !imageLoadFailed[game.headerImage || game.capsuleImage || '']}
-          {@const fallbackArt = game.headerImage || game.capsuleImage || ''}
-          <img
-            src={fallbackArt}
-            alt=""
-            decoding="async"
-            style="filter: saturate(0.8) brightness(0.88);"
-            class="w-full h-full object-cover"
-            onerror={() => {
-              imageLoadFailed[fallbackArt] = true;
-            }}
-          />
-        {:else}
-          <div class="w-full h-full rounded-[6px] bg-white/[0.03]"></div>
-        {/if}
-      </div>
-
-      <!-- Text Block (min-width 0, flex 1, gap 2px between subtitle and title) -->
-      <div class="flex-1 min-w-0 flex flex-col justify-center gap-[2px]">
-        {#if getGameSubtitle(game)}
-          <div class="text-[12px] font-light text-white/[0.50] leading-tight normal-case tracking-normal truncate">
-            {getGameSubtitle(game)}
-          </div>
-        {/if}
-        <div
-          class="text-white/[0.92] font-normal break-words {isSelected ? 'text-white' : 'hover:text-white'}"
-          style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14px; line-height: 1.25;"
-        >
-          {getDisplayTitle(game)}
-        </div>
-      </div>
-
-      <!-- Right Column: 72px without compression, right-aligned, mr-4, tabular-nums -->
-      <div class="w-[72px] min-w-[72px] max-w-[72px] flex-shrink-0 flex items-center justify-end text-right mr-4 gap-1">
-        {#if dl && dl.isDownloading}
-          <ArrowDown size={14} weight="regular" class="text-white/70 flex-shrink-0" />
-          <span class="text-[12px] font-normal text-white tabular-nums whitespace-nowrap">
-            {Math.round(dl.percent)}%
-          </span>
-        {:else if formatSizeDisplay(game)}
-          <span class="text-[12px] font-light text-white/[0.42] tabular-nums whitespace-nowrap">
-            {formatSizeDisplay(game)}
-          </span>
-        {/if}
-      </div>
-    </div>
-  </div>
-{/snippet}
 
 <style>
   :global(.no-scrollbar::-webkit-scrollbar) {

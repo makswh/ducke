@@ -162,7 +162,7 @@
     {:else}
       <div class="space-y-2">
         {#each communityStore.indexTasks as task (task.taskId)}
-          <div class="rounded-[8px] bg-white/[0.04] px-4 py-3 space-y-2">
+          <div class="rounded-none bg-white/[0.04] px-4 py-3 space-y-2">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex items-baseline gap-2.5">
                 <span class="text-[13.5px] font-medium text-white truncate">{task.title}</span>
@@ -176,7 +176,7 @@
                   <button
                     type="button"
                     onclick={() => cancelTask(task.taskId)}
-                    class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-[11.5px] text-white/75 hover:text-rose-200 inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
+                    class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-[11.5px] text-white/75 hover:text-rose-200 inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
                   >
                     <X size={12} />
                     <span>Отменить</span>
@@ -185,7 +185,7 @@
                   <button
                     type="button"
                     onclick={() => onOpenShareById(task.shareId!)}
-                    class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
+                    class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white/80 hover:text-white inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
                   >
                     <ArrowSquareOut size={12} />
                     <span>Открыть</span>
@@ -195,7 +195,7 @@
             </div>
 
             {#if task.status === 'indexing'}
-              <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-1.5 rounded-none bg-white/[0.08] overflow-hidden">
                 <div
                   class="h-full bg-accent transition-all duration-200"
                   style="width: {Math.min(100, Math.max(0, task.progressPercent))}%"
@@ -258,7 +258,7 @@
           {@const isFailed = dl.status === 'failed'}
           {@const dlPct = Math.min(100, Math.max(0, dl.progressPercent || 0))}
           {@const barClass = isFailed ? 'bg-rose-500' : isPaused ? 'bg-amber-400/80' : 'bg-accent'}
-          <div class="rounded-[8px] bg-white/[0.04] px-4 py-3 space-y-2">
+          <div class="rounded-none bg-white/[0.04] px-4 py-3 space-y-2">
             <div class="flex items-center justify-between gap-3">
               <div class="min-w-0 flex items-baseline gap-2.5">
                 {#if dl.communityShareId}
@@ -289,7 +289,7 @@
                     onclick={() => downloadsStore.pause(dl.downloadId)}
                     title="Пауза"
                     aria-label="Пауза"
-                    class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                    class="h-7 w-7 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
                   >
                     <Pause size={12} weight="fill" />
                   </button>
@@ -299,7 +299,7 @@
                     onclick={() => downloadsStore.resume(dl.downloadId)}
                     title="Продолжить"
                     aria-label="Продолжить"
-                    class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                    class="h-7 w-7 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-white/75 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer"
                   >
                     <Play size={12} weight="fill" />
                   </button>
@@ -309,14 +309,14 @@
                   onclick={() => downloadsStore.cancel(dl.downloadId)}
                   title="Отменить"
                   aria-label="Отменить"
-                  class="h-7 w-7 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-200 flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                  class="h-7 w-7 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-white/60 hover:text-rose-200 flex items-center justify-center transition-colors duration-150 cursor-pointer"
                 >
                   <X size={12} />
                 </button>
               </div>
             </div>
 
-            <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div class="h-1.5 rounded-none bg-white/[0.08] overflow-hidden">
               <div class="h-full transition-all duration-200 {barClass}" style="width: {dlPct}%"></div>
             </div>
 
@@ -374,11 +374,11 @@
           {@const avatarUrl = avatarHash ? communityStore.mediaCache[avatarHash] : ''}
           {@const pct = uploadPct(u)}
           {@const done = u.totalPieces > 0 && u.piecesServed >= u.totalPieces}
-          <div class="rounded-[8px] bg-white/[0.04] px-4 py-3 space-y-2">
+          <div class="rounded-none bg-white/[0.04] px-4 py-3 space-y-2">
             <div class="flex items-center justify-between gap-3">
               <div class="flex items-center gap-2.5 min-w-0">
                 <div
-                  class="w-7 h-7 rounded-full flex-shrink-0 overflow-hidden flex items-center justify-center select-none"
+                  class="w-7 h-7 squircle flex-shrink-0 overflow-hidden flex items-center justify-center select-none"
                   style={avatarUrl ? '' : `background-color: ${color}22; color: ${color}`}
                 >
                   {#if avatarUrl}
@@ -409,7 +409,7 @@
                     type="button"
                     onclick={() => stopSeeding(u)}
                     title="Остановить раздачу"
-                    class="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-rose-500/20 text-[11.5px] text-white/75 hover:text-rose-200 inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
+                    class="h-7 px-2.5 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-[11.5px] text-white/75 hover:text-rose-200 inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
                   >
                     <Stop size={11} weight="fill" />
                     <span>Стоп</span>
@@ -422,7 +422,7 @@
               </div>
             </div>
 
-            <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+            <div class="h-1.5 rounded-none bg-white/[0.08] overflow-hidden">
               <div
                 class="h-full transition-all duration-200 {u.active ? 'bg-accent' : 'bg-white/35'}"
                 style="width: {pct}%"

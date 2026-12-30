@@ -15,7 +15,8 @@ import type {
   IndexTaskDTO,
   UploadSessionDTO,
   ChatFileStatusDTO,
-  ChatFileIndexProgressEvent
+  ChatFileIndexProgressEvent,
+  PinnedMessageDTO
 } from '../types/community';
 
 const MAX_LIVE_MESSAGES = 400;
@@ -42,6 +43,7 @@ class CommunityStore {
 
   roomMessages = $state<CommunityMessage[]>([]);
   dmMessages = $state<CommunityDM[]>([]);
+  pinnedMessages = $state<PinnedMessageDTO[]>([]);
   roomMembers = $state<RoomMember[]>([]);
   roomShares = $state<ShareDTO[]>([]);
   allShares = $state<ShareDTO[]>([]);
@@ -267,6 +269,37 @@ class CommunityStore {
         this.roomMessages = this.roomMessages.filter((m) => m.msgId !== evt.msgId);
       }
     });
+    sub('community:message:edited', (evt: { roomId: string; msgId: string; body: string; editedAt: number }) => {
+      if (!evt?.roomId || !evt?.msgId) return;
+      if (evt.roomId === this.activeRoomId) {
+        this.roomMessages = this.roomMessages.map((m) =>
+          m.msgId === evt.msgId ? { ...m, body: evt.body, editedAt: evt.editedAt } : m
+        );
+        if (this.pinnedMessages.some((p) => p.msgId === evt.msgId)) {
+          void this.refreshPinnedMessages(evt.roomId);
+        }
+      }
+    });
+    sub('community:dm:edited', (evt: { peerId: string; msgId: string; body: string; editedAt: number }) => {
+      if (!evt?.peerId || !evt?.msgId) return;
+      if (evt.peerId === this.activeDmPeerId) {
+        this.dmMessages = this.dmMessages.map((m) =>
+          m.msgId === evt.msgId ? { ...m, body: evt.body, editedAt: evt.editedAt } : m
+        );
+      }
+      void this.refreshDMConversations();
+    });
+    sub('community:dm:deleted', (peerId: string) => {
+      if (peerId && peerId === this.activeDmPeerId) {
+        this.dmMessages = [];
+      }
+      void this.refreshDMConversations();
+    });
+    sub('community:pins:updated', (roomId: string) => {
+      if (this.activeRoomId && (roomId === this.activeRoomId || !roomId)) {
+        void this.refreshPinnedMessages(this.activeRoomId);
+      }
+    });
     sub('community:banned', (evt: { roomId: string }) => {
       if (evt?.roomId && evt.roomId === this.activeRoomId) {
         this.activeRoomId = '';
@@ -292,10 +325,22 @@ class CommunityStore {
 
       const cfg = this.notificationSettings;
       const mentioned = Boolean(evt.mentioned);
-      const eligible =
-        evt.kind === 'dm'
-          ? cfg.directMessages
-          : (mentioned && cfg.roomMentions) || cfg.roomAllMessages;
+      let eligible = false;
+      if (evt.kind === 'dm') {
+        eligible = cfg.directMessages;
+      } else {
+        const targetRoom = this.rooms.find((r) => r.roomId === evt.roomId);
+        const mode = targetRoom?.notifyMode || 'default';
+        if (mode === 'muted') {
+          return;
+        } else if (mode === 'mentions') {
+          eligible = mentioned;
+        } else if (mode === 'all') {
+          eligible = true;
+        } else {
+          eligible = (mentioned && cfg.roomMentions) || cfg.roomAllMessages;
+        }
+      }
       if (!eligible) return;
       if (cfg.onlyWhenInactive && focused) return;
 
@@ -429,6 +474,19 @@ class CommunityStore {
     } catch {}
   }
 
+  async refreshPinnedMessages(roomId: string) {
+    if (!roomId) {
+      this.pinnedMessages = [];
+      return;
+    }
+    try {
+      const list = await AppAPI.GetRoomPinnedMessages(roomId);
+      if (this.activeRoomId === roomId) {
+        this.pinnedMessages = Array.isArray(list) ? (list as PinnedMessageDTO[]) : [];
+      }
+    } catch {}
+  }
+
   async refreshCrossRoomData() {
     const roomsSnapshot = this.rooms;
     if (roomsSnapshot.length === 0) {
@@ -459,18 +517,20 @@ class CommunityStore {
     this.activeMode = 'room';
     this.activeRoomId = roomId;
     try {
-      const [msgs, members, shares, tasks, uploads] = await Promise.all([
+      const [msgs, members, shares, tasks, uploads, pins] = await Promise.all([
         AppAPI.GetRoomMessages(roomId, 0, MESSAGE_PAGE_SIZE),
         AppAPI.GetRoomMembers(roomId),
         AppAPI.GetRoomShares(roomId),
         AppAPI.GetCommunityIndexTasks(roomId),
-        AppAPI.GetRoomUploadActivity(roomId)
+        AppAPI.GetRoomUploadActivity(roomId),
+        AppAPI.GetRoomPinnedMessages(roomId).catch(() => [])
       ]);
       this.roomMessages = Array.isArray(msgs) ? (msgs as CommunityMessage[]) : [];
       this.roomMembers = Array.isArray(members) ? (members as RoomMember[]) : [];
       this.roomShares = Array.isArray(shares) ? (shares as ShareDTO[]) : [];
       this.indexTasks = Array.isArray(tasks) ? (tasks as IndexTaskDTO[]) : [];
       this.roomUploads = Array.isArray(uploads) ? uploads : [];
+      this.pinnedMessages = Array.isArray(pins) ? (pins as PinnedMessageDTO[]) : [];
       await AppAPI.MarkRoomRead(roomId);
       this.rooms = this.rooms.map((r) => (r.roomId === roomId ? { ...r, unreadCount: 0 } : r));
     } catch (e) {

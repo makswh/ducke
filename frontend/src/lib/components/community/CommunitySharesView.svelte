@@ -316,7 +316,7 @@
   <!-- Single Unified Top Bar -->
   <div class="px-6 pt-4 pb-3 flex items-center gap-2 flex-shrink-0">
     <!-- Search -->
-    <div class="flex-1 min-w-[140px] max-w-[320px] h-8 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2.5 flex items-center gap-1.5 transition-colors duration-150">
+    <div class="flex-1 min-w-[140px] max-w-[320px] h-8 rounded-none bg-white/[0.04] hover:bg-white/[0.06] focus-within:bg-white/[0.08] px-2.5 flex items-center gap-1.5 transition-colors duration-150">
       <MagnifyingGlass size={13} class="text-white/35 flex-shrink-0" />
       <input
         type="text"
@@ -348,7 +348,7 @@
     <div class="flex items-center gap-1.5 ml-auto flex-shrink-0">
       {#if !isRootCategoryList}
         <!-- Compact Sort -->
-        <div class="relative h-8 px-2.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer">
+        <div class="relative h-8 px-2.5 rounded-none bg-white/[0.04] hover:bg-white/[0.08] flex items-center gap-1.5 transition-colors duration-150 cursor-pointer">
           <ArrowsDownUp size={12} class="text-white/45 shrink-0 pointer-events-none" />
           <span class="text-xs text-white/80 whitespace-nowrap">{SORT_LABELS[sort]}</span>
           <CaretDown size={10} class="text-white/40 shrink-0 pointer-events-none" />
@@ -375,14 +375,14 @@
           data-nav-item
           aria-expanded={isFilterOpen}
           onclick={() => (isFilterOpen = !isFilterOpen)}
-          class="h-8 px-2.5 rounded-[6px] text-xs inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap {isFilterOpen || activePopoverFilterCount > 0
+          class="h-8 px-2.5 rounded-none text-xs inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap {isFilterOpen || activePopoverFilterCount > 0
             ? 'bg-white/[0.10] text-white'
             : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/70 hover:text-white'}"
         >
           <SlidersHorizontal size={13} class={activePopoverFilterCount > 0 ? 'text-accent' : 'text-white/45'} />
           <span>Фильтры</span>
           {#if activePopoverFilterCount > 0}
-            <span class="min-w-[16px] h-[16px] px-1 rounded-full bg-accent text-accent-fg text-[10px] font-semibold font-mono tabular-nums leading-[16px] text-center">
+            <span class="min-w-[16px] h-[16px] px-1 rounded-none bg-accent text-accent-fg text-[10px] font-semibold font-mono tabular-nums leading-[16px] text-center">
               {activePopoverFilterCount}
             </span>
           {/if}
@@ -392,17 +392,17 @@
           <div
             role="dialog"
             aria-label="Фильтры каталога"
-            class="absolute right-0 top-full mt-1.5 z-30 w-[300px] rounded-[8px] bg-elevated border border-white/[0.08] p-3.5 space-y-3.5 select-none"
+            class="absolute right-0 top-full mt-1.5 z-30 w-[300px] rounded-none bg-elevated border border-white/[0.08] p-3.5 space-y-3.5 select-none"
           >
             <!-- Availability -->
             <div class="space-y-1.5">
               <div class="text-[10.5px] font-medium uppercase tracking-wider text-white/40">Доступность</div>
-              <div class="grid grid-cols-4 gap-1 p-0.5 rounded-[6px] bg-white/[0.04]">
+              <div class="grid grid-cols-4 gap-1 p-0.5 rounded-none bg-white/[0.04]">
                 {#each AVAILABILITY_OPTIONS as opt (opt.id)}
                   <button
                     type="button"
                     onclick={() => (availability = opt.id)}
-                    class="h-6 rounded-[4px] text-[11px] transition-colors cursor-pointer {availability === opt.id
+                    class="h-6 rounded-none text-[11px] transition-colors cursor-pointer {availability === opt.id
                       ? 'bg-white/[0.12] text-white font-medium'
                       : 'text-white/50 hover:text-white/85'}"
                   >
@@ -415,11 +415,11 @@
             <!-- Scope -->
             <div class="space-y-1.5">
               <div class="text-[10.5px] font-medium uppercase tracking-wider text-white/40">Область</div>
-              <div class="grid grid-cols-2 gap-1 p-0.5 rounded-[6px] bg-white/[0.04]">
+              <div class="grid grid-cols-2 gap-1 p-0.5 rounded-none bg-white/[0.04]">
                 <button
                   type="button"
                   onclick={() => (combined = false)}
-                  class="h-6 rounded-[4px] text-[11px] transition-colors cursor-pointer {!combined
+                  class="h-6 rounded-none text-[11px] transition-colors cursor-pointer {!combined
                     ? 'bg-white/[0.12] text-white font-medium'
                     : 'text-white/50 hover:text-white/85'}"
                 >
@@ -431,7 +431,7 @@
                     combined = true;
                     void communityStore.refreshCrossRoomData();
                   }}
-                  class="h-6 rounded-[4px] text-[11px] transition-colors cursor-pointer {combined
+                  class="h-6 rounded-none text-[11px] transition-colors cursor-pointer {combined
                     ? 'bg-white/[0.12] text-white font-medium'
                     : 'text-white/50 hover:text-white/85'}"
                 >
@@ -448,7 +448,7 @@
                   <button
                     type="button"
                     onclick={() => (threshold = opt.value)}
-                    class="h-6 px-2 rounded-[5px] text-[11px] tabular-nums transition-colors cursor-pointer {threshold === opt.value
+                    class="h-6 px-2 rounded-none text-[11px] tabular-nums transition-colors cursor-pointer {threshold === opt.value
                       ? 'bg-white text-canvas font-medium'
                       : 'bg-white/[0.05] hover:bg-white/[0.10] text-white/60 hover:text-white'}"
                   >
@@ -465,7 +465,7 @@
                 <select
                   aria-label="Характеристика"
                   bind:value={trait}
-                  class="w-full h-8 px-2.5 rounded-[6px] bg-white/[0.05] text-xs text-white focus:outline-none cursor-pointer"
+                  class="w-full h-8 px-2.5 rounded-none bg-white/[0.05] text-xs text-white focus:outline-none cursor-pointer"
                 >
                   <option value="" class="bg-panel text-white">Все характеристики</option>
                   {#each current?.Traits ?? [] as t}
@@ -484,7 +484,7 @@
                     <button
                       type="button"
                       onclick={() => (selectedTag = selectedTag === tag ? '' : tag)}
-                      class="h-6 px-2 rounded-[5px] text-[11px] transition-colors cursor-pointer {selectedTag === tag
+                      class="h-6 px-2 rounded-none text-[11px] transition-colors cursor-pointer {selectedTag === tag
                         ? 'bg-white text-canvas font-medium'
                         : 'bg-white/[0.05] hover:bg-white/[0.10] text-white/60 hover:text-white'}"
                     >
@@ -500,7 +500,7 @@
                 <button
                   type="button"
                   onclick={resetPopoverFilters}
-                  class="w-full h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.10] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
+                  class="w-full h-7 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[11.5px] text-white/75 hover:text-white transition-colors cursor-pointer"
                 >
                   Сбросить фильтры
                 </button>
@@ -519,7 +519,7 @@
           onclick={() => (showRoomQuality = !showRoomQuality)}
           title="Обращения и настройки качества"
           aria-label="Обращения и настройки качества"
-          class="h-8 {casesCount > 0 ? 'px-2' : 'w-8'} rounded-[6px] inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer {showRoomQuality
+          class="h-8 {casesCount > 0 ? 'px-2' : 'w-8'} rounded-none inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer {showRoomQuality
             ? 'bg-white/[0.10] text-white'
             : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
         >
@@ -532,14 +532,14 @@
 
       {#if !isRootCategoryList}
         <!-- Grid / List Switch -->
-        <div class="flex items-center h-8 p-0.5 rounded-[6px] bg-white/[0.04]">
+        <div class="flex items-center h-8 p-0.5 rounded-none bg-white/[0.04]">
           <button
             type="button"
             onclick={() => setViewMode('grid')}
             title="Сетка"
             aria-label="Вид сеткой"
             aria-pressed={viewMode === 'grid'}
-            class="h-7 w-7 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer {viewMode === 'grid'
+            class="h-7 w-7 rounded-none flex items-center justify-center transition-colors cursor-pointer {viewMode === 'grid'
               ? 'bg-white/[0.12] text-white'
               : 'text-white/40 hover:text-white/85'}"
           >
@@ -551,7 +551,7 @@
             title="Список"
             aria-label="Вид списком"
             aria-pressed={viewMode === 'list'}
-            class="h-7 w-7 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer {viewMode === 'list'
+            class="h-7 w-7 rounded-none flex items-center justify-center transition-colors cursor-pointer {viewMode === 'list'
               ? 'bg-white/[0.12] text-white'
               : 'text-white/40 hover:text-white/85'}"
           >
@@ -565,7 +565,7 @@
         type="button"
         data-nav-item
         onclick={triggerAdd}
-        class="h-8 px-3 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+        class="h-8 px-3 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
       >
         <Plus size={13} weight="bold" />
         <span>Добавить</span>
@@ -580,7 +580,7 @@
         type="button"
         data-nav-item
         onclick={backToRoot}
-        class="h-7 px-2 rounded-[6px] text-[11.5px] text-white/55 hover:text-white hover:bg-white/[0.06] inline-flex items-center gap-1 flex-shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+        class="h-7 px-2 rounded-none text-[11.5px] text-white/55 hover:text-white hover:bg-white/[0.06] inline-flex items-center gap-1 flex-shrink-0 whitespace-nowrap transition-colors cursor-pointer"
       >
         <ArrowLeft size={12} />
         <span>Каталог</span>
@@ -596,14 +596,17 @@
           data-nav-item
           aria-pressed={active}
           onclick={() => enterCategory(cat.id)}
-          class="h-7 px-2.5 rounded-[6px] text-[11.5px] inline-flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {active
-            ? 'bg-white/[0.10] text-white font-medium'
-            : 'text-white/45 hover:text-white/85 hover:bg-white/[0.04]'}"
+          class="relative h-10 px-4 rounded-none text-[11.5px] inline-flex items-center gap-1.5 flex-shrink-0 whitespace-nowrap transition-colors duration-150 cursor-pointer {active
+            ? 'bg-white/[0.05] text-white font-medium'
+            : 'text-white/45 hover:text-white/85 hover:bg-white/[0.03]'}"
         >
           <CategoryIcon category={cat.id} size={13} weight={active ? 'fill' : 'regular'} class={active ? 'text-accent' : ''} />
           <span>{cat.shortLabel}</span>
           {#if count > 0}
             <span class="text-[10.5px] font-mono tabular-nums text-white/30">{count}</span>
+          {/if}
+          {#if active}
+            <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white pointer-events-none"></span>
           {/if}
         </button>
       {/each}
@@ -639,7 +642,7 @@
         <button
           type="button"
           onclick={() => (availability = 'all')}
-          class="h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-none bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
         >
           <span>{AVAILABILITY_CHIP_LABELS[availability]}</span>
           <X size={10} class="text-white/45" />
@@ -649,7 +652,7 @@
         <button
           type="button"
           onclick={() => (combined = false)}
-          class="h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-none bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
         >
           <span>Все комнаты</span>
           <X size={10} class="text-white/45" />
@@ -659,7 +662,7 @@
         <button
           type="button"
           onclick={() => (threshold = 0)}
-          class="h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 tabular-nums transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-none bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 tabular-nums transition-colors cursor-pointer"
         >
           <span>от {threshold}★</span>
           <X size={10} class="text-white/45" />
@@ -669,7 +672,7 @@
         <button
           type="button"
           onclick={() => (trait = '')}
-          class="h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-none bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
         >
           <span>{formatTraitLabel(trait)}</span>
           <X size={10} class="text-white/45" />
@@ -679,7 +682,7 @@
         <button
           type="button"
           onclick={() => (selectedTag = '')}
-          class="h-6 px-2 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-none bg-white/[0.06] hover:bg-white/[0.10] text-[11px] text-white/75 inline-flex items-center gap-1 transition-colors cursor-pointer"
         >
           <span>#{selectedTag}</span>
           <X size={10} class="text-white/45" />
@@ -689,9 +692,9 @@
   {/if}
 
   <!-- Content Area -->
-  <div class="flex-1 overflow-y-auto custom-scrollbar px-6 pb-6">
+  <div class="flex-1 overflow-y-auto custom-scrollbar px-0 pb-8">
     {#if showRoomQuality && current && loadedRoom === room}
-      <div class="mb-4">
+      <div class="border-b border-white/[0.06]">
         {#key room}
           <RoomQuality data={current} {room} />
         {/key}
@@ -699,22 +702,22 @@
     {/if}
 
     {#if isRootCategoryList}
-      <!-- Root Screen: Vertical Stack of All Categories -->
-      <div class="max-w-4xl space-y-1">
+      <!-- Root Screen: Flush Vertical Ledger of All Categories -->
+      <div class="w-full">
         {#each categoryOverview as item (item.def.id)}
           {@const isEmpty = item.count === 0}
           <button
             type="button"
             data-nav-item
             onclick={() => enterCategory(item.def.id)}
-            class="group w-full px-3.5 py-3 rounded-[8px] flex items-center gap-3.5 text-left transition-all duration-150 cursor-pointer {isEmpty
-              ? 'opacity-50 hover:opacity-85 hover:bg-white/[0.035]'
-              : 'hover:bg-white/[0.05]'}"
+            class="group w-full px-6 py-3.5 rounded-none flex items-center gap-4 text-left transition-colors duration-150 cursor-pointer {isEmpty
+              ? 'opacity-50 hover:opacity-85 hover:bg-white/[0.03]'
+              : 'hover:bg-white/[0.04]'}"
           >
             <div
-              class="w-9 h-9 rounded-[6px] flex items-center justify-center flex-shrink-0 transition-colors {isEmpty
+              class="w-9 h-9 squircle flex items-center justify-center flex-shrink-0 transition-colors {isEmpty
                 ? 'bg-white/[0.03] text-white/40'
-                : 'bg-white/[0.06] text-accent group-hover:bg-white/[0.09]'}"
+                : 'bg-white/[0.05] text-accent group-hover:bg-white/[0.09]'}"
             >
               <CategoryIcon category={item.def.id} size={18} />
             </div>
@@ -755,13 +758,13 @@
     {:else}
       <!-- Subcategories block inside a category -->
       {#if selectedCategory !== '' && selectedSubcategory === '' && activeSubcategories.length > 0}
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 mb-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 px-6 py-3">
           {#each activeSubcategories as sub (sub.name)}
             <button
               type="button"
               data-nav-item
               onclick={() => (selectedSubcategory = sub.name)}
-              class="group h-10 px-3 rounded-[6px] bg-white/[0.035] hover:bg-white/[0.07] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+              class="group h-11 px-5 rounded-none bg-white/[0.035] hover:bg-white/[0.075] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
             >
               <span class="flex items-center gap-2 min-w-0">
                 <FolderSimple size={14} class="text-accent/80 flex-shrink-0" />
@@ -788,7 +791,7 @@
             <button
               type="button"
               onclick={triggerAdd}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white transition-colors cursor-pointer"
             >
               Добавить сюда
             </button>
@@ -797,7 +800,7 @@
             <button
               type="button"
               onclick={resetFilters}
-              class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white transition-colors cursor-pointer"
+              class="h-7 px-3 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/80 hover:text-white transition-colors cursor-pointer"
             >
               Сбросить фильтры
             </button>
@@ -806,14 +809,14 @@
             <button
               type="button"
               onclick={triggerAdd}
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white transition-colors cursor-pointer"
+              class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs text-white/85 hover:text-white transition-colors cursor-pointer"
             >
               Добавить папку
             </button>
           {/if}
         </div>
       {:else if viewMode === 'list'}
-        <div class="space-y-0.5">
+        <div>
           {#each filtered as share (share.shareId)}
             {@const img = coverFor(share)}
             {@const sc = scores[share.shareId]}
@@ -827,9 +830,9 @@
               type="button"
               data-nav-item
               onclick={() => onSelectShare(share)}
-              class="group w-full h-[46px] px-3 rounded-[6px] hover:bg-white/[0.045] flex items-center gap-3 text-left transition-colors duration-150 cursor-pointer"
+              class="group w-full h-[50px] px-6 rounded-none hover:bg-white/[0.04] flex items-center gap-3 text-left transition-colors duration-150 cursor-pointer"
             >
-              <div class="w-11 h-7 rounded-[4px] overflow-hidden bg-panel flex-shrink-0 flex items-center justify-center text-white/35">
+              <div class="w-11 h-7 rounded-none overflow-hidden bg-panel flex-shrink-0 flex items-center justify-center text-white/35">
                 {#if showImg}
                   <img
                     src={img}
@@ -887,7 +890,7 @@
           {/each}
         </div>
       {:else}
-        <div class="grid {gridLayout.gridClass}">
+        <div class="px-6 py-5 grid {gridLayout.gridClass}">
           {#each filtered as share (share.shareId)}
             {@const img = coverFor(share)}
             {@const sc = scores[share.shareId]}
@@ -907,7 +910,7 @@
             >
               <div
                 data-surface={showImg ? 'dark' : undefined}
-                class="relative {gridLayout.aspectClass} w-full rounded-[8px] overflow-hidden {showImg ? 'bg-panel' : 'bg-card border border-white/[0.06] group-hover:border-white/[0.14]'} transition-colors duration-150"
+                class="relative {gridLayout.aspectClass} w-full rounded-none overflow-hidden {showImg ? 'bg-panel' : 'bg-card group-hover:bg-elevated'} transition-colors duration-150"
               >
                 {#if showImg}
                   <img
@@ -930,7 +933,7 @@
                   {@const isPaused = dl.status === 'paused'}
                   {@const isQueued = dl.status === 'queued'}
                   <span
-                    class="absolute top-2 right-2 px-1.5 py-0.5 rounded-[4px] {showImg ? 'bg-black/75' : 'bg-panel border border-white/10'} text-[10.5px] font-mono tabular-nums font-medium pointer-events-none {isFailed
+                    class="absolute top-2 right-2 px-1.5 py-0.5 rounded-none {showImg ? 'bg-black/75' : 'bg-panel'} text-[10.5px] font-mono tabular-nums font-medium pointer-events-none {isFailed
                       ? 'text-rose-300'
                       : isPaused
                         ? 'text-amber-300'
@@ -959,11 +962,11 @@
                     ></div>
                   </div>
                 {:else if share.isSeeding}
-                  <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-[4px] {showImg ? 'bg-black/70 text-accent' : 'bg-panel border border-white/10 text-accent'} text-[10px] font-medium pointer-events-none">
+                  <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-none {showImg ? 'bg-black/70 text-accent' : 'bg-panel text-accent'} text-[10px] font-medium pointer-events-none">
                     Раздаётся
                   </span>
                 {:else if share.localPath}
-                  <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-[4px] {showImg ? 'bg-black/70 text-white/90' : 'bg-panel border border-white/10 text-white/85'} text-[10px] font-medium pointer-events-none">
+                  <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-none {showImg ? 'bg-black/70 text-white/90' : 'bg-panel text-white/85'} text-[10px] font-medium pointer-events-none">
                     Скачано
                   </span>
                 {/if}

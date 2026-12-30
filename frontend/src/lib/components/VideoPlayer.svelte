@@ -452,7 +452,7 @@
   <!-- Buffering Spinner -->
   {#if isBuffering}
     <div class="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none z-20">
-      <ArrowClockwise size={32} weight="regular" class="text-white animate-spin drop-shadow-md" />
+      <ArrowClockwise size={32} weight="regular" class="text-white animate-spin" />
     </div>
   {/if}
 
@@ -463,7 +463,7 @@
       <p class="text-xs font-semibold text-white">{errorMessage || 'Не удалось воспроизвести видео'}</p>
       <button
         type="button"
-        class="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs text-white transition-colors cursor-pointer"
+        class="px-3 py-1.5 rounded-none border border-white/15 bg-white/10 hover:bg-white/20 text-xs text-white transition-colors cursor-pointer"
         onclick={() => {
           lastLoadedSource = '';
           const target = computeTargetUrl();
@@ -483,20 +483,20 @@
       onclick={togglePlay}
       aria-label="Воспроизвести"
     >
-      <div class="w-14 h-14 rounded-full bg-black/80 border border-white/25 flex items-center justify-center text-white shadow-2xl hover:scale-110 transition-transform">
-        <Play size={24} weight="fill" class="ml-0.5 fill-white" />
+      <div class="w-14 h-14 rounded-none bg-black/80 hover:bg-white hover:text-black border border-white/25 flex items-center justify-center text-white transition-colors duration-150">
+        <Play size={24} weight="fill" class="ml-0.5 fill-current" />
       </div>
     </button>
   {/if}
 
   <!-- Tactile SteamOS Control Bar (Hover & Focus) -->
   {#if controls && !hasError}
-    <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2.5 flex items-center justify-between gap-2.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 z-30">
+    <div class="absolute bottom-0 inset-x-0 bg-black/80 border-t border-white/10 px-3 py-2 flex items-center justify-between gap-2.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 z-30">
       <!-- Play/Pause -->
       <button
         type="button"
         data-nav-item
-        class="w-8 h-8 rounded-[10px] flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-all"
+        class="w-8 h-8 rounded-none flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
         onclick={togglePlay}
         title={isPlaying ? "Пауза" : "Воспроизведение"}
       >
@@ -511,7 +511,7 @@
       <button
         type="button"
         data-nav-item
-        class="w-8 h-8 rounded-[10px] flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-all"
+        class="w-8 h-8 rounded-none flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
         onclick={toggleMute}
         title={isMuted ? "Включить звук" : "Выключить звук"}
       >
@@ -531,7 +531,7 @@
             max={duration}
             step="0.1"
             value={currentTime}
-            class="w-full h-1.5 bg-white/20 rounded-full appearance-none cursor-pointer accent-white"
+            class="w-full h-1 bg-white/20 rounded-none appearance-none cursor-pointer accent-white"
             oninput={(e) => {
               const val = parseFloat((e.target as HTMLInputElement).value);
               if (videoElement) videoElement.currentTime = val;
@@ -546,7 +546,7 @@
       <button
         type="button"
         data-nav-item
-        class="w-8 h-8 rounded-[10px] flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-all"
+        class="w-8 h-8 rounded-none flex items-center justify-center bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
         onclick={handleFullscreen}
         title={isFullscreen ? "Оконный режим (Esc)" : "Во весь экран (F)"}
       >

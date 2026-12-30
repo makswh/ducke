@@ -16,7 +16,9 @@
     SpeakerX,
     Users,
     Warning,
-    X
+    X,
+    ArrowsClockwise,
+    FolderOpen
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
   import { downloadsStore } from '../../stores/downloads.svelte';
@@ -37,12 +39,14 @@
     roomId,
     share,
     initialRelPath = '',
+    preserveTitleBar = true,
     onClose = () => {},
     onToast = (_msg: string) => {}
   }: {
     roomId: string;
     share: ShareDTO;
     initialRelPath?: string;
+    preserveTitleBar?: boolean;
     onClose: () => void;
     onToast?: (msg: string) => void;
   } = $props();
@@ -52,6 +56,9 @@
 
   let session = $state<StreamSessionDTO | null>(null);
   let externalPlayers = $state<ExternalPlayerDTO[]>([]);
+  let preferredPlayerId = $state('');
+  let alwaysExternalForMkv = $state(false);
+  let isReconnectingP2P = $state(false);
   let isLoading = $state(true);
   let loadError = $state('');
   let playbackError = $state('');
@@ -62,6 +69,8 @@
   let isMuted = $state(false);
   let volume = $state(1);
   let currentTime = $state(0);
+  let isScrubbing = $state(false);
+  let scrubTime = $state(0);
   let duration = $state(0);
   let bufferedRanges = $state<{ start: number; end: number }[]>([]);
   let isFullscreen = $state(false);
@@ -75,9 +84,12 @@
   let saveTimer: ReturnType<typeof setInterval> | null = null;
   let pendingResumeTime = 0;
 
+  let displayTime = $derived(isScrubbing ? scrubTime : currentTime);
   let activeDownload = $derived(downloadsStore.getDownloadForShare(share.shareId, share.manifestHash));
   let downloadError = $derived(
-    activeDownload?.status === 'failed' ? activeDownload.errorMessage || 'Ошибка загрузки видео' : ''
+    !session?.streamOnly && activeDownload?.status === 'failed'
+      ? activeDownload.errorMessage || 'Ошибка загрузки видео'
+      : ''
   );
   let currentVideoIndex = $derived(
     session ? session.videos.findIndex((v) => v.relPath === session!.relPath) : -1
@@ -123,6 +135,14 @@
       pendingResumeTime = saved ? saved.time : 0;
       if (next.subtitles.length > 0) {
         activeSubIndex = 0;
+      }
+      if (alwaysExternalForMkv && isMkvPath(next.relPath) && externalPlayers.length > 0) {
+        const chosen =
+          externalPlayers.find((p) => p.id === preferredPlayerId) ??
+          externalPlayers[0];
+        if (chosen) {
+          void openExternal(chosen.id, chosen.name);
+        }
       }
     } catch (e: any) {
       loadError = e?.message || String(e);
@@ -198,9 +218,18 @@
   }
 
   function handleSeekInput(e: Event) {
-    if (!videoEl) return;
     const val = Number((e.currentTarget as HTMLInputElement).value);
     if (Number.isFinite(val)) {
+      isScrubbing = true;
+      scrubTime = val;
+    }
+    bumpControls();
+  }
+
+  function handleSeekCommit(e: Event) {
+    const val = Number((e.currentTarget as HTMLInputElement).value);
+    isScrubbing = false;
+    if (videoEl && Number.isFinite(val)) {
       videoEl.currentTime = val;
       currentTime = val;
     }
@@ -271,6 +300,50 @@
     openedExternal = true;
     showPlayersMenu = false;
     onToast('Ссылка на локальный поток скопирована');
+  }
+
+  async function pickCustomPlayerAndOpen() {
+    showPlayersMenu = false;
+    try {
+      const path = await AppAPI.SelectExternalVideoPlayer();
+      if (!path) return;
+      const s = await AppAPI.GetSettings();
+      if (s) {
+        await AppAPI.SaveSettings({
+          ...s,
+          community: {
+            ...(s.community || {}),
+            customVideoPlayerPath: path,
+            preferredVideoPlayerId: 'custom'
+          }
+        });
+      }
+      const list = await AppAPI.GetExternalVideoPlayers();
+      externalPlayers = Array.isArray(list) ? (list as ExternalPlayerDTO[]) : [];
+      preferredPlayerId = 'custom';
+      const custom = externalPlayers.find((p) => p.id === 'custom');
+      if (custom && session?.streamUrl) {
+        await openExternal('custom', custom.name);
+      } else {
+        onToast('Внешний плеер сохранён');
+      }
+    } catch (e: any) {
+      onToast(e?.message || String(e));
+    }
+  }
+
+  async function reconnectAndRetry() {
+    isReconnectingP2P = true;
+    try {
+      const n = await AppAPI.ReconnectRelayedRoomPeers(roomId);
+      onToast(n > 0 ? `Переподключение P2P (${n})…` : 'Повторное подключение…');
+      await new Promise((r) => setTimeout(r, 1200));
+      void loadStream(session?.relPath || initialRelPath);
+    } catch (e: any) {
+      onToast(e?.message || String(e));
+    } finally {
+      isReconnectingP2P = false;
+    }
   }
 
   function retryDownloadAndPlay() {
@@ -360,10 +433,15 @@
 
   onMount(() => {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
-    void AppAPI.GetExternalVideoPlayers().then((list) => {
+    void Promise.all([
+      AppAPI.GetExternalVideoPlayers().catch(() => []),
+      AppAPI.GetSettings().catch(() => null)
+    ]).then(([list, settings]) => {
       externalPlayers = Array.isArray(list) ? (list as ExternalPlayerDTO[]) : [];
-    }).catch(() => {});
-    void loadStream(initialRelPath);
+      preferredPlayerId = settings?.community?.preferredVideoPlayerId || '';
+      alwaysExternalForMkv = Boolean(settings?.community?.alwaysExternalForMkv);
+      void loadStream(initialRelPath);
+    });
     saveTimer = setInterval(() => {
       if (session?.relPath && videoEl && !videoEl.paused && currentTime > 2) {
         saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
@@ -472,7 +550,7 @@
   data-nav-zone="modal"
   onmousemove={bumpControls}
   onmousedown={closeMenus}
-  class="fixed inset-0 z-50 bg-black flex flex-col select-none text-white"
+  class="fixed {preserveTitleBar && !isFullscreen ? 'inset-x-0 bottom-0 top-10 z-40' : 'inset-0 z-50'} bg-black flex flex-col select-none text-white"
 >
   <!-- Top Overlay Bar -->
   <div
@@ -494,11 +572,11 @@
     <div class="flex items-center gap-1.5 flex-shrink-0">
       <!-- Live P2P Status -->
       {#if session?.isLocal}
-        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] text-white/75 items-center">
+        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-none bg-white/[0.08] text-[11px] text-white/75 items-center">
           Локальный файл
         </span>
       {:else if session?.streamOnly}
-        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
+        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-none bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
           <span>Поток · ОЗУ</span>
           <span class="inline-flex items-center gap-0.5 text-white/60">
             <Users size={11} class="text-accent" />
@@ -510,13 +588,13 @@
           onclick={saveToDisk}
           title="Сохранить видео на диск"
           aria-label="Сохранить на диск"
-          class="h-8 px-2.5 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.14] text-white/85 inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
+          class="h-8 px-2.5 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white/85 inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
         >
           <DownloadSimple size={15} />
           <span class="hidden md:inline">Скачать</span>
         </button>
       {:else if activeDownload}
-        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
+        <span class="hidden sm:inline-flex h-7 px-2.5 rounded-none bg-white/[0.08] text-[11px] font-mono tabular-nums text-white/80 items-center gap-2">
           <span class="text-accent">{Math.round(activeDownload.progressPercent || 0)}%</span>
           {#if activeDownload.speedBytesPerSec > 0}
             <span>{formatSpeedRu(activeDownload.speedBytesPerSec)}</span>
@@ -540,7 +618,7 @@
             }}
             title="Субтитры"
             aria-label="Субтитры"
-            class="h-8 px-2.5 rounded-[6px] inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer {activeSubIndex >= 0
+            class="h-8 px-2.5 rounded-none inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer {activeSubIndex >= 0
               ? 'bg-white/[0.15] text-accent'
               : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/80'}"
           >
@@ -548,11 +626,11 @@
             <span class="hidden md:inline">Субтитры</span>
           </button>
           {#if showSubsMenu}
-            <div class="absolute right-0 top-full mt-1.5 w-48 rounded-[8px] bg-[#14171f] border border-white/10 p-1 z-30">
+            <div class="absolute right-0 top-full mt-1.5 w-48 rounded-none bg-[#14171f] border border-white/10 p-1 z-30">
               <button
                 type="button"
                 onclick={() => applySubtitleTrack(-1)}
-                class="w-full px-2.5 py-1.5 rounded-[5px] text-left text-xs transition-colors cursor-pointer {activeSubIndex === -1
+                class="w-full px-2.5 py-1.5 rounded-none text-left text-xs transition-colors cursor-pointer {activeSubIndex === -1
                   ? 'bg-white/[0.12] text-white font-medium'
                   : 'text-white/70 hover:bg-white/[0.06] hover:text-white'}"
               >
@@ -562,7 +640,7 @@
                 <button
                   type="button"
                   onclick={() => applySubtitleTrack(i)}
-                  class="w-full px-2.5 py-1.5 rounded-[5px] text-left text-xs truncate transition-colors cursor-pointer {activeSubIndex === i
+                  class="w-full px-2.5 py-1.5 rounded-none text-left text-xs truncate transition-colors cursor-pointer {activeSubIndex === i
                     ? 'bg-white/[0.12] text-white font-medium'
                     : 'text-white/70 hover:bg-white/[0.06] hover:text-white'}"
                 >
@@ -581,7 +659,7 @@
           onclick={() => (showPlaylist = !showPlaylist)}
           title="Список файлов"
           aria-label="Список файлов"
-          class="h-8 px-2.5 rounded-[6px] inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer {showPlaylist
+          class="h-8 px-2.5 rounded-none inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer {showPlaylist
             ? 'bg-white/[0.18] text-white'
             : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/80'}"
         >
@@ -602,18 +680,18 @@
             }}
             title="Открыть во внешнем плеере"
             aria-label="Открыть во внешнем плеере"
-            class="h-8 px-2.5 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.14] text-white/85 inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
+            class="h-8 px-2.5 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white/85 inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
           >
             <MonitorPlay size={15} />
             <span class="hidden md:inline">Плеер</span>
           </button>
           {#if showPlayersMenu}
-            <div class="absolute right-0 top-full mt-1.5 w-52 rounded-[8px] bg-[#14171f] border border-white/10 p-1 z-30">
+            <div class="absolute right-0 top-full mt-1.5 w-52 rounded-none bg-[#14171f] border border-white/10 p-1 z-30">
               {#each externalPlayers as pl (pl.id)}
                 <button
                   type="button"
                   onclick={() => openExternal(pl.id, pl.name)}
-                  class="w-full px-2.5 py-1.5 rounded-[5px] text-left text-xs text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  class="w-full px-2.5 py-1.5 rounded-none text-left text-xs text-white/80 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
                   {pl.name}
                 </button>
@@ -621,8 +699,16 @@
               <div class="my-1 h-px bg-white/[0.08]"></div>
               <button
                 type="button"
+                onclick={pickCustomPlayerAndOpen}
+                class="w-full px-2.5 py-1.5 rounded-none text-left text-xs text-white/75 hover:text-white hover:bg-white/[0.08] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <FolderOpen size={12} />
+                <span>Указать плеер вручную…</span>
+              </button>
+              <button
+                type="button"
                 onclick={copyStreamUrl}
-                class="w-full px-2.5 py-1.5 rounded-[5px] text-left text-xs text-white/70 hover:text-white hover:bg-white/[0.08] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                class="w-full px-2.5 py-1.5 rounded-none text-left text-xs text-white/70 hover:text-white hover:bg-white/[0.08] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Copy size={12} />
                 <span>Копировать URL потока</span>
@@ -637,7 +723,7 @@
         onclick={handleClose}
         title="Закрыть (Esc)"
         aria-label="Закрыть плеер"
-        class="h-8 w-8 rounded-[6px] bg-white/[0.08] hover:bg-white/[0.16] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+        class="h-8 w-8 rounded-none bg-white/[0.08] hover:bg-white/[0.16] text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
       >
         <X size={16} />
       </button>
@@ -657,13 +743,26 @@
           <Warning size={28} class="text-amber-400 mx-auto" />
           <div class="text-sm font-medium text-white">Не удалось запустить просмотр</div>
           <div class="text-xs text-white/55">{loadError}</div>
-          <button
-            type="button"
-            onclick={() => void loadStream(initialRelPath)}
-            class="h-8 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors cursor-pointer"
-          >
-            Повторить
-          </button>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            {#if /turn|релей|relay/i.test(loadError)}
+              <button
+                type="button"
+                disabled={isReconnectingP2P}
+                onclick={reconnectAndRetry}
+                class="h-8 px-3.5 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <ArrowsClockwise size={13} class={isReconnectingP2P ? 'animate-spin' : ''} />
+                <span>Переподключить P2P и повторить</span>
+              </button>
+            {/if}
+            <button
+              type="button"
+              onclick={() => void loadStream(initialRelPath)}
+              class="h-8 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors cursor-pointer"
+            >
+              Повторить
+            </button>
+          </div>
         </div>
       {:else if session}
         <!-- svelte-ignore a11y_media_has_caption -->
@@ -683,6 +782,15 @@
             isPlaying = true;
             isBuffering = false;
             bumpControls();
+          }}
+          onplaying={() => {
+            isPlaying = true;
+            isBuffering = false;
+          }}
+          onseeking={() => (isBuffering = true)}
+          onseeked={() => {
+            isBuffering = false;
+            updateBuffered();
           }}
           onpause={() => {
             isPlaying = false;
@@ -717,7 +825,7 @@
 
         {#if playbackError || downloadError}
           <div class="absolute inset-0 bg-black/80 flex items-center justify-center p-6">
-            <div class="max-w-md w-full rounded-[8px] bg-[#14171f] border border-white/10 p-5 text-center space-y-3">
+            <div class="max-w-md w-full rounded-none bg-[#14171f] border border-white/10 p-5 text-center space-y-3">
               <Warning size={26} class="text-amber-400 mx-auto" />
               <div class="text-sm font-medium text-white">
                 {downloadError ? 'Ошибка загрузки видео' : 'Откройте во внешнем плеере'}
@@ -730,7 +838,7 @@
                   <button
                     type="button"
                     onclick={retryDownloadAndPlay}
-                    class="h-8 px-4 rounded-[6px] bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors cursor-pointer"
+                    class="h-8 px-4 rounded-none bg-white text-canvas text-xs font-medium hover:bg-white/90 transition-colors cursor-pointer"
                   >
                     Повторить
                   </button>
@@ -739,7 +847,7 @@
                   <button
                     type="button"
                     onclick={() => openExternal(pl.id, pl.name)}
-                    class="h-8 px-3.5 rounded-[6px] {!downloadError && pl.id === externalPlayers[0]?.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.14]'} text-xs transition-colors cursor-pointer"
+                    class="h-8 px-3.5 rounded-none {!downloadError && pl.id === externalPlayers[0]?.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.14]'} text-xs transition-colors cursor-pointer"
                   >
                     {pl.name}
                   </button>
@@ -748,13 +856,13 @@
             </div>
           </div>
         {:else if isBuffering}
-          <div class="pointer-events-none absolute px-3 py-1.5 rounded-[6px] bg-black/75 text-xs text-white/80 font-mono tabular-nums">
+          <div class="pointer-events-none absolute px-3 py-1.5 rounded-none bg-black/75 text-xs text-white/80 font-mono tabular-nums">
             Буферизация P2P…
           </div>
         {/if}
 
         {#if showMkvHint && showControls}
-          <div class="absolute right-4 bottom-[86px] z-10 px-3 py-1.5 rounded-[6px] bg-black/75 text-[11px] text-white/75 flex items-center gap-2">
+          <div class="absolute right-4 bottom-[86px] z-10 px-3 py-1.5 rounded-none bg-black/75 text-[11px] text-white/75 flex items-center gap-2">
             <span>Нет звука (AC3/DTS)?</span>
             <button
               type="button"
@@ -783,7 +891,7 @@
             <button
               type="button"
               onclick={() => void loadStream(vid.relPath)}
-              class="w-full px-2.5 py-2 rounded-[6px] text-left text-xs flex items-center gap-2 transition-colors cursor-pointer {active
+              class="w-full px-2.5 py-2 rounded-none text-left text-xs flex items-center gap-2 transition-colors cursor-pointer {active
                 ? 'bg-white/[0.12] text-white font-medium'
                 : 'text-white/65 hover:bg-white/[0.06] hover:text-white'}"
             >
@@ -805,7 +913,7 @@
     >
       <!-- Seekbar with Buffered Overlay -->
       <div class="relative h-4 flex items-center group">
-        <div class="w-full h-[3px] group-hover:h-[5px] transition-all rounded-full bg-white/20 overflow-hidden relative">
+        <div class="w-full h-[3px] group-hover:h-[5px] transition-all rounded-none bg-white/20 overflow-hidden relative">
           {#each bufferedRanges as br}
             <div
               class="absolute top-0 bottom-0 bg-white/35"
@@ -814,7 +922,7 @@
           {/each}
           <div
             class="absolute top-0 bottom-0 left-0 bg-accent"
-            style="width: {duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0}%"
+            style="width: {duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0}%"
           ></div>
         </div>
         <input
@@ -822,8 +930,9 @@
           min="0"
           max={duration || 0}
           step="0.5"
-          value={currentTime}
+          value={displayTime}
           oninput={handleSeekInput}
+          onchange={handleSeekCommit}
           aria-label="Позиция воспроизведения"
           class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         />
@@ -835,7 +944,7 @@
             type="button"
             onclick={togglePlay}
             aria-label={isPlaying ? 'Пауза' : 'Воспроизвести'}
-            class="h-8 w-8 rounded-[6px] hover:bg-white/[0.12] flex items-center justify-center text-white cursor-pointer"
+            class="h-8 w-8 rounded-none hover:bg-white/[0.12] flex items-center justify-center text-white cursor-pointer"
           >
             {#if isPlaying}
               <Pause size={17} weight="fill" />
@@ -848,7 +957,7 @@
             onclick={() => seekBy(-10)}
             title="Назад 10 сек"
             aria-label="Назад 10 секунд"
-            class="h-8 w-8 rounded-[6px] hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+            class="h-8 w-8 rounded-none hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
           >
             <Rewind size={15} weight="fill" />
           </button>
@@ -857,7 +966,7 @@
             onclick={() => seekBy(10)}
             title="Вперёд 10 сек"
             aria-label="Вперёд 10 секунд"
-            class="h-8 w-8 rounded-[6px] hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+            class="h-8 w-8 rounded-none hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
           >
             <FastForward size={15} weight="fill" />
           </button>
@@ -866,7 +975,7 @@
             type="button"
             onclick={toggleMute}
             aria-label={isMuted ? 'Включить звук' : 'Выключить звук'}
-            class="h-8 w-8 rounded-[6px] hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+            class="h-8 w-8 rounded-none hover:bg-white/[0.12] flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
           >
             {#if isMuted || volume === 0}
               <SpeakerX size={16} />
@@ -886,7 +995,7 @@
           />
 
           <span class="ml-2 text-[11.5px] font-mono tabular-nums text-white/80">
-            {formatPlayerTime(currentTime)} <span class="text-white/35">/ {formatPlayerTime(duration)}</span>
+            {formatPlayerTime(displayTime)} <span class="text-white/35">/ {formatPlayerTime(duration)}</span>
           </span>
         </div>
 
@@ -895,7 +1004,7 @@
           onclick={toggleFullscreen}
           title="Полный экран (F)"
           aria-label="Полный экран"
-          class="h-8 w-8 rounded-[6px] hover:bg-white/[0.12] flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
+          class="h-8 w-8 rounded-none hover:bg-white/[0.12] flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
         >
           {#if isFullscreen}
             <ArrowsIn size={16} />

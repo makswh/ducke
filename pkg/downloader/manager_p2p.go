@@ -50,6 +50,20 @@ type P2PTransferEngine interface {
 	) error
 }
 
+// P2PSelectiveTransferEngine is an optional extension allowing selective file downloads inside a shared folder.
+type P2PSelectiveTransferEngine interface {
+	DownloadShareSelected(
+		ctx context.Context,
+		roomID string,
+		shareID string,
+		manifestHash string,
+		localDir string,
+		selectedFiles []string,
+		limiter *RateLimiter,
+		onProgress func(P2PProgressUpdate),
+	) error
+}
+
 // P2PChatFileDownloadRequest describes a single direct chat/DM file download.
 type P2PChatFileDownloadRequest struct {
 	FileID       string
@@ -71,6 +85,50 @@ type P2PDownloadRequest struct {
 	TotalBytes      int64
 	FileCount       int
 	DestDir         string
+	SelectedFiles   []string
+}
+
+func cleanSelectedFiles(files []string) []string {
+	if len(files) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(files))
+	out := make([]string, 0, len(files))
+	for _, raw := range files {
+		p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+		p = strings.TrimPrefix(p, "./")
+		if p == "" {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, s := range a {
+		set[s] = struct{}{}
+	}
+	for _, s := range b {
+		if _, ok := set[s]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // SetP2PEngine attaches the community P2P transfer engine to the DownloadManager.
@@ -91,6 +149,7 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		return "", err
 	}
 	localPath := filepath.Join(destRoot, SanitizeFilename(req.Title))
+	selected := cleanSelectedFiles(req.SelectedFiles)
 
 	// Check if task for this share already exists
 	dm.tasksMu.Lock()
@@ -98,9 +157,13 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		existing.mu.RLock()
 		isMatch := existing.IsP2P && existing.IsDirectory && existing.CommunityShareID == req.ShareID &&
 			existing.Status != StatusCancelled && existing.Status != StatusCompleted
+		sameSel := sameStringSet(existing.SelectedFiles, selected)
 		existing.mu.RUnlock()
 		if isMatch {
 			dm.tasksMu.Unlock()
+			if !sameSel {
+				return "", fmt.Errorf("Эта раздача уже скачивается — дождитесь завершения или отмените текущую загрузку")
+			}
 			_ = dm.ResumeDownload(id)
 			return id, nil
 		}
@@ -122,6 +185,7 @@ func (dm *DownloadManager) StartP2PDownload(req P2PDownloadRequest) (string, err
 		CommunityShareID:      req.ShareID,
 		CommunityManifestHash: req.ManifestHash,
 		ContentCategory:       req.ContentCategory,
+		SelectedFiles:         selected,
 		totalFiles:            req.FileCount,
 		lastSampleTime:        time.Now(),
 		limiter:               dm.downloadLimiter,
@@ -243,6 +307,7 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	remotePath := task.RemotePath
 	localPath := task.LocalPath
 	isDir := task.IsDirectory
+	selectedFiles := append([]string(nil), task.SelectedFiles...)
 	limiter := task.limiter
 	task.mu.Unlock()
 
@@ -283,9 +348,17 @@ func (dm *DownloadManager) executeP2PDownload(task *DownloadTask) {
 	var err error
 	isShare := isDir || (strings.HasPrefix(remotePath, "p2p://") && !isP2PChatFileTask(task.ID, remotePath))
 	if isShare {
-		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s)", task.GameTitle, shareID)
+		log.Printf("[Downloader/P2P] Starting P2P swarm download \"%s\" (share=%s, selected=%d)", task.GameTitle, shareID, len(selectedFiles))
 		for {
-			err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+			if len(selectedFiles) > 0 {
+				if selEng, ok := engine.(P2PSelectiveTransferEngine); ok {
+					err = selEng.DownloadShareSelected(ctx, roomID, shareID, manifestHash, localPath, selectedFiles, limiter, progressCb)
+				} else {
+					err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+				}
+			} else {
+				err = engine.DownloadShare(ctx, roomID, shareID, manifestHash, localPath, limiter, progressCb)
+			}
 			var next *ChangeSource
 			if !errors.As(err, &next) || ctx.Err() != nil || task.execGen.Load() != myGen {
 				break
