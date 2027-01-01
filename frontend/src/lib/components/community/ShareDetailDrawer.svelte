@@ -16,6 +16,7 @@
     CheckSquare
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { formatSpeedRu, formatEta } from '../../utils/downloadFormatters';
@@ -103,7 +104,7 @@
 
   async function postToChat() {
     try {
-      await AppAPI.PostShareToChat(share.roomId, share.shareId);
+      await CommunityAPI.PostShareToChat(share.roomId, share.shareId);
       onToast('Карточка отправлена в чат');
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -177,7 +178,7 @@
     isLoadingFiles = true;
     errorMsg = '';
     try {
-      const m = await AppAPI.FetchShareManifestDetails(share.roomId, share.shareId);
+      const m = await CommunityAPI.FetchShareManifestDetails(share.roomId, share.shareId);
       if (m?.files) files = m.files;
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -196,7 +197,7 @@
   async function checkLocalChanges(shareId: string) {
     isCheckingDiff = true;
     try {
-      const diff = (await AppAPI.CheckCommunityShareChanges(shareId)) as ShareFolderDiffDTO | null;
+      const diff = (await CommunityAPI.CheckCommunityShareChanges(shareId)) as ShareFolderDiffDTO | null;
       if (lastShareId === shareId && diff) {
         localDiff = diff;
       }
@@ -211,7 +212,7 @@
     isReindexing = true;
     errorMsg = '';
     try {
-      await AppAPI.ReindexSharedFolder(share.roomId, share.shareId, false);
+      await CommunityAPI.ReindexSharedFolder(share.roomId, share.shareId, false);
       onToast('Запущена переиндексация файлов');
       localDiff = null;
       void communityStore.refreshIndexTasks(share.roomId);
@@ -225,7 +226,7 @@
   async function reconnectRelayed() {
     isReconnecting = true;
     try {
-      const n = await AppAPI.ReconnectRelayedRoomPeers(share.roomId);
+      const n = await CommunityAPI.ReconnectRelayedRoomPeers(share.roomId);
       onToast(n > 0 ? `Переподключение запущено (${n})` : 'Релей-пиры не найдены');
     } catch (e: any) {
       onToast(e?.message || String(e));
@@ -300,7 +301,7 @@
 
   async function toggleSeeding() {
     try {
-      await AppAPI.ToggleShareSeeding(share.shareId, !share.isSeeding);
+      await CommunityAPI.ToggleShareSeeding(share.shareId, !share.isSeeding);
       onRefresh();
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -309,7 +310,7 @@
 
   async function deleteShare() {
     try {
-      await AppAPI.DeleteSharedFolder(share.roomId, share.shareId);
+      await CommunityAPI.DeleteSharedFolder(share.roomId, share.shareId);
       onRefresh();
       onClose();
     } catch (e: any) {

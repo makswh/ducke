@@ -7,19 +7,6 @@ type QualityRow struct {
 	Revision                 int64
 }
 
-func (d *Database) migrateQuality() error {
-	_, err := d.db.Exec(`CREATE TABLE IF NOT EXISTS community_quality_v1 (
-		profile    TEXT    NOT NULL,
-		room       TEXT    NOT NULL,
-		kind       TEXT    NOT NULL,
-		object_key TEXT    NOT NULL,
-		revision   INTEGER NOT NULL,
-		payload    TEXT    NOT NULL,
-		PRIMARY KEY(profile, room, kind, object_key)
-	) WITHOUT ROWID;`)
-	return err
-}
-
 func (d *Database) QualityRows(profile, room, kind string) ([]QualityRow, error) {
 	q := `SELECT room, kind, object_key, revision, payload FROM community_quality_v1 WHERE profile = ?`
 	args := []any{profile}

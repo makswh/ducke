@@ -15,14 +15,7 @@
   import type { GameEntity } from '../types/game';
   import type { CompilationDetail, CompilationGame } from '../types/collections';
   import GameDetailView from './GameDetailView.svelte';
-  import {
-    GetStopGameCompilations,
-    GetStopGameCompilationDetail,
-    GetGameDetails,
-    GetFavorites,
-    SetFavoriteStatus,
-    RemoveFromFavorites
-  } from '../../../bindings/gamevault/app';
+  import { GetStopGameCompilations, GetStopGameCompilationDetail, GetGameDetails, GetFavorites, SetFavoriteStatus, RemoveFromFavorites } from '../../../bindings/gamevault/app';
   import { EventsOn } from '../wails/runtime';
   import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
   import { sanitizeMediaUrl, getFavoriteStatusLabel } from '../utils/mediaUtils';
@@ -664,60 +657,6 @@
     storefrontStore.currentHeroIndex = (storefrontStore.currentHeroIndex - 1 + len) % len;
   }
 
-  // Ambient Dynamic Backdrop (lightweight top-only layer)
-  let bgLayerA = $state<string>('');
-  let bgLayerB = $state<string>('');
-  let activeLayer = $state<'A' | 'B'>('A');
-  let currentBackdropUrl = '';
-  const heroChosenScreens = new Map<number, string>();
-
-  function switchBackdrop(url: string) {
-    if (!url || url === currentBackdropUrl) return;
-    currentBackdropUrl = url;
-    if (!bgLayerA && !bgLayerB) {
-      bgLayerA = url;
-      activeLayer = 'A';
-    } else if (activeLayer === 'A') {
-      bgLayerB = url;
-      activeLayer = 'B';
-    } else {
-      bgLayerA = url;
-      activeLayer = 'A';
-    }
-  }
-
-  $effect(() => {
-    const slides = coreFeed.heroSlides;
-    if (slides.length === 0) return;
-    const curSlide = slides[storefrontStore.currentHeroIndex] || slides[0];
-    const curHero = curSlide?.game;
-    if (!curHero) return;
-
-    const cachedScreens = heroScreensCache[curHero.id];
-    const screens =
-      cachedScreens && cachedScreens.length > 0
-        ? cachedScreens
-        : Array.isArray(curHero.screenshots) && curHero.screenshots.length > 0
-          ? curHero.screenshots
-          : [];
-
-    let chosenUrl = '';
-    if (screens.length > 0) {
-      let existing = heroChosenScreens.get(curHero.id);
-      if (!existing || !screens.includes(existing)) {
-        existing = screens[0];
-        heroChosenScreens.set(curHero.id, existing);
-      }
-      chosenUrl = existing;
-    } else {
-      chosenUrl = curHero.backgroundImage || curHero.headerImage || '';
-    }
-
-    if (chosenUrl && chosenUrl !== currentBackdropUrl) {
-      switchBackdrop(sanitizeMediaUrl(chosenUrl));
-    }
-  });
-
   // Hover Preview Coordinator (Steam-like popover after 420ms delay)
   let hoverGame = $state<GameEntity | null>(null);
   let hoverRect = $state<DOMRect | null>(null);
@@ -909,19 +848,19 @@
   {#if selectedGame}
     <!-- DRILLDOWN: FULL GAME DETAIL VIEW -->
     <div class="flex-1 flex flex-col h-full overflow-hidden">
-      <header class="px-6 py-3 bg-canvas flex items-center justify-between gap-4 flex-shrink-0 z-20">
+      <header class="h-11 bg-panel/60 border-b border-white/[0.06] flex items-stretch justify-between gap-4 flex-shrink-0 z-20">
         <button
+          data-nav-item
           type="button"
           onclick={closeGameDetail}
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-xs text-white/80 hover:text-white transition-colors cursor-pointer"
+          class="flex items-center gap-2 px-5 h-full rounded-none border-r border-white/[0.06] bg-transparent hover:bg-white/[0.06] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
         >
           <ArrowLeft size={14} weight="regular" />
           <span>{activeCollection ? `Назад к «${activeCollection.title}»` : 'Назад к Витрине'}</span>
         </button>
 
-        <div class="flex items-center gap-2 text-xs text-white/50">
-          <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
-          <span class="truncate max-w-[320px] text-white/80">{getDisplayTitle(selectedGame)}</span>
+        <div class="px-6 flex items-center min-w-0 text-xs text-white/65">
+          <span class="truncate max-w-[360px] font-medium text-white/85">{getDisplayTitle(selectedGame)}</span>
         </div>
       </header>
 
@@ -964,34 +903,11 @@
       data-nav-zone="grid"
       class="flex-1 overflow-y-auto custom-scrollbar relative"
     >
-      <!-- Lightweight Top Ambient Backdrop (GPU isolated, no mask-image) -->
-      <div
-        class="theme-ambient-backdrop absolute top-0 left-0 right-0 h-[480px] sm:h-[520px] pointer-events-none overflow-hidden select-none z-0"
-        style="contain: strict; transform: translateZ(0);"
-      >
-        {#if bgLayerA}
-          <img
-            src={bgLayerA}
-            alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-110 filter blur-[40px] brightness-[0.55] saturate-[1.15] transition-opacity duration-700 ease-out {activeLayer === 'A' ? 'opacity-100' : 'opacity-0'}"
-          />
-        {/if}
-        {#if bgLayerB}
-          <img
-            src={bgLayerB}
-            alt=""
-            class="absolute inset-0 w-full h-full object-cover scale-110 filter blur-[40px] brightness-[0.55] saturate-[1.15] transition-opacity duration-700 ease-out {activeLayer === 'B' ? 'opacity-100' : 'opacity-0'}"
-          />
-        {/if}
-        <div class="absolute inset-0 bg-gradient-to-b from-black/25 via-canvas/65 to-canvas"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-canvas/70 via-transparent to-canvas/70"></div>
-      </div>
-
-      <div class="max-w-[1440px] mx-auto px-5 sm:px-8 py-6 space-y-12 relative z-10">
+      <div class="w-full relative z-10 pb-10">
         {#if isLoading && stableGames.length === 0}
           {@render storefrontSkeleton()}
         {:else if stableGames.length === 0}
-          <div class="py-24 text-center text-xs space-y-4 max-w-md mx-auto">
+          <div class="py-24 px-6 text-center text-xs space-y-4 max-w-md mx-auto">
             <GameController size={36} weight="regular" class="mx-auto text-white/30" />
             <div class="space-y-1">
               <p class="font-medium text-sm text-white">Нет подключённых источников</p>
@@ -1002,25 +918,31 @@
             <button
               data-nav-item
               type="button"
-              class="px-4 py-2 rounded-[6px] bg-white text-canvas hover:bg-white/90 font-medium text-xs transition-colors cursor-pointer"
+              class="px-5 py-2.5 rounded-none bg-white text-canvas hover:bg-white/90 text-xs font-semibold uppercase tracking-[0.08em] transition-colors cursor-pointer"
               onclick={onOpenWizard}
             >
               Настроить источники
             </button>
           </div>
         {:else}
-          <!-- 1. COMPACT TOP CONTROLS & OPTIONAL TASTE STRIP -->
-          <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <h1 class="text-[13px] font-medium text-white/60 tracking-wide">Витрина</h1>
+          <!-- 1. FLUSH STICKY TOP COMMAND STRIP & OPTIONAL TASTE DRAWER -->
+          <div class="sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-white/[0.06]">
+            <div class="h-11 flex items-stretch justify-between gap-4">
+              <div class="px-6 flex items-center gap-2 min-w-0">
+                <h1 class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/60">Витрина</h1>
+                <span class="text-[11px] text-white/25">·</span>
+                <span class="text-[11px] font-mono text-white/40 tabular-nums">
+                  {stableGames.length.toLocaleString('ru-RU')}
+                </span>
+              </div>
 
-              <div class="flex items-center gap-2">
+              <div class="flex items-stretch divide-x divide-white/[0.06] border-l border-white/[0.06]">
                 {#if storefrontStore.dismissedCount > 0}
                   <button
                     type="button"
                     onclick={() => storefrontStore.clearDismissed()}
                     title="Вернуть скрытые игры"
-                    class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] text-white/55 hover:text-white transition-colors cursor-pointer"
+                    class="px-4 h-full rounded-none bg-transparent hover:bg-white/[0.06] text-[11.5px] text-white/60 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Eye size={13} weight="regular" />
                     <span>Скрыто: {storefrontStore.dismissedCount} · Сбросить</span>
@@ -1030,19 +952,19 @@
                 <button
                   type="button"
                   onclick={() => storefrontStore.toggleTasteBarManual()}
-                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {showTasteBar ? 'bg-white/[0.1] text-white' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/65 hover:text-white'}"
+                  class="px-4 h-full rounded-none text-[11.5px] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap {showTasteBar ? 'bg-white text-canvas font-medium' : 'bg-transparent hover:bg-white/[0.06] text-white/65 hover:text-white'}"
                 >
                   <SlidersHorizontal size={13} weight="regular" />
                   <span>Вкусы</span>
                   {#if storefrontStore.preferredGenres.length > 0}
-                    <span class="text-accent font-mono tabular-nums">({storefrontStore.preferredGenres.length})</span>
+                    <span class="font-mono tabular-nums {showTasteBar ? 'text-canvas/70' : 'text-accent'}">({storefrontStore.preferredGenres.length})</span>
                   {/if}
                 </button>
 
                 <button
                   type="button"
                   onclick={handleRefreshFeed}
-                  class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[11.5px] text-white/65 hover:text-white transition-colors cursor-pointer"
+                  class="px-4 h-full rounded-none bg-transparent hover:bg-white/[0.06] text-[11.5px] text-white/65 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <ArrowsClockwise size={13} weight="regular" />
                   <span>Обновить ленту</span>
@@ -1051,15 +973,15 @@
             </div>
 
             {#if showTasteBar}
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-[11.5px] text-white/45 mr-1">Любимые жанры:</span>
+              <div class="border-t border-white/[0.06] bg-panel/70 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1">
+                  <span class="text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45 mr-2">Любимые жанры:</span>
                   {#each STOREFRONT_CATEGORIES as cat (cat.id)}
                     {@const active = storefrontStore.preferredGenres.includes(cat.id)}
                     <button
                       type="button"
                       onclick={() => storefrontStore.togglePreferredGenre(cat.id)}
-                      class="px-3 py-1 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {active ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+                      class="px-3 py-1 rounded-none text-[11.5px] transition-colors cursor-pointer {active ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
                     >
                       {cat.label}
                     </button>
@@ -1074,7 +996,7 @@
                       storefrontStore.setTasteBarDismissed(true);
                       storefrontStore.tasteBarManuallyOpen = false;
                     }}
-                    class="p-1 text-white/35 hover:text-white/75 transition-colors cursor-pointer"
+                    class="p-1.5 rounded-none text-white/40 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                   >
                     <X size={14} />
                   </button>
@@ -1099,9 +1021,9 @@
 
           <!-- 3. BACKLOG QUICK RETURN -->
           {#if backlogGames.length > 0}
-            <section aria-label="Из вашего бэклога" class="sf-section space-y-3.5">
+            <section aria-label="Из вашего бэклога" class="sf-section py-7 space-y-4">
               {@render shelfHeader('Из вашего бэклога', 'shelf-backlog')}
-              <div id="shelf-backlog" class="flex gap-3.5 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-backlog" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each backlogGames as item (item.game.id)}
                   {@const thumb = sanitizeMediaUrl(item.game.headerImage || item.game.backgroundImage || item.game.capsuleImage || '')}
                   {@const statusLabel = getFavoriteStatusLabel(item.status)}
@@ -1115,7 +1037,7 @@
                     onmousedown={handleCardHoverEnd}
                     class="group flex-shrink-0 w-[216px] sm:w-[236px] cursor-pointer select-none text-left"
                   >
-                    <div data-surface={thumb ? 'dark' : undefined} class="relative aspect-[460/215] w-full rounded-[8px] overflow-hidden {thumb ? 'bg-panel' : 'bg-card border border-white/[0.08]'}">
+                    <div data-surface={thumb ? 'dark' : undefined} class="relative aspect-[460/215] w-full rounded-none overflow-hidden ring-1 ring-inset ring-transparent group-hover:ring-white/30 transition-shadow duration-150 {thumb ? 'bg-panel' : 'bg-panel border border-white/[0.06]'}">
                       {#if thumb}
                         <img
                           src={thumb}
@@ -1145,7 +1067,7 @@
 
           <!-- 4. PERSONALIZED WIDE CARDS ("Подобрано для вас") -->
           {#if coreFeed.personalized.length > 0}
-            <section aria-label="Подобрано для вас" class="sf-section space-y-3.5">
+            <section aria-label="Подобрано для вас" class="sf-section py-7 space-y-4">
               {@render shelfHeader(
                 tasteProfile.hasPersonalSignals ? 'Подобрано для вас' : 'Стоит обратить внимание',
                 'shelf-personalized',
@@ -1161,7 +1083,7 @@
                   });
                 }
               )}
-              <div id="shelf-personalized" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-personalized" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each coreFeed.personalized as rec (rec.game.id)}
                   <StorefrontWideCard
                     game={rec.game}
@@ -1181,10 +1103,10 @@
           <!-- 5. CONTEXTUAL "SIMILAR TO <GAME 1>" OR WEEKLY STOPGAME -->
           {#if anchorShelves.anchorShelf1}
             {@const sim = anchorShelves.anchorShelf1}
-            <section aria-label="Похоже на {getDisplayTitle(sim.anchor)}" class="sf-section space-y-3.5">
-              <div class="flex items-center justify-between gap-4">
+            <section aria-label="Похоже на {getDisplayTitle(sim.anchor)}" class="sf-section py-7 space-y-4">
+              <div class="px-6 flex items-center justify-between gap-4">
                 <div class="flex items-baseline gap-2.5 min-w-0">
-                  <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider shrink-0">
+                  <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/55 shrink-0">
                     Похоже на «{getDisplayTitle(sim.anchor)}»
                   </span>
                   {#if sim.subtitle}
@@ -1192,12 +1114,12 @@
                   {/if}
                 </div>
 
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-3 shrink-0">
                   {#if tasteProfile.anchorGames.length > 1}
                     <button
                       type="button"
                       onclick={() => storefrontStore.cycleAnchor()}
-                      class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+                      class="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/50 hover:text-white transition-colors cursor-pointer"
                     >
                       Другая игра
                     </button>
@@ -1211,7 +1133,7 @@
                         subtitle: sim.subtitle,
                         games: sim.games
                       })}
-                    class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+                    class="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/50 hover:text-white transition-colors cursor-pointer"
                   >
                     Все →
                   </button>
@@ -1219,7 +1141,7 @@
                 </div>
               </div>
 
-              <div id="shelf-similar-1" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-similar-1" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each sim.games as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1248,7 +1170,7 @@
 
           <!-- 7. CURATED SHELVES #1: RECENT & HIDDEN GEMS -->
           {#if coreFeed.recent.length > 0}
-            <section aria-label="Свежие релизы и обновления" class="sf-section space-y-3.5">
+            <section aria-label="Свежие релизы и обновления" class="sf-section py-7 space-y-4">
               {@render shelfHeader('Свежие релизы и обновления', 'shelf-recent', () =>
                 openCollection({
                   id: 'recent-all',
@@ -1256,7 +1178,7 @@
                   games: pickFromPrepared(preparedPool.byRecent, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
-              <div id="shelf-recent" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-recent" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each coreFeed.recent as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1274,7 +1196,7 @@
           {/if}
 
           {#if coreFeed.hiddenGems.length > 0}
-            <section aria-label="Скрытые жемчужины" class="sf-section space-y-3.5">
+            <section aria-label="Скрытые жемчужины" class="sf-section py-7 space-y-4">
               {@render shelfHeader('Скрытые жемчужины', 'shelf-gems', () =>
                 openCollection({
                   id: 'gems-all',
@@ -1283,7 +1205,7 @@
                   games: pickFromPrepared(preparedPool.byHiddenGems, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
-              <div id="shelf-gems" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-gems" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each coreFeed.hiddenGems as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1331,7 +1253,7 @@
 
           <!-- 10. CURATED SHELVES #2: GAMEPAD, COMPACT <=10GB, SIMILAR #2 -->
           {#if coreFeed.gamepadReady.length > 0}
-            <section aria-label="Для геймпада и Steam Deck" class="sf-section space-y-3.5">
+            <section aria-label="Для геймпада и Steam Deck" class="sf-section py-7 space-y-4">
               {@render shelfHeader('Для геймпада и Steam Deck', 'shelf-gamepad', () =>
                 openCollection({
                   id: 'gamepad-all',
@@ -1340,7 +1262,7 @@
                   games: pickFromPrepared(preparedPool.byGamepad, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
-              <div id="shelf-gamepad" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-gamepad" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each coreFeed.gamepadReady as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1358,7 +1280,7 @@
           {/if}
 
           {#if coreFeed.compactHits.length > 0}
-            <section aria-label="Компактные до 10 ГБ" class="sf-section space-y-3.5">
+            <section aria-label="Компактные до 10 ГБ" class="sf-section py-7 space-y-4">
               {@render shelfHeader('Компактные до 10 ГБ', 'shelf-compact', () =>
                 openCollection({
                   id: 'compact-all',
@@ -1366,7 +1288,7 @@
                   games: pickFromPrepared(preparedPool.byCompact, 120, new Set(), new Set(), storefrontStore.isDismissed)
                 })
               )}
-              <div id="shelf-compact" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-compact" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each coreFeed.compactHits as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1385,7 +1307,7 @@
 
           {#if anchorShelves.anchorShelf2}
             {@const sim2 = anchorShelves.anchorShelf2}
-            <section aria-label="Похоже на {getDisplayTitle(sim2.anchor)}" class="sf-section space-y-3.5">
+            <section aria-label="Похоже на {getDisplayTitle(sim2.anchor)}" class="sf-section py-7 space-y-4">
               {@render shelfHeader(`Похоже на «${getDisplayTitle(sim2.anchor)}»`, 'shelf-similar-2', () =>
                 openCollection({
                   id: `similar2-${sim2.anchor.id}`,
@@ -1394,7 +1316,7 @@
                   games: sim2.games
                 })
               )}
-              <div id="shelf-similar-2" class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+              <div id="shelf-similar-2" class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
                 {#each sim2.games as g (g.id)}
                   <StorefrontPosterCard
                     game={g}
@@ -1411,21 +1333,26 @@
             </section>
           {/if}
 
-          <!-- 11. EXTENDED TOP-10 TABBED LIST -->
-          <section aria-label="Топ-10 по категориям" class="sf-section space-y-4">
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <!-- 11. EXTENDED TOP-10 TABBED LEDGER -->
+          <section aria-label="Топ-10 по категориям" class="sf-section border-t border-white/[0.06]">
+            <div class="w-full border-b border-white/[0.06] bg-panel/60 flex items-stretch overflow-x-auto no-scrollbar">
               {#each tabDefs as tab (tab.id)}
+                {@const isActive = activeTabList === tab.id}
                 <button
+                  data-nav-item
                   type="button"
                   onclick={() => (activeTabList = tab.id)}
-                  class="px-3.5 py-1.5 rounded-[6px] text-[12px] transition-colors cursor-pointer whitespace-nowrap {activeTabList === tab.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.03] text-white/55 hover:text-white hover:bg-white/[0.07]'}"
+                  class="h-11 px-5 rounded-none text-[11px] font-semibold uppercase tracking-[0.1em] relative inline-flex items-center transition-colors duration-150 cursor-pointer whitespace-nowrap {isActive ? 'text-white bg-white/[0.03]' : 'text-white/45 hover:text-white/85 hover:bg-white/[0.02]'}"
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {#if isActive}
+                    <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+                  {/if}
                 </button>
               {/each}
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1">
+            <div class="grid grid-cols-1 md:grid-cols-2 border-b border-white/[0.06]">
               {#each currentTabListGames as g, idx (g.id)}
                 {@const thumb = sanitizeMediaUrl(g.headerImage || g.capsuleImage || g.iconUrl || '')}
                 {@const fav = isGameFavorite(g)}
@@ -1437,13 +1364,13 @@
                   onmouseenter={(e) => handleCardHoverStart(g, e.currentTarget as HTMLElement)}
                   onmouseleave={handleCardHoverEnd}
                   onmousedown={handleCardHoverEnd}
-                  class="group h-[64px] rounded-[8px] hover:bg-white/[0.04] px-3 flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer select-none"
+                  class="group h-[64px] rounded-none border-b border-white/[0.05] md:odd:border-r md:border-white/[0.05] hover:bg-white/[0.035] px-6 flex items-center justify-between gap-3 transition-colors duration-150 cursor-pointer select-none"
                 >
                   <div class="flex items-center gap-3 min-w-0">
                     <span class="w-5 text-[11px] font-mono text-white/30 text-center tabular-nums flex-shrink-0">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
-                    <div class="w-[72px] h-[42px] rounded-[5px] overflow-hidden bg-white/[0.03] flex-shrink-0 flex items-center justify-center">
+                    <div class="w-[78px] h-[44px] rounded-none overflow-hidden bg-panel flex-shrink-0 flex items-center justify-center">
                       {#if thumb}
                         <img src={thumb} alt="" loading="lazy" decoding="async" class="w-full h-full object-cover" />
                       {:else}
@@ -1478,7 +1405,7 @@
                         e.stopPropagation();
                         handleToggleFavorite(g);
                       }}
-                      class="w-7 h-7 rounded-[6px] flex items-center justify-center transition-opacity cursor-pointer {fav ? 'text-accent opacity-100' : 'text-white/45 hover:text-white opacity-0 group-hover:opacity-100'}"
+                      class="w-7 h-7 rounded-none hover:bg-white/[0.08] flex items-center justify-center transition-opacity cursor-pointer {fav ? 'text-accent opacity-100' : 'text-white/45 hover:text-white opacity-0 group-hover:opacity-100'}"
                     >
                       <BookmarkSimple size={14} weight={fav ? 'fill' : 'regular'} />
                     </button>
@@ -1520,12 +1447,12 @@
 </div>
 
 {#snippet shelfArrows(shelfId: string)}
-  <div class="flex items-center gap-1">
+  <div class="flex items-center gap-[2px]">
     <button
       type="button"
       aria-label="Прокрутить назад"
       onclick={() => scrollShelf(shelfId, 'left')}
-      class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+      class="w-7 h-7 rounded-none bg-white/[0.04] hover:bg-white hover:text-canvas text-white/65 flex items-center justify-center cursor-pointer transition-colors"
     >
       <CaretLeft size={15} weight="regular" />
     </button>
@@ -1533,7 +1460,7 @@
       type="button"
       aria-label="Прокрутить вперёд"
       onclick={() => scrollShelf(shelfId, 'right')}
-      class="w-7 h-7 rounded-[6px] bg-white/[0.03] hover:bg-white/[0.08] text-white/60 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+      class="w-7 h-7 rounded-none bg-white/[0.04] hover:bg-white hover:text-canvas text-white/65 flex items-center justify-center cursor-pointer transition-colors"
     >
       <CaretRight size={15} weight="regular" />
     </button>
@@ -1541,14 +1468,14 @@
 {/snippet}
 
 {#snippet shelfHeader(title: string, shelfId: string, onShowAll?: () => void)}
-  <div class="flex items-center justify-between gap-4">
-    <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider truncate">{title}</span>
-    <div class="flex items-center gap-2 shrink-0">
+  <div class="px-6 flex items-center justify-between gap-4">
+    <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/55 truncate">{title}</span>
+    <div class="flex items-center gap-3 shrink-0">
       {#if onShowAll}
         <button
           type="button"
           onclick={onShowAll}
-          class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+          class="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/50 hover:text-white transition-colors cursor-pointer"
         >
           Все →
         </button>
@@ -1559,10 +1486,10 @@
 {/snippet}
 
 {#snippet stopGameShelf(compShelf: { id: string; title: string; subtitle?: string; games: CompilationGame[] })}
-  <section aria-label={compShelf.title} class="sf-section space-y-3.5">
-    <div class="flex items-center justify-between gap-4">
+  <section aria-label={compShelf.title} class="sf-section py-7 space-y-4">
+    <div class="px-6 flex items-center justify-between gap-4">
       <div class="flex items-baseline gap-2.5 min-w-0">
-        <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider truncate">
+        <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/55 truncate">
           {compShelf.title}
         </span>
         {#if compShelf.subtitle}
@@ -1570,7 +1497,7 @@
         {/if}
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-3 shrink-0">
         <button
           type="button"
           onclick={() =>
@@ -1580,7 +1507,7 @@
               subtitle: compShelf.subtitle,
               games: compShelf.games.filter((cg) => cg.duckeGame).map((cg) => cg.duckeGame!)
             })}
-          class="text-[12px] text-white/45 hover:text-white transition-colors cursor-pointer mr-1"
+          class="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/50 hover:text-white transition-colors cursor-pointer"
         >
           Все →
         </button>
@@ -1588,7 +1515,7 @@
       </div>
     </div>
 
-    <div id={`shelf-sg-${compShelf.id}`} class="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+    <div id={`shelf-sg-${compShelf.id}`} class="px-6 flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1">
       {#each compShelf.games as cg (cg.stopGameId || cg.title)}
         {#if cg.duckeGame}
           <StorefrontPosterCard
@@ -1609,25 +1536,28 @@
 {/snippet}
 
 {#snippet storefrontSkeleton()}
-  <div class="space-y-10 select-none pointer-events-none">
-    <div class="grid grid-cols-12 gap-6 items-stretch">
-      <div class="col-span-12 lg:col-span-8 min-h-[380px] rounded-[10px] bg-white/[0.03] animate-pulse"></div>
-      <div class="col-span-12 lg:col-span-4 space-y-4 py-2">
-        <div class="h-16 rounded-[6px] bg-white/[0.03] animate-pulse"></div>
-        <div class="grid grid-cols-2 gap-2">
+  <div class="select-none pointer-events-none">
+    <div class="grid grid-cols-12 gap-0 border-b border-white/[0.06]">
+      <div class="col-span-12 lg:col-span-8 min-h-[410px] rounded-none bg-white/[0.03] animate-pulse lg:border-r border-white/[0.06]"></div>
+      <div class="col-span-12 lg:col-span-4 flex flex-col">
+        <div class="grid grid-cols-2 gap-[2px] bg-[#07080a] border-b border-white/[0.06]">
           {#each Array(4) as _}
-            <div class="aspect-[16/9] rounded-[6px] bg-white/[0.03] animate-pulse"></div>
+            <div class="aspect-[16/9] rounded-none bg-white/[0.03] animate-pulse"></div>
           {/each}
         </div>
-        <div class="h-10 rounded-[6px] bg-white/[0.04] animate-pulse"></div>
+        <div class="p-6 space-y-3 flex-1">
+          <div class="h-16 rounded-none bg-white/[0.03] animate-pulse"></div>
+          <div class="h-4 w-2/3 rounded-none bg-white/[0.03] animate-pulse"></div>
+        </div>
+        <div class="h-11 rounded-none bg-white/[0.04] animate-pulse border-t border-white/[0.06]"></div>
       </div>
     </div>
 
-    <div class="flex gap-4 overflow-hidden">
-      {#each Array(6) as _, i}
+    <div class="px-6 py-7 flex gap-3 overflow-hidden">
+      {#each Array(7) as _, i}
         <div
-          class="w-[186px] aspect-[2/3] flex-shrink-0 rounded-[8px] bg-white/[0.03] animate-pulse"
-          style="opacity: {Math.max(0.15, 1 - i * 0.14)};"
+          class="w-[186px] aspect-[2/3] flex-shrink-0 rounded-none bg-white/[0.03] animate-pulse"
+          style="opacity: {Math.max(0.15, 1 - i * 0.12)};"
         ></div>
       {/each}
     </div>

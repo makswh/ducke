@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { Plus, Trash, Copy, Key, CheckCircle, WarningCircle, Check, X, FolderOpen } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { playMessageSound } from '../../utils/notifySound';
   import type { BannedPeerDTO, ExternalPlayerDTO, SignalTestResult } from '../../types/community';
@@ -47,21 +48,21 @@
 
   async function loadExternalPlayers() {
     try {
-      const list = await AppAPI.GetExternalVideoPlayers();
+      const list = await CommunityAPI.GetExternalVideoPlayers();
       if (Array.isArray(list)) externalPlayers = list as ExternalPlayerDTO[];
     } catch {}
   }
 
   async function loadBlockedPeers() {
     try {
-      const list = await AppAPI.GetBlockedCommunityPeers();
+      const list = await CommunityAPI.GetBlockedCommunityPeers();
       if (Array.isArray(list)) blockedPeers = list as BannedPeerDTO[];
     } catch {}
   }
 
   async function pickCustomVideoPlayer() {
     try {
-      const path = await AppAPI.SelectExternalVideoPlayer();
+      const path = await CommunityAPI.SelectExternalVideoPlayer();
       if (path) {
         customVideoPlayerPath = path;
         preferredVideoPlayerId = 'custom';
@@ -80,7 +81,7 @@
 
   async function unblockPeer(peerId: string) {
     try {
-      await AppAPI.SetCommunityPeerBlocked(peerId, false);
+      await CommunityAPI.SetCommunityPeerBlocked(peerId, false);
       blockedPeers = blockedPeers.filter((p) => p.peerId !== peerId);
     } catch (e: any) {
       showNotice(e?.message || String(e), 'error');
@@ -145,7 +146,7 @@
     };
     onSaveSettings(next);
     if (nickname.trim()) {
-      await AppAPI.UpdateCommunityProfile(nickname.trim(), '').catch(() => {});
+      await CommunityAPI.UpdateCommunityProfile(nickname.trim(), '').catch(() => {});
     }
     if (!silent) {
       isSaved = true;
@@ -196,7 +197,7 @@
     isTesting = true;
     testResult = null;
     try {
-      testResult = await AppAPI.TestSignalingServer(url);
+      testResult = await CommunityAPI.TestSignalingServer(url);
     } catch (e: any) {
       testResult = { ok: false, url, latencyMs: 0, turnEnabled: false, publicDir: false, error: String(e) };
     } finally {
@@ -210,7 +211,7 @@
       return;
     }
     try {
-      const path = await AppAPI.ExportCommunityKey(backupPass);
+      const path = await CommunityAPI.ExportCommunityKey(backupPass);
       if (path) {
         showNotice(`Ключ сохранён: ${path}`, 'success');
         backupPass = '';
@@ -226,7 +227,7 @@
       return;
     }
     try {
-      const peerId = await AppAPI.ImportCommunityKey(backupPass);
+      const peerId = await CommunityAPI.ImportCommunityKey(backupPass);
       if (peerId) {
         const message = peerId.startsWith('restart:')
           ? `Перезапустите Ducke. Предыдущий профиль сохранён в ${peerId.slice(8)}`

@@ -11,75 +11,84 @@ import (
 	"gamevault/pkg/downloader"
 )
 
+// DownloadsAPI exposes DownloadsAPI RPC methods as a Wails v3 service.
+type DownloadsAPI struct {
+	app *App
+}
+
+func NewDownloadsAPI(app *App) *DownloadsAPI {
+	return &DownloadsAPI{app: app}
+}
+
 // ==========================================
 // Downloader Methods
 // ==========================================
 
-func (a *App) StartDownload(gameID int64, destinationPath string) (string, error) {
-	game, err := a.db.GetGameByID(gameID)
+func (s *DownloadsAPI) StartDownload(gameID int64, destinationPath string) (string, error) {
+	game, err := s.app.db.GetGameByID(gameID)
 	if err == nil && game != nil {
 		if game.SourceType == "torrent" || game.MagnetURI != "" || strings.HasPrefix(game.RemotePath, "magnet:") {
-			return a.downloader.StartTorrentDownload(*game, destinationPath)
+			return s.app.downloader.StartTorrentDownload(*game, destinationPath)
 		}
 		if game.SourceType == "ddl" {
-			return a.downloader.StartDDLDownload(*game, "", destinationPath)
+			return s.app.downloader.StartDDLDownload(*game, "", destinationPath)
 		}
 	}
-	return a.downloader.StartDownload(gameID, destinationPath)
+	return s.app.downloader.StartDownload(gameID, destinationPath)
 }
 
-func (a *App) StartTorrentDownload(gameID int64, destinationPath string) (string, error) {
-	game, err := a.db.GetGameByID(gameID)
+func (s *DownloadsAPI) StartTorrentDownload(gameID int64, destinationPath string) (string, error) {
+	game, err := s.app.db.GetGameByID(gameID)
 	if err != nil || game == nil {
 		return "", fmt.Errorf("игра не найдена: %w", err)
 	}
-	return a.downloader.StartTorrentDownload(*game, destinationPath)
+	return s.app.downloader.StartTorrentDownload(*game, destinationPath)
 }
 
-func (a *App) StartDDLDownload(gameID int64, hoster string, destinationPath string) (string, error) {
-	game, err := a.db.GetGameByID(gameID)
+func (s *DownloadsAPI) StartDDLDownload(gameID int64, hoster string, destinationPath string) (string, error) {
+	game, err := s.app.db.GetGameByID(gameID)
 	if err != nil || game == nil {
 		return "", fmt.Errorf("игра не найдена: %w", err)
 	}
-	return a.downloader.StartDDLDownload(*game, hoster, destinationPath)
+	return s.app.downloader.StartDDLDownload(*game, hoster, destinationPath)
 }
 
-func (a *App) SetAutoExtractArchives(enabled bool) error {
-	settings := a.cfgManager.GetSettings()
+func (s *DownloadsAPI) SetAutoExtractArchives(enabled bool) error {
+	settings := s.app.cfgManager.GetSettings()
 	settings.AutoExtractArchives = enabled
-	return a.SaveSettings(settings)
+	return s.app.SaveSettings(settings)
 }
 
-func (a *App) PauseDownload(downloadID string) error {
-	return a.downloader.PauseDownload(downloadID)
+func (s *DownloadsAPI) PauseDownload(downloadID string) error {
+	return s.app.downloader.PauseDownload(downloadID)
 }
 
-func (a *App) ResumeDownload(downloadID string) error {
-	return a.downloader.ResumeDownload(downloadID)
+func (s *DownloadsAPI) ResumeDownload(downloadID string) error {
+	return s.app.downloader.ResumeDownload(downloadID)
 }
 
-func (a *App) CancelDownload(downloadID string) error {
-	return a.downloader.CancelDownload(downloadID)
+func (s *DownloadsAPI) CancelDownload(downloadID string) error {
+	return s.app.downloader.CancelDownload(downloadID)
 }
 
-func (a *App) PauseAllDownloads() {
-	a.downloader.PauseAll()
+func (s *DownloadsAPI) PauseAllDownloads() {
+	s.app.downloader.PauseAll()
 }
 
-func (a *App) ResumeAllDownloads() {
-	a.downloader.ResumeAll()
+func (s *DownloadsAPI) ResumeAllDownloads() {
+	s.app.downloader.ResumeAll()
 }
 
-func (a *App) CancelAllDownloads() {
-	a.downloader.CancelAll()
+func (s *DownloadsAPI) CancelAllDownloads() {
+	s.app.downloader.CancelAll()
 }
 
-func (a *App) ClearCompletedDownloads() error {
-	return a.downloader.ClearCompleted()
+func (s *DownloadsAPI) ClearCompletedDownloads() error {
+	return s.app.downloader.ClearCompleted()
 }
 
-func (a *App) DeleteDownloadRecord(downloadID string, removeFiles bool) error {
-	return a.downloader.DeleteTask(downloadID, removeFiles)
+func (s *DownloadsAPI) DeleteDownloadRecord(downloadID string, removeFiles bool) error {
+	return s.app.downloader.DeleteTask(downloadID, removeFiles)
 }
 
 type DiskSpaceInfo struct {
@@ -89,9 +98,9 @@ type DiskSpaceInfo struct {
 	TotalGB    string `json:"totalGB"`
 }
 
-func (a *App) GetDiskSpaceInfo(path string) DiskSpaceInfo {
+func (s *DownloadsAPI) GetDiskSpaceInfo(path string) DiskSpaceInfo {
 	if path == "" {
-		path = a.cfgManager.GetSettings().DownloadPath
+		path = s.app.cfgManager.GetSettings().DownloadPath
 	}
 	free, total, err := downloader.GetDiskSpace(path)
 	if err != nil {
@@ -106,12 +115,12 @@ func (a *App) GetDiskSpaceInfo(path string) DiskSpaceInfo {
 }
 
 // GetStorageDrives discovers all available drives (internal, SD cards, USB) with capacity and usage
-func (a *App) GetStorageDrives() []downloader.StorageDriveInfo {
-	downloadPath := a.cfgManager.GetSettings().DownloadPath
+func (s *DownloadsAPI) GetStorageDrives() []downloader.StorageDriveInfo {
+	downloadPath := s.app.cfgManager.GetSettings().DownloadPath
 	return downloader.GetSystemDrives(downloadPath)
 }
 
-func (a *App) resolveDownloadContentCategory(isP2P bool, id, remotePath, shareID, existing string) string {
+func (s *DownloadsAPI) resolveDownloadContentCategory(isP2P bool, id, remotePath, shareID, existing string) string {
 	if existing != "" {
 		return existing
 	}
@@ -121,8 +130,8 @@ func (a *App) resolveDownloadContentCategory(isP2P bool, id, remotePath, shareID
 	if strings.HasPrefix(id, "p2pfile-") || strings.HasPrefix(remotePath, "p2pfile://") {
 		return "file"
 	}
-	if shareID != "" && a.db != nil {
-		if rec, err := a.db.GetCommunityShare(shareID); err == nil && rec != nil {
+	if shareID != "" && s.app.db != nil {
+		if rec, err := s.app.db.GetCommunityShare(shareID); err == nil && rec != nil {
 			var manifest community.SharedFolderManifest
 			_ = json.Unmarshal([]byte(rec.ManifestJSON), &manifest)
 			return community.InferShareCategory(manifest.Category, rec.SteamAppID, rec.Tags, manifest.Files)
@@ -131,10 +140,10 @@ func (a *App) resolveDownloadContentCategory(isP2P bool, id, remotePath, shareID
 	return "other"
 }
 
-func (a *App) GetDownloads() []downloader.DownloadProgressEvent {
-	tasks := a.downloader.GetTasks()
+func (s *DownloadsAPI) GetDownloads() []downloader.DownloadProgressEvent {
+	tasks := s.app.downloader.GetTasks()
 	for i := range tasks {
-		tasks[i].ContentCategory = a.resolveDownloadContentCategory(
+		tasks[i].ContentCategory = s.resolveDownloadContentCategory(
 			tasks[i].IsP2P,
 			tasks[i].DownloadID,
 			"",
@@ -145,13 +154,13 @@ func (a *App) GetDownloads() []downloader.DownloadProgressEvent {
 	return tasks
 }
 
-func (a *App) GetDownloadHistory() ([]database.DownloadRecord, error) {
-	records, err := a.db.GetAllDownloads()
+func (s *DownloadsAPI) GetDownloadHistory() ([]database.DownloadRecord, error) {
+	records, err := s.app.db.GetAllDownloads()
 	if err != nil {
 		return nil, err
 	}
 	for i := range records {
-		records[i].ContentCategory = a.resolveDownloadContentCategory(
+		records[i].ContentCategory = s.resolveDownloadContentCategory(
 			records[i].IsP2P,
 			records[i].ID,
 			records[i].RemotePath,
@@ -163,13 +172,14 @@ func (a *App) GetDownloadHistory() ([]database.DownloadRecord, error) {
 }
 
 // GetTorrentSeedsBatch queries live or cached seeders and leechers for a list of torrent queries
-func (a *App) GetTorrentSeedsBatch(queries []downloader.TorrentSeedQuery) map[int64]downloader.TorrentSeedResult {
-	if a.downloader == nil {
+func (s *DownloadsAPI) GetTorrentSeedsBatch(queries []downloader.TorrentSeedQuery) map[int64]downloader.TorrentSeedResult {
+	if s.app.downloader == nil {
 		return map[int64]downloader.TorrentSeedResult{}
 	}
-	ctx := a.ctx
+	ctx := s.app.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.downloader.GetTorrentSeedsBatch(ctx, queries)
+	return s.app.downloader.GetTorrentSeedsBatch(ctx, queries)
 }
+

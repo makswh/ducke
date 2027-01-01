@@ -1,70 +1,36 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { createLazyView } from './lib/utils/lazyComponent.svelte';
   import TitleBar from './lib/components/TitleBar.svelte';
   import NavRail from './lib/components/NavRail.svelte';
-  import BigPictureShell from './lib/components/bigpicture/BigPictureShell.svelte';
   import MasterDetailCatalog from './lib/components/MasterDetailCatalog.svelte';
-  import DownloadsView from './lib/components/DownloadsView.svelte';
-  import SettingsView from './lib/components/SettingsView.svelte';
-  import FavoritesView from './lib/components/FavoritesView.svelte';
-  import CollectionsView from './lib/components/CollectionsView.svelte';
   import StorefrontView from './lib/components/StorefrontView.svelte';
-  import CommunityView from './lib/components/community/CommunityView.svelte';
   import GamepadHUD from './lib/components/GamepadHUD.svelte';
-  import ShortcutsHelpModal from './lib/components/ShortcutsHelpModal.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
   import { gamepad } from './lib/navigation/gamepad';
   import { downloadsStore } from './lib/stores/downloads.svelte';
   import { catalogStore } from './lib/stores/catalog.svelte';
   import { communityStore } from './lib/stores/community.svelte';
+  import { settingsStore } from './lib/stores/settings.svelte';
   import { themeStore } from './lib/stores/theme.svelte';
   import { unlockNotificationAudio } from './lib/utils/notifySound';
   import ErrorBoundary from './lib/components/ErrorBoundary.svelte';
-  import WelcomeWizardView from './lib/components/WelcomeWizardView.svelte';
-  import UpdateModal from './lib/components/UpdateModal.svelte';
+
+  // Lazily loaded heavy views and modals (keeps Desktop startup fast and lean)
+  const lazyBigPicture = createLazyView(() => import('./lib/components/bigpicture/BigPictureShell.svelte'));
+  const lazyCommunity = createLazyView(() => import('./lib/components/community/CommunityView.svelte'));
+  const lazySettings = createLazyView(() => import('./lib/components/SettingsView.svelte'));
+  const lazyDownloads = createLazyView(() => import('./lib/components/DownloadsView.svelte'));
+  const lazyCollections = createLazyView(() => import('./lib/components/CollectionsView.svelte'));
+  const lazyFavorites = createLazyView(() => import('./lib/components/FavoritesView.svelte'));
+  const lazyWelcomeWizard = createLazyView(() => import('./lib/components/WelcomeWizardView.svelte'));
+  const lazyUpdateModal = createLazyView(() => import('./lib/components/UpdateModal.svelte'));
+  const lazyShortcutsHelp = createLazyView(() => import('./lib/components/ShortcutsHelpModal.svelte'));
 
   import {
-    GetCatalog,
-    GetGameDetails,
-    UpdateSteamAppID,
-    StartDownload,
-    PauseDownload,
-    ResumeDownload,
-    CancelDownload,
-    GetDownloads,
-    GetDownloadHistory,
-    GetSettings,
-    SaveSettings,
-    ImportFileZillaXML,
-    TestConnection,
-    SelectDirectory,
-    OpenLocalFolder,
-    TriggerSteamOSKeyboard,
-    GetTorrentCatalog,
-    GetTorrentCatalogChunk,
-    GetTorrentCatalogCount,
-    GetTorrentSources,
-    AddTorrentSource,
-    RemoveTorrentSource,
-    ToggleTorrentSource,
-    SyncTorrentSourcesDetailed,
-    StartTorrentDownload,
-    GetFavorites,
-    LogMessage,
-    CheckForUpdates,
-    ExportLogs,
-    GetAppInfo,
-    GetMetadataProgress,
-    UpdateSpeedLimit,
-    QuitApp,
-    StartAutoUpdate,
-    GetUpdateStatus,
-    LaunchGame,
-    UpdateDownloadPath,
-    ImportFileZillaFile,
-    OpenConfigFolder,
-    ClearMetadataCache
-  } from '../bindings/gamevault/app';
+    GetCatalog, GetGameDetails, GetSettings, SaveSettings, ImportFileZillaXML, TestConnection, SelectDirectory, OpenLocalFolder, TriggerSteamOSKeyboard, GetTorrentCatalog, GetTorrentCatalogChunk, GetTorrentCatalogCount, GetTorrentSources, AddTorrentSource, RemoveTorrentSource, ToggleTorrentSource, SyncTorrentSourcesDetailed, GetFavorites, LogMessage, CheckForUpdates, ExportLogs, GetAppInfo, UpdateSpeedLimit, QuitApp, StartAutoUpdate, GetUpdateStatus, LaunchGame, UpdateDownloadPath, ImportFileZillaFile, OpenConfigFolder } from '../bindings/gamevault/app';
+  import { UpdateSteamAppID, GetMetadataProgress, ClearMetadataCache } from '../bindings/gamevault/steamapi';
+  import { StartDownload, PauseDownload, ResumeDownload, CancelDownload, GetDownloads, GetDownloadHistory, StartTorrentDownload } from '../bindings/gamevault/downloadsapi';
 
   import { EventsOn, Quit, WindowFullscreen, WindowUnfullscreen, WindowIsFullscreen } from './lib/wails/runtime';
 
@@ -74,6 +40,34 @@
 
   $effect(() => {
     communityStore.isViewVisible = activeTab === 'community';
+  });
+
+  $effect(() => {
+    if (displayMode === 'bigpicture') {
+      void lazyBigPicture.load();
+    } else if (activeTab === 'community') {
+      void lazyCommunity.load();
+    } else if (activeTab === 'settings') {
+      void lazySettings.load();
+    } else if (activeTab === 'downloads') {
+      void lazyDownloads.load();
+    } else if (activeTab === 'collections') {
+      void lazyCollections.load();
+    } else if (activeTab === 'favorites') {
+      void lazyFavorites.load();
+    }
+  });
+
+  $effect(() => {
+    if (isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard)) {
+      void lazyWelcomeWizard.load();
+    }
+    if (isUpdateModalOpen) {
+      void lazyUpdateModal.load();
+    }
+    if (isShortcutsHelpOpen) {
+      void lazyShortcutsHelp.load();
+    }
   });
 
   $effect(() => {
@@ -93,9 +87,8 @@
     themeStore.apply(nextTheme);
     if (settings) {
       const updated = { ...settings, theme: nextTheme };
-      settings = updated;
       try {
-        await SaveSettings(updated);
+        await settingsStore.save(updated);
       } catch (e: any) {
         showToast('Ошибка сохранения темы: ' + (e?.message || e));
       }
@@ -140,7 +133,7 @@
   let torrentGames = $derived(catalogStore.torrentGames);
   let activeDownloads = $derived(downloadsStore.activeDownloads);
   let downloadHistory = $derived(downloadsStore.downloadHistory);
-  let settings = $state<any | null>(null);
+  let settings = $derived(settingsStore.data);
   let isRefreshing = $state<boolean>(false);
   let isCatalogLoading = $derived(catalogStore.isFtpLoading);
   let isTorrentsLoading = $derived(catalogStore.isTorrentsLoading);
@@ -222,16 +215,11 @@
 
   let isInitialLoadComplete = $state(false);
 
-  let hasFtpServers = $derived.by(() => {
-    if (!settings) return false;
-    const hasSaved = Array.isArray(settings.savedServers) && settings.savedServers.some((s: any) => s && s.host && s.host.trim() !== '');
-    const hasActive = !!(settings.activeServer && settings.activeServer.host && settings.activeServer.host.trim() !== '');
-    return hasSaved || hasActive;
-  });
+  let hasFtpServers = $derived(settingsStore.hasFtpServers);
 
   let hasTorrentSources = $derived.by(() => {
     if (settings && Array.isArray(settings.torrentSources)) {
-      return settings.torrentSources.some((s: any) => s && s.enabled);
+      return settingsStore.hasTorrentSources;
     }
     return Array.isArray(torrentGames) && torrentGames.length > 0;
   });
@@ -387,9 +375,9 @@
         if ((!fetchedSettings.torrentSources || fetchedSettings.torrentSources.length === 0) && Array.isArray(fetchedSources) && fetchedSources.length > 0) {
           fetchedSettings.torrentSources = fetchedSources;
         }
-        settings = fetchedSettings;
+        settingsStore.setData(fetchedSettings);
       } else if (Array.isArray(fetchedSources) && fetchedSources.length > 0) {
-        settings = { torrentSources: fetchedSources, savedServers: [] };
+        settingsStore.setData({ torrentSources: fetchedSources, savedServers: [] } as any);
       }
 
       logApp('INFO', `Downloads count: ${downloadsStore.activeDownloads.length}, History count: ${downloadsStore.downloadHistory.length}, Torrent sources: ${settings?.torrentSources?.length || 0}`);
@@ -547,8 +535,7 @@
   async function handleSaveSettings(newSettings: any) {
     try {
       const oldServerSig = settings?.activeServer ? `${settings.activeServer.protocol}|${settings.activeServer.host}|${settings.activeServer.port}|${settings.activeServer.remoteDir}` : '';
-      await SaveSettings(newSettings);
-      settings = newSettings;
+      await settingsStore.save(newSettings);
       showToast('Настройки успешно сохранены');
 
       const newServerSig = newSettings?.activeServer ? `${newSettings.activeServer.protocol}|${newSettings.activeServer.host}|${newSettings.activeServer.port}|${newSettings.activeServer.remoteDir}` : '';
@@ -563,13 +550,8 @@
   async function handleUpdateDownloadPath(newPath: string) {
     if (!newPath) return;
     try {
-      if (/^[a-zA-Z]:\\?$/.test(newPath)) {
-        newPath = `${newPath[0].toUpperCase()}:\\Ducke`;
-      }
-      await UpdateDownloadPath(newPath);
-      const freshSettings = await GetSettings();
-      if (freshSettings) settings = freshSettings;
-      showToast(`Папка загрузок: ${newPath}`);
+      const normalized = await settingsStore.updateDownloadPath(newPath);
+      showToast(`Папка загрузок: ${normalized}`);
     } catch (e: any) {
       console.error('Failed to update download path:', e);
       showToast('Ошибка сохранения папки: ' + (e?.message || e));
@@ -580,8 +562,7 @@
     isWelcomeWizardOpen = false;
     showToast('Настройки применены, обновляем каталог...');
     try {
-      const fresh = await GetSettings();
-      if (fresh) settings = fresh;
+      await settingsStore.refresh();
       if (newDownloadPath) {
         await handleUpdateDownloadPath(newDownloadPath);
       }
@@ -595,7 +576,7 @@
   async function handleImportXML(xml: string) {
     try {
       const servers = await ImportFileZillaXML(xml);
-      settings = await GetSettings();
+      await settingsStore.refresh();
       showToast(`Импортировано серверов: ${servers ? servers.length : 0}`);
       handleRefreshCatalog();
     } catch (e: any) {
@@ -607,7 +588,7 @@
     try {
       const servers = await ImportFileZillaFile();
       if (servers && servers.length > 0) {
-        settings = await GetSettings();
+        await settingsStore.refresh();
         showToast(`Импортировано серверов: ${servers.length}`);
         handleRefreshCatalog();
       }
@@ -851,12 +832,10 @@
     window.addEventListener('keydown', handleGlobalShortcuts);
 
     // Listen to real-time settings updates
+    settingsStore.init();
     eventUnsubscribers.push(EventsOn('settings:updated', (updated: any) => {
-      if (updated) {
-        settings = updated;
-        if (updated.notifications) {
-          communityStore.applyGlobalNotificationSettings(updated.notifications);
-        }
+      if (updated?.notifications) {
+        communityStore.applyGlobalNotificationSettings(updated.notifications);
       }
     }));
 
@@ -872,6 +851,34 @@
         activeTab = 'community';
         communityStore.activeRoomTab = 'chat';
         void communityStore.selectRoom(String(data.roomId));
+      }
+    }));
+
+    // Handle system tray quick actions
+    eventUnsubscribers.push(EventsOn('tray:action', (data: any) => {
+      if (!data?.action) return;
+      if (data.action === 'bigpicture') {
+        if (displayMode !== 'bigpicture') {
+          switchToBigPicture();
+        }
+      } else if (data.action === 'check-updates') {
+        handleCheckForUpdates();
+      } else if (data.action === 'navigate') {
+        isWelcomeWizardOpen = false;
+        const target = String(data.tab || '');
+        if (displayMode === 'bigpicture') {
+          if (target === 'storefront') activeTab = 'home';
+          else if (target === 'library') activeTab = 'library';
+          else if (target === 'community') activeTab = 'community';
+          else if (target === 'downloads') activeTab = 'downloads';
+          else if (target === 'settings') activeTab = 'settings';
+        } else {
+          if (target === 'storefront') activeTab = 'storefront';
+          else if (target === 'library') activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'storefront');
+          else if (target === 'community') activeTab = 'community';
+          else if (target === 'downloads') activeTab = 'downloads';
+          else if (target === 'settings') activeTab = 'settings';
+        }
       }
     }));
 
@@ -904,8 +911,7 @@
       if (torrentsUpdatedDebounce) clearTimeout(torrentsUpdatedDebounce);
       torrentsUpdatedDebounce = setTimeout(async () => {
         try {
-          const freshSettings = await GetSettings();
-          if (freshSettings) settings = freshSettings;
+          await settingsStore.refresh();
         } catch (e) {
           console.error('Failed to reload settings on torrents:updated:', e);
         }
@@ -1103,6 +1109,7 @@
     gamepad.stop();
     downloadsStore.destroy();
     communityStore.destroy();
+    settingsStore.destroy();
     for (const unsub of eventUnsubscribers) {
       if (typeof unsub === 'function') unsub();
     }
@@ -1112,6 +1119,8 @@
 
 <ErrorBoundary>
 {#if displayMode === 'bigpicture'}
+  {#if lazyBigPicture.component}
+  {@const BigPictureShell = lazyBigPicture.component}
   <BigPictureShell
     bind:activeTab
     {games}
@@ -1140,10 +1149,7 @@
     onUpdateDownloadPath={handleUpdateDownloadPath}
     onUpdateSpeedLimit={async (kbps: number) => {
       try {
-        await UpdateSpeedLimit(kbps);
-        if (settings) {
-          settings = { ...settings, maxSpeedKBps: kbps };
-        }
+        await settingsStore.updateSpeedLimit(kbps);
       } catch (e: any) {
         showToast('Не удалось изменить лимит: ' + (e?.message || e));
       }
@@ -1154,6 +1160,9 @@
     onSwitchToDesktop={switchToDesktop}
     onCloseApp={() => QuitApp().catch(() => Quit())}
   />
+  {:else}
+    <div class="h-screen w-screen bg-canvas"></div>
+  {/if}
 {:else}
   <!-- Full-viewport Master-Detail Application Shell (Desktop View) -->
   <div class="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-white selection:bg-accent selection:text-accent-fg font-sans-ui">
@@ -1205,6 +1214,8 @@
       <!-- Main Content Stage -->
       <div class="flex-1 flex overflow-hidden pr-2">
       {#if isWelcomeWizardOpen || (!hasFtpServers && !hasTorrentSources && activeTab === 'storefront' && !hasDismissedWizard)}
+        {#if lazyWelcomeWizard.component}
+        {@const WelcomeWizardView = lazyWelcomeWizard.component}
         <WelcomeWizardView
           initialDownloadPath={settings?.downloadPath || 'C:\\Ducke'}
           initialServer={settings?.activeServer || null}
@@ -1218,6 +1229,9 @@
             handleOpenSettingsSubTab('help');
           }}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {:else}
       {#key activeTab}
       {#if activeTab === 'storefront'}
@@ -1262,6 +1276,8 @@
           onUpdateDownloadPath={handleUpdateDownloadPath}
         />
       {:else if activeTab === 'collections'}
+        {#if lazyCollections.component}
+        {@const CollectionsView = lazyCollections.component}
         <CollectionsView
           downloadPath={settings?.downloadPath || 'C:\\Ducke'}
           onStartDownload={handleStartDownload}
@@ -1272,7 +1288,12 @@
             activeTab = hasTorrentSources ? 'torrents' : (hasFtpServers ? 'catalog' : 'settings');
           }}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {:else if activeTab === 'favorites'}
+        {#if lazyFavorites.component}
+        {@const FavoritesView = lazyFavorites.component}
         <FavoritesView
           bind:selectedTab={activeFavoritesTab}
           downloadPath={settings?.downloadPath || 'C:\\Ducke'}
@@ -1281,7 +1302,12 @@
           onUpdateDownloadPath={handleUpdateDownloadPath}
           onOpenCatalog={() => (activeTab = hasFtpServers ? 'catalog' : (hasTorrentSources ? 'torrents' : 'settings'))}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {:else if activeTab === 'community'}
+        {#if lazyCommunity.component}
+        {@const CommunityView = lazyCommunity.component}
         <CommunityView
           onOpenDownloads={() => (activeTab = 'downloads')}
           onOpenSettings={() => {
@@ -1295,7 +1321,12 @@
             }, 3000);
           }}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {:else if activeTab === 'downloads'}
+        {#if lazyDownloads.component}
+        {@const DownloadsView = lazyDownloads.component}
         <DownloadsView
           {games}
           {torrentGames}
@@ -1324,9 +1355,14 @@
             }
           }}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {:else if activeTab === 'settings'}
+        {#if lazySettings.component}
+        {@const SettingsView = lazySettings.component}
         <SettingsView
-          {settings}
+          settings={settings as any}
           {metadataProgress}
           bind:activeSubTab={activeSettingsSubTab as any}
           onSaveSettings={handleSaveSettings}
@@ -1337,6 +1373,9 @@
           onOpenConfigFolder={handleOpenConfigFolder}
           onClearMetadataCache={handleClearMetadataCache}
         />
+        {:else}
+          <div class="flex-1 bg-canvas"></div>
+        {/if}
       {/if}
       {/key}
       {/if}
@@ -1389,16 +1428,21 @@
     {/if}
 
     <!-- Shortcuts and Help Modal -->
+    {#if lazyShortcutsHelp.component}
+    {@const ShortcutsHelpModal = lazyShortcutsHelp.component}
     <ShortcutsHelpModal
       isOpen={isShortcutsHelpOpen}
       onClose={() => (isShortcutsHelpOpen = false)}
     />
+    {/if}
 
     <!-- Gamepad HUD bar -->
     <GamepadHUD isVisible={isGamepadConnected} />
   </div>
 {/if}
 
+{#if lazyUpdateModal.component}
+{@const UpdateModal = lazyUpdateModal.component}
 <UpdateModal
   isOpen={isUpdateModalOpen}
   updateInfo={updateModalInfo}
@@ -1408,4 +1452,5 @@
   onUpdate={handleStartAutoUpdate}
   onDismiss={handleDismissUpdateModal}
 />
+{/if}
 </ErrorBoundary>

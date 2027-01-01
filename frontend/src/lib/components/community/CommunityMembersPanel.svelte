@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { ChatCircleText, Copy, Shield, Prohibit, Crown, SignOut, ArrowsClockwise } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
@@ -38,7 +38,7 @@
     const needDiag = hasRelayedMember;
     untrack(() => {
       if (needDiag) {
-        void AppAPI.GetCommunityNetworkDiagnostics()
+        void CommunityAPI.GetCommunityNetworkDiagnostics()
           .then((d) => {
             diagnostics = d as NetworkDiagnosticsDTO;
           })
@@ -52,7 +52,7 @@
   async function reconnectPeer(member: RoomMember) {
     reconnectingPeerId = member.peerId;
     try {
-      await AppAPI.ReconnectCommunityPeer(member.peerId);
+      await CommunityAPI.ReconnectCommunityPeer(member.peerId);
       onToast(`Переподключение к ${member.nickname}…`);
       setTimeout(() => onRefresh(), 1200);
     } catch (e: any) {
@@ -65,7 +65,7 @@
   async function reconnectRelayedPeers() {
     isReconnectingAll = true;
     try {
-      const n = await AppAPI.ReconnectRelayedRoomPeers(room.roomId);
+      const n = await CommunityAPI.ReconnectRelayedRoomPeers(room.roomId);
       onToast(n > 0 ? `Переподключение запущено (${n})` : 'Релей-пиры не найдены');
       setTimeout(() => onRefresh(), 1200);
     } catch (e: any) {
@@ -115,7 +115,7 @@
     actionError = '';
     try {
       const nextMod = member.role !== 'moderator';
-      await AppAPI.SetRoomModerator(room.roomId, member.peerId, nextMod);
+      await CommunityAPI.SetRoomModerator(room.roomId, member.peerId, nextMod);
       onToast(nextMod ? `${member.nickname} назначен модератором` : `С ${member.nickname} сняты права модератора`);
       onRefresh();
     } catch (e: any) {
@@ -135,7 +135,7 @@
     confirmBanPeerId = null;
     actionError = '';
     try {
-      await AppAPI.BanRoomPeer(room.roomId, member.peerId);
+      await CommunityAPI.BanRoomPeer(room.roomId, member.peerId);
       onToast(`${member.nickname} забанен, ключ комнаты обновлён`);
       onRefresh();
     } catch (e: any) {

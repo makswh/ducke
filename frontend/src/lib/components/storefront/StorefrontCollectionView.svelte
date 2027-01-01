@@ -82,83 +82,83 @@
 
 <div
   onscroll={() => onHoverEnd?.()}
-  class="flex-1 overflow-y-auto custom-scrollbar"
+  class="flex-1 overflow-y-auto custom-scrollbar bg-canvas"
 >
-  <div class="max-w-[1440px] mx-auto px-5 sm:px-8 py-6 space-y-6">
-    <!-- Top Header & Controls (no borders, no nested boxes) -->
-    <div class="space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-4">
-        <div class="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onclick={() => {
-              onHoverEnd?.();
-              onBack();
-            }}
-            class="flex items-center gap-2 px-3.5 py-2 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.08] text-[12.5px] text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
-          >
-            <ArrowLeft size={15} weight="regular" />
-            <span>Назад к Витрине</span>
-          </button>
+  <!-- Sticky Flush Top Header -->
+  <div class="sticky top-0 z-20 bg-canvas/95 backdrop-blur-md border-b border-white/[0.06]">
+    <!-- Row 1: Back + Title + Count -->
+    <div class="h-12 border-b border-white/[0.06] bg-panel/60 flex items-stretch justify-between gap-4">
+      <button
+        data-nav-item
+        type="button"
+        onclick={() => {
+          onHoverEnd?.();
+          onBack();
+        }}
+        class="px-5 h-full rounded-none border-r border-white/[0.06] bg-transparent hover:bg-white/[0.06] text-xs font-medium text-white/80 hover:text-white flex items-center gap-2 transition-colors cursor-pointer shrink-0"
+      >
+        <ArrowLeft size={15} weight="regular" />
+        <span>Назад к Витрине</span>
+      </button>
 
-          <div class="min-w-0">
-            <h1 class="text-lg sm:text-xl font-medium text-white truncate">{collection.title}</h1>
-            {#if collection.subtitle}
-              <p class="text-[12px] text-white/45 truncate">{collection.subtitle}</p>
-            {/if}
-          </div>
-        </div>
-
-        <span class="text-[12px] text-white/40 font-mono tabular-nums">
-          {filteredGames.length.toLocaleString('ru-RU')} игр
-        </span>
+      <div class="px-4 flex items-center gap-3 min-w-0 flex-1">
+        <h1 class="text-sm sm:text-base font-semibold text-white truncate">{collection.title}</h1>
+        {#if collection.subtitle}
+          <span class="text-xs text-white/45 truncate hidden md:inline">{collection.subtitle}</span>
+        {/if}
       </div>
 
-      <!-- Search + Sort Strip -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="relative w-full sm:w-[280px]">
-          <MagnifyingGlass size={15} class="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
-          <input
-            type="text"
-            bind:value={query}
-            placeholder="Поиск в подборке..."
-            class="w-full h-9 pl-9 pr-8 rounded-[6px] bg-white/[0.04] text-[12.5px] text-white placeholder-white/35 focus:outline-none focus:bg-white/[0.07] transition-colors"
-          />
-          {#if query}
-            <button
-              type="button"
-              onclick={() => (query = '')}
-              aria-label="Очистить"
-              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          {/if}
-        </div>
-
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {#each [
-            { id: 'default', label: 'По умолчанию' },
-            { id: 'rating', label: 'По рейтингу' },
-            { id: 'recent', label: 'Новинки' },
-            { id: 'size', label: 'Компактные' },
-            { id: 'title', label: 'А–Я' }
-          ] as opt (opt.id)}
-            <button
-              type="button"
-              onclick={() => (sortMode = opt.id as SortMode)}
-              class="px-3 py-1.5 rounded-[6px] text-[11.5px] whitespace-nowrap transition-colors cursor-pointer {sortMode === opt.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
-            >
-              {opt.label}
-            </button>
-          {/each}
-        </div>
-      </div>
+      <span class="px-6 flex items-center text-xs text-white/45 font-mono tabular-nums shrink-0">
+        {filteredGames.length.toLocaleString('ru-RU')} игр
+      </span>
     </div>
 
-    <!-- Grid -->
+    <!-- Row 2: Search + Flush Sort Tabs -->
+    <div class="flex flex-col sm:flex-row items-stretch justify-between bg-canvas">
+      <div class="relative flex-1 sm:max-w-[360px] border-b sm:border-b-0 sm:border-r border-white/[0.06]">
+        <MagnifyingGlass size={15} class="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
+        <input
+          type="text"
+          bind:value={query}
+          placeholder="Поиск в подборке..."
+          class="w-full h-10 pl-10 pr-9 rounded-none bg-transparent focus:bg-white/[0.04] text-xs text-white placeholder-white/35 focus:outline-none transition-colors"
+        />
+        {#if query}
+          <button
+            type="button"
+            onclick={() => (query = '')}
+            aria-label="Очистить"
+            class="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
+          >
+            <X size={13} />
+          </button>
+        {/if}
+      </div>
+
+      <div class="flex items-stretch overflow-x-auto no-scrollbar">
+        {#each [
+          { id: 'default', label: 'По умолчанию' },
+          { id: 'rating', label: 'По рейтингу' },
+          { id: 'recent', label: 'Новинки' },
+          { id: 'size', label: 'Компактные' },
+          { id: 'title', label: 'А–Я' }
+        ] as opt (opt.id)}
+          <button
+            type="button"
+            onclick={() => (sortMode = opt.id as SortMode)}
+            class="h-10 px-4 rounded-none text-[11px] font-semibold uppercase tracking-[0.08em] whitespace-nowrap transition-colors cursor-pointer {sortMode === opt.id ? 'bg-white text-canvas' : 'text-white/55 hover:text-white hover:bg-white/[0.06]'}"
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-width Poster Grid -->
+  <div class="w-full px-6 py-6">
     {#if displayedGames.length > 0}
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-5">
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3">
         {#each displayedGames as g (g.id)}
           {@const reason = collection.reasonMap?.[g.id]}
           <StorefrontPosterCard
@@ -177,11 +177,11 @@
       </div>
 
       {#if displayedGames.length < filteredGames.length}
-        <div class="flex justify-center pt-4 pb-6">
+        <div class="flex justify-center pt-6 pb-4">
           <button
             type="button"
             onclick={() => (visibleLimit += 48)}
-            class="px-5 py-2.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.1] text-[12.5px] font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
+            class="px-6 py-2.5 rounded-none border border-white/[0.08] bg-white/[0.04] hover:bg-white hover:text-canvas text-[11.5px] font-semibold uppercase tracking-[0.08em] text-white/85 transition-colors cursor-pointer"
           >
             Показать ещё ({Math.min(48, filteredGames.length - displayedGames.length)})
           </button>

@@ -27,6 +27,8 @@
   import { inputStore } from '../../navigation/inputStore.svelte';
   import { computeVariableVirtualRange } from '../../utils/virtualList';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as DownloadsAPI from '../../../../bindings/gamevault/downloadsapi';
+  import * as SteamAPI from '../../../../bindings/gamevault/steamapi';
   import { BrowserOpenURL } from '../../wails/runtime';
   import type {
     GameEntity,
@@ -39,6 +41,13 @@
   import { formatTorrentSourceName } from '../../utils/sourceFormatter';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import { setBoundedMap, setBoundedRecord } from '../../utils/lruCache';
+  import {
+    buildTorrentSeedQueries,
+    fetchGameMovies,
+    fetchGamePageDetailsData,
+    fetchSteamReviewsPage,
+    fetchTorrentSeedsMap
+  } from '../../utils/gameDetailData';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import {
     getVerticalCoverUrl,
@@ -247,32 +256,19 @@
   async function loadTorrentSeedsForGame(g: GameEntity | null | undefined) {
     if (!g) return;
     const gid = g.id;
-    const allVariants = g.variants && g.variants.length > 0 ? g.variants : [g];
-    const queries: { id: number; magnetUri: string }[] = [];
-
-    for (const v of allVariants) {
-      const magnet = v.magnetUri || (v.id === gid ? g.magnetUri : '') || '';
-      if ((v.sourceType === 'torrent' || !!magnet) && magnet) {
-        queries.push({ id: v.id, magnetUri: magnet });
-        if (!variantSeeds[v.id]) {
-          variantSeeds[v.id] = { seeders: 0, leechers: 0, loading: true };
-        }
+    const queries = buildTorrentSeedQueries(g);
+    if (queries.length === 0) return;
+    for (const q of queries) {
+      if (!variantSeeds[q.id]) {
+        variantSeeds[q.id] = { seeders: 0, leechers: 0, loading: true };
       }
     }
-    if (queries.length === 0) return;
     lastSeedsFetchedGameId = gid;
 
     try {
-      const results = await AppAPI.GetTorrentSeedsBatch(queries as any);
-      if (lastSeedsFetchedGameId === gid && results) {
-        for (const [idStr, res] of Object.entries(results)) {
-          if (!res) continue;
-          variantSeeds[Number(idStr)] = {
-            seeders: res.seeders || 0,
-            leechers: res.leechers || 0,
-            loading: false
-          };
-        }
+      const results = await fetchTorrentSeedsMap(queries);
+      if (lastSeedsFetchedGameId === gid) {
+        Object.assign(variantSeeds, results);
       }
     } catch {
       if (lastSeedsFetchedGameId === gid) {
@@ -293,7 +289,7 @@
   async function fetchGamePageDetails(gameId: number, seq: number) {
     if (!isMounted) return;
     try {
-      const res = (await AppAPI.GetGamePageDetails(gameId)) as GamePageDetails | null;
+      const res = await fetchGamePageDetailsData(gameId);
       if (!isMounted || seq !== switchSequence) return;
       if (res) {
         setBoundedMap(pageDetailsCache, gameId, res, 25);
@@ -309,7 +305,7 @@
     if (!g.steamAppId || g.steamAppId <= 0) return;
     const cur = movieOverrides[g.id] || g.movies || [];
     if (Array.isArray(cur) && cur.length > 0) return;
-    AppAPI.GetGameMovies(g.steamAppId)
+    fetchGameMovies(g.steamAppId)
       .then((fresh) => {
         if (isMounted && seq === switchSequence && fresh && fresh.length > 0) {
           movieOverrides = setBoundedRecord(movieOverrides, g.id, fresh, 20);
@@ -336,7 +332,7 @@
     }
     enrichingGameIds.add(curId);
     isEnrichingCurrentGame = true;
-    AppAPI.EnrichGameNow(curId)
+    SteamAPI.EnrichGameNow(curId)
       .then((enriched) => {
         enrichingGameIds.delete(curId);
         if (isMounted && seq === switchSequence) {
@@ -401,7 +397,7 @@
       isLoadingMoreReviews = true;
     }
     try {
-      const res: SteamReviewsResponse | null = await AppAPI.GetSteamReviews(
+      const res = await fetchSteamReviewsPage(
         appId,
         reset ? '*' : steamReviewsCursor,
         reviewLanguage
@@ -565,7 +561,7 @@
     if (!q) return;
     isSearchingSteam = true;
     try {
-      steamCandidates = (await AppAPI.SearchSteamCandidates(q)) || [];
+      steamCandidates = (await SteamAPI.SearchSteamCandidates(q)) || [];
     } catch {
       steamCandidates = [];
     } finally {
@@ -577,7 +573,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      await AppAPI.UpdateSteamAppID(game.id, appId);
+      await SteamAPI.UpdateSteamAppID(game.id, appId);
       game.steamAppId = appId;
       if (activeGame) activeGame.steamAppId = appId;
       closeSteamModal();
@@ -591,7 +587,7 @@
     if (!game) return;
     isSavingSteam = true;
     try {
-      await AppAPI.ResetGameMetadata(game.id);
+      await SteamAPI.ResetGameMetadata(game.id);
       game.steamAppId = 0;
       if (activeGame) activeGame.steamAppId = 0;
       closeSteamModal();

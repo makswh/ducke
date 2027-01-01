@@ -56,8 +56,8 @@
   onmousedown={() => onHoverEnd?.()}
   class="group flex-shrink-0 w-[290px] sm:w-[330px] cursor-pointer select-none text-left"
 >
-  <!-- Steam Header 460x215 Art (no border, no shadow, no scale) -->
-  <div data-surface={hasArt ? 'dark' : undefined} class="relative aspect-[460/215] w-full rounded-[8px] overflow-hidden {hasArt ? 'bg-panel' : 'bg-card border border-white/[0.08]'}">
+  <!-- Steam Header 460x215 Art (sharp SteamOS 3) -->
+  <div data-surface={hasArt ? 'dark' : undefined} class="relative aspect-[460/215] w-full rounded-none overflow-hidden ring-1 ring-inset ring-transparent group-hover:ring-white/30 transition-shadow duration-150 {hasArt ? 'bg-panel' : 'bg-panel border border-white/[0.06]'}">
     {#if hasArt}
       <img
         src={artUrl}
@@ -69,20 +69,20 @@
       />
       <div class="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-150 pointer-events-none"></div>
     {:else}
-      <div class="w-full h-full flex items-center justify-center bg-card text-white/25">
+      <div class="w-full h-full flex items-center justify-center bg-panel text-white/25">
         <GameController size={30} weight="regular" />
       </div>
     {/if}
 
     {#if isFavorite}
-      <div class="absolute top-2.5 right-2.5 pointer-events-none group-hover:opacity-0 transition-opacity duration-150">
-        <span class="w-6 h-6 rounded-[6px] {hasArt ? 'bg-black/60' : 'bg-white/[0.08]'} flex items-center justify-center text-accent">
+      <div class="absolute top-0 right-0 pointer-events-none group-hover:opacity-0 transition-opacity duration-150">
+        <span class="w-6 h-6 rounded-none {hasArt ? 'bg-black/80' : 'bg-white/[0.08]'} flex items-center justify-center text-accent">
           <BookmarkSimple size={13} weight="fill" />
         </span>
       </div>
     {/if}
 
-    <div class="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 z-10">
+    <div class="absolute top-0 right-0 flex items-center gap-[1px] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 z-10">
       <button
         type="button"
         title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
@@ -91,7 +91,7 @@
           e.stopPropagation();
           onToggleFavorite(game);
         }}
-        class="w-7 h-7 rounded-[6px] {hasArt ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
+        class="w-7 h-7 rounded-none {hasArt ? 'bg-black/80 hover:bg-white hover:text-black' : 'bg-white/[0.08] hover:bg-white hover:text-canvas'} flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/85'}"
       >
         <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
       </button>
@@ -105,7 +105,7 @@
           onHoverEnd?.();
           onDismiss(game);
         }}
-        class="w-7 h-7 rounded-[6px] {hasArt ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-none {hasArt ? 'bg-black/80 hover:bg-white hover:text-black' : 'bg-white/[0.08] hover:bg-white hover:text-canvas'} text-white/75 flex items-center justify-center transition-colors cursor-pointer"
       >
         <EyeSlash size={14} weight="regular" />
       </button>

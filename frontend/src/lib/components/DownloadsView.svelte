@@ -40,6 +40,8 @@
     formatEta
   } from '../utils/downloadFormatters';
   import * as AppAPI from '../../../bindings/gamevault/app';
+  import * as DownloadsAPI from '../../../bindings/gamevault/downloadsapi';
+  import * as SteamAPI from '../../../bindings/gamevault/steamapi';
 
   interface DownloadItem {
     downloadId: string;
@@ -191,14 +193,13 @@
     inFlightLogos.add(key);
 
     try {
-      const app = AppAPI as any;
-      if (app && typeof app.ResolveGameLogo === 'function') {
+      if (typeof (SteamAPI as any).ResolveGameLogo === 'function') {
         const g = findGameInCatalog(catalogIndex, { gameId, title });
         const appId = g?.steamAppId || 0;
         const gId = g?.id || gameId || 0;
 
         const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-        const url = await app.ResolveGameLogo(gId, searchTitle, appId);
+        const url = await (SteamAPI as any).ResolveGameLogo(gId, searchTitle, appId);
         if (isMounted) {
           resolvedLogos[key] = sanitizeMediaUrl(url || '');
         }
@@ -217,25 +218,20 @@
     inFlightCovers.add(key);
 
     try {
-      const app = AppAPI as any;
-      if (app) {
-        let url = '';
+      let url = '';
         const g = findGameInCatalog(catalogIndex, { gameId, title });
         const appId = g?.steamAppId || 0;
         const gId = g?.id || gameId || 0;
 
         const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-        if (typeof app.ResolveGameBanner === 'function') {
-          url = await app.ResolveGameBanner(gId, searchTitle, appId);
-        } else if (typeof app.ResolveGameCover === 'function') {
-          url = await app.ResolveGameCover(gId, searchTitle, appId);
+        if (typeof (SteamAPI as any).ResolveGameBanner === 'function') {
+          url = await (SteamAPI as any).ResolveGameBanner(gId, searchTitle, appId);
+        } else if (typeof (SteamAPI as any).ResolveGameCover === 'function') {
+          url = await (SteamAPI as any).ResolveGameCover(gId, searchTitle, appId);
         }
 
-        if (isMounted) {
-          resolvedCovers[key] = sanitizeMediaUrl(url || '');
-        }
-      } else if (isMounted) {
-        resolvedCovers[key] = '';
+      if (isMounted) {
+        resolvedCovers[key] = sanitizeMediaUrl(url || '');
       }
     } catch {
       if (isMounted) resolvedCovers[key] = '';
@@ -402,13 +398,10 @@
   let installingId = $state<string | null>(null);
 
   async function checkInstallers() {
-    const app = AppAPI as any;
-    if (!app) return;
-
     if (!isLinux) {
       try {
-        if (typeof app.IsLinuxSystem === 'function') {
-          isLinux = await app.IsLinuxSystem();
+        if (typeof (AppAPI as any).IsLinuxSystem === 'function') {
+          isLinux = await (AppAPI as any).IsLinuxSystem();
         }
       } catch {}
     }
@@ -418,8 +411,8 @@
     for (const record of safeDownloadHistory) {
       if (record.status === 'completed' && record.localPath && !installerMap[record.id]) {
         try {
-          if (typeof app.FindLinuxInstaller === 'function') {
-            const inst = await app.FindLinuxInstaller(record.localPath);
+          if (typeof (AppAPI as any).FindLinuxInstaller === 'function') {
+            const inst = await (AppAPI as any).FindLinuxInstaller(record.localPath);
             if (inst) {
               installerMap[record.id] = inst;
             }
@@ -433,9 +426,8 @@
     if (!installerPath) return;
     try {
       if (recordId) installingId = recordId;
-      const app = AppAPI as any;
-      if (app && typeof app.LaunchLinuxInstaller === 'function') {
-        await app.LaunchLinuxInstaller(installerPath);
+      if (typeof (AppAPI as any).LaunchLinuxInstaller === 'function') {
+        await (AppAPI as any).LaunchLinuxInstaller(installerPath);
       }
     } catch (e) {
       console.error('Failed to launch installer:', e);
@@ -462,9 +454,8 @@
 
   async function loadDiskSpace() {
     try {
-      const app = AppAPI as any;
-      if (app && app.GetDiskSpaceInfo) {
-        const info = await app.GetDiskSpaceInfo(downloadPath);
+      if ((DownloadsAPI as any).GetDiskSpaceInfo) {
+        const info = await (DownloadsAPI as any).GetDiskSpaceInfo(downloadPath);
         if (isMounted && info && info.freeBytes > 0) {
           diskSpace = info;
         }

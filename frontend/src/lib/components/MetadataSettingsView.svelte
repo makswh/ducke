@@ -11,7 +11,7 @@
     UploadSimple,
     X
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../bindings/gamevault/app';
+  import * as SteamAPI from '../../../bindings/gamevault/steamapi';
   import type * as metadata from '../../../bindings/gamevault/pkg/metadata/models';
   import { formatEta, formatBytesRu } from '../utils/downloadFormatters';
 
@@ -58,7 +58,7 @@
 
   async function loadP2PStatus() {
     try {
-      const res = await AppAPI.GetMetadataP2PStatus();
+      const res = await SteamAPI.GetMetadataP2PStatus();
       if (isMounted && res) {
         p2pStatus = res;
       }
@@ -77,7 +77,7 @@
     };
     p2pStatus = { ...p2pStatus, settings: next };
     try {
-      await AppAPI.UpdateMetadataP2PSettings(next);
+      await SteamAPI.UpdateMetadataP2PSettings(next);
       await loadP2PStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось сохранить настройки обмена: ${e?.message || e}` };
@@ -100,7 +100,7 @@
     isClearingImgCache = true;
     feedback = null;
     try {
-      await AppAPI.ClearSteamImageCache();
+      await SteamAPI.ClearSteamImageCache();
       feedback = { type: 'success', text: 'Дисковый кеш изображений Steam очищен' };
       await loadP2PStatus();
     } catch (e: any) {
@@ -114,7 +114,7 @@
     isTriggeringP2PSync = true;
     feedback = null;
     try {
-      await AppAPI.TriggerCommunityMetadataSync();
+      await SteamAPI.TriggerCommunityMetadataSync();
       feedback = { type: 'success', text: 'Сверка метаданных с участниками сообщества запущена' };
       setTimeout(() => { if (isMounted) loadP2PStatus(); }, 800);
     } catch (e: any) {
@@ -140,7 +140,7 @@
 
   async function loadStatus() {
     try {
-      const res = await AppAPI.GetMetadataStatus();
+      const res = await SteamAPI.GetMetadataStatus();
       if (isMounted && res) {
         status = res;
       }
@@ -264,7 +264,7 @@
     isBusy = true;
     feedback = null;
     try {
-      await AppAPI.PauseMetadataSync();
+      await SteamAPI.PauseMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось поставить на паузу: ${e?.message || e}` };
@@ -277,7 +277,7 @@
     isBusy = true;
     feedback = null;
     try {
-      await AppAPI.ResumeMetadataSync();
+      await SteamAPI.ResumeMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось продолжить: ${e?.message || e}` };
@@ -290,7 +290,7 @@
     isBusy = true;
     feedback = null;
     try {
-      await AppAPI.StartMetadataSync();
+      await SteamAPI.StartMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось запустить: ${e?.message || e}` };
@@ -303,7 +303,7 @@
     isBusy = true;
     feedback = null;
     try {
-      await AppAPI.StopMetadataSync();
+      await SteamAPI.StopMetadataSync();
       await loadStatus();
     } catch (e: any) {
       feedback = { type: 'error', text: `Не удалось остановить: ${e?.message || e}` };
@@ -316,7 +316,7 @@
     isRetrying = true;
     feedback = null;
     try {
-      const count = await AppAPI.RetryFailedMetadata();
+      const count = await SteamAPI.RetryFailedMetadata();
       feedback = {
         type: 'success',
         text: count > 0
@@ -352,7 +352,7 @@
     isExporting = true;
     feedback = null;
     try {
-      const res = await AppAPI.ExportMetadataDatabase('');
+      const res = await SteamAPI.ExportMetadataDatabase('');
       if (res && !res.cancelled) {
         feedback = {
           type: 'success',
@@ -370,7 +370,7 @@
     isImporting = true;
     feedback = null;
     try {
-      const res = await AppAPI.ImportMetadataDatabase('');
+      const res = await SteamAPI.ImportMetadataDatabase('');
       if (res && !res.cancelled) {
         feedback = {
           type: 'success',

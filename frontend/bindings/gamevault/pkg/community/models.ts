@@ -88,6 +88,42 @@ export class ChatFileStatusDTO {
 }
 
 /**
+ * ChatImagePreviewDTO carries validated image preview data for staging before send.
+ */
+export class ChatImagePreviewDTO {
+    "dataUrl": string;
+    "name": string;
+    "size": number;
+    "mimeType": string;
+
+    /** Creates a new ChatImagePreviewDTO instance. */
+    constructor($$source: Partial<ChatImagePreviewDTO> = {}) {
+        if (!("dataUrl" in $$source)) {
+            this["dataUrl"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("mimeType" in $$source)) {
+            this["mimeType"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatImagePreviewDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ChatImagePreviewDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ChatImagePreviewDTO($$parsedSource as Partial<ChatImagePreviewDTO>);
+    }
+}
+
+/**
  * CommunityStatus is returned to the UI for the header/settings status indicator.
  */
 export class CommunityStatus {

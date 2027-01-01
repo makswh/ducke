@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { X, Warning, Crown, MagnifyingGlass, SignOut, Trash, ArrowCounterClockwise } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials } from '../../utils/communityFormat';
   import type { RoomSummary, RoomLeaveCheckDTO } from '../../types/community';
@@ -90,7 +90,7 @@
     loading = true;
     errorMsg = '';
     try {
-      const res = await AppAPI.CheckRoomLeaveStatus(room.roomId);
+      const res = await CommunityAPI.CheckRoomLeaveStatus(room.roomId);
       status = res as unknown as RoomLeaveCheckDTO;
       if (preselectedPeerId && !selectedPeerId) {
         selectedPeerId = preselectedPeerId;
@@ -118,7 +118,7 @@
     busy = true;
     errorMsg = '';
     try {
-      await AppAPI.LeaveCommunityRoom(room.roomId);
+      await CommunityAPI.LeaveCommunityRoom(room.roomId);
       onToast('Вы вышли из комнаты');
       onCompleted('left');
     } catch (e: any) {
@@ -136,7 +136,7 @@
     busy = true;
     errorMsg = '';
     try {
-      await AppAPI.OfferRoomOwnership(room.roomId, selectedPeerId);
+      await CommunityAPI.OfferRoomOwnership(room.roomId, selectedPeerId);
       onToast('Предложение о передаче прав отправлено');
       onCompleted('transferred');
     } catch (e: any) {
@@ -150,7 +150,7 @@
     busy = true;
     errorMsg = '';
     try {
-      await AppAPI.CancelRoomOwnershipOffer(room.roomId);
+      await CommunityAPI.CancelRoomOwnershipOffer(room.roomId);
       onToast('Предложение о передаче прав отозвано');
       onCompleted('cancelled');
     } catch (e: any) {
@@ -165,7 +165,7 @@
     busy = true;
     errorMsg = '';
     try {
-      await AppAPI.DeleteEmptyCommunityRoom(room.roomId, typedTitle);
+      await CommunityAPI.DeleteEmptyCommunityRoom(room.roomId, typedTitle);
       onToast('Комната удалена');
       onCompleted('deleted');
     } catch (e: any) {

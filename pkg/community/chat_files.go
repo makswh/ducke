@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,60 @@ import (
 	"gamevault/pkg/database"
 	"gamevault/pkg/signalproto"
 )
+
+type chatFileWaiterRegistry struct {
+	mu      sync.Mutex
+	waiters map[string]chan *ChatFileManifest
+}
+
+func newChatFileWaiterRegistry() *chatFileWaiterRegistry {
+	return &chatFileWaiterRegistry{
+		waiters: make(map[string]chan *ChatFileManifest),
+	}
+}
+
+func (r *chatFileWaiterRegistry) Register(fileID string) chan *ChatFileManifest {
+	ch := make(chan *ChatFileManifest, 1)
+	r.mu.Lock()
+	if r.waiters == nil {
+		r.waiters = make(map[string]chan *ChatFileManifest)
+	}
+	r.waiters[fileID] = ch
+	r.mu.Unlock()
+	return ch
+}
+
+func (r *chatFileWaiterRegistry) Unregister(fileID string, ch chan *ChatFileManifest) {
+	r.mu.Lock()
+	if r.waiters[fileID] == ch {
+		delete(r.waiters, fileID)
+	}
+	r.mu.Unlock()
+}
+
+func (r *chatFileWaiterRegistry) Deliver(fileID string, m *ChatFileManifest) {
+	r.mu.Lock()
+	ch := r.waiters[fileID]
+	delete(r.waiters, fileID)
+	r.mu.Unlock()
+	if ch != nil {
+		ch <- m
+	}
+}
+
+func (s *CommunityService) chatFileManifestRelay() *manifestRelay {
+	if s.chatFileManifests == nil {
+		s.chatFileManifests = newManifestRelay()
+	}
+	return s.chatFileManifests
+}
+
+func (s *CommunityService) chatFileWaiterReg() *chatFileWaiterRegistry {
+	if s.chatFileWaiters == nil {
+		s.chatFileWaiters = newChatFileWaiterRegistry()
+	}
+	return s.chatFileWaiters
+}
 
 const (
 	chatFileSendWindow       = 60 * time.Second
@@ -213,7 +269,7 @@ func (s *CommunityService) prepareOutgoingChatFile(
 		if total > 0 {
 			pct = float64(processed) * 100 / float64(total)
 		}
-		s.emit("community:chatfile:indexing", ChatFileIndexProgressEvent{
+		s.emit(appevents.CommunityChatFileIndexing, ChatFileIndexProgressEvent{
 			Scope:     scope,
 			TargetID:  targetID,
 			FileName:  insp.SafeName,
@@ -229,7 +285,7 @@ func (s *CommunityService) prepareOutgoingChatFile(
 		return database.CommunityChatFileRecord{}, nil, "", err
 	}
 	if s.emit != nil && totalBytes >= chatFileIndexEventMinSz {
-		s.emit("community:chatfile:indexing", ChatFileIndexProgressEvent{
+		s.emit(appevents.CommunityChatFileIndexing, ChatFileIndexProgressEvent{
 			Scope:     scope,
 			TargetID:  targetID,
 			FileName:  insp.SafeName,
@@ -422,7 +478,7 @@ func (s *CommunityService) stopChatFileSeedingForMessage(msgID string) {
 		s.transfer.UnregisterLocalSeeder(rec.ManifestHash)
 	}
 	if s.emit != nil {
-		s.emit("community:chatfile:updated", rec.FileID)
+		s.emit(appevents.CommunityChatFileUpdated, rec.FileID)
 	}
 }
 
@@ -571,24 +627,14 @@ func (s *CommunityService) handleChatFileManifestRequest(fromPeerID string, msg 
 	}
 
 	sendKey := fromPeerID + ":" + rec.FileID
-	s.chatFileManifestSendMu.Lock()
-	if s.chatFileManifestSending == nil {
-		s.chatFileManifestSending = make(map[string]time.Time)
-	}
-	if startedAt, active := s.chatFileManifestSending[sendKey]; active && time.Since(startedAt) < 20*time.Second {
-		s.chatFileManifestSendMu.Unlock()
+	relay := s.chatFileManifestRelay()
+	if !relay.TryAcquireSend(sendKey, 20*time.Second) {
 		return
 	}
-	s.chatFileManifestSending[sendKey] = time.Now()
-	s.chatFileManifestSendMu.Unlock()
 
 	fileID, roomID, manifestHash := rec.FileID, rec.RoomID, rec.ManifestHash
 	go func() {
-		defer func() {
-			s.chatFileManifestSendMu.Lock()
-			delete(s.chatFileManifestSending, sendKey)
-			s.chatFileManifestSendMu.Unlock()
-		}()
+		defer relay.ReleaseSend(sendKey)
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		if _, err := gz.Write(raw); err != nil {
@@ -658,13 +704,7 @@ func (s *CommunityService) acceptIncomingChatFileManifest(fileID string, raw []b
 		return
 	}
 	_ = s.db.UpdateChatFileManifest(fileID, string(raw))
-	s.chatFileWaitersMu.Lock()
-	ch := s.chatFileWaiters[fileID]
-	delete(s.chatFileWaiters, fileID)
-	s.chatFileWaitersMu.Unlock()
-	if ch != nil {
-		ch <- &m
-	}
+	s.chatFileWaiterReg().Deliver(fileID, &m)
 }
 
 func (s *CommunityService) handleChatFileManifestResponse(fromPeerID string, msg CtrlMessage) {
@@ -679,36 +719,10 @@ func (s *CommunityService) handleChatFileManifestChunk(fromPeerID string, msg Ct
 		return
 	}
 	key := fromPeerID + ":" + msg.FileID
-	s.chatFileManifestAsmMu.Lock()
-	if s.chatFileManifestAsm == nil {
-		s.chatFileManifestAsm = make(map[string]*manifestChunkAssembly)
-	}
-	asm := s.chatFileManifestAsm[key]
-	if asm == nil || len(asm.chunks) != msg.TotalChunks {
-		asm = &manifestChunkAssembly{
-			chunks:     make([][]byte, msg.TotalChunks),
-			compressed: msg.Compressed,
-			createdAt:  time.Now(),
-		}
-		s.chatFileManifestAsm[key] = asm
-	}
-	var completed []byte
-	compressed := asm.compressed
-	if asm.chunks[msg.ChunkIndex] == nil {
-		c := make([]byte, len(msg.ShareJSON))
-		copy(c, msg.ShareJSON)
-		asm.chunks[msg.ChunkIndex] = c
-		asm.received++
-		asm.totalBytes += len(c)
-		if asm.received == len(asm.chunks) {
-			for _, part := range asm.chunks {
-				completed = append(completed, part...)
-			}
-			delete(s.chatFileManifestAsm, key)
-		}
-	}
-	s.chatFileManifestAsmMu.Unlock()
-	if len(completed) == 0 {
+	completed, compressed, _, complete, err := s.chatFileManifestRelay().AddChunk(
+		key, msg.TotalChunks, msg.ChunkIndex, msg.ShareJSON, msg.Compressed, 8*1024*1024, 60*time.Second,
+	)
+	if err != nil || !complete || len(completed) == 0 {
 		return
 	}
 	if compressed {
@@ -767,20 +781,8 @@ func (s *CommunityService) FetchChatFileManifest(ctx context.Context, rec *datab
 		}
 	}
 
-	ch := make(chan *ChatFileManifest, 1)
-	s.chatFileWaitersMu.Lock()
-	if s.chatFileWaiters == nil {
-		s.chatFileWaiters = make(map[string]chan *ChatFileManifest)
-	}
-	s.chatFileWaiters[rec.FileID] = ch
-	s.chatFileWaitersMu.Unlock()
-	defer func() {
-		s.chatFileWaitersMu.Lock()
-		if s.chatFileWaiters[rec.FileID] == ch {
-			delete(s.chatFileWaiters, rec.FileID)
-		}
-		s.chatFileWaitersMu.Unlock()
-	}()
+	ch := s.chatFileWaiterReg().Register(rec.FileID)
+	defer s.chatFileWaiterReg().Unregister(rec.FileID, ch)
 
 	req := CtrlMessage{
 		Type:         "chat_file_manifest_req",

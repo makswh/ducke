@@ -83,65 +83,66 @@
 </script>
 
 {#if games.length > 0}
-  <section aria-label="Во что поиграть" class="space-y-4">
-    <!-- Header + Inline Filter Pills (no outer box, no borders) -->
-    <div class="flex flex-col gap-3">
-      <div class="flex items-center justify-between gap-4">
-        <span class="text-[12px] font-medium text-white/50 uppercase tracking-wider">Во что поиграть?</span>
-        {#if totalMatches > 0}
-          <span class="text-[11px] text-white/35 tabular-nums">
-            Подходит игр: {totalMatches.toLocaleString('ru-RU')}
-          </span>
-        {/if}
-      </div>
-
-      <div class="flex flex-wrap items-center gap-1.5">
-        {#each genreChips as chip (chip.id)}
-          <button
-            type="button"
-            onclick={() => (selectedGenreId = chip.id)}
-            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {selectedGenreId === chip.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
-          >
-            {chip.label}
-          </button>
-        {/each}
-
-        <span class="w-px h-4 bg-white/[0.08] mx-1 hidden sm:inline-block"></span>
-
-        {#each [
-          { val: 0, label: 'Любой размер' },
-          { val: 10, label: 'до 10 ГБ' },
-          { val: 40, label: 'до 40 ГБ' }
-        ] as sizeOpt (sizeOpt.val)}
-          <button
-            type="button"
-            onclick={() => (maxSizeGb = sizeOpt.val)}
-            class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {maxSizeGb === sizeOpt.val ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
-          >
-            {sizeOpt.label}
-          </button>
-        {/each}
-
-        <button
-          type="button"
-          onclick={() => (gamepadOnly = !gamepadOnly)}
-          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer flex items-center gap-1.5 {gamepadOnly ? 'bg-accent text-accent-fg font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
-        >
-          <GameController size={13} weight="regular" />
-          <span>Геймпад</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (highRatedOnly = !highRatedOnly)}
-          class="px-3 py-1.5 rounded-[6px] text-[11.5px] transition-colors cursor-pointer {highRatedOnly ? 'bg-accent text-accent-fg font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
-        >
-          80%+ рейтинг
-        </button>
-      </div>
+  <section aria-label="Во что поиграть" class="w-full border-b border-white/[0.06]">
+    <!-- Header Bar -->
+    <div class="px-6 h-10 border-b border-white/[0.06] bg-panel/40 flex items-center justify-between gap-4">
+      <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/55">Во что поиграть?</span>
+      {#if totalMatches > 0}
+        <span class="text-[11px] font-mono text-white/40 tabular-nums">
+          Подходит игр: {totalMatches.toLocaleString('ru-RU')}
+        </span>
+      {/if}
     </div>
 
-    <!-- Single Flat Result Row -->
+    <!-- Filter Strip -->
+    <div class="px-6 py-3 border-b border-white/[0.06] bg-canvas flex flex-wrap items-center gap-1">
+      {#each genreChips as chip (chip.id)}
+        <button
+          type="button"
+          onclick={() => (selectedGenreId = chip.id)}
+          class="px-3 py-1.5 rounded-none text-[11.5px] transition-colors cursor-pointer {selectedGenreId === chip.id ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+        >
+          {chip.label}
+        </button>
+      {/each}
+
+      <span class="w-px h-4 bg-white/[0.08] mx-1 hidden sm:inline-block"></span>
+
+      {#each [
+        { val: 0, label: 'Любой размер' },
+        { val: 10, label: 'до 10 ГБ' },
+        { val: 40, label: 'до 40 ГБ' }
+      ] as sizeOpt (sizeOpt.val)}
+        <button
+          type="button"
+          onclick={() => (maxSizeGb = sizeOpt.val)}
+          class="px-3 py-1.5 rounded-none text-[11.5px] transition-colors cursor-pointer {maxSizeGb === sizeOpt.val ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+        >
+          {sizeOpt.label}
+        </button>
+      {/each}
+
+      <span class="w-px h-4 bg-white/[0.08] mx-1 hidden sm:inline-block"></span>
+
+      <button
+        type="button"
+        onclick={() => (gamepadOnly = !gamepadOnly)}
+        class="px-3 py-1.5 rounded-none text-[11.5px] transition-colors cursor-pointer flex items-center gap-1.5 {gamepadOnly ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+      >
+        <GameController size={13} weight="regular" />
+        <span>Геймпад</span>
+      </button>
+
+      <button
+        type="button"
+        onclick={() => (highRatedOnly = !highRatedOnly)}
+        class="px-3 py-1.5 rounded-none text-[11.5px] transition-colors cursor-pointer {highRatedOnly ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] text-white/60 hover:text-white hover:bg-white/[0.08]'}"
+      >
+        80%+ рейтинг
+      </button>
+    </div>
+
+    <!-- Flush Result Row -->
     {#if pickedGame}
       {@const g = pickedGame}
       {@const thumb = sanitizeMediaUrl(g.headerImage || g.backgroundImage || g.capsuleImage || '')}
@@ -165,10 +166,10 @@
         onmouseenter={() => resultCardEl && onHoverStart?.(g, resultCardEl)}
         onmouseleave={() => onHoverEnd?.()}
         onmousedown={() => onHoverEnd?.()}
-        class="group rounded-[10px] bg-white/[0.025] hover:bg-white/[0.04] p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors duration-150 cursor-pointer"
+        class="group bg-panel/25 hover:bg-white/[0.035] flex flex-col sm:flex-row items-stretch justify-between transition-colors duration-150 cursor-pointer"
       >
-        <div class="flex items-center gap-4 min-w-0 flex-1">
-          <div class="w-[154px] sm:w-[192px] aspect-[460/215] rounded-[6px] overflow-hidden bg-black/40 flex-shrink-0">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center min-w-0 flex-1">
+          <div class="w-full sm:w-[220px] aspect-[460/215] rounded-none overflow-hidden bg-black flex-shrink-0">
             {#if thumb}
               <img src={thumb} alt={getDisplayTitle(g)} class="w-full h-full object-cover" />
             {:else}
@@ -178,11 +179,11 @@
             {/if}
           </div>
 
-          <div class="min-w-0 space-y-1 flex-1">
+          <div class="px-5 py-4 min-w-0 flex-1 flex flex-col justify-center space-y-1">
             <div class="flex items-center gap-2">
               <h4 class="text-[15px] font-medium text-white truncate">{getDisplayTitle(g)}</h4>
               {#if year}
-                <span class="text-[11px] font-mono text-white/40 shrink-0">{year}</span>
+                <span class="text-[11px] font-mono text-white/40 shrink-0 tabular-nums">{year}</span>
               {/if}
             </div>
 
@@ -206,7 +207,7 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2 flex-shrink-0 self-end sm:self-center">
+        <div class="border-t sm:border-t-0 sm:border-l border-white/[0.06] flex items-stretch flex-shrink-0">
           <button
             type="button"
             onclick={(e) => {
@@ -215,7 +216,7 @@
             }}
             title={fav ? 'Убрать из избранного' : 'В избранное'}
             aria-label={fav ? 'Убрать из избранного' : 'В избранное'}
-            class="h-9 w-9 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] flex items-center justify-center transition-colors cursor-pointer {fav ? 'text-accent' : 'text-white/75 hover:text-white'}"
+            class="w-12 min-h-[44px] rounded-none hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer {fav ? 'text-accent' : 'text-white/75 hover:text-white'}"
           >
             <BookmarkSimple size={15} weight={fav ? 'fill' : 'regular'} />
           </button>
@@ -226,7 +227,7 @@
               e.stopPropagation();
               rollGame();
             }}
-            class="h-9 px-3.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-white/85 hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            class="px-4 min-h-[44px] rounded-none border-l border-white/[0.06] hover:bg-white/[0.08] text-xs font-medium text-white/80 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer flex-1 sm:flex-initial justify-center"
           >
             <Shuffle size={14} weight="regular" />
             <span>Другая</span>
@@ -239,7 +240,7 @@
               onHoverEnd?.();
               onSelectGame(g);
             }}
-            class="h-9 px-4 rounded-[6px] bg-white text-canvas hover:bg-white/90 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            class="px-5 min-h-[44px] rounded-none border-l border-white/[0.06] bg-white text-canvas hover:bg-white/90 text-[11.5px] font-semibold uppercase tracking-[0.08em] inline-flex items-center gap-1.5 transition-colors cursor-pointer flex-1 sm:flex-initial justify-center"
           >
             <span>Открыть</span>
             <ArrowRight size={13} weight="bold" />
@@ -247,7 +248,7 @@
         </div>
       </div>
     {:else}
-      <div class="rounded-[10px] bg-white/[0.02] px-4 py-6 text-center text-[12.5px] text-white/45">
+      <div class="px-6 py-8 text-center text-xs text-white/45 bg-panel/20">
         По выбранным фильтрам игр не найдено. Попробуйте ослабить ограничения.
       </div>
     {/if}

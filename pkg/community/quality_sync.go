@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -301,7 +302,7 @@ func (s *CommunityService) scheduleVoteNotification(me, shareTitle string, e qua
 		delete(s.qCounts, key)
 		s.qSync.Unlock()
 		if s.ctx != nil && s.ctx.Err() == nil && s.id.PeerID == me {
-			s.emit("community:notify", CommunityNotifyEvent{
+			s.emit(appevents.CommunityNotify, CommunityNotifyEvent{
 				Kind:    "room",
 				RoomID:  e.Room,
 				Sender:  "Оценки",
@@ -346,7 +347,7 @@ func (s *CommunityService) qNotify(e qualityEvent) {
 	default:
 		return
 	}
-	s.emit("community:notify", CommunityNotifyEvent{
+	s.emit(appevents.CommunityNotify, CommunityNotifyEvent{
 		Kind:      "room",
 		RoomID:    e.Room,
 		Sender:    name,

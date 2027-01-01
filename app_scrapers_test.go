@@ -96,7 +96,7 @@ func TestAppScrapers_EndToEndImportAndRemove(t *testing.T) {
 		t.Fatalf("expected imported game 'Addon Game Alpha', got %+v err=%v", games, err)
 	}
 
-	if err := app.RemoveScraperAddon("e2e-addon", true); err != nil {
+	if err := NewScrapersAPI(app).RemoveScraperAddon("e2e-addon", true); err != nil {
 		t.Fatalf("RemoveScraperAddon failed: %v", err)
 	}
 	if len(app.GetTorrentSources()) != 0 {

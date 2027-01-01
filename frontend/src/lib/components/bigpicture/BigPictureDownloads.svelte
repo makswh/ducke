@@ -41,6 +41,8 @@
   import { computeFixedVirtualRange } from '../../utils/virtualList';
   import BigPictureSpeedChart from './downloads/BigPictureSpeedChart.svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as DownloadsAPI from '../../../../bindings/gamevault/downloadsapi';
+  import * as SteamAPI from '../../../../bindings/gamevault/steamapi';
 
   let {
     games = [] as any[],
@@ -115,7 +117,7 @@
     try {
       const g = findGameInCatalog(catalogIndex, { gameId, title });
       const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-      const url = await AppAPI.ResolveGameLogo(g?.id || gameId || 0, searchTitle, g?.steamAppId || 0);
+      const url = await SteamAPI.ResolveGameLogo(g?.id || gameId || 0, searchTitle, g?.steamAppId || 0);
       if (isMounted) resolvedLogos[key] = sanitizeMediaUrl(url || '');
     } catch {
       if (isMounted) resolvedLogos[key] = '';
@@ -132,7 +134,7 @@
       const appId = g?.steamAppId || 0;
       const gId = g?.id || gameId || 0;
       const searchTitle = title.replace(/\[.*?\]|\(.*?\)/g, '').trim() || title;
-      const url = (await AppAPI.ResolveGameBanner(gId, searchTitle, appId)) || (await AppAPI.ResolveGameCover(gId, searchTitle, appId));
+      const url = (await SteamAPI.ResolveGameBanner(gId, searchTitle, appId)) || (await SteamAPI.ResolveGameCover(gId, searchTitle, appId));
       if (isMounted) resolvedCovers[key] = sanitizeMediaUrl(url || '');
     } catch {
       if (isMounted) resolvedCovers[key] = '';
@@ -272,7 +274,7 @@
 
   async function loadDiskSpace() {
     try {
-      const info = await AppAPI.GetDiskSpaceInfo(downloadPath);
+      const info = await DownloadsAPI.GetDiskSpaceInfo(downloadPath);
       if (isMounted && info && info.freeBytes > 0) diskSpace = info;
     } catch {}
   }

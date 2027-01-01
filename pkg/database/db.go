@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -17,8 +18,36 @@ type Database struct {
 	writeMu sync.Mutex
 	db      *sql.DB
 
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
 	matcherMu sync.RWMutex
 	matcher   *LibraryMatcher
+}
+
+func (d *Database) withWriteLock(fn func() error) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		return fn()
+	}, 5)
+}
+
+func (d *Database) withWriteTx(fn func(tx *sql.Tx) error) error {
+	return withRetry(func() error {
+		d.writeMu.Lock()
+		defer d.writeMu.Unlock()
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}, 5)
 }
 
 // withRetry executes an operation and retries on transient SQLite busy/lock errors with backoff
@@ -73,20 +102,26 @@ func InitDB(appDir string) (*Database, error) {
 		return nil, fmt.Errorf("failed to configure sqlite pragma: %w", err)
 	}
 
-	database := &Database{db: db}
+	ctx, cancel := context.WithCancel(context.Background())
+	database := &Database{
+		db:     db,
+		ctx:    ctx,
+		cancel: cancel,
+	}
 	if err := database.migrate(); err != nil {
+		cancel()
+		database.wg.Wait()
 		db.Close()
 		return nil, fmt.Errorf("database migration failed: %w", err)
-	}
-
-	if err := database.migrateQuality(); err != nil {
-		db.Close()
-		return nil, err
 	}
 	return database, nil
 }
 
 func (d *Database) Close() error {
+	if d.cancel != nil {
+		d.cancel()
+	}
+	d.wg.Wait()
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
 	if d.db != nil {

@@ -14,6 +14,7 @@
   import { sound } from '../../navigation/audio';
   import { gamepad } from '../../navigation/gamepad';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as DownloadsAPI from '../../../../bindings/gamevault/downloadsapi';
   import { EventsOn } from '../../wails/runtime';
   import TorrentSourcesManager from '../TorrentSourcesManager.svelte';
   import HelpView from '../HelpView.svelte';
@@ -269,7 +270,7 @@
   async function loadStorageDrives() {
     isLoadingDrives = true;
     try {
-      const drives = await AppAPI.GetStorageDrives();
+      const drives = await DownloadsAPI.GetStorageDrives();
       if (Array.isArray(drives) && drives.length > 0) {
         storageDrives = drives as StorageDrive[];
       }

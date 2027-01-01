@@ -18,7 +18,7 @@
     Prohibit,
     Trash
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -87,7 +87,7 @@
     notifyMenuOpen = false;
     if (!rid) return;
     try {
-      await AppAPI.SetRoomNotifyMode(rid, mode);
+      await CommunityAPI.SetRoomNotifyMode(rid, mode);
       await communityStore.refreshRooms();
       const labels: Record<string, string> = {
         default: 'Уведомления: по умолчанию',
@@ -104,7 +104,7 @@
   async function toggleBlockDmPeer(peerId: string) {
     try {
       const next = !activeDmBlocked;
-      await AppAPI.SetCommunityPeerBlocked(peerId, next);
+      await CommunityAPI.SetCommunityPeerBlocked(peerId, next);
       await communityStore.refreshDMConversations();
       onToast(next ? 'Пользователь заблокирован' : 'Пользователь разблокирован');
     } catch (e: any) {
@@ -123,7 +123,7 @@
     }
     confirmDeleteDmPeerId = null;
     try {
-      await AppAPI.DeleteDMConversation(peerId);
+      await CommunityAPI.DeleteDMConversation(peerId);
       communityStore.dmMessages = [];
       await communityStore.refreshDMConversations();
       if (communityStore.rooms.length > 0) {
@@ -204,7 +204,7 @@
   async function copyInvite() {
     if (!communityStore.activeRoomId) return;
     try {
-      const link = await AppAPI.GetRoomInviteLink(communityStore.activeRoomId);
+      const link = await CommunityAPI.GetRoomInviteLink(communityStore.activeRoomId);
       await navigator.clipboard.writeText(link);
       onToast('Инвайт-ссылка скопирована');
     } catch (e: any) {
@@ -219,7 +219,7 @@
     if (!communityStore.activeRoomId) return;
     busyOwnership = true;
     try {
-      await AppAPI.AcceptRoomOwnership(communityStore.activeRoomId);
+      await CommunityAPI.AcceptRoomOwnership(communityStore.activeRoomId);
       await communityStore.refreshRooms();
       await communityStore.refreshMembers(communityStore.activeRoomId);
       onToast('Вы стали владельцем комнаты');
@@ -234,7 +234,7 @@
     if (!communityStore.activeRoomId) return;
     busyOwnership = true;
     try {
-      await AppAPI.DeclineRoomOwnership(communityStore.activeRoomId);
+      await CommunityAPI.DeclineRoomOwnership(communityStore.activeRoomId);
       await communityStore.refreshRooms();
       onToast('Предложение отклонено');
     } catch (e: any) {

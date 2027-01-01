@@ -209,14 +209,20 @@ func (d *Database) GetCommunityRoom(roomID string) (*CommunityRoomRecord, error)
 }
 
 func (d *Database) DeleteCommunityRoom(roomID string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-	_, _ = d.db.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ?`, roomID)
-	_, _ = d.db.Exec(`DELETE FROM community_messages WHERE room_id = ?`, roomID)
-	_, _ = d.db.Exec(`DELETE FROM community_shares WHERE room_id = ?`, roomID)
-	_, _ = d.db.Exec(`DELETE FROM community_share_tombstones WHERE room_id = ?`, roomID)
-	_, err := d.db.Exec(`DELETE FROM community_rooms WHERE room_id = ?`, roomID)
-	return err
+	return d.withWriteTx(func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM community_pinned_messages WHERE room_id = ?`,
+			`DELETE FROM community_messages WHERE room_id = ?`,
+			`DELETE FROM community_shares WHERE room_id = ?`,
+			`DELETE FROM community_share_tombstones WHERE room_id = ?`,
+			`DELETE FROM community_rooms WHERE room_id = ?`,
+		} {
+			if _, err := tx.Exec(q, roomID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (d *Database) UpdateCommunityRoomNotifyMode(roomID, mode string) error {
@@ -395,13 +401,13 @@ func (d *Database) GetCommunityMessage(roomID, msgID string) (*CommunityMessageR
 
 // DeleteCommunityMessage removes a message from a room's local history.
 func (d *Database) DeleteCommunityMessage(roomID, msgID string) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-		_, _ = d.db.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
-		_, err := d.db.Exec(`DELETE FROM community_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
+	return d.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM community_pinned_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM community_messages WHERE room_id = ? AND msg_id = ?`, roomID, msgID)
 		return err
-	}, 3)
+	})
 }
 
 // GetRecentRoomEnvelopes returns signed encrypted envelopes since sinceTs for P2P catch-up sync.
@@ -1481,26 +1487,18 @@ func (d *Database) GetDMChatMedia(peerID, kind string, limit int) ([]CommunityDM
 
 // SetCommunityPeerBlocked sets the local DM/chat block flag for a peer.
 func (d *Database) SetCommunityPeerBlocked(peerID string, blocked bool) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-		val := 0
-		if blocked {
-			val = 1
-		}
-		res, err := d.db.Exec(`UPDATE community_peers SET is_blocked = ? WHERE peer_id = ?`, val, peerID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			_, err = d.db.Exec(`
-				INSERT INTO community_peers (peer_id, sign_pub_key, box_pub_key, nickname, avatar_hash, last_seen_at, is_blocked)
-				VALUES (?, X'', X'', '', '', ?, ?)
-			`, peerID, time.Now().Unix(), val)
-			return err
-		}
-		return nil
-	}, 3)
+	val := 0
+	if blocked {
+		val = 1
+	}
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`
+			INSERT INTO community_peers (peer_id, sign_pub_key, box_pub_key, nickname, avatar_hash, last_seen_at, is_blocked)
+			VALUES (?, X'', X'', '', '', ?, ?)
+			ON CONFLICT(peer_id) DO UPDATE SET is_blocked = excluded.is_blocked
+		`, peerID, time.Now().Unix(), val)
+		return err
+	})
 }
 
 // GetBlockedCommunityPeers returns all locally blocked peers.
@@ -1529,11 +1527,11 @@ func (d *Database) GetBlockedCommunityPeers() ([]CommunityPeerRecord, error) {
 
 // DeleteCommunityDMConversation deletes all local DM messages with peerID and stops seeding DM-scoped files.
 func (d *Database) DeleteCommunityDMConversation(peerID string) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-		_, _ = d.db.Exec(`UPDATE community_chat_files SET is_seeding = 0 WHERE scope = 'dm' AND peer_id = ?`, peerID)
-		_, err := d.db.Exec(`DELETE FROM community_dms WHERE peer_id = ?`, peerID)
+	return d.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE community_chat_files SET is_seeding = 0 WHERE scope = 'dm' AND peer_id = ?`, peerID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM community_dms WHERE peer_id = ?`, peerID)
 		return err
-	}, 3)
+	})
 }

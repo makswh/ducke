@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -9,12 +10,37 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
 	"gamevault/pkg/signalproto"
 )
+
+type declinedOfferTracker struct {
+	mu     sync.Mutex
+	offers map[string]uint64
+}
+
+func newDeclinedOfferTracker() *declinedOfferTracker {
+	return &declinedOfferTracker{offers: make(map[string]uint64)}
+}
+
+func (d *declinedOfferTracker) IsDeclined(roomID string, offerVersion uint64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.offers[roomID] == offerVersion
+}
+
+func (d *declinedOfferTracker) RecordDeclined(roomID string, offerVersion uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.offers == nil {
+		d.offers = make(map[string]uint64)
+	}
+	d.offers[roomID] = offerVersion
+}
 
 func ownershipDeclineSignBytes(n *OwnershipDeclineNotice) []byte {
 	return []byte(fmt.Sprintf("ducke-room-owner-decline-v1|%s|%d|%s", n.RoomID, n.OfferVersion, n.ToPeerID))
@@ -33,22 +59,19 @@ func (s *CommunityService) peerDisplayName(peerID string) string {
 	return peerID
 }
 
-func (s *CommunityService) isOfferDeclinedLocally(roomID string, offerVersion uint64) bool {
-	s.declinedOffersMu.Lock()
-	defer s.declinedOffersMu.Unlock()
+func (s *CommunityService) declinedOfferTracker() *declinedOfferTracker {
 	if s.declinedOffers == nil {
-		return false
+		s.declinedOffers = newDeclinedOfferTracker()
 	}
-	return s.declinedOffers[roomID] == offerVersion
+	return s.declinedOffers
+}
+
+func (s *CommunityService) isOfferDeclinedLocally(roomID string, offerVersion uint64) bool {
+	return s.declinedOfferTracker().IsDeclined(roomID, offerVersion)
 }
 
 func (s *CommunityService) markOfferDeclinedLocally(roomID string, offerVersion uint64) {
-	s.declinedOffersMu.Lock()
-	defer s.declinedOffersMu.Unlock()
-	if s.declinedOffers == nil {
-		s.declinedOffers = make(map[string]uint64)
-	}
-	s.declinedOffers[roomID] = offerVersion
+	s.declinedOfferTracker().RecordDeclined(roomID, offerVersion)
 }
 
 func (s *CommunityService) buildPendingTransferDTO(m *crypto.RoomManifest, now int64) *PendingTransferDTO {
@@ -250,7 +273,7 @@ func (s *CommunityService) OfferRoomOwnership(roomID, targetPeerID string) error
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	go s.postSystemRoomMessage(roomID, fmt.Sprintf("Владелец предложил передать права владельца участнику %s", s.peerDisplayName(targetPeerID)))
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -284,7 +307,7 @@ func (s *CommunityService) CancelRoomOwnershipOffer(roomID string) error {
 	}
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -349,7 +372,7 @@ func (s *CommunityService) AcceptRoomOwnership(roomID string) error {
 		go s.publishManagedPublicRooms()
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -379,7 +402,7 @@ func (s *CommunityService) DeclineRoomOwnership(roomID string) error {
 		OwnershipDecline: notice,
 	}, "")
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -428,7 +451,7 @@ func (s *CommunityService) handleOwnershipDecline(fromPeerID string, msg CtrlMes
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: n.RoomID, Manifest: &m}, "")
 	go s.postSystemRoomMessage(n.RoomID, fmt.Sprintf("%s отклонил(а) передачу прав владельца", s.peerDisplayName(n.ToPeerID)))
 	if s.emit != nil {
-		s.emit("community:room:updated", n.RoomID)
+		s.emit(appevents.CommunityRoomUpdated, n.RoomID)
 	}
 }
 
@@ -473,7 +496,7 @@ func (s *CommunityService) DeleteEmptyRoom(roomID, confirmTitle string) error {
 		s.transfer.InvalidateRoomAuth(roomID)
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }

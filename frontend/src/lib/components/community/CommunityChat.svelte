@@ -32,13 +32,14 @@
     CaretUp,
     CaretDown
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { BrowserOpenURL, OnFileDrop } from '../../wails/runtime';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { formatSpeedRu } from '../../utils/downloadFormatters';
   import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
+  import { MESSAGE_PAGE_SIZE } from '../../utils/communityData';
   import { getCategoryDef } from '../../utils/communityCatalog';
   import { formatNotificationBody } from '../../utils/notifySound';
   import CategoryIcon from './CategoryIcon.svelte';
@@ -50,6 +51,23 @@
     type RetroStickerCategory
   } from '../../utils/retroStickers';
   import RetroSticker from './RetroSticker.svelte';
+  import ChatMentionPopover from './ChatMentionPopover.svelte';
+  import ChatFileWarningModal from './ChatFileWarningModal.svelte';
+  import ChatImageLightbox from './ChatImageLightbox.svelte';
+  import {
+    isSameDay,
+    formatTime,
+    formatTooltipTime,
+    formatDayDivider,
+    parseAtt,
+    isEmojiOnly,
+    splitTextWithLinks,
+    splitTextWithMentions as splitMentionsHelper,
+    isArchiveExt,
+    isCodeOrConfigExt,
+    isTextExt,
+    fileEffectiveRisk as fileEffectiveRiskHelper
+  } from '../../utils/chatMessageHelpers';
   import type {
     CommunityMessage,
     CommunityDM,
@@ -138,6 +156,14 @@
   let isSending = $state(false);
   let errorMsg = $state('');
   let pendingFile = $state<{ path: string; info: FileInspection } | null>(null);
+  let pendingImage = $state<{
+    previewUrl: string;
+    dataUrl?: string;
+    filePath?: string;
+    name: string;
+    size: number;
+    sendAsFile: boolean;
+  } | null>(null);
   let isInspectingFile = $state(false);
   let isDragOver = $state(false);
   let dragDepth = 0;
@@ -147,9 +173,18 @@
   let confirmDeleteMsgId = $state<string | null>(null);
   let highlightedMsgId = $state<string | null>(null);
   let isNearBottom = $state(true);
+  let isViewingHistory = $state(false);
   let unseenCount = $state(0);
   let hasMoreHistory = $state(true);
   let isLoadingOlder = $state(false);
+  let mentionOpen = $state(false);
+  let mentionQuery = $state('');
+  let mentionStart = $state(-1);
+  let mentionIndex = $state(0);
+
+  const draftsByKey = new Map<string, string>();
+  const MAX_CHAT_IMAGE_BYTES = 10 * 1024 * 1024;
+  const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
@@ -200,10 +235,21 @@
     });
   });
 
-  // Reset per-conversation view state on chat switch
+  // Reset per-conversation view state on chat switch (with per-chat drafts)
   $effect(() => {
     const key = `${mode}:${targetId}`;
     if (key !== lastTargetKey) {
+      const prevKey = lastTargetKey;
+      untrack(() => {
+        if (prevKey && !editingMsg) {
+          if (draft.trim()) {
+            draftsByKey.set(prevKey, draft);
+          } else {
+            draftsByKey.delete(prevKey);
+          }
+        }
+        draft = draftsByKey.get(key) ?? '';
+      });
       lastTargetKey = key;
       lastItemCount = 0;
       replyTo = null;
@@ -212,10 +258,15 @@
       searchResults = [];
       pinsDropdownOpen = false;
       pendingFile = null;
+      pendingImage = null;
       warningDownloadAtt = null;
       errorMsg = '';
       emojiOpen = false;
+      mentionOpen = false;
+      mentionQuery = '';
+      mentionStart = -1;
       isNearBottom = true;
+      isViewingHistory = false;
       unseenCount = 0;
       hasMoreHistory = true;
       highlightedMsgId = null;
@@ -267,7 +318,25 @@
     if (near && unseenCount > 0) unseenCount = 0;
   }
 
-  function scrollToBottom() {
+  async function scrollToBottom() {
+    if (isViewingHistory && targetId) {
+      try {
+        if (mode === 'room') {
+          const fresh = await CommunityAPI.GetRoomMessages(targetId, 0, MESSAGE_PAGE_SIZE);
+          if (Array.isArray(fresh)) communityStore.roomMessages = fresh as CommunityMessage[];
+        } else {
+          const fresh = await CommunityAPI.GetDMMessages(targetId, 0, MESSAGE_PAGE_SIZE);
+          if (Array.isArray(fresh)) communityStore.dmMessages = fresh as CommunityDM[];
+        }
+      } catch {}
+      isViewingHistory = false;
+      unseenCount = 0;
+      isNearBottom = true;
+      queueMicrotask(() => {
+        if (listEl) listEl.scrollTop = listEl.scrollHeight;
+      });
+      return;
+    }
     if (!listEl) return;
     listEl.scrollTo({ top: listEl.scrollHeight, behavior: 'smooth' });
     unseenCount = 0;
@@ -292,17 +361,18 @@
     if (targetTs && targetTs > 0 && targetId) {
       try {
         if (mode === 'room') {
-          const ctxMsgs = await AppAPI.GetRoomMessagesAround(targetId, targetTs);
+          const ctxMsgs = await CommunityAPI.GetRoomMessagesAround(targetId, targetTs);
           if (Array.isArray(ctxMsgs) && ctxMsgs.length > 0) {
             communityStore.roomMessages = ctxMsgs as CommunityMessage[];
           }
         } else {
-          const ctxMsgs = await AppAPI.GetDMMessagesAround(targetId, targetTs);
+          const ctxMsgs = await CommunityAPI.GetDMMessagesAround(targetId, targetTs);
           if (Array.isArray(ctxMsgs) && ctxMsgs.length > 0) {
             communityStore.dmMessages = ctxMsgs as CommunityDM[];
           }
         }
         isNearBottom = false;
+        isViewingHistory = true;
         queueMicrotask(() => {
           setTimeout(() => {
             if (!listEl) return;
@@ -340,7 +410,7 @@
     isSearching = true;
     try {
       if (mode === 'room') {
-        const rows = (await AppAPI.SearchRoomMessages(targetId, q, 50)) as CommunityMessage[];
+        const rows = (await CommunityAPI.SearchRoomMessages(targetId, q, 50)) as CommunityMessage[];
         searchResults = (Array.isArray(rows) ? rows : []).map((m) => ({
           msgId: m.msgId,
           senderPeerId: m.senderPeerId,
@@ -355,7 +425,7 @@
           editedAt: m.editedAt
         }));
       } else {
-        const rows = (await AppAPI.SearchDMMessages(targetId, q, 50)) as CommunityDM[];
+        const rows = (await CommunityAPI.SearchDMMessages(targetId, q, 50)) as CommunityDM[];
         const selfId = communityStore.status.peerId || 'self';
         const selfNick = communityStore.status.nickname || 'Вы';
         const peerNick = communityStore.peerNickname(targetId);
@@ -420,7 +490,7 @@
     if (mode !== 'room' || !targetId) return;
     try {
       const next = !isMessagePinned(item.msgId);
-      await AppAPI.SetRoomMessagePinned(targetId, item.msgId, next);
+      await CommunityAPI.SetRoomMessagePinned(targetId, item.msgId, next);
       await communityStore.refreshPinnedMessages(targetId);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -451,49 +521,6 @@
       });
     } finally {
       isLoadingOlder = false;
-    }
-  }
-
-  function isSameDay(aSec: number, bSec: number): boolean {
-    if (!aSec || !bSec) return false;
-    const a = new Date(aSec * 1000);
-    const b = new Date(bSec * 1000);
-    return (
-      a.getFullYear() === b.getFullYear() &&
-      a.getMonth() === b.getMonth() &&
-      a.getDate() === b.getDate()
-    );
-  }
-
-  function formatTime(ts: number): string {
-    if (!ts) return '';
-    return new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  }
-
-  function formatTooltipTime(ts: number): string {
-    if (!ts) return '';
-    const d = new Date(ts * 1000);
-    return `${d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${formatTime(ts)}`;
-  }
-
-  function formatDayDivider(ts: number): string {
-    if (!ts) return '';
-    const nowSec = Date.now() / 1000;
-    if (isSameDay(ts, nowSec)) return 'Сегодня';
-    if (isSameDay(ts, nowSec - 86400)) return 'Вчера';
-    return new Date(ts * 1000).toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-      year: new Date(ts * 1000).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
-    });
-  }
-
-  function parseAtt(jsonStr?: string): any {
-    if (!jsonStr) return null;
-    try {
-      return JSON.parse(jsonStr);
-    } catch {
-      return null;
     }
   }
 
@@ -545,7 +572,7 @@
     confirmDeleteMsgId = null;
     errorMsg = '';
     try {
-      await AppAPI.DeleteRoomMessage(targetId, msgId);
+      await CommunityAPI.DeleteRoomMessage(targetId, msgId);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     }
@@ -569,30 +596,6 @@
     const appId = share?.steamAppId || att?.steamAppId || 0;
     if (appId > 0) return `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/header.jpg`;
     return '';
-  }
-
-  function isEmojiOnly(text: string): boolean {
-    const t = (text || '').trim();
-    if (!t) return false;
-    return EMOJI_ONLY_RE.test(t);
-  }
-
-  function splitTextWithLinks(text: string): Array<{ isUrl: boolean; value: string }> {
-    const parts: Array<{ isUrl: boolean; value: string }> = [];
-    let last = 0;
-    URL_SPLIT_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = URL_SPLIT_RE.exec(text)) !== null) {
-      if (m.index > last) {
-        parts.push({ isUrl: false, value: text.slice(last, m.index) });
-      }
-      parts.push({ isUrl: true, value: m[0] });
-      last = m.index + m[0].length;
-    }
-    if (last < text.length) {
-      parts.push({ isUrl: false, value: text.slice(last) });
-    }
-    return parts;
   }
 
   function openExternalLink(url: string) {
@@ -643,6 +646,138 @@
     }
   }
 
+  interface MentionCandidate {
+    peerId: string;
+    nickname: string;
+    subtitle?: string;
+    role?: 'owner' | 'moderator' | 'member';
+    avatarHash?: string;
+  }
+
+  let mentionCandidates = $derived.by<MentionCandidate[]>(() => {
+    if (mode !== 'room' || !mentionOpen) return [];
+    const q = mentionQuery.trim().toLowerCase();
+    const selfId = communityStore.status.peerId;
+    const out: MentionCandidate[] = [];
+    if (!q || 'все'.startsWith(q) || 'all'.startsWith(q)) {
+      out.push({ peerId: '__all__', nickname: 'все', subtitle: 'Упомянуть всех участников' });
+    }
+    for (const m of communityStore.roomMembers) {
+      if (selfId && m.peerId === selfId) continue;
+      const nick = (m.nickname || '').trim();
+      if (!nick) continue;
+      if (!q || nick.toLowerCase().includes(q)) {
+        out.push({
+          peerId: m.peerId,
+          nickname: nick,
+          role: m.role,
+          avatarHash: m.avatarHash
+        });
+      }
+      if (out.length >= 6) break;
+    }
+    return out.slice(0, 6);
+  });
+
+  let knownMentionNicks = $derived.by<Set<string>>(() => {
+    const set = new Set<string>(['all', 'everyone', 'все']);
+    if (mode === 'room') {
+      const selfNick = (communityStore.status.nickname || '').trim().toLowerCase();
+      if (selfNick) set.add(selfNick);
+      for (const m of communityStore.roomMembers) {
+        const n = (m.nickname || '').trim().toLowerCase();
+        if (n) set.add(n);
+      }
+    }
+    return set;
+  });
+
+  function updateMentionState() {
+    if (mode !== 'room' || !textareaEl) {
+      mentionOpen = false;
+      return;
+    }
+    const caret = textareaEl.selectionStart ?? draft.length;
+    const before = draft.slice(0, caret);
+    const match = /(?:^|[\s([,.:;!?-])@([^\s@]{0,24})$/.exec(before);
+    if (!match) {
+      mentionOpen = false;
+      mentionQuery = '';
+      mentionStart = -1;
+      return;
+    }
+    mentionQuery = match[1] || '';
+    mentionStart = caret - mentionQuery.length - 1;
+    mentionIndex = 0;
+    mentionOpen = true;
+  }
+
+  function applyMention(cand: MentionCandidate) {
+    if (!textareaEl || mentionStart < 0) return;
+    const caret = textareaEl.selectionStart ?? draft.length;
+    const before = draft.slice(0, mentionStart);
+    const after = draft.slice(caret);
+    const inserted = `@${cand.nickname} `;
+    draft = before + inserted + after;
+    const nextPos = before.length + inserted.length;
+    mentionOpen = false;
+    mentionQuery = '';
+    mentionStart = -1;
+    queueMicrotask(() => {
+      if (textareaEl) {
+        textareaEl.focus();
+        textareaEl.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  }
+
+  function splitTextWithMentions(text: string): Array<{ kind: 'text' | 'mention' | 'self'; value: string }> {
+    return splitMentionsHelper(text, mode === 'room', communityStore.status.nickname || '', knownMentionNicks);
+  }
+
+  function handleWindowPaste(e: ClipboardEvent) {
+    if (!targetId || (mode === 'dm' && isBlocked)) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (!blob) continue;
+        if (blob.size > MAX_CHAT_IMAGE_BYTES) {
+          errorMsg = 'Изображение слишком большое (макс. 10 МБ)';
+          return;
+        }
+        e.preventDefault();
+        const ext = blob.type.includes('jpeg')
+          ? 'jpg'
+          : blob.type.includes('webp')
+            ? 'webp'
+            : blob.type.includes('gif')
+              ? 'gif'
+              : 'png';
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl) return;
+          pendingFile = null;
+          editingMsg = null;
+          emojiOpen = false;
+          errorMsg = '';
+          pendingImage = {
+            previewUrl: dataUrl,
+            dataUrl,
+            name: `screenshot.${ext}`,
+            size: blob.size,
+            sendAsFile: false
+          };
+          queueMicrotask(() => textareaEl?.focus());
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
+    }
+  }
+
   function handleWindowKeydown(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А')) {
       e.preventDefault();
@@ -655,6 +790,8 @@
       warningDownloadAtt = null;
     } else if (lightboxUrl) {
       lightboxUrl = '';
+    } else if (mentionOpen) {
+      mentionOpen = false;
     } else if (emojiOpen) {
       emojiOpen = false;
     } else if (editingMsg) {
@@ -665,6 +802,8 @@
       searchOpen = false;
       searchQuery = '';
       searchResults = [];
+    } else if (pendingImage) {
+      pendingImage = null;
     } else if (pendingFile) {
       pendingFile = null;
     } else if (replyTo) {
@@ -678,7 +817,7 @@
     emojiOpen = false;
     isInspectingFile = true;
     try {
-      const info = (await AppAPI.InspectChatFile(filePath)) as FileInspection;
+      const info = (await CommunityAPI.InspectChatFile(filePath)) as FileInspection;
       pendingFile = { path: filePath, info };
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -692,7 +831,7 @@
     errorMsg = '';
     emojiOpen = false;
     try {
-      const path = await AppAPI.SelectChatFile();
+      const path = await CommunityAPI.SelectChatFile();
       if (!path) return;
       await inspectAndStageFile(path);
     } catch (e: any) {
@@ -700,25 +839,8 @@
     }
   }
 
-  function isArchiveExt(name: string): boolean {
-    return /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/i.test(name || '');
-  }
-
-  function isCodeOrConfigExt(name: string): boolean {
-    return /\.(cfg|ini|json|xml|yaml|yml|toml|log|md|sh|py|rs|go|ts|css|html)$/i.test(name || '');
-  }
-
-  function isTextExt(name: string): boolean {
-    return /\.(txt|pdf|doc|docx|xls|xlsx|csv|rtf)$/i.test(name || '');
-  }
-
   function fileEffectiveRisk(att: ChatFileAttachment): { level: 'safe' | 'warning' | 'blocked'; reason: string } {
-    const status = communityStore.chatFileStatuses[att.fileId];
-    if (status?.riskLevel) {
-      return { level: status.riskLevel, reason: status.riskReason || '' };
-    }
-    const lvl = att.riskLevel || 'safe';
-    return { level: lvl, reason: '' };
+    return fileEffectiveRiskHelper(att, communityStore.chatFileStatuses);
   }
 
   async function initiateFileDownload(att: ChatFileAttachment) {
@@ -740,7 +862,7 @@
     warningDownloadAtt = null;
     errorMsg = '';
     try {
-      const dlId = await AppAPI.StartChatFileDownload(fileId);
+      const dlId = await CommunityAPI.StartChatFileDownload(fileId);
       if (dlId) {
         await downloadsStore.refresh();
       }
@@ -752,7 +874,7 @@
   async function revealSavedFile(filePath: string) {
     if (!filePath) return;
     try {
-      await AppAPI.RevealChatFileInFolder(filePath);
+      await CommunityAPI.RevealChatFileInFolder(filePath);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     }
@@ -766,11 +888,43 @@
         isDragOver = false;
         dragDepth = 0;
         if (paths && paths.length > 0 && targetId) {
-          void inspectAndStageFile(paths[0]);
+          const p = paths[0];
+          if (IMAGE_EXT_RE.test(p)) {
+            void stageImageFromPath(p, true);
+          } else {
+            void inspectAndStageFile(p);
+          }
         }
       }, true);
     } catch {}
   });
+
+  async function stageImageFromPath(filePath: string, fallbackToFile = false) {
+    errorMsg = '';
+    emojiOpen = false;
+    try {
+      const preview = await CommunityAPI.InspectChatImageFile(filePath);
+      if (preview?.dataUrl) {
+        pendingFile = null;
+        editingMsg = null;
+        pendingImage = {
+          previewUrl: preview.dataUrl,
+          filePath,
+          name: preview.name,
+          size: preview.size,
+          sendAsFile: false
+        };
+        queueMicrotask(() => textareaEl?.focus());
+        return;
+      }
+    } catch (e: any) {
+      if (fallbackToFile) {
+        await inspectAndStageFile(filePath);
+        return;
+      }
+      errorMsg = e?.message || String(e);
+    }
+  }
 
   onDestroy(() => {
     if (unsubFileDrop) {
@@ -788,9 +942,9 @@
       errorMsg = '';
       try {
         if (mode === 'room') {
-          await AppAPI.EditRoomMessage(targetId, editingMsg.msgId, nextBody);
+          await CommunityAPI.EditRoomMessage(targetId, editingMsg.msgId, nextBody);
         } else {
-          await AppAPI.EditDirectMessage(targetId, editingMsg.msgId, nextBody);
+          await CommunityAPI.EditDirectMessage(targetId, editingMsg.msgId, nextBody);
         }
         editingMsg = null;
         draft = '';
@@ -798,6 +952,53 @@
         errorMsg = e?.message || String(e);
       } finally {
         isSending = false;
+      }
+      return;
+    }
+    if (pendingImage) {
+      isSending = true;
+      errorMsg = '';
+      emojiOpen = false;
+      mentionOpen = false;
+      const img = pendingImage;
+      const caption = draft.trim();
+      const replyId = replyTo?.msgId || '';
+      const key = `${mode}:${targetId}`;
+      try {
+        if (img.sendAsFile && img.filePath) {
+          if (mode === 'room') {
+            await CommunityAPI.SendRoomFile(targetId, img.filePath, caption, replyId);
+          } else {
+            await CommunityAPI.SendDirectFile(targetId, img.filePath, caption, replyId);
+          }
+        } else if (img.filePath) {
+          if (mode === 'room') {
+            await CommunityAPI.SendRoomImageWithReply(targetId, img.filePath, caption, replyId);
+          } else {
+            await CommunityAPI.SendDirectImageWithReply(targetId, img.filePath, caption, replyId);
+          }
+        } else if (img.dataUrl) {
+          if (mode === 'room') {
+            await CommunityAPI.SendRoomImageDataURL(targetId, img.dataUrl, img.name, caption, replyId);
+          } else {
+            await CommunityAPI.SendDirectImageDataURL(targetId, img.dataUrl, img.name, caption, replyId);
+          }
+        }
+        pendingImage = null;
+        draft = '';
+        draftsByKey.delete(key);
+        replyTo = null;
+        isNearBottom = true;
+        isViewingHistory = false;
+        if (mode === 'room') communityStore.unreadBoundaryMsgId = null;
+        queueMicrotask(() => {
+          if (listEl) listEl.scrollTop = listEl.scrollHeight;
+        });
+      } catch (e: any) {
+        errorMsg = e?.message || String(e);
+      } finally {
+        isSending = false;
+        communityStore.chatFileIndexing = null;
       }
       return;
     }
@@ -814,9 +1015,9 @@
       const replyId = replyTo?.msgId || '';
       try {
         if (mode === 'room') {
-          await AppAPI.SendRoomFile(targetId, filePath, caption, replyId);
+          await CommunityAPI.SendRoomFile(targetId, filePath, caption, replyId);
         } else {
-          await AppAPI.SendDirectFile(targetId, filePath, caption, replyId);
+          await CommunityAPI.SendDirectFile(targetId, filePath, caption, replyId);
         }
         pendingFile = null;
         draft = '';
@@ -841,13 +1042,16 @@
     emojiOpen = false;
     try {
       if (mode === 'room') {
-        await AppAPI.SendRoomMessage(targetId, text, replyTo?.msgId || '');
+        await CommunityAPI.SendRoomMessage(targetId, text, replyTo?.msgId || '');
       } else {
-        await AppAPI.SendDirectMessage(targetId, text, replyTo?.msgId || '');
+        await CommunityAPI.SendDirectMessage(targetId, text, replyTo?.msgId || '');
       }
       draft = '';
+      draftsByKey.delete(`${mode}:${targetId}`);
       replyTo = null;
       isNearBottom = true;
+      isViewingHistory = false;
+      if (mode === 'room') communityStore.unreadBoundaryMsgId = null;
       queueMicrotask(() => {
         if (listEl) listEl.scrollTop = listEl.scrollHeight;
       });
@@ -863,15 +1067,9 @@
     errorMsg = '';
     emojiOpen = false;
     try {
-      const path = await AppAPI.SelectImageFile();
+      const path = await CommunityAPI.SelectImageFile();
       if (!path) return;
-      if (mode === 'room') {
-        await AppAPI.SendRoomImage(targetId, path, draft.trim());
-      } else {
-        await AppAPI.SendDirectImage(targetId, path, draft.trim());
-      }
-      draft = '';
-      isNearBottom = true;
+      await stageImageFromPath(path, false);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     }
@@ -923,7 +1121,7 @@
   });
 </script>
 
-<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} onpaste={handleWindowPaste} />
 
 {#snippet richText(text: string)}
   {@const segments = parseMessageSegments(text)}
@@ -941,7 +1139,7 @@
               type="button"
               onclick={() => openExternalLink(part.value)}
               class="text-accent hover:underline cursor-pointer break-all text-left inline"
-            >{part.value}</button>{:else}{part.value}{/if}{/each}{:else}<RetroSticker
+            >{part.value}</button>{:else}{#each splitTextWithMentions(part.value) as tok}{#if tok.kind === 'self'}<span class="bg-accent/20 text-accent px-1 font-medium">{tok.value}</span>{:else if tok.kind === 'mention'}<span class="bg-white/[0.08] text-white px-1">{tok.value}</span>{:else}{tok.value}{/if}{/each}{/if}{/each}{:else}<RetroSticker
           sticker={seg.sticker}
           className={jumboStickers ? 'w-14 h-14 mx-1 my-0.5' : 'w-7 h-7 mx-0.5 -mt-0.5'}
         />{/if}{/each}
@@ -1285,7 +1483,7 @@
         {#if isRoomOwner || canModerate}
           <button
             type="button"
-            onclick={() => void AppAPI.SetRoomMessagePinned(targetId, topPin.msgId, false)}
+            onclick={() => void CommunityAPI.SetRoomMessagePinned(targetId, topPin.msgId, false)}
             title="Открепить сообщение"
             aria-label="Открепить сообщение"
             class="p-1 rounded-none text-white/40 hover:text-white hover:bg-white/[0.08] cursor-pointer"
@@ -1312,7 +1510,7 @@
               {#if isRoomOwner || canModerate}
                 <button
                   type="button"
-                  onclick={() => void AppAPI.SetRoomMessagePinned(targetId, pin.msgId, false)}
+                  onclick={() => void CommunityAPI.SetRoomMessagePinned(targetId, pin.msgId, false)}
                   aria-label="Открепить"
                   class="p-1 text-white/35 hover:text-rose-300 cursor-pointer flex-shrink-0"
                 >
@@ -1376,6 +1574,14 @@
             <span class="flex-1 h-px bg-white/[0.06]"></span>
             <span class="text-[10.5px] font-medium text-white/35">{formatDayDivider(item.timestamp)}</span>
             <span class="flex-1 h-px bg-white/[0.06]"></span>
+          </div>
+        {/if}
+
+        {#if mode === 'room' && communityStore.unreadBoundaryMsgId === item.msgId}
+          <div class="flex items-center gap-3 px-5 my-2.5 select-none">
+            <span class="flex-1 h-px bg-accent/40"></span>
+            <span class="text-[10px] font-medium uppercase tracking-wider text-accent">Новые сообщения</span>
+            <span class="flex-1 h-px bg-accent/40"></span>
           </div>
         {/if}
 
@@ -1593,15 +1799,17 @@
   </div>
 
   <!-- Floating Jump-to-Bottom Button -->
-  {#if !isNearBottom && streamItems.length > 0}
+  {#if (!isNearBottom || isViewingHistory) && streamItems.length > 0}
     <button
       type="button"
-      onclick={scrollToBottom}
+      onclick={() => void scrollToBottom()}
       aria-label="Вниз к последним сообщениям"
       class="absolute right-5 bottom-[72px] z-20 h-8 px-2.5 rounded-none bg-elevated text-white/75 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
     >
       <ArrowDown size={13} weight="bold" />
-      {#if unseenCount > 0}
+      {#if isViewingHistory}
+        <span class="text-[11px] font-medium">К последним</span>
+      {:else if unseenCount > 0}
         <span class="text-[10.5px] font-mono font-semibold text-accent tabular-nums">
           {unseenCount > 99 ? '99+' : unseenCount}
         </span>
@@ -1716,7 +1924,40 @@
       </div>
     {/if}
 
-    {#if pendingFile || isInspectingFile}
+    {#if pendingImage}
+      <div class="px-5 pt-2.5 pb-1 flex items-center gap-3 min-w-0">
+        <img
+          src={pendingImage.previewUrl}
+          alt={pendingImage.name}
+          class="w-12 h-12 rounded-none object-cover bg-panel flex-shrink-0"
+        />
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="text-[12.5px] font-medium text-white truncate">{pendingImage.name}</div>
+          <div class="flex items-center gap-2 text-[11px] font-mono text-white/45">
+            <span>{formatBytes(pendingImage.size)}</span>
+            {#if pendingImage.filePath}
+              <button
+                type="button"
+                onclick={() => pendingImage && (pendingImage = { ...pendingImage, sendAsFile: !pendingImage.sendAsFile })}
+                class="font-sans px-1.5 py-0.5 rounded-none transition-colors cursor-pointer {pendingImage.sendAsFile
+                  ? 'bg-accent/20 text-accent'
+                  : 'bg-white/[0.06] text-white/60 hover:text-white'}"
+              >
+                {pendingImage.sendAsFile ? 'Как файл (без сжатия)' : 'Как фото'}
+              </button>
+            {/if}
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={() => (pendingImage = null)}
+          aria-label="Убрать изображение"
+          class="text-white/45 hover:text-white p-0.5 cursor-pointer flex-shrink-0"
+        >
+          <X size={13} />
+        </button>
+      </div>
+    {:else if pendingFile || isInspectingFile}
       <div class="px-5 pt-2.5 pb-1">
         {#if isInspectingFile}
           <div class="py-0.5 text-[12px] text-white/55">
@@ -1798,9 +2039,9 @@
       <button
         type="button"
         onclick={pickAndSendImage}
-        title="Изображение (до 4 МБ)"
+        title="Изображение (до 10 МБ, или Ctrl+V)"
         aria-label="Отправить изображение"
-        class="h-8 w-8 rounded-none hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer"
+        class="h-8 w-8 rounded-none hover:bg-white/[0.06] text-white/45 hover:text-white flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer {pendingImage ? 'bg-white/[0.08] text-accent' : ''}"
       >
         <ImageIcon size={17} />
       </button>
@@ -1817,24 +2058,68 @@
         <Smiley size={17} />
       </button>
 
-      <textarea
-        bind:this={textareaEl}
-        bind:value={draft}
-        rows="1"
-        placeholder={editingMsg ? 'Измените текст сообщения…' : mode === 'room' && roomTitle ? `Написать в #${roomTitle}` : 'Сообщение…'}
-        onkeydown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            send();
-          }
-        }}
-        class="flex-1 min-h-[32px] max-h-[136px] px-2 py-1.5 bg-transparent text-[13.5px] text-white placeholder:text-white/30 focus:outline-none resize-none leading-[1.4]"
-        style={EMOJI_FONT_STYLE}
-      ></textarea>
+      <div class="relative flex-1 min-w-0 flex">
+        {#if mentionOpen && mentionCandidates.length > 0}
+          <ChatMentionPopover
+            candidates={mentionCandidates}
+            activeIndex={mentionIndex}
+            {isLightTheme}
+            mediaCache={communityStore.mediaCache}
+            onSelect={applyMention}
+          />
+        {/if}
+        <textarea
+          bind:this={textareaEl}
+          bind:value={draft}
+          rows="1"
+          placeholder={editingMsg ? 'Измените текст сообщения…' : pendingImage ? 'Добавьте подпись…' : mode === 'room' && roomTitle ? `Написать в #${roomTitle}` : 'Сообщение…'}
+          oninput={() => updateMentionState()}
+          onkeydown={(e) => {
+            if (mentionOpen && mentionCandidates.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                mentionIndex = (mentionIndex + 1) % mentionCandidates.length;
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                mentionIndex = (mentionIndex - 1 + mentionCandidates.length) % mentionCandidates.length;
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                applyMention(mentionCandidates[mentionIndex]);
+                return;
+              }
+            }
+            if (
+              e.key === 'ArrowUp' &&
+              !draft.trim() &&
+              !editingMsg &&
+              !pendingFile &&
+              !pendingImage
+            ) {
+              for (let i = streamItems.length - 1; i >= 0; i--) {
+                if (canEditMessage(streamItems[i])) {
+                  e.preventDefault();
+                  startEditMessage(streamItems[i]);
+                  return;
+                }
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+          class="flex-1 min-h-[32px] max-h-[136px] px-2 py-1.5 bg-transparent text-[13.5px] text-white placeholder:text-white/30 focus:outline-none resize-none leading-[1.4]"
+          style={EMOJI_FONT_STYLE}
+        ></textarea>
+      </div>
 
       <button
         type="button"
-        disabled={isSending || (!draft.trim() && !(pendingFile && pendingFile.info.canSend))}
+        disabled={isSending || (!draft.trim() && !pendingImage && !(pendingFile && pendingFile.info.canSend))}
         onclick={send}
         aria-label="Отправить"
         class="h-8 w-8 rounded-none text-accent hover:bg-white/[0.06] flex items-center justify-center flex-shrink-0 disabled:text-white/20 disabled:hover:bg-transparent transition-colors cursor-pointer"
@@ -1847,88 +2132,14 @@
 </div>
 
 {#if warningDownloadAtt}
-  {@const wAtt = warningDownloadAtt.att}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 animate-fade-in"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) warningDownloadAtt = null;
-    }}
-  >
-    <div
-      class="w-full max-w-[420px] rounded-none bg-elevated p-5 space-y-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Проверка файла"
-    >
-      <div class="space-y-1.5 min-w-0">
-        <div class="flex items-center gap-2">
-          <Warning size={16} weight="bold" class="text-amber-400 flex-shrink-0" />
-          <h3 class="text-[14.5px] font-semibold text-white">Проверьте файл перед скачиванием</h3>
-        </div>
-        <p class="text-[12px] text-white/55 leading-relaxed">
-          {warningDownloadAtt.reason || 'Этот тип файла может представлять риск при открытии или запуске.'}
-        </p>
-      </div>
-
-      <div class="border-y border-white/[0.06] py-2.5 space-y-1.5 text-[11.5px]">
-        <div class="flex justify-between gap-3">
-          <span class="text-white/45 flex-shrink-0">Файл</span>
-          <span class="text-white font-medium truncate" title={wAtt.name}>{wAtt.name}</span>
-        </div>
-        <div class="flex justify-between gap-3">
-          <span class="text-white/45 flex-shrink-0">Размер</span>
-          <span class="text-white/85 font-mono tabular-nums">{formatBytes(wAtt.size)}</span>
-        </div>
-        {#if wAtt.fileBlake3}
-          <div class="flex justify-between gap-3">
-            <span class="text-white/45 flex-shrink-0">BLAKE3</span>
-            <span class="text-white/70 font-mono text-[10.5px] truncate" title={wAtt.fileBlake3}>{wAtt.fileBlake3.slice(0, 20)}…</span>
-          </div>
-        {/if}
-      </div>
-
-      <p class="text-[11px] text-white/45 leading-relaxed">
-        Файл сохраняется с меткой безопасности Windows и не запускается автоматически.
-      </p>
-
-      <div class="flex items-center justify-end gap-2 pt-1">
-        <button
-          type="button"
-          onclick={() => (warningDownloadAtt = null)}
-          class="h-8 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white/80 hover:text-white transition-colors cursor-pointer"
-        >
-          Отмена
-        </button>
-        <button
-          type="button"
-          onclick={() => confirmFileDownload(wAtt.fileId)}
-          class="h-8 px-3.5 rounded-none bg-white text-canvas hover:bg-white/90 text-xs font-medium transition-colors cursor-pointer"
-        >
-          Скачать
-        </button>
-      </div>
-    </div>
-  </div>
+  <ChatFileWarningModal
+    att={warningDownloadAtt.att}
+    reason={warningDownloadAtt.reason}
+    onCancel={() => (warningDownloadAtt = null)}
+    onConfirm={confirmFileDownload}
+  />
 {/if}
 
 {#if lightboxUrl}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    data-surface="dark"
-    class="fixed inset-0 z-50 bg-black/92 flex items-center justify-center p-6 animate-fade-in"
-    onclick={() => (lightboxUrl = '')}
-  >
-    <button
-      type="button"
-      onclick={() => (lightboxUrl = '')}
-      aria-label="Закрыть просмотр"
-      class="absolute top-5 right-5 p-2 rounded-none bg-white/[0.10] text-white/80 hover:text-white hover:bg-white/[0.18] transition-colors cursor-pointer"
-    >
-      <X size={20} />
-    </button>
-    <img src={lightboxUrl} alt="Просмотр" class="max-h-full max-w-full object-contain rounded-none" />
-  </div>
+  <ChatImageLightbox url={lightboxUrl} onClose={() => (lightboxUrl = '')} />
 {/if}

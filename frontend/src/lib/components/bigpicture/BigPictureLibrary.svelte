@@ -21,13 +21,7 @@
   import { gamepad } from '../../navigation/gamepad';
   import { getGlyphLabel } from '../../navigation/controllerGlyphs';
   import { inputStore } from '../../navigation/inputStore.svelte';
-  import {
-    GetFavorites,
-    SetFavoriteStatus,
-    RemoveFromFavorites,
-    LaunchGameByGameID,
-    OpenGameFolder
-  } from '../../../../bindings/gamevault/app';
+  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder } from '../../../../bindings/gamevault/app';
   import { EventsOn } from '../../wails/runtime';
   import {
     buildCatalogIndex,

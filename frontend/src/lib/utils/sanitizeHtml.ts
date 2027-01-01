@@ -107,9 +107,20 @@ function serializeSafeNode(node: Node): string {
  * Defense-in-depth client-side HTML sanitizer for Steam descriptions and PC requirements.
  * Rewrites allowlisted Steam/SGDB inline images through the local /api/steam-image proxy.
  */
-export function sanitizeSteamHtml(raw: string | undefined | null): string {
+export function sanitizeSteamHtml(
+  raw: string | { minimum?: string; recommended?: string } | undefined | null
+): string {
   if (!raw) return '';
-  const str = String(raw);
+  let str: string;
+  if (typeof raw === 'object') {
+    const parts: string[] = [];
+    if (raw.minimum) parts.push(String(raw.minimum));
+    if (raw.recommended) parts.push(String(raw.recommended));
+    str = parts.join('<br /><br />');
+    if (!str) return '';
+  } else {
+    str = String(raw);
+  }
   if (typeof DOMParser === 'undefined') {
     return escapeText(str);
   }

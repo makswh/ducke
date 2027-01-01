@@ -1,7 +1,8 @@
 import { compareMessages, mergeMembers, mergeShares, MESSAGE_PAGE_SIZE, prependHistory } from '../utils/communityData';
 import { BoundedMediaCache } from '../utils/lruCache';
-import { EventsOn } from '../wails/runtime';
+import { onAppEvent, type AppEventMap, type AppEventName } from '../wails/events';
 import * as AppAPI from '../../../bindings/gamevault/app';
+import * as CommunityAPI from '../../../bindings/gamevault/communityapi';
 import { playMessageSound, formatNotificationBody } from '../utils/notifySound';
 import type {
   CommunityStatus,
@@ -44,6 +45,7 @@ class CommunityStore {
   roomMessages = $state<CommunityMessage[]>([]);
   dmMessages = $state<CommunityDM[]>([]);
   pinnedMessages = $state<PinnedMessageDTO[]>([]);
+  unreadBoundaryMsgId = $state<string | null>(null);
   roomMembers = $state<RoomMember[]>([]);
   roomShares = $state<ShareDTO[]>([]);
   allShares = $state<ShareDTO[]>([]);
@@ -158,8 +160,8 @@ class CommunityStore {
     }
     this.initialized = true;
 
-    const sub = (name: string, fn: (data: any) => void) => {
-      const u = EventsOn(name, fn);
+    const sub = <K extends AppEventName>(name: K, fn: (data: AppEventMap[K]) => void) => {
+      const u = onAppEvent(name, fn);
       if (typeof u === 'function') this.unsubs.push(u);
     };
 
@@ -215,7 +217,7 @@ class CommunityStore {
           this.roomMessages =
             next.length > MAX_LIVE_MESSAGES ? next.slice(next.length - MAX_LIVE_MESSAGES) : next;
         }
-        AppAPI.MarkRoomRead(msg.roomId).catch(() => {});
+        CommunityAPI.MarkRoomRead(msg.roomId).catch(() => {});
       } else {
         this.refreshRooms();
       }
@@ -395,9 +397,9 @@ class CommunityStore {
   async refreshAll() {
     try {
       const [stRes, rmsRes, dmsRes] = await Promise.allSettled([
-        AppAPI.GetCommunityStatus(),
-        AppAPI.GetCommunityRooms(),
-        AppAPI.GetDMConversations()
+        CommunityAPI.GetCommunityStatus(),
+        CommunityAPI.GetCommunityRooms(),
+        CommunityAPI.GetDMConversations()
       ]);
       if (stRes.status === 'fulfilled' && stRes.value) {
         const st = stRes.value as CommunityStatus;
@@ -434,42 +436,42 @@ class CommunityStore {
 
   async refreshRooms() {
     try {
-      const rms = await AppAPI.GetCommunityRooms();
+      const rms = await CommunityAPI.GetCommunityRooms();
       if (Array.isArray(rms)) this.rooms = rms as RoomSummary[];
     } catch {}
   }
 
   async refreshDMConversations() {
     try {
-      const dms = await AppAPI.GetDMConversations();
+      const dms = await CommunityAPI.GetDMConversations();
       if (Array.isArray(dms)) this.dmConversations = dms;
     } catch {}
   }
 
   async refreshMembers(roomId: string) {
     try {
-      const m = await AppAPI.GetRoomMembers(roomId);
+      const m = await CommunityAPI.GetRoomMembers(roomId);
       if (Array.isArray(m)) this.roomMembers = m as RoomMember[];
     } catch {}
   }
 
   async refreshShares(roomId: string) {
     try {
-      const s = await AppAPI.GetRoomShares(roomId);
+      const s = await CommunityAPI.GetRoomShares(roomId);
       if (Array.isArray(s)) this.roomShares = s as ShareDTO[];
     } catch {}
   }
 
   async refreshIndexTasks(roomId: string) {
     try {
-      const t = await AppAPI.GetCommunityIndexTasks(roomId);
+      const t = await CommunityAPI.GetCommunityIndexTasks(roomId);
       if (Array.isArray(t)) this.indexTasks = t as IndexTaskDTO[];
     } catch {}
   }
 
   async refreshRoomUploads(roomId: string) {
     try {
-      const u = await AppAPI.GetRoomUploadActivity(roomId);
+      const u = await CommunityAPI.GetRoomUploadActivity(roomId);
       if (Array.isArray(u)) this.roomUploads = u;
     } catch {}
   }
@@ -480,7 +482,7 @@ class CommunityStore {
       return;
     }
     try {
-      const list = await AppAPI.GetRoomPinnedMessages(roomId);
+      const list = await CommunityAPI.GetRoomPinnedMessages(roomId);
       if (this.activeRoomId === roomId) {
         this.pinnedMessages = Array.isArray(list) ? (list as PinnedMessageDTO[]) : [];
       }
@@ -496,8 +498,8 @@ class CommunityStore {
       return;
     }
     try {
-      const sharePromises = roomsSnapshot.map((r) => AppAPI.GetRoomShares(r.roomId) as Promise<ShareDTO[]>);
-      const memberPromises = roomsSnapshot.map((r) => AppAPI.GetRoomMembers(r.roomId) as Promise<RoomMember[]>);
+      const sharePromises = roomsSnapshot.map((r) => CommunityAPI.GetRoomShares(r.roomId) as Promise<ShareDTO[]>);
+      const memberPromises = roomsSnapshot.map((r) => CommunityAPI.GetRoomMembers(r.roomId) as Promise<RoomMember[]>);
       const [shareResults, memberResults] = await Promise.all([
         Promise.allSettled(sharePromises),
         Promise.allSettled(memberPromises)
@@ -514,24 +516,40 @@ class CommunityStore {
   }
 
   async selectRoom(roomId: string) {
+    const prevUnread = this.rooms.find((r) => r.roomId === roomId)?.unreadCount ?? 0;
     this.activeMode = 'room';
     this.activeRoomId = roomId;
+    this.unreadBoundaryMsgId = null;
     try {
       const [msgs, members, shares, tasks, uploads, pins] = await Promise.all([
-        AppAPI.GetRoomMessages(roomId, 0, MESSAGE_PAGE_SIZE),
-        AppAPI.GetRoomMembers(roomId),
-        AppAPI.GetRoomShares(roomId),
-        AppAPI.GetCommunityIndexTasks(roomId),
-        AppAPI.GetRoomUploadActivity(roomId),
-        AppAPI.GetRoomPinnedMessages(roomId).catch(() => [])
+        CommunityAPI.GetRoomMessages(roomId, 0, MESSAGE_PAGE_SIZE),
+        CommunityAPI.GetRoomMembers(roomId),
+        CommunityAPI.GetRoomShares(roomId),
+        CommunityAPI.GetCommunityIndexTasks(roomId),
+        CommunityAPI.GetRoomUploadActivity(roomId),
+        CommunityAPI.GetRoomPinnedMessages(roomId).catch(() => [])
       ]);
-      this.roomMessages = Array.isArray(msgs) ? (msgs as CommunityMessage[]) : [];
+      const loadedMsgs = Array.isArray(msgs) ? (msgs as CommunityMessage[]) : [];
+      this.roomMessages = loadedMsgs;
+      if (prevUnread > 0 && loadedMsgs.length > 0) {
+        const selfId = this.status.peerId;
+        let count = 0;
+        let boundary: string | null = null;
+        for (let i = loadedMsgs.length - 1; i >= 0; i--) {
+          const m = loadedMsgs[i];
+          if (m.kind === 'system' || (selfId && m.senderPeerId === selfId)) continue;
+          boundary = m.msgId;
+          count++;
+          if (count >= prevUnread) break;
+        }
+        this.unreadBoundaryMsgId = boundary;
+      }
       this.roomMembers = Array.isArray(members) ? (members as RoomMember[]) : [];
       this.roomShares = Array.isArray(shares) ? (shares as ShareDTO[]) : [];
       this.indexTasks = Array.isArray(tasks) ? (tasks as IndexTaskDTO[]) : [];
       this.roomUploads = Array.isArray(uploads) ? uploads : [];
       this.pinnedMessages = Array.isArray(pins) ? (pins as PinnedMessageDTO[]) : [];
-      await AppAPI.MarkRoomRead(roomId);
+      await CommunityAPI.MarkRoomRead(roomId);
       this.rooms = this.rooms.map((r) => (r.roomId === roomId ? { ...r, unreadCount: 0 } : r));
     } catch (e) {
       console.warn('[CommunityStore] selectRoom error:', e);
@@ -541,9 +559,10 @@ class CommunityStore {
   async selectDM(peerId: string) {
     this.activeMode = 'dm';
     this.activeDmPeerId = peerId;
+    this.unreadBoundaryMsgId = null;
     try {
       const [dms] = await Promise.all([
-        AppAPI.GetDMMessages(peerId, 0, MESSAGE_PAGE_SIZE),
+        CommunityAPI.GetDMMessages(peerId, 0, MESSAGE_PAGE_SIZE),
         this.refreshDMConversations(),
         this.refreshCrossRoomData()
       ]);
@@ -558,7 +577,7 @@ class CommunityStore {
     const oldest = this.roomMessages[0];
     if (!oldest?.timestamp) return false;
     try {
-      const older = await AppAPI.GetRoomMessages(roomId, oldest.timestamp, MESSAGE_PAGE_SIZE);
+      const older = await CommunityAPI.GetRoomMessages(roomId, oldest.timestamp, MESSAGE_PAGE_SIZE);
       if (!Array.isArray(older) || older.length === 0) return false;
       if (this.activeRoomId !== roomId) return false;
       const merged = prependHistory(this.roomMessages, older as CommunityMessage[]);
@@ -575,7 +594,7 @@ class CommunityStore {
     const oldest = this.dmMessages[0];
     if (!oldest?.timestamp) return false;
     try {
-      const older = await AppAPI.GetDMMessages(peerId, oldest.timestamp, MESSAGE_PAGE_SIZE);
+      const older = await CommunityAPI.GetDMMessages(peerId, oldest.timestamp, MESSAGE_PAGE_SIZE);
       if (!Array.isArray(older) || older.length === 0) return false;
       if (this.activeDmPeerId !== peerId) return false;
       const merged = prependHistory(this.dmMessages, older as CommunityDM[]);
@@ -591,7 +610,7 @@ class CommunityStore {
     const clean = Array.from(new Set(fileIds.filter(Boolean)));
     if (clean.length === 0) return;
     try {
-      const res = await AppAPI.GetChatFileStatuses(clean);
+      const res = await CommunityAPI.GetChatFileStatuses(clean);
       if (res && typeof res === 'object') {
         this.chatFileStatuses = { ...this.chatFileStatuses, ...(res as Record<string, ChatFileStatusDTO>) };
       }
@@ -610,8 +629,8 @@ class CommunityStore {
       try {
         const url =
           scope && targetId
-            ? await AppAPI.GetCommunityMediaDataURLScoped(hash, scope, targetId)
-            : await AppAPI.GetCommunityMediaDataURL(hash);
+            ? await CommunityAPI.GetCommunityMediaDataURLScoped(hash, scope, targetId)
+            : await CommunityAPI.GetCommunityMediaDataURL(hash);
         if (url) {
           this.mediaLRU.set(hash, url);
           this.mediaCache = this.mediaLRU.snapshot();

@@ -1,9 +1,7 @@
 import './app.css'
 import { mount } from 'svelte'
 import App from './App.svelte'
-import { LogMessage } from '../bindings/gamevault/app'
-
-if (typeof window !== 'undefined') {
+import { LogMessage } from '../bindings/gamevault/app';if (typeof window !== 'undefined') {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F5' || (e.ctrlKey && (e.key === 'r' || e.key === 'R'))) {
       window.location.reload();

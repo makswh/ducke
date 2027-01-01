@@ -1,20 +1,6 @@
-import {
-  GetDownloads,
-  GetDownloadHistory,
-  StartDownload,
-  StartTorrentDownload,
-  StartDDLDownload,
-  StartCommunityShareDownload,
-  StartCommunityShareDownloadSelected,
-  PauseDownload,
-  ResumeDownload,
-  CancelDownload,
-  PauseAllDownloads,
-  ResumeAllDownloads,
-  ClearCompletedDownloads,
-  DeleteDownloadRecord
-} from '../../../bindings/gamevault/app';
-import { EventsOn } from '../wails/runtime';
+import { GetDownloads, GetDownloadHistory, StartDownload, StartTorrentDownload, StartDDLDownload, PauseDownload, ResumeDownload, CancelDownload, PauseAllDownloads, ResumeAllDownloads, ClearCompletedDownloads, DeleteDownloadRecord } from '../../../bindings/gamevault/downloadsapi';
+import { StartCommunityShareDownload, StartCommunityShareDownloadSelected } from '../../../bindings/gamevault/communityapi';
+import { onAppEvent } from '../wails/events';
 import type { GameEntity } from '../types/game';
 
 export interface DownloadItem {
@@ -189,7 +175,7 @@ class DownloadsStore {
     this.isInitialized = true;
 
     // Listen to real-time speed / progress telemetry with RAF batching
-    this.unsubProgress = EventsOn('download:progress', (event: any) => {
+    this.unsubProgress = onAppEvent('download:progress', (event: any) => {
       if (!event || !event.downloadId) return;
 
       this.pendingProgress.set(event.downloadId, event as DownloadItem);
@@ -210,7 +196,7 @@ class DownloadsStore {
     });
 
     // Listen to queue / task changes from backend
-    this.unsubUpdated = EventsOn('downloads:updated', () => {
+    this.unsubUpdated = onAppEvent('downloads:updated', () => {
       this.refresh();
     });
 

@@ -21,6 +21,7 @@
     FolderOpen
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { formatSpeedRu } from '../../utils/downloadFormatters';
   import {
@@ -113,7 +114,7 @@
 
   async function loadStream(relPath: string) {
     if (session?.token && !openedExternal) {
-      void AppAPI.StopCommunityVideoStream(session.token);
+      void CommunityAPI.StopCommunityVideoStream(session.token);
     }
     if (session?.relPath && videoEl && currentTime > 2) {
       saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
@@ -129,7 +130,7 @@
     bufferedRanges = [];
 
     try {
-      const next = (await AppAPI.StartCommunityVideoStream(roomId, share.shareId, relPath)) as StreamSessionDTO;
+      const next = (await CommunityAPI.StartCommunityVideoStream(roomId, share.shareId, relPath)) as StreamSessionDTO;
       session = next;
       const saved = getWatchProgress(share.shareId, next.relPath);
       pendingResumeTime = saved ? saved.time : 0;
@@ -154,7 +155,7 @@
 
   async function saveToDisk() {
     try {
-      await AppAPI.StartCommunityShareDownload(roomId, share.shareId, '');
+      await CommunityAPI.StartCommunityShareDownload(roomId, share.shareId, '');
       onToast('Загрузка сохраняется на диск');
       if (session) {
         session = { ...session, streamOnly: false };
@@ -282,7 +283,7 @@
       videoEl.pause();
     }
     try {
-      await AppAPI.OpenStreamInExternalPlayer(
+      await CommunityAPI.OpenStreamInExternalPlayer(
         playerId,
         session.streamUrl,
         `${session.title} — ${session.fileName}`
@@ -305,7 +306,7 @@
   async function pickCustomPlayerAndOpen() {
     showPlayersMenu = false;
     try {
-      const path = await AppAPI.SelectExternalVideoPlayer();
+      const path = await CommunityAPI.SelectExternalVideoPlayer();
       if (!path) return;
       const s = await AppAPI.GetSettings();
       if (s) {
@@ -318,7 +319,7 @@
           }
         });
       }
-      const list = await AppAPI.GetExternalVideoPlayers();
+      const list = await CommunityAPI.GetExternalVideoPlayers();
       externalPlayers = Array.isArray(list) ? (list as ExternalPlayerDTO[]) : [];
       preferredPlayerId = 'custom';
       const custom = externalPlayers.find((p) => p.id === 'custom');
@@ -335,7 +336,7 @@
   async function reconnectAndRetry() {
     isReconnectingP2P = true;
     try {
-      const n = await AppAPI.ReconnectRelayedRoomPeers(roomId);
+      const n = await CommunityAPI.ReconnectRelayedRoomPeers(roomId);
       onToast(n > 0 ? `Переподключение P2P (${n})…` : 'Повторное подключение…');
       await new Promise((r) => setTimeout(r, 1200));
       void loadStream(session?.relPath || initialRelPath);
@@ -356,7 +357,7 @@
       saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
     }
     if (session?.token && !openedExternal) {
-      void AppAPI.StopCommunityVideoStream(session.token);
+      void CommunityAPI.StopCommunityVideoStream(session.token);
     }
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
@@ -434,7 +435,7 @@
   onMount(() => {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     void Promise.all([
-      AppAPI.GetExternalVideoPlayers().catch(() => []),
+      CommunityAPI.GetExternalVideoPlayers().catch(() => []),
       AppAPI.GetSettings().catch(() => null)
     ]).then(([list, settings]) => {
       externalPlayers = Array.isArray(list) ? (list as ExternalPlayerDTO[]) : [];
@@ -536,7 +537,7 @@
       saveWatchProgress(share.shareId, session.relPath, currentTime, duration);
     }
     if (session?.token && !openedExternal) {
-      void AppAPI.StopCommunityVideoStream(session.token);
+      void CommunityAPI.StopCommunityVideoStream(session.token);
     }
   });
 </script>

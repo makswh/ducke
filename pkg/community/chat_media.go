@@ -1,6 +1,7 @@
 package community
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -240,10 +241,12 @@ func (s *CommunityService) ReadLocalMedia(hash string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(s.mediaDir(), hash+".bin"))
 }
 
-func (s *CommunityService) prepareChatImage(imagePath, roomID, dmPeerID string) (string, error) {
-	raw, err := ReadFileBounded(imagePath, MaxMediaImageBytes)
-	if err != nil {
-		return "", err
+func (s *CommunityService) prepareChatImageBytes(raw []byte, fileName, roomID, dmPeerID string) (string, error) {
+	if len(raw) == 0 {
+		return "", errors.New("пустое изображение")
+	}
+	if len(raw) > MaxMediaImageBytes {
+		return "", fmt.Errorf("изображение слишком большое (макс. %d МБ)", MaxMediaImageBytes/(1024*1024))
 	}
 	data, _, err := SanitizeImageForSend(raw)
 	if err != nil {
@@ -254,12 +257,86 @@ func (s *CommunityService) prepareChatImage(imagePath, roomID, dmPeerID string) 
 		return "", err
 	}
 	s.recordMediaScope(hash, false, roomID, dmPeerID)
+	name := SanitizeChatFilename(fileName)
+	if name == "" {
+		name = "image.png"
+	}
 	att, err := json.Marshal(map[string]any{
 		"hash": hash,
 		"size": len(data),
-		"name": SanitizeChatFilename(filepath.Base(imagePath)),
+		"name": name,
 	})
 	return string(att), err
+}
+
+func (s *CommunityService) prepareChatImage(imagePath, roomID, dmPeerID string) (string, error) {
+	raw, err := ReadFileBounded(imagePath, MaxMediaImageBytes)
+	if err != nil {
+		return "", err
+	}
+	return s.prepareChatImageBytes(raw, filepath.Base(imagePath), roomID, dmPeerID)
+}
+
+func decodeChatImageDataURL(dataURL string) ([]byte, string, error) {
+	trimmed := strings.TrimSpace(dataURL)
+	comma := strings.IndexByte(trimmed, ',')
+	if comma <= 0 {
+		return nil, "", errors.New("некорректный формат изображения")
+	}
+	header := strings.ToLower(trimmed[:comma])
+	var ext string
+	switch header {
+	case "data:image/png;base64":
+		ext = "png"
+	case "data:image/jpeg;base64", "data:image/jpg;base64":
+		ext = "jpg"
+	case "data:image/webp;base64":
+		ext = "webp"
+	case "data:image/gif;base64":
+		ext = "gif"
+	default:
+		return nil, "", errors.New("поддерживаются только изображения PNG, JPEG, WebP и GIF")
+	}
+	b64 := trimmed[comma+1:]
+	if len(b64) == 0 {
+		return nil, "", errors.New("пустое изображение")
+	}
+	if len(b64) > (MaxMediaImageBytes*4/3)+64 {
+		return nil, "", fmt.Errorf("изображение слишком большое (макс. %d МБ)", MaxMediaImageBytes/(1024*1024))
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, "", errors.New("не удалось декодировать изображение")
+	}
+	if len(raw) == 0 {
+		return nil, "", errors.New("пустое изображение")
+	}
+	if len(raw) > MaxMediaImageBytes {
+		return nil, "", fmt.Errorf("изображение слишком большое (макс. %d МБ)", MaxMediaImageBytes/(1024*1024))
+	}
+	return raw, ext, nil
+}
+
+// InspectChatImageFile validates a local image file and returns a bounded data URL preview for staging.
+func InspectChatImageFile(filePath string) (*ChatImagePreviewDTO, error) {
+	raw, err := ReadFileBounded(filePath, MaxMediaImageBytes)
+	if err != nil {
+		return nil, err
+	}
+	mime, err := ValidateSafeImageBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	name := SanitizeChatFilename(filepath.Base(filePath))
+	if name == "" {
+		name = "image.png"
+	}
+	return &ChatImagePreviewDTO{
+		DataURL:  "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw),
+		Name:     name,
+		Size:     int64(len(raw)),
+		MimeType: mime,
+	}, nil
 }
 
 func (s *CommunityService) handleIncomingMedia(fromPeerID string, raw []byte) {

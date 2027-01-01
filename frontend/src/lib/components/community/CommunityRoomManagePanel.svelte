@@ -19,7 +19,7 @@
     Warning,
     Crown
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { themeStore } from '../../stores/theme.svelte';
   import { peerColorForTheme, peerInitials, formatBytes } from '../../utils/communityFormat';
@@ -176,7 +176,7 @@
   async function loadBanned() {
     isLoadingBanned = true;
     try {
-      const list = await AppAPI.GetRoomBannedPeers(room.roomId);
+      const list = await CommunityAPI.GetRoomBannedPeers(room.roomId);
       bannedPeers = Array.isArray(list) ? list : [];
     } catch {
       bannedPeers = [];
@@ -193,7 +193,7 @@
     isSavingInfo = true;
     errorMsg = '';
     try {
-      await AppAPI.UpdateCommunityRoom(
+      await CommunityAPI.UpdateCommunityRoom(
         room.roomId,
         editTitle.trim(),
         editDescription.trim(),
@@ -214,7 +214,7 @@
     busyKey = `mod:${peerId}`;
     errorMsg = '';
     try {
-      await AppAPI.SetRoomModerator(room.roomId, peerId, isMod);
+      await CommunityAPI.SetRoomModerator(room.roomId, peerId, isMod);
       onRefreshMembers();
       onRefreshRoom();
       onToast(isMod ? 'Модератор назначен' : 'Права модератора сняты');
@@ -237,7 +237,7 @@
     busyKey = `ban:${id}`;
     errorMsg = '';
     try {
-      await AppAPI.BanRoomPeer(room.roomId, id);
+      await CommunityAPI.BanRoomPeer(room.roomId, id);
       if (manualBanPeerId.trim() === id) manualBanPeerId = '';
       await loadBanned();
       onRefreshMembers();
@@ -254,7 +254,7 @@
     busyKey = `unban:${peerId}`;
     errorMsg = '';
     try {
-      await AppAPI.UnbanRoomPeer(room.roomId, peerId);
+      await CommunityAPI.UnbanRoomPeer(room.roomId, peerId);
       await loadBanned();
       onRefreshRoom();
       onToast('Участник разбанен');
@@ -275,7 +275,7 @@
     busyKey = `share:${share.shareId}`;
     errorMsg = '';
     try {
-      await AppAPI.DeleteSharedFolder(room.roomId, share.shareId);
+      await CommunityAPI.DeleteSharedFolder(room.roomId, share.shareId);
       onRefreshShares();
       onToast(`Раздача «${share.title}» удалена из комнаты`);
     } catch (e: any) {
@@ -289,7 +289,7 @@
     isLoadingInvite = true;
     errorMsg = '';
     try {
-      inviteLink = await AppAPI.GetRoomInviteLink(room.roomId);
+      inviteLink = await CommunityAPI.GetRoomInviteLink(room.roomId);
     } catch (e: any) {
       errorMsg = e?.message || String(e);
     } finally {
@@ -307,7 +307,7 @@
     busyKey = 'rotate';
     errorMsg = '';
     try {
-      await AppAPI.RotateCommunityRoomKey(room.roomId);
+      await CommunityAPI.RotateCommunityRoomKey(room.roomId);
       inviteLink = '';
       await communityStore.refreshRooms();
       onRefreshRoom();
@@ -323,7 +323,7 @@
     busyKey = 'cancel-transfer';
     errorMsg = '';
     try {
-      await AppAPI.CancelRoomOwnershipOffer(room.roomId);
+      await CommunityAPI.CancelRoomOwnershipOffer(room.roomId);
       await communityStore.refreshRooms();
       onRefreshRoom();
       onToast('Предложение о передаче прав отозвано');

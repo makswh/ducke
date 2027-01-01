@@ -15,16 +15,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as collections$0 from "./pkg/collections/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as community$0 from "./pkg/community/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as config$0 from "./pkg/config/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as database$0 from "./pkg/database/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as downloader$0 from "./pkg/downloader/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as geoip$0 from "./pkg/geoip/models.js";
@@ -33,43 +27,15 @@ import * as geoip$0 from "./pkg/geoip/models.js";
 import * as logger$0 from "./pkg/logger/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as metadata$0 from "./pkg/metadata/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as scrapers$0 from "./pkg/scrapers/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as signalproto$0 from "./pkg/signalproto/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
-import * as steam$0 from "./pkg/steam/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as updater$0 from "./pkg/updater/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
-/**
- * AcceptRoomOwnership accepts a pending ownership transfer offer addressed to the current user.
- */
-export function AcceptRoomOwnership(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(3757102411, roomID);
-}
-
-/**
- * AddGameToSteam adds or updates a favorite game shortcut in Steam library with covers, banner, hero, logo
- */
-export function AddGameToSteam(gameID: number): $CancellablePromise<steam$0.SteamExportResult | null> {
-    return $Call.ByID(3813963105, gameID).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
 export function AddTorrentSource(sourceURL: string): $CancellablePromise<config$0.TorrentSourceConfig | null> {
     return $Call.ByID(1358205607, sourceURL).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType1($result);
     });
 }
 
@@ -81,77 +47,12 @@ export function ApplyUpdateAndRestart(): $CancellablePromise<void> {
 }
 
 /**
- * BanRoomPeer bans a member and rotates the room's encryption key epoch.
- */
-export function BanRoomPeer(roomID: string, peerID: string): $CancellablePromise<void> {
-    return $Call.ByID(3623559849, roomID, peerID);
-}
-
-export function CancelAllDownloads(): $CancellablePromise<void> {
-    return $Call.ByID(3003560343);
-}
-
-/**
- * CancelCommunityIndexTask cancels an active folder-hashing task.
- */
-export function CancelCommunityIndexTask(taskID: string): $CancellablePromise<void> {
-    return $Call.ByID(1384588229, taskID);
-}
-
-export function CancelDownload(downloadID: string): $CancellablePromise<void> {
-    return $Call.ByID(2532515671, downloadID);
-}
-
-/**
- * CancelRoomOwnershipOffer revokes a pending ownership transfer offer (owner only).
- */
-export function CancelRoomOwnershipOffer(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(1132473369, roomID);
-}
-
-/**
- * CheckCommunityShareChanges checks whether an owned share's local folder has added, removed, or resized files.
- */
-export function CheckCommunityShareChanges(shareID: string): $CancellablePromise<community$0.ShareFolderDiffDTO | null> {
-    return $Call.ByID(480808428, shareID).then(($result: any) => {
-        return $$createType5($result);
-    });
-}
-
-/**
  * CheckForUpdates initiates manual check for updates from GitHub releases
  */
 export function CheckForUpdates(): $CancellablePromise<updater$0.UpdateInfo | null> {
     return $Call.ByID(2675659504).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType3($result);
     });
-}
-
-/**
- * CheckGameInSteam checks if the game is already in user's Steam library
- */
-export function CheckGameInSteam(gameID: number): $CancellablePromise<boolean> {
-    return $Call.ByID(283572502, gameID);
-}
-
-/**
- * CheckRoomLeaveStatus reports whether the current user can leave, delete, or must transfer ownership first.
- */
-export function CheckRoomLeaveStatus(roomID: string): $CancellablePromise<community$0.RoomLeaveCheckDTO | null> {
-    return $Call.ByID(2082471297, roomID).then(($result: any) => {
-        return $$createType9($result);
-    });
-}
-
-/**
- * ClearCommunityIndexTasks clears finished, cancelled, and failed hashing tasks for a room.
- */
-export function ClearCommunityIndexTasks(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(707839885, roomID);
-}
-
-export function ClearCompletedDownloads(): $CancellablePromise<void> {
-    return $Call.ByID(1583378792);
 }
 
 /**
@@ -162,134 +63,10 @@ export function ClearLogs(): $CancellablePromise<void> {
 }
 
 /**
- * ClearMetadataCache resets unmatched and purged metadata cache
- */
-export function ClearMetadataCache(): $CancellablePromise<number> {
-    return $Call.ByID(4272836739);
-}
-
-/**
- * ClearRoomUploadActivity removes inactive outgoing upload entries for a room.
- */
-export function ClearRoomUploadActivity(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(1997100141, roomID);
-}
-
-/**
- * ClearScraperLogs clears the in-memory scraper log buffer.
- */
-export function ClearScraperLogs(): $CancellablePromise<void> {
-    return $Call.ByID(2565002439);
-}
-
-/**
- * ClearSteamImageCache removes all locally cached Steam/SteamGridDB images from SQLite and disk.
- */
-export function ClearSteamImageCache(): $CancellablePromise<void> {
-    return $Call.ByID(543430475);
-}
-
-export function CommunityQuality(room: string, share: string, hash: string): $CancellablePromise<string> {
-    return $Call.ByID(1005670755, room, share, hash);
-}
-
-export function CommunityQualityAction(request: string): $CancellablePromise<void> {
-    return $Call.ByID(3407211825, request);
-}
-
-/**
- * CreateCommunityRoom creates a new room owned by this identity.
- */
-export function CreateCommunityRoom(req: community$0.CreateRoomRequest): $CancellablePromise<community$0.RoomSummaryDTO | null> {
-    return $Call.ByID(2961946981, req).then(($result: any) => {
-        return $$createType11($result);
-    });
-}
-
-/**
- * CreateSharedFolder indexes a local directory with BLAKE3 and publishes it to the room.
- */
-export function CreateSharedFolder(req: community$0.CreateShareRequest): $CancellablePromise<community$0.ShareDTO | null> {
-    return $Call.ByID(3548380672, req).then(($result: any) => {
-        return $$createType13($result);
-    });
-}
-
-/**
- * DeclineRoomOwnership declines a pending ownership transfer offer addressed to the current user.
- */
-export function DeclineRoomOwnership(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(2087654651, roomID);
-}
-
-/**
- * DeleteDMConversation deletes local DM history with peerID and stops seeding DM-scoped files.
- */
-export function DeleteDMConversation(peerID: string): $CancellablePromise<void> {
-    return $Call.ByID(3121394878, peerID);
-}
-
-export function DeleteDownloadRecord(downloadID: string, removeFiles: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1013800695, downloadID, removeFiles);
-}
-
-/**
- * DeleteEmptyCommunityRoom deletes an empty room (owner only, exact title confirmation required).
- */
-export function DeleteEmptyCommunityRoom(roomID: string, confirmTitle: string): $CancellablePromise<void> {
-    return $Call.ByID(2944054115, roomID, confirmTitle);
-}
-
-/**
- * DeleteRoomMessage deletes a message locally and broadcasts a signed deletion tombstone.
- */
-export function DeleteRoomMessage(roomID: string, msgID: string): $CancellablePromise<void> {
-    return $Call.ByID(4078627848, roomID, msgID);
-}
-
-/**
  * DeleteServer removes a server from saved list
  */
 export function DeleteServer(serverID: string): $CancellablePromise<void> {
     return $Call.ByID(963928181, serverID);
-}
-
-/**
- * DeleteSharedFolder removes a shared folder entry locally (and broadcasts signed deletion to the room if owner/moderator).
- */
-export function DeleteSharedFolder(roomID: string, shareID: string): $CancellablePromise<void> {
-    return $Call.ByID(3560197267, roomID, shareID);
-}
-
-/**
- * EditDirectMessage edits an outgoing DM message and notifies the peer if online.
- */
-export function EditDirectMessage(peerID: string, msgID: string, newBody: string): $CancellablePromise<database$0.CommunityDMRecord> {
-    return $Call.ByID(3507802367, peerID, msgID, newBody).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
-/**
- * EditRoomMessage edits an own room message and broadcasts an encrypted edit envelope.
- */
-export function EditRoomMessage(roomID: string, msgID: string, newBody: string): $CancellablePromise<database$0.CommunityMessageRecord> {
-    return $Call.ByID(954213365, roomID, msgID, newBody).then(($result: any) => {
-        return $$createType15($result);
-    });
-}
-
-export function EnrichGameNow(gameID: number): $CancellablePromise<database$0.GameEntity | null> {
-    return $Call.ByID(2353079154, gameID).then(($result: any) => {
-        return $$createType17($result);
-    });
-}
-
-/**
- * ExportCommunityKey opens a save dialog and writes an Argon2id+XChaCha20-Poly1305 encrypted .ducke-key backup.
- */
-export function ExportCommunityKey(passphrase: string): $CancellablePromise<string> {
-    return $Call.ByID(2378875979, passphrase);
 }
 
 /**
@@ -300,15 +77,6 @@ export function ExportLogs(targetPath: string): $CancellablePromise<string> {
 }
 
 /**
- * ExportMetadataDatabase exports all cached metadata and title mappings to a .json.gz or .json file.
- */
-export function ExportMetadataDatabase(targetPath: string): $CancellablePromise<database$0.MetadataExportResult | null> {
-    return $Call.ByID(2423893131, targetPath).then(($result: any) => {
-        return $$createType19($result);
-    });
-}
-
-/**
  * ExtractDominantColor computes the primary vivid accent color for UI background theming
  */
 export function ExtractDominantColor(imageURL: string): $CancellablePromise<string> {
@@ -316,20 +84,11 @@ export function ExtractDominantColor(imageURL: string): $CancellablePromise<stri
 }
 
 /**
- * FetchShareManifestDetails fetches the verified full file list from online seeders.
- */
-export function FetchShareManifestDetails(roomID: string, shareID: string): $CancellablePromise<community$0.SharedFolderManifest | null> {
-    return $Call.ByID(533054451, roomID, shareID).then(($result: any) => {
-        return $$createType21($result);
-    });
-}
-
-/**
  * FindGameExecutables scans the game's downloaded directory for possible game executables
  */
 export function FindGameExecutables(gameID: number): $CancellablePromise<string[]> {
     return $Call.ByID(2612499265, gameID).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType4($result);
     });
 }
 
@@ -345,7 +104,7 @@ export function FindLinuxInstaller(folderOrFilePath: string): $CancellablePromis
  */
 export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
     return $Call.ByID(713661858).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType5($result);
     });
 }
 
@@ -354,145 +113,13 @@ export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
  */
 export function GetAvailableCountries(): $CancellablePromise<geoip$0.CountryInfo[]> {
     return $Call.ByID(2946820248).then(($result: any) => {
-        return $$createType25($result);
-    });
-}
-
-/**
- * GetBlockedCommunityPeers returns locally blocked peers.
- */
-export function GetBlockedCommunityPeers(): $CancellablePromise<community$0.BannedPeerDTO[]> {
-    return $Call.ByID(876789795).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType7($result);
     });
 }
 
 export function GetCatalog(forceRefresh: boolean): $CancellablePromise<database$0.GameEntity[]> {
     return $Call.ByID(1931541906, forceRefresh).then(($result: any) => {
-        return $$createType28($result);
-    });
-}
-
-/**
- * GetChatFileStatuses returns local existence, independent risk classification, and online seeder counts.
- */
-export function GetChatFileStatuses(fileIDs: string[]): $CancellablePromise<{ [_ in string]?: community$0.ChatFileStatusDTO }> {
-    return $Call.ByID(1711523437, fileIDs).then(($result: any) => {
-        return $$createType30($result);
-    });
-}
-
-/**
- * GetCommunityIndexTasks lists active and recent folder-hashing tasks for a room.
- */
-export function GetCommunityIndexTasks(roomID: string): $CancellablePromise<community$0.IndexTaskDTO[]> {
-    return $Call.ByID(1495145350, roomID).then(($result: any) => {
-        return $$createType32($result);
-    });
-}
-
-/**
- * GetCommunityMediaDataURL fetches a cached (or peer-supplied) E2EE media blob as a validated image data URL.
- */
-export function GetCommunityMediaDataURL(hash: string): $CancellablePromise<string> {
-    return $Call.ByID(2267616813, hash);
-}
-
-/**
- * GetCommunityMediaDataURLScoped fetches an image strictly from peers authorized for the given scope
- * ("dm" -> only targetID, "room" -> only room members) and enforces safe raster MIME validation.
- */
-export function GetCommunityMediaDataURLScoped(hash: string, scope: string, targetID: string): $CancellablePromise<string> {
-    return $Call.ByID(1962230165, hash, scope, targetID);
-}
-
-/**
- * GetCommunityNetworkDiagnostics reports VPN/TUN adapter hints and direct vs relayed peer counts.
- */
-export function GetCommunityNetworkDiagnostics(): $CancellablePromise<community$0.NetworkDiagnosticsDTO> {
-    return $Call.ByID(1714481494).then(($result: any) => {
-        return $$createType33($result);
-    });
-}
-
-/**
- * GetCommunityRooms returns all joined community rooms.
- */
-export function GetCommunityRooms(): $CancellablePromise<community$0.RoomSummaryDTO[]> {
-    return $Call.ByID(1800347368).then(($result: any) => {
-        return $$createType34($result);
-    });
-}
-
-/**
- * GetCommunityStatus returns signaling connection status, PeerID, nickname, and unread total.
- */
-export function GetCommunityStatus(): $CancellablePromise<community$0.CommunityStatus> {
-    return $Call.ByID(3580384506).then(($result: any) => {
-        return $$createType35($result);
-    });
-}
-
-/**
- * GetDMChatMedia returns image/file attachments shared inside a DM thread.
- */
-export function GetDMChatMedia(peerID: string, kind: string, limit: number): $CancellablePromise<database$0.CommunityDMRecord[]> {
-    return $Call.ByID(776456466, peerID, kind, limit).then(($result: any) => {
-        return $$createType36($result);
-    });
-}
-
-/**
- * GetDMConversations returns all DM conversation threads.
- */
-export function GetDMConversations(): $CancellablePromise<database$0.CommunityDMConversation[]> {
-    return $Call.ByID(946172912).then(($result: any) => {
-        return $$createType38($result);
-    });
-}
-
-/**
- * GetDMMessages returns chronological paginated direct messages with peerID.
- */
-export function GetDMMessages(peerID: string, beforeTs: number, limit: number): $CancellablePromise<database$0.CommunityDMRecord[]> {
-    return $Call.ByID(1189476544, peerID, beforeTs, limit).then(($result: any) => {
-        return $$createType36($result);
-    });
-}
-
-/**
- * GetDMMessagesAround returns a chronological slice of DM messages centered around targetTs.
- */
-export function GetDMMessagesAround(peerID: string, targetTs: number): $CancellablePromise<database$0.CommunityDMRecord[]> {
-    return $Call.ByID(2223732857, peerID, targetTs).then(($result: any) => {
-        return $$createType36($result);
-    });
-}
-
-export function GetDiskSpaceInfo(path: string): $CancellablePromise<$models.DiskSpaceInfo> {
-    return $Call.ByID(1769707540, path).then(($result: any) => {
-        return $$createType39($result);
-    });
-}
-
-export function GetDownloadHistory(): $CancellablePromise<database$0.DownloadRecord[]> {
-    return $Call.ByID(863967493).then(($result: any) => {
-        return $$createType41($result);
-    });
-}
-
-export function GetDownloads(): $CancellablePromise<downloader$0.DownloadProgressEvent[]> {
-    return $Call.ByID(3093261880).then(($result: any) => {
-        return $$createType43($result);
-    });
-}
-
-/**
- * GetExternalVideoPlayers returns installed external video players (plus any user-configured path) and the OS default handler.
- */
-export function GetExternalVideoPlayers(): $CancellablePromise<community$0.ExternalPlayerDTO[]> {
-    return $Call.ByID(1923491623).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType9($result);
     });
 }
 
@@ -501,7 +128,7 @@ export function GetExternalVideoPlayers(): $CancellablePromise<community$0.Exter
  */
 export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$models.FavoriteLaunchConfig> {
     return $Call.ByID(366986974, gameID).then(($result: any) => {
-        return $$createType46($result);
+        return $$createType10($result);
     });
 }
 
@@ -510,22 +137,13 @@ export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$mo
  */
 export function GetFavorites(): $CancellablePromise<database$0.FavoriteItem[]> {
     return $Call.ByID(1693347796).then(($result: any) => {
-        return $$createType48($result);
+        return $$createType12($result);
     });
 }
 
 export function GetGameDetails(gameID: number): $CancellablePromise<database$0.GameEntity | null> {
     return $Call.ByID(2894172133, gameID).then(($result: any) => {
-        return $$createType17($result);
-    });
-}
-
-/**
- * GetGameMovies retrieves fresh trailers (including modern HLS streams) for a given Steam AppID
- */
-export function GetGameMovies(appID: number): $CancellablePromise<database$0.SteamMovie[]> {
-    return $Call.ByID(3129104180, appID).then(($result: any) => {
-        return $$createType50($result);
+        return $$createType13($result);
     });
 }
 
@@ -534,7 +152,7 @@ export function GetGameMovies(appID: number): $CancellablePromise<database$0.Ste
  */
 export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.GamePageDetails | null> {
     return $Call.ByID(2947116204, gameID).then(($result: any) => {
-        return $$createType52($result);
+        return $$createType15($result);
     });
 }
 
@@ -543,7 +161,7 @@ export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.
  */
 export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(4282114731).then(($result: any) => {
-        return $$createType53($result);
+        return $$createType16($result);
     });
 }
 
@@ -552,7 +170,7 @@ export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
  */
 export function GetLogs(): $CancellablePromise<logger$0.LogEntry[]> {
     return $Call.ByID(1743981476).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType18($result);
     });
 }
 
@@ -563,148 +181,9 @@ export function GetLogsText(): $CancellablePromise<string> {
     return $Call.ByID(488960211);
 }
 
-/**
- * GetMetadataP2PStatus returns current P2P metadata/cache settings, counters, and disk cache usage.
- */
-export function GetMetadataP2PStatus(): $CancellablePromise<$models.MetadataP2PStatus> {
-    return $Call.ByID(2900946414).then(($result: any) => {
-        return $$createType56($result);
-    });
-}
-
-export function GetMetadataProgress(): $CancellablePromise<metadata$0.MetadataProgress> {
-    return $Call.ByID(3400506477).then(($result: any) => {
-        return $$createType57($result);
-    });
-}
-
-/**
- * GetMetadataStatus returns detailed background metadata sync status, DB coverage, and recent activity.
- */
-export function GetMetadataStatus(): $CancellablePromise<metadata$0.MetadataDetailedStatus> {
-    return $Call.ByID(957547580).then(($result: any) => {
-        return $$createType58($result);
-    });
-}
-
-/**
- * GetRoomBannedPeers returns the room's banned peer list enriched with cached profiles.
- */
-export function GetRoomBannedPeers(roomID: string): $CancellablePromise<community$0.BannedPeerDTO[]> {
-    return $Call.ByID(1279260761, roomID).then(($result: any) => {
-        return $$createType27($result);
-    });
-}
-
-/**
- * GetRoomChatMedia returns image/file attachments shared inside a room chat.
- */
-export function GetRoomChatMedia(roomID: string, kind: string, limit: number): $CancellablePromise<database$0.CommunityMessageRecord[]> {
-    return $Call.ByID(581524494, roomID, kind, limit).then(($result: any) => {
-        return $$createType59($result);
-    });
-}
-
-/**
- * GetRoomInviteLink generates the ducke://room/... invite string for a room.
- */
-export function GetRoomInviteLink(roomID: string): $CancellablePromise<string> {
-    return $Call.ByID(369914741, roomID);
-}
-
-/**
- * GetRoomMembers returns online members, roles, and NAT connection types.
- */
-export function GetRoomMembers(roomID: string): $CancellablePromise<community$0.RoomMemberDTO[]> {
-    return $Call.ByID(1635407755, roomID).then(($result: any) => {
-        return $$createType61($result);
-    });
-}
-
-/**
- * GetRoomMessages returns chronological paginated room messages.
- */
-export function GetRoomMessages(roomID: string, beforeTs: number, limit: number): $CancellablePromise<database$0.CommunityMessageRecord[]> {
-    return $Call.ByID(200330564, roomID, beforeTs, limit).then(($result: any) => {
-        return $$createType59($result);
-    });
-}
-
-/**
- * GetRoomMessagesAround returns a chronological slice of room messages centered around targetTs.
- */
-export function GetRoomMessagesAround(roomID: string, targetTs: number): $CancellablePromise<database$0.CommunityMessageRecord[]> {
-    return $Call.ByID(2760047197, roomID, targetTs).then(($result: any) => {
-        return $$createType59($result);
-    });
-}
-
-/**
- * GetRoomPinnedMessages returns active pinned messages for a room.
- */
-export function GetRoomPinnedMessages(roomID: string): $CancellablePromise<community$0.PinnedMessageDTO[]> {
-    return $Call.ByID(4117675782, roomID).then(($result: any) => {
-        return $$createType63($result);
-    });
-}
-
-/**
- * GetRoomShares returns all shared game folders in a room.
- */
-export function GetRoomShares(roomID: string): $CancellablePromise<community$0.ShareDTO[]> {
-    return $Call.ByID(2899399872, roomID).then(($result: any) => {
-        return $$createType64($result);
-    });
-}
-
-/**
- * GetRoomUploadActivity lists peers currently downloading (or recently downloaded) locally seeded shares in a room.
- */
-export function GetRoomUploadActivity(roomID: string): $CancellablePromise<community$0.UploadSessionDTO[]> {
-    return $Call.ByID(3335937000, roomID).then(($result: any) => {
-        return $$createType66($result);
-    });
-}
-
-/**
- * GetScraperActiveRun returns the current active scraper run progress snapshot.
- */
-export function GetScraperActiveRun(): $CancellablePromise<scrapers$0.RunProgressEvent> {
-    return $Call.ByID(4082897234).then(($result: any) => {
-        return $$createType67($result);
-    });
-}
-
-/**
- * GetScraperAddons returns all installed and linked scraper addons.
- */
-export function GetScraperAddons(): $CancellablePromise<scrapers$0.AddonView[]> {
-    return $Call.ByID(4066676228).then(($result: any) => {
-        return $$createType69($result);
-    });
-}
-
-/**
- * GetScraperLogs returns buffered log lines from recent scraper executions.
- */
-export function GetScraperLogs(): $CancellablePromise<scrapers$0.LogLine[]> {
-    return $Call.ByID(2825418192).then(($result: any) => {
-        return $$createType71($result);
-    });
-}
-
 export function GetSettings(): $CancellablePromise<config$0.AppSettings> {
     return $Call.ByID(2554697378).then(($result: any) => {
-        return $$createType72($result);
-    });
-}
-
-/**
- * GetSteamReviews fetches depersonalized community reviews from Steam's official API
- */
-export function GetSteamReviews(appID: number, cursor: string, language: string): $CancellablePromise<metadata$0.SteamReviewsResponse | null> {
-    return $Call.ByID(614732486, appID, cursor, language).then(($result: any) => {
-        return $$createType74($result);
+        return $$createType19($result);
     });
 }
 
@@ -713,7 +192,7 @@ export function GetSteamReviews(appID: number, cursor: string, language: string)
  */
 export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean): $CancellablePromise<collections$0.CompilationDetail | null> {
     return $Call.ByID(3928052317, id, forceRefresh).then(($result: any) => {
-        return $$createType76($result);
+        return $$createType21($result);
     });
 }
 
@@ -722,28 +201,19 @@ export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean):
  */
 export function GetStopGameCompilations(sort: string, page: number): $CancellablePromise<collections$0.CompilationsResponse | null> {
     return $Call.ByID(3935340877, sort, page).then(($result: any) => {
-        return $$createType78($result);
-    });
-}
-
-/**
- * GetStorageDrives discovers all available drives (internal, SD cards, USB) with capacity and usage
- */
-export function GetStorageDrives(): $CancellablePromise<downloader$0.StorageDriveInfo[]> {
-    return $Call.ByID(2926723341).then(($result: any) => {
-        return $$createType80($result);
+        return $$createType23($result);
     });
 }
 
 export function GetTorrentCatalog(forceRefresh: boolean): $CancellablePromise<database$0.GameEntity[]> {
     return $Call.ByID(316620278, forceRefresh).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType9($result);
     });
 }
 
 export function GetTorrentCatalogChunk(offset: number, limit: number): $CancellablePromise<database$0.GameEntity[]> {
     return $Call.ByID(1820553955, offset, limit).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType9($result);
     });
 }
 
@@ -751,18 +221,9 @@ export function GetTorrentCatalogCount(): $CancellablePromise<number> {
     return $Call.ByID(2242454245);
 }
 
-/**
- * GetTorrentSeedsBatch queries live or cached seeders and leechers for a list of torrent queries
- */
-export function GetTorrentSeedsBatch(queries: downloader$0.TorrentSeedQuery[]): $CancellablePromise<{ [_ in `${number}`]?: downloader$0.TorrentSeedResult }> {
-    return $Call.ByID(747750721, queries).then(($result: any) => {
-        return $$createType82($result);
-    });
-}
-
 export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceConfig[]> {
     return $Call.ByID(969036279).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType24($result);
     });
 }
 
@@ -771,15 +232,8 @@ export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceC
  */
 export function GetUpdateStatus(): $CancellablePromise<updater$0.UpdateStatus> {
     return $Call.ByID(946602336).then(($result: any) => {
-        return $$createType84($result);
+        return $$createType25($result);
     });
-}
-
-/**
- * ImportCommunityKey opens a file dialog, decrypts a .ducke-key backup, and switches the active identity.
- */
-export function ImportCommunityKey(passphrase: string): $CancellablePromise<string> {
-    return $Call.ByID(43831744, passphrase);
 }
 
 /**
@@ -787,22 +241,13 @@ export function ImportCommunityKey(passphrase: string): $CancellablePromise<stri
  */
 export function ImportFileZillaFile(): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(1540451416).then(($result: any) => {
-        return $$createType86($result);
+        return $$createType27($result);
     });
 }
 
 export function ImportFileZillaXML(xmlContent: string): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(2302586515, xmlContent).then(($result: any) => {
-        return $$createType86($result);
-    });
-}
-
-/**
- * ImportMetadataDatabase imports a metadata database file (.json.gz or .json) and links matching games.
- */
-export function ImportMetadataDatabase(sourcePath: string): $CancellablePromise<database$0.MetadataImportResult | null> {
-    return $Call.ByID(672247908, sourcePath).then(($result: any) => {
-        return $$createType88($result);
+        return $$createType27($result);
     });
 }
 
@@ -811,52 +256,7 @@ export function ImportMetadataDatabase(sourcePath: string): $CancellablePromise<
  */
 export function ImportTorrentSourceFile(): $CancellablePromise<config$0.TorrentSourceConfig | null> {
     return $Call.ByID(3576145433).then(($result: any) => {
-        return $$createType3($result);
-    });
-}
-
-/**
- * InspectChatFile runs filename sanitization, extension risk classification, and magic-byte anti-spoofing checks.
- */
-export function InspectChatFile(filePath: string): $CancellablePromise<community$0.FileInspection> {
-    return $Call.ByID(2102074871, filePath).then(($result: any) => {
-        return $$createType89($result);
-    });
-}
-
-/**
- * InspectShareFolder inspects a local folder to suggest category, title, cover, and metadata hints.
- */
-export function InspectShareFolder(localPath: string): $CancellablePromise<community$0.FolderInspectionDTO | null> {
-    return $Call.ByID(1631132758, localPath).then(($result: any) => {
-        return $$createType91($result);
-    });
-}
-
-/**
- * InstallScraperFromFolder opens a directory dialog to link a local addon folder containing manifest.json.
- */
-export function InstallScraperFromFolder(): $CancellablePromise<scrapers$0.AddonView | null> {
-    return $Call.ByID(2345470042).then(($result: any) => {
-        return $$createType92($result);
-    });
-}
-
-/**
- * InstallScraperFromURL downloads and installs a scraper addon .zip archive from an HTTP/HTTPS URL.
- */
-export function InstallScraperFromURL(zipURL: string): $CancellablePromise<scrapers$0.AddonView | null> {
-    return $Call.ByID(2075840635, zipURL).then(($result: any) => {
-        return $$createType92($result);
-    });
-}
-
-/**
- * InstallScraperFromZip opens a file dialog to choose a scraper addon .zip archive and installs it.
- */
-export function InstallScraperFromZip(): $CancellablePromise<scrapers$0.AddonView | null> {
-    return $Call.ByID(2964503849).then(($result: any) => {
-        return $$createType92($result);
+        return $$createType1($result);
     });
 }
 
@@ -865,24 +265,6 @@ export function InstallScraperFromZip(): $CancellablePromise<scrapers$0.AddonVie
  */
 export function IsLinuxSystem(): $CancellablePromise<boolean> {
     return $Call.ByID(2560351596);
-}
-
-/**
- * JoinCommunityRoomByInvite joins a private or public room via ducke://room/... invite link.
- */
-export function JoinCommunityRoomByInvite(inviteCode: string): $CancellablePromise<community$0.RoomSummaryDTO | null> {
-    return $Call.ByID(150340793, inviteCode).then(($result: any) => {
-        return $$createType11($result);
-    });
-}
-
-/**
- * JoinPublicCommunityRoom joins a public room directly from the signaling directory.
- */
-export function JoinPublicCommunityRoom(card: signalproto$0.PublicRoomCard, password: string): $CancellablePromise<community$0.RoomSummaryDTO | null> {
-    return $Call.ByID(2649335718, card, password).then(($result: any) => {
-        return $$createType11($result);
-    });
 }
 
 /**
@@ -915,40 +297,10 @@ export function LaunchLinuxInstaller(installerPath: string): $CancellablePromise
 }
 
 /**
- * LeaveCommunityRoom leaves and deletes local state for a room (non-owners only).
- */
-export function LeaveCommunityRoom(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(847579042, roomID);
-}
-
-/**
- * ListPublicCommunityRooms queries the active signaling server's ephemeral public directory.
- */
-export function ListPublicCommunityRooms(query: string, tag: string): $CancellablePromise<signalproto$0.PublicRoomCard[]> {
-    return $Call.ByID(2087860295, query, tag).then(($result: any) => {
-        return $$createType94($result);
-    });
-}
-
-/**
  * LogMessage allows frontend to record logs
  */
 export function LogMessage(level: string, source: string, message: string): $CancellablePromise<void> {
     return $Call.ByID(1075164288, level, source, message);
-}
-
-/**
- * MarkRoomRead clears unread message counters for a room.
- */
-export function MarkRoomRead(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(2137260911, roomID);
-}
-
-/**
- * OfferRoomOwnership sends a signed two-step ownership transfer offer (owner only).
- */
-export function OfferRoomOwnership(roomID: string, targetPeerID: string): $CancellablePromise<void> {
-    return $Call.ByID(3906867999, roomID, targetPeerID);
 }
 
 /**
@@ -967,48 +319,10 @@ export function OpenLocalFolder(folderPath: string): $CancellablePromise<void> {
 }
 
 /**
- * OpenScrapersFolder opens the managed scrapers directory in the OS file manager.
- */
-export function OpenScrapersFolder(): $CancellablePromise<void> {
-    return $Call.ByID(2949903142);
-}
-
-/**
- * OpenStreamInExternalPlayer launches a local loopback stream URL in the selected external video player.
- */
-export function OpenStreamInExternalPlayer(playerID: string, streamURL: string, title: string): $CancellablePromise<void> {
-    return $Call.ByID(1761828748, playerID, streamURL, title);
-}
-
-/**
  * OpenURL opens the specified URL in the system default browser
  */
 export function OpenURL(rawURL: string): $CancellablePromise<void> {
     return $Call.ByID(3584934946, rawURL);
-}
-
-export function PauseAllDownloads(): $CancellablePromise<void> {
-    return $Call.ByID(2773353997);
-}
-
-export function PauseDownload(downloadID: string): $CancellablePromise<void> {
-    return $Call.ByID(1028494649, downloadID);
-}
-
-/**
- * PauseMetadataSync pauses background metadata enrichment workers.
- */
-export function PauseMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
-    return $Call.ByID(1293873051).then(($result: any) => {
-        return $$createType57($result);
-    });
-}
-
-/**
- * PostShareToChat publishes an existing catalog share card into its room chat.
- */
-export function PostShareToChat(roomID: string, shareID: string): $CancellablePromise<void> {
-    return $Call.ByID(642140277, roomID, shareID);
 }
 
 /**
@@ -1019,196 +333,18 @@ export function QuitApp(): $CancellablePromise<void> {
 }
 
 /**
- * ReconnectCommunityPeer triggers a fresh WebRTC handshake/ICE negotiation with peerID.
- */
-export function ReconnectCommunityPeer(peerID: string): $CancellablePromise<void> {
-    return $Call.ByID(134064971, peerID);
-}
-
-/**
- * ReconnectRelayedRoomPeers restarts P2P links for all peers currently routed via TURN relay in roomID.
- */
-export function ReconnectRelayedRoomPeers(roomID: string): $CancellablePromise<number> {
-    return $Call.ByID(407771158, roomID);
-}
-
-/**
- * RefreshScraperAddons rescans the scrapers directory and linked folders.
- */
-export function RefreshScraperAddons(): $CancellablePromise<scrapers$0.AddonView[]> {
-    return $Call.ByID(1501267837).then(($result: any) => {
-        return $$createType69($result);
-    });
-}
-
-/**
- * ReindexSharedFolder starts a background re-indexing job for an owned share while preserving its ShareID and metadata.
- */
-export function ReindexSharedFolder(roomID: string, shareID: string, postInChat: boolean): $CancellablePromise<community$0.IndexTaskDTO> {
-    return $Call.ByID(3980378929, roomID, shareID, postInChat).then(($result: any) => {
-        return $$createType31($result);
-    });
-}
-
-/**
  * RemoveFromFavorites removes a game from favorites
  */
 export function RemoveFromFavorites(gameID: number): $CancellablePromise<void> {
     return $Call.ByID(88230698, gameID);
 }
 
-/**
- * RemoveGameFromSteam removes game shortcut and artwork from user's Steam library
- */
-export function RemoveGameFromSteam(gameID: number): $CancellablePromise<void> {
-    return $Call.ByID(4050749281, gameID);
-}
-
-/**
- * RemoveScraperAddon removes a scraper addon and optionally deletes its managed catalog sources and games.
- */
-export function RemoveScraperAddon(addonID: string, deleteCatalogData: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2917656125, addonID, deleteCatalogData);
-}
-
 export function RemoveTorrentSource(id: string): $CancellablePromise<void> {
     return $Call.ByID(3985343192, id);
 }
 
-export function ResetGameMetadata(gameID: number): $CancellablePromise<void> {
-    return $Call.ByID(2458897551, gameID);
-}
-
-/**
- * ResolveGameBanner returns a landscape or portrait banner/cover for download cards
- */
-export function ResolveGameBanner(gameID: number, title: string, steamAppID: number): $CancellablePromise<string> {
-    return $Call.ByID(2379893979, gameID, title, steamAppID);
-}
-
-/**
- * ResolveGameCover looks up a vertical 600x900 cover on SteamGridDB for games where Steam portrait cover is missing
- */
-export function ResolveGameCover(gameID: number, title: string, steamAppID: number): $CancellablePromise<string> {
-    return $Call.ByID(4042625940, gameID, title, steamAppID);
-}
-
-/**
- * ResolveGameLogo returns a transparent logo from SteamGridDB or Steam for the given game
- */
-export function ResolveGameLogo(gameID: number, title: string, steamAppID: number): $CancellablePromise<string> {
-    return $Call.ByID(3087361566, gameID, title, steamAppID);
-}
-
-export function ResumeAllDownloads(): $CancellablePromise<void> {
-    return $Call.ByID(2482899394);
-}
-
-export function ResumeDownload(downloadID: string): $CancellablePromise<void> {
-    return $Call.ByID(687612914, downloadID);
-}
-
-/**
- * ResumeMetadataSync resumes paused background metadata enrichment (starting workers if stopped).
- */
-export function ResumeMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
-    return $Call.ByID(3092010800).then(($result: any) => {
-        return $$createType57($result);
-    });
-}
-
-/**
- * RetryFailedMetadata clears backoff/memory caches, resets unmatched games, and starts sync.
- */
-export function RetryFailedMetadata(): $CancellablePromise<number> {
-    return $Call.ByID(1483039717);
-}
-
-/**
- * RevealChatFileInFolder highlights a saved chat file in the OS file manager without executing it.
- */
-export function RevealChatFileInFolder(filePath: string): $CancellablePromise<void> {
-    return $Call.ByID(3541108339, filePath);
-}
-
-/**
- * RotateCommunityRoomKey generates a new encryption key epoch and distributes it pairwise (owner only).
- */
-export function RotateCommunityRoomKey(roomID: string): $CancellablePromise<void> {
-    return $Call.ByID(192939599, roomID);
-}
-
-/**
- * RunScraperAddonAll sequentially runs all enabled sources of an addon in the background.
- */
-export function RunScraperAddonAll(addonID: string, mode: string): $CancellablePromise<void> {
-    return $Call.ByID(33451777, addonID, mode);
-}
-
-/**
- * RunScraperSource starts scraping a single source in the background.
- */
-export function RunScraperSource(addonID: string, sourceID: string, mode: string): $CancellablePromise<void> {
-    return $Call.ByID(4096281537, addonID, sourceID, mode);
-}
-
 export function SaveSettings(settings: config$0.AppSettings): $CancellablePromise<void> {
     return $Call.ByID(1949631069, settings);
-}
-
-/**
- * SearchDMMessages performs Cyrillic-safe keyword search inside a DM thread.
- */
-export function SearchDMMessages(peerID: string, query: string, limit: number): $CancellablePromise<database$0.CommunityDMRecord[]> {
-    return $Call.ByID(271586866, peerID, query, limit).then(($result: any) => {
-        return $$createType36($result);
-    });
-}
-
-/**
- * SearchMediaForShare searches online metadata & covers by share category (Steam for games, iTunes/TVMaze for video, iTunes for music, OpenLibrary for books).
- */
-export function SearchMediaForShare(category: string, query: string): $CancellablePromise<community$0.MediaSearchResult[]> {
-    return $Call.ByID(1307955633, category, query).then(($result: any) => {
-        return $$createType96($result);
-    });
-}
-
-/**
- * SearchRoomMessages performs Cyrillic-safe keyword search inside a room's chat history.
- */
-export function SearchRoomMessages(roomID: string, query: string, limit: number): $CancellablePromise<database$0.CommunityMessageRecord[]> {
-    return $Call.ByID(1239880490, roomID, query, limit).then(($result: any) => {
-        return $$createType59($result);
-    });
-}
-
-export function SearchSteam(query: string): $CancellablePromise<$models.SteamSearchResult[]> {
-    return $Call.ByID(3205325919, query).then(($result: any) => {
-        return $$createType98($result);
-    });
-}
-
-export function SearchSteamCandidates(query: string): $CancellablePromise<metadata$0.SteamCandidate[]> {
-    return $Call.ByID(4040624153, query).then(($result: any) => {
-        return $$createType100($result);
-    });
-}
-
-/**
- * SearchSteamForShare searches Steam Store games for linking a shared folder's metadata.
- */
-export function SearchSteamForShare(query: string): $CancellablePromise<{ [_ in string]?: any }[]> {
-    return $Call.ByID(1870916641, query).then(($result: any) => {
-        return $$createType102($result);
-    });
-}
-
-/**
- * SelectChatFile opens a native file picker for sending any file directly in a chat or DM.
- */
-export function SelectChatFile(): $CancellablePromise<string> {
-    return $Call.ByID(2413604837);
 }
 
 /**
@@ -1219,13 +355,6 @@ export function SelectDirectory(): $CancellablePromise<string> {
 }
 
 /**
- * SelectExternalVideoPlayer opens a native file picker to choose a custom external video player executable.
- */
-export function SelectExternalVideoPlayer(): $CancellablePromise<string> {
-    return $Call.ByID(3801646156);
-}
-
-/**
  * SelectGameExeFile opens a file dialog filtered to executable files and returns the chosen path
  */
 export function SelectGameExeFile(defaultDir: string): $CancellablePromise<string> {
@@ -1233,82 +362,10 @@ export function SelectGameExeFile(defaultDir: string): $CancellablePromise<strin
 }
 
 /**
- * SelectImageFile opens a native file picker for images (avatars, covers, chat attachments).
- */
-export function SelectImageFile(): $CancellablePromise<string> {
-    return $Call.ByID(4262026332);
-}
-
-/**
- * SendDirectFile validates, indexes, seeds strictly for peerID, and sends a file message in a DM.
- */
-export function SendDirectFile(peerID: string, filePath: string, caption: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityDMRecord> {
-    return $Call.ByID(3099710984, peerID, filePath, caption, replyToMsgID).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
-/**
- * SendDirectImage sends an E2EE image attachment in a DM.
- */
-export function SendDirectImage(peerID: string, imagePath: string, caption: string): $CancellablePromise<database$0.CommunityDMRecord> {
-    return $Call.ByID(1442999075, peerID, imagePath, caption).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
-/**
- * SendDirectMessage sends an E2EE direct message (queued in outbox if peer is offline).
- */
-export function SendDirectMessage(peerID: string, body: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityDMRecord> {
-    return $Call.ByID(4126143277, peerID, body, replyToMsgID).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
-/**
- * SendRoomFile validates, indexes, seeds directly from disk, and broadcasts a file message to a room.
- */
-export function SendRoomFile(roomID: string, filePath: string, caption: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityMessageRecord> {
-    return $Call.ByID(3412179590, roomID, filePath, caption, replyToMsgID).then(($result: any) => {
-        return $$createType15($result);
-    });
-}
-
-/**
- * SendRoomImage sends an E2EE image attachment (≤ 4 MiB) to a room.
- */
-export function SendRoomImage(roomID: string, imagePath: string, caption: string): $CancellablePromise<database$0.CommunityMessageRecord> {
-    return $Call.ByID(1149432813, roomID, imagePath, caption).then(($result: any) => {
-        return $$createType15($result);
-    });
-}
-
-/**
- * SendRoomMessage sends an E2EE text message to a room.
- */
-export function SendRoomMessage(roomID: string, body: string, replyToMsgID: string): $CancellablePromise<database$0.CommunityMessageRecord> {
-    return $Call.ByID(455816871, roomID, body, replyToMsgID).then(($result: any) => {
-        return $$createType15($result);
-    });
-}
-
-/**
  * SetActiveServer switches active server by ID
  */
 export function SetActiveServer(serverID: string): $CancellablePromise<void> {
     return $Call.ByID(2312666946, serverID);
-}
-
-export function SetAutoExtractArchives(enabled: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2140504958, enabled);
-}
-
-/**
- * SetCommunityPeerBlocked blocks or unblocks a peer locally for direct messages.
- */
-export function SetCommunityPeerBlocked(peerID: string, blocked: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2331676696, peerID, blocked);
 }
 
 /**
@@ -1323,34 +380,6 @@ export function SetFavoriteLaunchConfig(gameID: number, exePath: string, launchA
  */
 export function SetFavoriteStatus(gameID: number, status: string): $CancellablePromise<void> {
     return $Call.ByID(2273621237, gameID, status);
-}
-
-/**
- * SetRoomMessagePinned pins or unpins a room message (owner/moderator only).
- */
-export function SetRoomMessagePinned(roomID: string, msgID: string, pinned: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1885621861, roomID, msgID, pinned);
-}
-
-/**
- * SetRoomModerator grants or revokes moderator rights (owner only).
- */
-export function SetRoomModerator(roomID: string, peerID: string, isMod: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2252076895, roomID, peerID, isMod);
-}
-
-/**
- * SetRoomNotifyMode updates the per-room notification preference ("default" | "all" | "mentions" | "muted").
- */
-export function SetRoomNotifyMode(roomID: string, mode: string): $CancellablePromise<void> {
-    return $Call.ByID(2441342946, roomID, mode);
-}
-
-/**
- * SetScraperAddonEnabled toggles an addon's enabled state.
- */
-export function SetScraperAddonEnabled(addonID: string, enabled: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1395813112, addonID, enabled);
 }
 
 /**
@@ -1397,67 +426,6 @@ export function StartAutoUpdate(): $CancellablePromise<void> {
 }
 
 /**
- * StartChatFileDownload validates file safety, prompts "Save As..." with a sanitized filename,
- * and enqueues a P2P Swarm download integrated with the unified Downloads manager.
- */
-export function StartChatFileDownload(fileID: string): $CancellablePromise<string> {
-    return $Call.ByID(2651014619, fileID);
-}
-
-/**
- * StartCommunityShareDownload enqueues a community shared folder inside DownloadManager.
- */
-export function StartCommunityShareDownload(roomID: string, shareID: string, destPath: string): $CancellablePromise<string> {
-    return $Call.ByID(2496690543, roomID, shareID, destPath);
-}
-
-/**
- * StartCommunityShareDownloadSelected enqueues a full or selective community shared-folder download inside DownloadManager.
- */
-export function StartCommunityShareDownloadSelected(roomID: string, shareID: string, destPath: string, selectedFiles: string[]): $CancellablePromise<string> {
-    return $Call.ByID(667169118, roomID, shareID, destPath, selectedFiles);
-}
-
-/**
- * StartCommunityVideoStream starts or reuses a progressive P2P download and returns a loopback HTTP Range stream URL.
- */
-export function StartCommunityVideoStream(roomID: string, shareID: string, relPath: string): $CancellablePromise<community$0.StreamSessionDTO | null> {
-    return $Call.ByID(2029502139, roomID, shareID, relPath).then(($result: any) => {
-        return $$createType104($result);
-    });
-}
-
-export function StartDDLDownload(gameID: number, hoster: string, destinationPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1583211405, gameID, hoster, destinationPath);
-}
-
-export function StartDownload(gameID: number, destinationPath: string): $CancellablePromise<string> {
-    return $Call.ByID(3635375267, gameID, destinationPath);
-}
-
-/**
- * StartMetadataSync clears transient backoffs, unpauses, and ensures background metadata sync is running.
- */
-export function StartMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
-    return $Call.ByID(2784730785).then(($result: any) => {
-        return $$createType57($result);
-    });
-}
-
-/**
- * StartSharedFolderIndex launches folder BLAKE3 hashing in the background and returns the task descriptor immediately.
- */
-export function StartSharedFolderIndex(req: community$0.CreateShareRequest): $CancellablePromise<community$0.IndexTaskDTO> {
-    return $Call.ByID(2992856914, req).then(($result: any) => {
-        return $$createType31($result);
-    });
-}
-
-export function StartTorrentDownload(gameID: number, destinationPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1737747463, gameID, destinationPath);
-}
-
-/**
  * StartUpdateDownload begins downloading the new release asset
  */
 export function StartUpdateDownload(): $CancellablePromise<void> {
@@ -1465,34 +433,11 @@ export function StartUpdateDownload(): $CancellablePromise<void> {
 }
 
 /**
- * StopCommunityVideoStream closes a loopback HTTP streaming session without interrupting the background download.
- */
-export function StopCommunityVideoStream(token: string): $CancellablePromise<void> {
-    return $Call.ByID(2625216485, token);
-}
-
-/**
- * StopMetadataSync stops background metadata enrichment workers.
- */
-export function StopMetadataSync(): $CancellablePromise<metadata$0.MetadataProgress> {
-    return $Call.ByID(734929155).then(($result: any) => {
-        return $$createType57($result);
-    });
-}
-
-/**
- * StopScraperRun stops the currently running scraper subprocess tree.
- */
-export function StopScraperRun(): $CancellablePromise<boolean> {
-    return $Call.ByID(2315083346);
-}
-
-/**
  * SyncTorrentSource syncs a single configured source by ID.
  */
 export function SyncTorrentSource(id: string, force: boolean): $CancellablePromise<$models.SourceSyncItemReport | null> {
     return $Call.ByID(2455828305, id, force).then(($result: any) => {
-        return $$createType106($result);
+        return $$createType29($result);
     });
 }
 
@@ -1510,7 +455,7 @@ export function SyncTorrentSources(): $CancellablePromise<void> {
  */
 export function SyncTorrentSourcesDetailed(force: boolean): $CancellablePromise<$models.SourceSyncReport | null> {
     return $Call.ByID(2945340934, force).then(($result: any) => {
-        return $$createType108($result);
+        return $$createType31($result);
     });
 }
 
@@ -1523,7 +468,7 @@ export function TestCommunityNotification(): $CancellablePromise<void> {
 
 export function TestConnection(cfg: config$0.ServerConfig): $CancellablePromise<$models.ConnectionTestResult> {
     return $Call.ByID(1257240193, cfg).then(($result: any) => {
-        return $$createType109($result);
+        return $$createType32($result);
     });
 }
 
@@ -1534,31 +479,8 @@ export function TestNotification(): $CancellablePromise<void> {
     return $Call.ByID(2373108510);
 }
 
-/**
- * TestSignalingServer verifies connectivity, Ed25519 auth, and latency of a signaling server URL.
- */
-export function TestSignalingServer(url: string): $CancellablePromise<community$0.SignalTestResult> {
-    return $Call.ByID(1129815124, url).then(($result: any) => {
-        return $$createType110($result);
-    });
-}
-
-/**
- * ToggleShareSeeding enables or disables seeding for a locally available shared folder.
- */
-export function ToggleShareSeeding(shareID: string, enabled: boolean): $CancellablePromise<void> {
-    return $Call.ByID(174351915, shareID, enabled);
-}
-
 export function ToggleTorrentSource(id: string, enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(114300832, id, enabled);
-}
-
-/**
- * TriggerCommunityMetadataSync triggers an immediate hybrid sync pass across eligible online community peers.
- */
-export function TriggerCommunityMetadataSync(): $CancellablePromise<void> {
-    return $Call.ByID(492264358);
 }
 
 /**
@@ -1566,27 +488,6 @@ export function TriggerCommunityMetadataSync(): $CancellablePromise<void> {
  */
 export function TriggerSteamOSKeyboard(): $CancellablePromise<void> {
     return $Call.ByID(1806170866);
-}
-
-/**
- * UnbanRoomPeer removes a peer from the room's banned list (owner or moderator).
- */
-export function UnbanRoomPeer(roomID: string, peerID: string): $CancellablePromise<void> {
-    return $Call.ByID(702245988, roomID, peerID);
-}
-
-/**
- * UpdateCommunityProfile updates nickname and optional local avatar image.
- */
-export function UpdateCommunityProfile(nickname: string, avatarPath: string): $CancellablePromise<void> {
-    return $Call.ByID(2405982314, nickname, avatarPath);
-}
-
-/**
- * UpdateCommunityRoom updates title, description, tags, and public visibility (owner only).
- */
-export function UpdateCommunityRoom(roomID: string, title: string, description: string, tags: string[], isPublic: boolean): $CancellablePromise<void> {
-    return $Call.ByID(4055157830, roomID, title, description, tags, isPublic);
 }
 
 /**
@@ -1608,30 +509,7 @@ export function UpdateDownloadPath(path: string): $CancellablePromise<void> {
  */
 export function UpdateGeoIPDatabase(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(1954671245).then(($result: any) => {
-        return $$createType53($result);
-    });
-}
-
-/**
- * UpdateMetadataP2PSettings persists P2P metadata/cache exchange settings and updates the disk cache quota live.
- */
-export function UpdateMetadataP2PSettings(cfg: config$0.MetadataP2PSettings): $CancellablePromise<void> {
-    return $Call.ByID(3113870300, cfg);
-}
-
-/**
- * UpdateScraperAddonConfig updates schedule, addon-level settings, and source toggles/settings.
- */
-export function UpdateScraperAddonConfig(req: scrapers$0.ConfigUpdate): $CancellablePromise<void> {
-    return $Call.ByID(306928682, req);
-}
-
-/**
- * UpdateSharedFolder edits metadata of an owned shared folder.
- */
-export function UpdateSharedFolder(req: community$0.UpdateShareRequest): $CancellablePromise<community$0.ShareDTO | null> {
-    return $Call.ByID(631373961, req).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType16($result);
     });
 }
 
@@ -1640,10 +518,6 @@ export function UpdateSharedFolder(req: community$0.UpdateShareRequest): $Cancel
  */
 export function UpdateSpeedLimit(kbps: number): $CancellablePromise<void> {
     return $Call.ByID(454309714, kbps);
-}
-
-export function UpdateSteamAppID(gameID: number, appID: number): $CancellablePromise<void> {
-    return $Call.ByID(1162690218, gameID, appID);
 }
 
 /**
@@ -1668,114 +542,36 @@ export function UpsertServer(srv: config$0.ServerConfig): $CancellablePromise<vo
 }
 
 // Private type creation functions
-const $$createType0 = steam$0.SteamExportResult.createFrom;
+const $$createType0 = config$0.TorrentSourceConfig.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);
-const $$createType2 = config$0.TorrentSourceConfig.createFrom;
+const $$createType2 = updater$0.UpdateInfo.createFrom;
 const $$createType3 = $Create.Nullable($$createType2);
-const $$createType4 = community$0.ShareFolderDiffDTO.createFrom;
-const $$createType5 = $Create.Nullable($$createType4);
-const $$createType6 = updater$0.UpdateInfo.createFrom;
-const $$createType7 = $Create.Nullable($$createType6);
-const $$createType8 = community$0.RoomLeaveCheckDTO.createFrom;
-const $$createType9 = $Create.Nullable($$createType8);
-const $$createType10 = community$0.RoomSummaryDTO.createFrom;
-const $$createType11 = $Create.Nullable($$createType10);
-const $$createType12 = community$0.ShareDTO.createFrom;
-const $$createType13 = $Create.Nullable($$createType12);
-const $$createType14 = database$0.CommunityDMRecord.createFrom;
-const $$createType15 = database$0.CommunityMessageRecord.createFrom;
-const $$createType16 = database$0.GameEntity.createFrom;
-const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = database$0.MetadataExportResult.createFrom;
-const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = community$0.SharedFolderManifest.createFrom;
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $models.AppInfo.createFrom;
+const $$createType6 = geoip$0.CountryInfo.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = database$0.GameEntity.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.FavoriteLaunchConfig.createFrom;
+const $$createType11 = database$0.FavoriteItem.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = $Create.Nullable($$createType8);
+const $$createType14 = $models.GamePageDetails.createFrom;
+const $$createType15 = $Create.Nullable($$createType14);
+const $$createType16 = geoip$0.StatusInfo.createFrom;
+const $$createType17 = logger$0.LogEntry.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = config$0.AppSettings.createFrom;
+const $$createType20 = collections$0.CompilationDetail.createFrom;
 const $$createType21 = $Create.Nullable($$createType20);
-const $$createType22 = $Create.Array($Create.Any);
-const $$createType23 = $models.AppInfo.createFrom;
-const $$createType24 = geoip$0.CountryInfo.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = community$0.BannedPeerDTO.createFrom;
+const $$createType22 = collections$0.CompilationsResponse.createFrom;
+const $$createType23 = $Create.Nullable($$createType22);
+const $$createType24 = $Create.Array($$createType0);
+const $$createType25 = updater$0.UpdateStatus.createFrom;
+const $$createType26 = config$0.ServerConfig.createFrom;
 const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = $Create.Array($$createType16);
-const $$createType29 = community$0.ChatFileStatusDTO.createFrom;
-const $$createType30 = $Create.Map($Create.Any, $$createType29);
-const $$createType31 = community$0.IndexTaskDTO.createFrom;
-const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = community$0.NetworkDiagnosticsDTO.createFrom;
-const $$createType34 = $Create.Array($$createType10);
-const $$createType35 = community$0.CommunityStatus.createFrom;
-const $$createType36 = $Create.Array($$createType14);
-const $$createType37 = database$0.CommunityDMConversation.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = $models.DiskSpaceInfo.createFrom;
-const $$createType40 = database$0.DownloadRecord.createFrom;
-const $$createType41 = $Create.Array($$createType40);
-const $$createType42 = downloader$0.DownloadProgressEvent.createFrom;
-const $$createType43 = $Create.Array($$createType42);
-const $$createType44 = community$0.ExternalPlayerDTO.createFrom;
-const $$createType45 = $Create.Array($$createType44);
-const $$createType46 = $models.FavoriteLaunchConfig.createFrom;
-const $$createType47 = database$0.FavoriteItem.createFrom;
-const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = database$0.SteamMovie.createFrom;
-const $$createType50 = $Create.Array($$createType49);
-const $$createType51 = $models.GamePageDetails.createFrom;
-const $$createType52 = $Create.Nullable($$createType51);
-const $$createType53 = geoip$0.StatusInfo.createFrom;
-const $$createType54 = logger$0.LogEntry.createFrom;
-const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = $models.MetadataP2PStatus.createFrom;
-const $$createType57 = metadata$0.MetadataProgress.createFrom;
-const $$createType58 = metadata$0.MetadataDetailedStatus.createFrom;
-const $$createType59 = $Create.Array($$createType15);
-const $$createType60 = community$0.RoomMemberDTO.createFrom;
-const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = community$0.PinnedMessageDTO.createFrom;
-const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = $Create.Array($$createType12);
-const $$createType65 = community$0.UploadSessionDTO.createFrom;
-const $$createType66 = $Create.Array($$createType65);
-const $$createType67 = scrapers$0.RunProgressEvent.createFrom;
-const $$createType68 = scrapers$0.AddonView.createFrom;
-const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = scrapers$0.LogLine.createFrom;
-const $$createType71 = $Create.Array($$createType70);
-const $$createType72 = config$0.AppSettings.createFrom;
-const $$createType73 = metadata$0.SteamReviewsResponse.createFrom;
-const $$createType74 = $Create.Nullable($$createType73);
-const $$createType75 = collections$0.CompilationDetail.createFrom;
-const $$createType76 = $Create.Nullable($$createType75);
-const $$createType77 = collections$0.CompilationsResponse.createFrom;
-const $$createType78 = $Create.Nullable($$createType77);
-const $$createType79 = downloader$0.StorageDriveInfo.createFrom;
-const $$createType80 = $Create.Array($$createType79);
-const $$createType81 = downloader$0.TorrentSeedResult.createFrom;
-const $$createType82 = $Create.Map($Create.Any, $$createType81);
-const $$createType83 = $Create.Array($$createType2);
-const $$createType84 = updater$0.UpdateStatus.createFrom;
-const $$createType85 = config$0.ServerConfig.createFrom;
-const $$createType86 = $Create.Array($$createType85);
-const $$createType87 = database$0.MetadataImportResult.createFrom;
-const $$createType88 = $Create.Nullable($$createType87);
-const $$createType89 = community$0.FileInspection.createFrom;
-const $$createType90 = community$0.FolderInspectionDTO.createFrom;
-const $$createType91 = $Create.Nullable($$createType90);
-const $$createType92 = $Create.Nullable($$createType68);
-const $$createType93 = signalproto$0.PublicRoomCard.createFrom;
-const $$createType94 = $Create.Array($$createType93);
-const $$createType95 = community$0.MediaSearchResult.createFrom;
-const $$createType96 = $Create.Array($$createType95);
-const $$createType97 = $models.SteamSearchResult.createFrom;
-const $$createType98 = $Create.Array($$createType97);
-const $$createType99 = metadata$0.SteamCandidate.createFrom;
-const $$createType100 = $Create.Array($$createType99);
-const $$createType101 = $Create.Map($Create.Any, $Create.Any);
-const $$createType102 = $Create.Array($$createType101);
-const $$createType103 = community$0.StreamSessionDTO.createFrom;
-const $$createType104 = $Create.Nullable($$createType103);
-const $$createType105 = $models.SourceSyncItemReport.createFrom;
-const $$createType106 = $Create.Nullable($$createType105);
-const $$createType107 = $models.SourceSyncReport.createFrom;
-const $$createType108 = $Create.Nullable($$createType107);
-const $$createType109 = $models.ConnectionTestResult.createFrom;
-const $$createType110 = community$0.SignalTestResult.createFrom;
+const $$createType28 = $models.SourceSyncItemReport.createFrom;
+const $$createType29 = $Create.Nullable($$createType28);
+const $$createType30 = $models.SourceSyncReport.createFrom;
+const $$createType31 = $Create.Nullable($$createType30);
+const $$createType32 = $models.ConnectionTestResult.createFrom;

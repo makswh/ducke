@@ -8,10 +8,7 @@
   } from 'phosphor-svelte';
   import { sound } from '../../../navigation/audio';
   import { gamepad } from '../../../navigation/gamepad';
-  import {
-    GetStopGameCompilations,
-    GetStopGameCompilationDetail
-  } from '../../../../../bindings/gamevault/app';
+  import { GetStopGameCompilations, GetStopGameCompilationDetail } from '../../../../../bindings/gamevault/app';
   import type { CompilationDetail, CompilationGame } from '../../../types/collections';
   import type { GameEntity } from '../../../types/game';
   import { storefrontStore } from '../../../stores/storefront.svelte';

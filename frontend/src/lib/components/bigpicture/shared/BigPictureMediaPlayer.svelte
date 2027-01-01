@@ -12,7 +12,8 @@
 
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import Hls from 'hls.js';
+  import type Hls from 'hls.js';
+  import { loadHls } from '../../../utils/hlsLoader';
   import {
     Play,
     Pause,
@@ -227,40 +228,53 @@
     destroyHls();
 
     const isHls = targetUrl.includes('.m3u8') || targetUrl.includes('hls_264');
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: false,
-        lowLatencyMode: false,
-        backBufferLength: 30,
-        maxBufferLength: 30,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = false;
-        }
-      });
-      hlsInstance = hls;
-      hls.loadSource(targetUrl);
-      hls.attachMedia(videoEl);
+    if (isHls) {
+      void loadHls().then((HlsCtor) => {
+        if (!videoEl || lastLoadedSource !== targetUrl) return;
+        if (HlsCtor.isSupported()) {
+          const hls = new HlsCtor({
+            enableWorker: false,
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            maxBufferLength: 30,
+            xhrSetup: (xhr) => {
+              xhr.withCredentials = false;
+            }
+          });
+          hlsInstance = hls;
+          hls.loadSource(targetUrl);
+          hls.attachMedia(videoEl);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (videoEl && (isTheaterMode || isAmbientActive) && !pauseBackground) {
-          safePlay();
-        }
-      });
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+            if (videoEl && (isTheaterMode || isAmbientActive) && !pauseBackground) {
+              safePlay();
+            }
+          });
 
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              destroyHls();
-              videoHasRenderedFrame = false;
-              handleTrailerEnded();
-              break;
+          hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
+            if (data.fatal) {
+              switch (data.type) {
+                case HlsCtor.ErrorTypes.NETWORK_ERROR:
+                  hls.startLoad();
+                  break;
+                case HlsCtor.ErrorTypes.MEDIA_ERROR:
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  destroyHls();
+                  videoHasRenderedFrame = false;
+                  handleTrailerEnded();
+                  break;
+              }
+            }
+          });
+        } else {
+          videoEl.src = targetUrl;
+          try {
+            videoEl.load();
+          } catch {}
+          if ((isTheaterMode || isAmbientActive) && !pauseBackground) {
+            safePlay();
           }
         }
       });

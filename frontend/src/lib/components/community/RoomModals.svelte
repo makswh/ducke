@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { ArrowLeft, Users, Lock, Globe, MagnifyingGlass } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import type { PublicRoomCard } from '../../types/community';
 
@@ -47,7 +47,7 @@
     isBusy = true;
     errorMsg = '';
     try {
-      const list = await AppAPI.ListPublicCommunityRooms(searchQuery, '');
+      const list = await CommunityAPI.ListPublicCommunityRooms(searchQuery, '');
       publicRooms = Array.isArray(list) ? list : [];
     } catch (e: any) {
       errorMsg = e?.message || String(e);
@@ -68,7 +68,7 @@
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      const room = await AppAPI.CreateCommunityRoom({
+      const room = await CommunityAPI.CreateCommunityRoom({
         title: title.trim(),
         description: description.trim(),
         tags,
@@ -97,7 +97,7 @@
     isBusy = true;
     errorMsg = '';
     try {
-      const room = await AppAPI.JoinCommunityRoomByInvite(inviteCode.trim());
+      const room = await CommunityAPI.JoinCommunityRoomByInvite(inviteCode.trim());
       inviteCode = '';
       onClose();
       if (room?.roomId) onRoomJoined(room.roomId);
@@ -117,7 +117,7 @@
     isBusy = true;
     errorMsg = '';
     try {
-      const joined = await AppAPI.JoinPublicCommunityRoom(card, password);
+      const joined = await CommunityAPI.JoinPublicCommunityRoom(card, password);
       passwordTarget = null;
       roomPassword = '';
       onClose();

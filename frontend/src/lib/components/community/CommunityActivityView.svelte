@@ -10,7 +10,7 @@
     Play,
     DownloadSimple
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -84,7 +84,7 @@
 
   async function cancelTask(taskId: string) {
     try {
-      await AppAPI.CancelCommunityIndexTask(taskId);
+      await CommunityAPI.CancelCommunityIndexTask(taskId);
       await communityStore.refreshIndexTasks(roomId);
       onToast('Индексация отменена');
     } catch (e: any) {
@@ -94,21 +94,21 @@
 
   async function clearTasks() {
     try {
-      await AppAPI.ClearCommunityIndexTasks(roomId);
+      await CommunityAPI.ClearCommunityIndexTasks(roomId);
       await communityStore.refreshIndexTasks(roomId);
     } catch {}
   }
 
   async function clearUploads() {
     try {
-      await AppAPI.ClearRoomUploadActivity(roomId);
+      await CommunityAPI.ClearRoomUploadActivity(roomId);
       await communityStore.refreshRoomUploads(roomId);
     } catch {}
   }
 
   async function stopSeeding(u: UploadSessionDTO) {
     try {
-      await AppAPI.ToggleShareSeeding(u.shareId, false);
+      await CommunityAPI.ToggleShareSeeding(u.shareId, false);
       await Promise.all([
         communityStore.refreshRoomUploads(roomId),
         communityStore.refreshShares(roomId)

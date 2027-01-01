@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -84,18 +85,39 @@ func (s *CommunityService) SendRoomMessage(roomID, kind, body, replyToMsgID, att
 	s.mesh.BroadcastChat(roomRec.RendezvousID, wire, "")
 
 	if s.emit != nil {
-		s.emit("community:message", rec)
+		s.emit(appevents.CommunityMessage, rec)
 	}
 	return rec, nil
 }
 
 // SendRoomImage reads an image file (≤ 4 MiB), validates it, strips EXIF/GPS metadata, caches it, and broadcasts.
 func (s *CommunityService) SendRoomImage(roomID, imagePath, caption string) (database.CommunityMessageRecord, error) {
+	return s.SendRoomImageWithReply(roomID, imagePath, caption, "")
+}
+
+// SendRoomImageWithReply sends a validated, EXIF-stripped image attachment with optional reply reference.
+func (s *CommunityService) SendRoomImageWithReply(roomID, imagePath, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
 	att, err := s.prepareChatImage(imagePath, roomID, "")
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
-	return s.SendRoomMessage(roomID, "image", caption, "", att)
+	return s.SendRoomMessage(roomID, "image", caption, replyToMsgID, att)
+}
+
+// SendRoomImageDataURL decodes a base64 image data URL (e.g. clipboard paste), strips EXIF/GPS, caches, and broadcasts.
+func (s *CommunityService) SendRoomImageDataURL(roomID, dataURL, fileName, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	raw, ext, err := decodeChatImageDataURL(dataURL)
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	if strings.TrimSpace(fileName) == "" {
+		fileName = "screenshot." + ext
+	}
+	att, err := s.prepareChatImageBytes(raw, fileName, roomID, "")
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	return s.SendRoomMessage(roomID, "image", caption, replyToMsgID, att)
 }
 
 func (s *CommunityService) handleIncomingChat(fromPeerID string, raw []byte) {
@@ -178,7 +200,7 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 			return false
 		}
 		if s.emit != nil {
-			s.emit("community:message:edited", map[string]any{
+			s.emit(appevents.CommunityMessageEdited, map[string]any{
 				"roomId":   env.RoomID,
 				"msgId":    targetID,
 				"body":     newBody,
@@ -265,7 +287,7 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 		_ = s.db.IncrementCommunityRoomUnread(env.RoomID)
 	}
 	if s.emit != nil {
-		s.emit("community:message", rec)
+		s.emit(appevents.CommunityMessage, rec)
 		// Emit OS/sound notification only for live incoming messages (not catch-up history).
 		if forward && env.SenderPeerID != s.id.PeerID && chatPayload.Kind != "system" {
 			senderNick := chatPayload.SenderNick
@@ -304,7 +326,7 @@ func (s *CommunityService) processRoomEnvelope(fromPeerID string, env *crypto.Ro
 				myNick = s.cfg.GetSettings().Community.Nickname
 			}
 			mentioned := detectRoomMention(chatPayload.Body, myNick, replySender, s.id.PeerID)
-			s.emit("community:notify", CommunityNotifyEvent{
+			s.emit(appevents.CommunityNotify, CommunityNotifyEvent{
 				Kind:      "room",
 				MsgID:     env.MsgID,
 				RoomID:    env.RoomID,
@@ -384,18 +406,39 @@ func (s *CommunityService) SendDirectMessage(targetPeerID, kind, body, replyToMs
 	}
 
 	if s.emit != nil {
-		s.emit("community:dm", rec)
+		s.emit(appevents.CommunityDM, rec)
 	}
 	return rec, nil
 }
 
 // SendDirectImage sends a validated, EXIF-stripped E2EE image attachment in a direct message.
 func (s *CommunityService) SendDirectImage(targetPeerID, imagePath, caption string) (database.CommunityDMRecord, error) {
+	return s.SendDirectImageWithReply(targetPeerID, imagePath, caption, "")
+}
+
+// SendDirectImageWithReply sends a validated, EXIF-stripped image attachment in a DM with optional reply reference.
+func (s *CommunityService) SendDirectImageWithReply(targetPeerID, imagePath, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
 	att, err := s.prepareChatImage(imagePath, "", targetPeerID)
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
-	return s.SendDirectMessage(targetPeerID, "image", caption, "", att)
+	return s.SendDirectMessage(targetPeerID, "image", caption, replyToMsgID, att)
+}
+
+// SendDirectImageDataURL decodes a base64 image data URL (e.g. clipboard paste), strips EXIF/GPS, and sends it in a DM.
+func (s *CommunityService) SendDirectImageDataURL(targetPeerID, dataURL, fileName, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
+	raw, ext, err := decodeChatImageDataURL(dataURL)
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	if strings.TrimSpace(fileName) == "" {
+		fileName = "screenshot." + ext
+	}
+	att, err := s.prepareChatImageBytes(raw, fileName, "", targetPeerID)
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	return s.SendDirectMessage(targetPeerID, "image", caption, replyToMsgID, att)
 }
 
 func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypto.PairwiseEnvelope) {
@@ -474,7 +517,7 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 			s.registerIncomingChatFile("dm", "", env.SenderPeerID, env.SenderPeerID, env.MsgID, p.AttachmentJSON)
 		}
 		if inserted, _ := s.db.SaveCommunityDM(rec); inserted && s.emit != nil {
-			s.emit("community:dm", rec)
+			s.emit(appevents.CommunityDM, rec)
 			senderNick := env.SenderPeerID
 			if len(senderNick) > 8 {
 				senderNick = senderNick[:8]
@@ -488,7 +531,7 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 			} else if p.Kind == "file" && preview == "" {
 				preview = chatFilePreview(p.AttachmentJSON)
 			}
-			s.emit("community:notify", CommunityNotifyEvent{
+			s.emit(appevents.CommunityNotify, CommunityNotifyEvent{
 				Kind:    "dm",
 				MsgID:   env.MsgID,
 				PeerID:  env.SenderPeerID,
@@ -502,14 +545,14 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 		if p.AckMsgID != "" && len(p.AckMsgID) <= maxIncomingMsgIDLen {
 			_ = s.db.UpdateDMDeliveryStatusForPeer(env.SenderPeerID, p.AckMsgID, "delivered")
 			if s.emit != nil {
-				s.emit("community:dm:status", map[string]string{"msgId": p.AckMsgID, "status": "delivered"})
+				s.emit(appevents.CommunityDMStatus, map[string]string{"msgId": p.AckMsgID, "status": "delivered"})
 			}
 		}
 	case "dm_read":
 		if p.AckMsgID != "" && len(p.AckMsgID) <= maxIncomingMsgIDLen {
 			_ = s.db.UpdateDMDeliveryStatusForPeer(env.SenderPeerID, p.AckMsgID, "read")
 			if s.emit != nil {
-				s.emit("community:dm:status", map[string]string{"msgId": p.AckMsgID, "status": "read"})
+				s.emit(appevents.CommunityDMStatus, map[string]string{"msgId": p.AckMsgID, "status": "read"})
 			}
 		}
 	case "dm_edit":
@@ -525,7 +568,7 @@ func (s *CommunityService) processPairwiseEnvelope(fromPeerID string, env *crypt
 			return
 		}
 		if err := s.db.UpdateCommunityDMBody(env.SenderPeerID, p.AckMsgID, newBody, env.Timestamp); err == nil && s.emit != nil {
-			s.emit("community:dm:edited", map[string]any{
+			s.emit(appevents.CommunityDMEdited, map[string]any{
 				"peerId":   env.SenderPeerID,
 				"msgId":    p.AckMsgID,
 				"body":     newBody,
@@ -696,7 +739,7 @@ func (s *CommunityService) handleKeyRotation(senderPeerID string, p DMPayload) {
 		// We were banned; leave room locally and emit notice.
 		_ = s.LeaveRoom(p.RoomID)
 		if s.emit != nil {
-			s.emit("community:banned", map[string]string{"roomId": p.RoomID})
+			s.emit(appevents.CommunityBanned, map[string]string{"roomId": p.RoomID})
 		}
 		return
 	}
@@ -719,7 +762,7 @@ func (s *CommunityService) handleKeyRotation(senderPeerID string, p DMPayload) {
 		s.mesh.DisconnectPeer(bannedID)
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomRec.RoomID)
+		s.emit(appevents.CommunityRoomUpdated, roomRec.RoomID)
 	}
 }
 
@@ -808,11 +851,11 @@ func (s *CommunityService) DeleteRoomMessage(roomID, msgID string) error {
 		MsgTombstone: tomb,
 	}, "")
 	if s.emit != nil {
-		s.emit("community:message:deleted", map[string]string{
+		s.emit(appevents.CommunityMessageDeleted, map[string]string{
 			"roomId": roomID,
 			"msgId":  msgID,
 		})
-		s.emit("community:pins:updated", roomID)
+		s.emit(appevents.CommunityPinsUpdated, roomID)
 	}
 	return nil
 }
@@ -846,11 +889,11 @@ func (s *CommunityService) handleMessageDelete(peerID string, msg CtrlMessage) {
 	}
 	s.stopChatFileSeedingForMessage(t.MsgID)
 	if s.emit != nil {
-		s.emit("community:message:deleted", map[string]string{
+		s.emit(appevents.CommunityMessageDeleted, map[string]string{
 			"roomId": t.RoomID,
 			"msgId":  t.MsgID,
 		})
-		s.emit("community:pins:updated", t.RoomID)
+		s.emit(appevents.CommunityPinsUpdated, t.RoomID)
 	}
 }
 
@@ -932,7 +975,7 @@ func (s *CommunityService) EditRoomMessage(roomID, msgID, newBody string) (datab
 		s.mesh.BroadcastChat(roomRec.RendezvousID, wire, "")
 	}
 	if s.emit != nil {
-		s.emit("community:message:edited", map[string]any{
+		s.emit(appevents.CommunityMessageEdited, map[string]any{
 			"roomId":   roomID,
 			"msgId":    msgID,
 			"body":     newBody,
@@ -982,7 +1025,7 @@ func (s *CommunityService) EditDirectMessage(peerID, msgID, newBody string) (dat
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:dm:edited", map[string]any{
+		s.emit(appevents.CommunityDMEdited, map[string]any{
 			"peerId":   peerID,
 			"msgId":    msgID,
 			"body":     newBody,
@@ -1090,7 +1133,7 @@ func (s *CommunityService) SetRoomMessagePinned(roomID, msgID string, pinned boo
 		MsgPin: notice,
 	}, "")
 	if s.emit != nil {
-		s.emit("community:pins:updated", roomID)
+		s.emit(appevents.CommunityPinsUpdated, roomID)
 	}
 	return nil
 }
@@ -1165,7 +1208,7 @@ func (s *CommunityService) applyPinNotice(peerID string, n *MessagePinNotice) bo
 
 func (s *CommunityService) handleMessagePin(peerID string, msg CtrlMessage) {
 	if s.applyPinNotice(peerID, msg.MsgPin) && s.emit != nil {
-		s.emit("community:pins:updated", msg.MsgPin.RoomID)
+		s.emit(appevents.CommunityPinsUpdated, msg.MsgPin.RoomID)
 	}
 }
 
@@ -1184,6 +1227,6 @@ func (s *CommunityService) handlePinSync(peerID string, msg CtrlMessage) {
 		}
 	}
 	if updatedRoom != "" && s.emit != nil {
-		s.emit("community:pins:updated", updatedRoom)
+		s.emit(appevents.CommunityPinsUpdated, updatedRoom)
 	}
 }

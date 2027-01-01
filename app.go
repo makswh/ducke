@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"context"
 	"fmt"
 	"log"
@@ -34,7 +35,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.4.3"
+const AppVersion = "1.4.4"
 
 // App struct
 type App struct {
@@ -95,9 +96,13 @@ type App struct {
 	mainWin        *application.WebviewWindow
 	sysTray        *application.SystemTray
 	trayMenu       *application.Menu
-	trayStatusItem *application.MenuItem
-	trayMu         sync.Mutex
-	lastTrayText   string
+	trayStatusItem    *application.MenuItem
+	trayPauseAllItem  *application.MenuItem
+	trayResumeAllItem *application.MenuItem
+	trayMu            sync.Mutex
+	lastTrayText      string
+	lastTrayCanPause  bool
+	lastTrayCanResume bool
 }
 
 // NewApp creates a new App application struct
@@ -223,7 +228,7 @@ func (a *App) startup(ctx context.Context) {
 
 	appLogger := logger.InitLogger(1000)
 	appLogger.SetHook(func(entry logger.LogEntry) {
-		a.emitEvent("log:entry", entry)
+		a.emitEvent(appevents.LogEntry, entry)
 	})
 
 	// Setup persistent file logging in %APPDATA%/Ducke/logs/ducke.log immediately
@@ -301,11 +306,11 @@ func (a *App) startup(ctx context.Context) {
 
 	// Initialize downloader and stream progress via Wails Events + Windows taskbar progress + completion notifications
 	a.downloader = downloader.NewDownloadManagerWithFilter(db, cfgMgr, a.countryFilter, func(event downloader.DownloadProgressEvent) {
-		a.emitEvent("download:progress", event)
+		a.emitEvent(appevents.DownloadProgress, event)
 		a.syncTaskbarProgress()
 		a.handleDownloadProgressForNotify(event)
 	}, func() {
-		a.emitEvent("downloads:updated", nil)
+		a.emitEvent(appevents.DownloadsUpdated, nil)
 		a.syncTaskbarProgress()
 	})
 
@@ -348,12 +353,12 @@ func (a *App) startup(ctx context.Context) {
 		a.community.SetMetadataUpdateHook(func(appIDs []int) {
 			a.invalidateTorrentCache()
 			a.invalidateCatalogCache()
-			a.emitEvent("metadata:p2p:updated", appIDs)
+			a.emitEvent(appevents.MetadataP2PUpdated, appIDs)
 		})
 		a.downloader.SetP2PEngine(commSvc.TransferEngine())
 		commSvc.Start(ctx)
-		a.emitEvent("community:state", commSvc.GetStatus())
-		a.emitEvent("community:ready", nil)
+		a.emitEvent(appevents.CommunityState, commSvc.GetStatus())
+		a.emitEvent(appevents.CommunityReady, nil)
 		log.Printf("[Community] P2P service ready (peerId=%s)", commSvc.Identity().PeerID)
 	}
 
@@ -379,7 +384,7 @@ func (a *App) startup(ctx context.Context) {
 			info, err := a.updater.CheckForUpdates(checkCtx)
 			if err == nil && info != nil && info.HasUpdate && info.DownloadURL != "" {
 				log.Printf("[Updater] New version available: %s (current: %s)", info.LatestVersion, info.CurrentVersion)
-				a.emitEvent("update:available", info)
+				a.emitEvent(appevents.UpdateAvailable, info)
 			}
 		}
 	}()
@@ -398,7 +403,7 @@ func (a *App) startup(ctx context.Context) {
 		count := len(a.torrentCache)
 		a.torrentMu.Unlock()
 		log.Printf("[Torrent] Background catalog pre-warming finished (games=%d, err=%v, took %v)", count, err, time.Since(pwStart))
-		a.emitEvent("torrents:updated", nil)
+		a.emitEvent(appevents.TorrentsUpdated, nil)
 	}()
 
 	// Start background enrichment without blocking SQLite startup queries
@@ -417,7 +422,7 @@ func (a *App) startup(ctx context.Context) {
 		a.triggerBackgroundEnrichment()
 	}()
 
-	a.emitEvent("downloads:updated", nil)
+	a.emitEvent(appevents.DownloadsUpdated, nil)
 }
 
 func (a *App) triggerBackgroundEnrichment() {
@@ -428,9 +433,9 @@ func (a *App) triggerBackgroundEnrichment() {
 		func(gameID int64, appID int) {
 			if game, err := a.db.GetGameByID(gameID); err == nil && game != nil {
 				a.updateAllCachedGameItems(game)
-				a.emitEvent("game:enriched", game)
+				a.emitEvent(appevents.GameEnriched, game)
 				if game.IconURL != "" {
-					a.emitEvent("game:icon-updated", map[string]interface{}{
+					a.emitEvent(appevents.GameIconUpdated, map[string]interface{}{
 						"gameId":  gameID,
 						"appId":   appID,
 						"iconUrl": game.IconURL,
@@ -439,7 +444,7 @@ func (a *App) triggerBackgroundEnrichment() {
 			}
 		},
 		func(progress metadata.MetadataProgress) {
-			a.emitEvent("metadata:progress", progress)
+			a.emitEvent(appevents.MetadataProgress, progress)
 		},
 	)
 }
@@ -498,6 +503,52 @@ func (a *App) QuitApp() {
 	if a.wailsApp != nil {
 		a.wailsApp.Quit()
 	}
+}
+
+func (a *App) triggerTrayAction(action, tab string) {
+	a.ShowFromTray()
+	a.emitEvent(appevents.TrayAction, map[string]string{
+		"action": action,
+		"tab":    tab,
+	})
+}
+
+func (a *App) openDownloadsFolderFromTray() {
+	path := ""
+	if a.cfgManager != nil {
+		path = a.cfgManager.GetSettings().DownloadPath
+	}
+	if path != "" {
+		go func() {
+			_ = a.OpenLocalFolder(path)
+		}()
+	}
+}
+
+func (a *App) pauseAllFromTray() {
+	if a.downloader != nil {
+		a.downloader.PauseAll()
+		go a.syncTaskbarProgress()
+	}
+}
+
+func (a *App) resumeAllFromTray() {
+	if a.downloader != nil {
+		a.downloader.ResumeAll()
+		go a.syncTaskbarProgress()
+	}
+}
+
+func computeDownloadTrayFlags(tasks []downloader.DownloadProgressEvent) (canPause bool, canResume bool) {
+	for _, t := range tasks {
+		switch t.Status {
+		case downloader.StatusDownloading, downloader.StatusScanning, downloader.StatusQueued:
+			canPause = true
+		case downloader.StatusPaused:
+			canResume = true
+		}
+	}
+	return canPause, canResume
 }
 
 func computeDownloadShellProgress(tasks []downloader.DownloadProgressEvent) (winshell.ProgressState, uint64, uint64, string) {
@@ -579,28 +630,43 @@ func (a *App) syncTaskbarProgress() {
 	if a.downloader == nil {
 		return
 	}
-	state, completed, total, tooltip := computeDownloadShellProgress(a.downloader.GetTasks())
+	tasks := a.downloader.GetTasks()
+	state, completed, total, tooltip := computeDownloadShellProgress(tasks)
+	canPause, canResume := computeDownloadTrayFlags(tasks)
 	if a.winShell != nil {
 		a.winShell.SetTaskbarProgress(state, completed, total)
 	}
 	a.trayMu.Lock()
-	changed := tooltip != a.lastTrayText
-	if changed {
+	textChanged := tooltip != a.lastTrayText
+	flagsChanged := canPause != a.lastTrayCanPause || canResume != a.lastTrayCanResume
+	if textChanged {
 		a.lastTrayText = tooltip
+	}
+	if flagsChanged {
+		a.lastTrayCanPause = canPause
+		a.lastTrayCanResume = canResume
 	}
 	sysTray := a.sysTray
 	statusItem := a.trayStatusItem
+	pauseAllItem := a.trayPauseAllItem
+	resumeAllItem := a.trayResumeAllItem
 	trayMenu := a.trayMenu
 	a.trayMu.Unlock()
 
-	if changed {
-		if sysTray != nil {
-			sysTray.SetTooltip(tooltip)
-		}
-		if statusItem != nil && trayMenu != nil {
+	if textChanged && sysTray != nil {
+		sysTray.SetTooltip(tooltip)
+	}
+	if (textChanged || flagsChanged) && trayMenu != nil {
+		if textChanged && statusItem != nil {
 			statusItem.SetLabel(tooltip)
-			trayMenu.Update()
 		}
+		if flagsChanged && pauseAllItem != nil {
+			pauseAllItem.SetEnabled(canPause)
+		}
+		if flagsChanged && resumeAllItem != nil {
+			resumeAllItem.SetEnabled(canResume)
+		}
+		trayMenu.Update()
 	}
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import Hls from 'hls.js';
+  import type Hls from 'hls.js';
+  import { loadHls } from '../utils/hlsLoader';
   import { Play, Pause, SpeakerHigh, SpeakerX, ArrowsOut, ArrowsIn, Warning, ArrowClockwise } from 'phosphor-svelte';
 
   interface Props {
@@ -177,64 +178,61 @@
     const isHlsStream = targetUrl.includes('.m3u8') || targetUrl.includes('hls_264');
 
     if (isHlsStream) {
-      if (Hls.isSupported()) {
-        const hls = new Hls({
-          enableWorker: false, // Prevents WebKitGTK worker blob / cross-origin worker exceptions
-          lowLatencyMode: false,
-          backBufferLength: 30,
-          maxBufferLength: 30,
-          xhrSetup: (xhr) => {
-            xhr.withCredentials = false;
-          }
-        });
-        hlsInstance = hls;
+      void loadHls().then((HlsCtor) => {
+        if (!videoElement || lastLoadedSource !== targetUrl) return;
+        if (HlsCtor.isSupported()) {
+          const hls = new HlsCtor({
+            enableWorker: false, // Prevents WebKitGTK worker blob / cross-origin worker exceptions
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            maxBufferLength: 30,
+            xhrSetup: (xhr) => {
+              xhr.withCredentials = false;
+            }
+          });
+          hlsInstance = hls;
 
-        hls.loadSource(targetUrl);
-        hls.attachMedia(videoElement);
+          hls.loadSource(targetUrl);
+          hls.attachMedia(videoElement);
 
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          hlsManifestReady = true;
-          hasError = false;
-          isBuffering = false;
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+            hlsManifestReady = true;
+            hasError = false;
+            isBuffering = false;
+            if (autoplay || pendingPlayRequest) {
+              pendingPlayRequest = false;
+              safePlay();
+            }
+          });
+
+          hls.on(HlsCtor.Events.ERROR, (_event, data) => {
+            if (data.fatal) {
+              console.warn('[Hls Fatal Error]', data.type, data.details);
+              switch (data.type) {
+                case HlsCtor.ErrorTypes.NETWORK_ERROR:
+                  hls.startLoad();
+                  break;
+                case HlsCtor.ErrorTypes.MEDIA_ERROR:
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  destroyHls();
+                  if (videoElement) {
+                    videoElement.src = targetUrl;
+                    videoElement.load();
+                  }
+                  break;
+              }
+            }
+          });
+        } else {
+          videoElement.src = targetUrl;
           if (autoplay || pendingPlayRequest) {
             pendingPlayRequest = false;
             safePlay();
           }
-        });
-
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) {
-            console.warn('[Hls Fatal Error]', data.type, data.details);
-            switch (data.type) {
-              case Hls.ErrorTypes.NETWORK_ERROR:
-                hls.startLoad();
-                break;
-              case Hls.ErrorTypes.MEDIA_ERROR:
-                hls.recoverMediaError();
-                break;
-              default:
-                destroyHls();
-                if (videoElement) {
-                  videoElement.src = targetUrl;
-                  videoElement.load();
-                }
-                break;
-            }
-          }
-        });
-      } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
-        videoElement.src = targetUrl;
-        if (autoplay || pendingPlayRequest) {
-          pendingPlayRequest = false;
-          safePlay();
         }
-      } else {
-        videoElement.src = targetUrl;
-        if (autoplay || pendingPlayRequest) {
-          pendingPlayRequest = false;
-          safePlay();
-        }
-      }
+      });
     } else {
       videoElement.src = targetUrl;
       if (autoplay || pendingPlayRequest) {

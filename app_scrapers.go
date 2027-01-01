@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"fmt"
 	"log"
 	"strings"
@@ -9,19 +10,28 @@ import (
 	"gamevault/pkg/scrapers"
 )
 
+// ScrapersAPI exposes ScrapersAPI RPC methods as a Wails v3 service.
+type ScrapersAPI struct {
+	app *App
+}
+
+func NewScrapersAPI(app *App) *ScrapersAPI {
+	return &ScrapersAPI{app: app}
+}
+
 func (a *App) initScraperManager() {
 	if a.appDataDir == "" {
 		return
 	}
 	a.scraperManager = scrapers.NewManager(a.appDataDir, scrapers.Callbacks{
 		OnProgress: func(ev scrapers.RunProgressEvent) {
-			a.emitEvent("scrapers:progress", ev)
+			a.emitEvent(appevents.ScrapersProgress, ev)
 		},
 		OnLog: func(line scrapers.LogLine) {
-			a.emitEvent("scrapers:log", line)
+			a.emitEvent(appevents.ScrapersLog, line)
 		},
 		OnUpdated: func() {
-			a.emitEvent("scrapers:updated", nil)
+			a.emitEvent(appevents.ScrapersUpdated, nil)
 		},
 		OnCatalogReady: a.syncScraperOutputToCatalog,
 	})
@@ -87,37 +97,37 @@ func (a *App) syncScraperOutputToCatalog(addonID, sourceID, sourceName, outputPa
 	if item != nil {
 		count = item.Processed
 	}
-	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+	a.emitEvent(appevents.SettingsUpdated, a.cfgManager.GetSettings())
 	log.Printf("[Scrapers] Auto-imported %s/%s (%d items) into catalog source %s", addonID, sourceID, count, targetID)
 	return count, nil
 }
 
 // GetScraperAddons returns all installed and linked scraper addons.
-func (a *App) GetScraperAddons() []scrapers.AddonView {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) GetScraperAddons() []scrapers.AddonView {
+	if s.app.scraperManager == nil {
 		return []scrapers.AddonView{}
 	}
-	return a.scraperManager.ListAddons()
+	return s.app.scraperManager.ListAddons()
 }
 
 // RefreshScraperAddons rescans the scrapers directory and linked folders.
-func (a *App) RefreshScraperAddons() ([]scrapers.AddonView, error) {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) RefreshScraperAddons() ([]scrapers.AddonView, error) {
+	if s.app.scraperManager == nil {
 		return []scrapers.AddonView{}, nil
 	}
-	if err := a.scraperManager.Reload(); err != nil {
-		return a.scraperManager.ListAddons(), err
+	if err := s.app.scraperManager.Reload(); err != nil {
+		return s.app.scraperManager.ListAddons(), err
 	}
-	a.emitEvent("scrapers:updated", nil)
-	return a.scraperManager.ListAddons(), nil
+	s.app.emitEvent(appevents.ScrapersUpdated, nil)
+	return s.app.scraperManager.ListAddons(), nil
 }
 
 // InstallScraperFromZip opens a file dialog to choose a scraper addon .zip archive and installs it.
-func (a *App) InstallScraperFromZip() (*scrapers.AddonView, error) {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) InstallScraperFromZip() (*scrapers.AddonView, error) {
+	if s.app.scraperManager == nil {
 		return nil, fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	zipPath, err := a.openFileDialog(
+	zipPath, err := s.app.openFileDialog(
 		"Выберите архив модуля-скрапера (.zip)",
 		"",
 		fileFilter{DisplayName: "ZIP Archives (*.zip)", Pattern: "*.zip"},
@@ -126,47 +136,47 @@ func (a *App) InstallScraperFromZip() (*scrapers.AddonView, error) {
 	if err != nil || zipPath == "" {
 		return nil, err
 	}
-	return a.scraperManager.InstallFromZip(zipPath)
+	return s.app.scraperManager.InstallFromZip(zipPath)
 }
 
 // InstallScraperFromFolder opens a directory dialog to link a local addon folder containing manifest.json.
-func (a *App) InstallScraperFromFolder() (*scrapers.AddonView, error) {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) InstallScraperFromFolder() (*scrapers.AddonView, error) {
+	if s.app.scraperManager == nil {
 		return nil, fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	dirPath, err := a.openDirectoryDialog("Выберите папку модуля-скрапера (с manifest.json)")
+	dirPath, err := s.app.openDirectoryDialog("Выберите папку модуля-скрапера (с manifest.json)")
 	if err != nil || dirPath == "" {
 		return nil, err
 	}
-	return a.scraperManager.InstallFromFolder(dirPath)
+	return s.app.scraperManager.InstallFromFolder(dirPath)
 }
 
 // InstallScraperFromURL downloads and installs a scraper addon .zip archive from an HTTP/HTTPS URL.
-func (a *App) InstallScraperFromURL(zipURL string) (*scrapers.AddonView, error) {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) InstallScraperFromURL(zipURL string) (*scrapers.AddonView, error) {
+	if s.app.scraperManager == nil {
 		return nil, fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.scraperManager.InstallFromURL(a.getSyncBaseContext(), zipURL)
+	return s.app.scraperManager.InstallFromURL(s.app.getSyncBaseContext(), zipURL)
 }
 
 // RemoveScraperAddon removes a scraper addon and optionally deletes its managed catalog sources and games.
-func (a *App) RemoveScraperAddon(addonID string, deleteCatalogData bool) error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) RemoveScraperAddon(addonID string, deleteCatalogData bool) error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	if _, err := a.scraperManager.RemoveAddon(addonID); err != nil {
+	if _, err := s.app.scraperManager.RemoveAddon(addonID); err != nil {
 		return err
 	}
 
-	if deleteCatalogData && a.cfgManager != nil {
+	if deleteCatalogData && s.app.cfgManager != nil {
 		var toRemove []string
-		for _, s := range a.cfgManager.GetSettings().TorrentSources {
+		for _, s := range s.app.cfgManager.GetSettings().TorrentSources {
 			if s.ManagedByAddon == addonID {
 				toRemove = append(toRemove, s.ID)
 			}
 		}
 		for _, srcID := range toRemove {
-			if err := a.RemoveTorrentSource(srcID); err != nil {
+			if err := s.app.RemoveTorrentSource(srcID); err != nil {
 				log.Printf("[Scrapers] Error removing managed source %s for addon %s: %v", srcID, addonID, err)
 			}
 		}
@@ -175,72 +185,73 @@ func (a *App) RemoveScraperAddon(addonID string, deleteCatalogData bool) error {
 }
 
 // SetScraperAddonEnabled toggles an addon's enabled state.
-func (a *App) SetScraperAddonEnabled(addonID string, enabled bool) error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) SetScraperAddonEnabled(addonID string, enabled bool) error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.scraperManager.SetAddonEnabled(addonID, enabled)
+	return s.app.scraperManager.SetAddonEnabled(addonID, enabled)
 }
 
 // UpdateScraperAddonConfig updates schedule, addon-level settings, and source toggles/settings.
-func (a *App) UpdateScraperAddonConfig(req scrapers.ConfigUpdate) error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) UpdateScraperAddonConfig(req scrapers.ConfigUpdate) error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.scraperManager.UpdateConfig(req)
+	return s.app.scraperManager.UpdateConfig(req)
 }
 
 // RunScraperSource starts scraping a single source in the background.
-func (a *App) RunScraperSource(addonID, sourceID, mode string) error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) RunScraperSource(addonID, sourceID, mode string) error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.scraperManager.RunSourceAsync(addonID, sourceID, mode)
+	return s.app.scraperManager.RunSourceAsync(addonID, sourceID, mode)
 }
 
 // RunScraperAddonAll sequentially runs all enabled sources of an addon in the background.
-func (a *App) RunScraperAddonAll(addonID, mode string) error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) RunScraperAddonAll(addonID, mode string) error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.scraperManager.RunAddonAllAsync(addonID, mode)
+	return s.app.scraperManager.RunAddonAllAsync(addonID, mode)
 }
 
 // StopScraperRun stops the currently running scraper subprocess tree.
-func (a *App) StopScraperRun() bool {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) StopScraperRun() bool {
+	if s.app.scraperManager == nil {
 		return false
 	}
-	return a.scraperManager.StopCurrentRun()
+	return s.app.scraperManager.StopCurrentRun()
 }
 
 // GetScraperLogs returns buffered log lines from recent scraper executions.
-func (a *App) GetScraperLogs() []scrapers.LogLine {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) GetScraperLogs() []scrapers.LogLine {
+	if s.app.scraperManager == nil {
 		return []scrapers.LogLine{}
 	}
-	return a.scraperManager.GetLogs()
+	return s.app.scraperManager.GetLogs()
 }
 
 // ClearScraperLogs clears the in-memory scraper log buffer.
-func (a *App) ClearScraperLogs() {
-	if a.scraperManager != nil {
-		a.scraperManager.ClearLogs()
+func (s *ScrapersAPI) ClearScraperLogs() {
+	if s.app.scraperManager != nil {
+		s.app.scraperManager.ClearLogs()
 	}
 }
 
 // GetScraperActiveRun returns the current active scraper run progress snapshot.
-func (a *App) GetScraperActiveRun() scrapers.RunProgressEvent {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) GetScraperActiveRun() scrapers.RunProgressEvent {
+	if s.app.scraperManager == nil {
 		return scrapers.RunProgressEvent{}
 	}
-	return a.scraperManager.GetActiveRun()
+	return s.app.scraperManager.GetActiveRun()
 }
 
 // OpenScrapersFolder opens the managed scrapers directory in the OS file manager.
-func (a *App) OpenScrapersFolder() error {
-	if a.scraperManager == nil {
+func (s *ScrapersAPI) OpenScrapersFolder() error {
+	if s.app.scraperManager == nil {
 		return fmt.Errorf("менеджер модулей не инициализирован")
 	}
-	return a.OpenLocalFolder(a.scraperManager.ScrapersDir())
+	return s.app.OpenLocalFolder(s.app.scraperManager.ScrapersDir())
 }
+

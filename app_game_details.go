@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"bytes"
 	"context"
 	"fmt"
@@ -233,12 +234,12 @@ func (a *App) GetGamePageDetails(gameID int64) (*GamePageDetails, error) {
 							if err == nil && meta != nil {
 								if updatedGame, err := a.db.GetGameByID(gameID); err == nil && updatedGame != nil {
 									a.updateAllCachedGameItems(updatedGame)
-									a.emitEvent("game:enriched", updatedGame)
+									a.emitEvent(appevents.GameEnriched, updatedGame)
 								}
 								// If reviews were populated by FetchAppDetails, notify UI immediately without a second request
 								if meta.TotalReviews > 0 {
 									a.updateCachedReviewSummary(appID, meta.ReviewScoreDesc, meta.ReviewPercent, meta.TotalReviews)
-									a.emitEvent("game:reviews-updated", map[string]interface{}{
+									a.emitEvent(appevents.GameReviewsUpdated, map[string]interface{}{
 										"gameId":          gameID,
 										"steamAppId":      appID,
 										"reviewScoreDesc": meta.ReviewScoreDesc,
@@ -255,7 +256,7 @@ func (a *App) GetGamePageDetails(gameID int64) (*GamePageDetails, error) {
 									_ = a.db.UpdateSteamMetadataTags(appID, tags)
 									if updatedGame, err := a.db.GetGameByID(gameID); err == nil && updatedGame != nil {
 										a.updateAllCachedGameItems(updatedGame)
-										a.emitEvent("game:enriched", updatedGame)
+										a.emitEvent(appevents.GameEnriched, updatedGame)
 									}
 								}
 							}
@@ -264,7 +265,7 @@ func (a *App) GetGamePageDetails(gameID int64) (*GamePageDetails, error) {
 								if tot > 0 {
 									_ = a.db.UpdateSteamReviewSummary(appID, desc, pct, tot, pos)
 									a.updateCachedReviewSummary(appID, desc, pct, tot)
-									a.emitEvent("game:reviews-updated", map[string]interface{}{
+									a.emitEvent(appevents.GameReviewsUpdated, map[string]interface{}{
 										"gameId":          gameID,
 										"steamAppId":      appID,
 										"reviewScoreDesc": desc,

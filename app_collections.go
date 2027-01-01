@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"fmt"
 
 	"gamevault/pkg/collections"
@@ -23,7 +24,7 @@ func (a *App) SetFavoriteStatus(gameID int64, status string) error {
 	err := a.db.SetFavorite(gameID, status)
 	if err == nil {
 		a.updateCachedFavoriteStatus(gameID, status)
-		a.emitEvent("favorites:updated", map[string]interface{}{
+		a.emitEvent(appevents.FavoritesUpdated, map[string]interface{}{
 			"gameId": gameID,
 			"status": status,
 		})
@@ -39,7 +40,7 @@ func (a *App) RemoveFromFavorites(gameID int64) error {
 	err := a.db.RemoveFavorite(gameID)
 	if err == nil {
 		a.updateCachedFavoriteStatus(gameID, "")
-		a.emitEvent("favorites:updated", map[string]interface{}{
+		a.emitEvent(appevents.FavoritesUpdated, map[string]interface{}{
 			"gameId":  gameID,
 			"status":  "",
 			"removed": true,

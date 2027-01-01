@@ -17,7 +17,7 @@
     Check
   } from 'phosphor-svelte';
   import { sound } from '../navigation/audio';
-  import * as AppAPI from '../../../bindings/gamevault/app';
+  import * as ScrapersAPI from '../../../bindings/gamevault/scrapersapi';
   import { EventsOn } from '../wails/runtime';
 
   interface SelectOption {
@@ -147,9 +147,9 @@
   async function loadAll() {
     try {
       const [list, run, buf] = await Promise.all([
-        AppAPI.GetScraperAddons(),
-        AppAPI.GetScraperActiveRun(),
-        AppAPI.GetScraperLogs()
+        ScrapersAPI.GetScraperAddons(),
+        ScrapersAPI.GetScraperActiveRun(),
+        ScrapersAPI.GetScraperLogs()
       ]);
       addons = Array.isArray(list) ? (list as AddonView[]) : [];
       if (run) activeRun = run as RunProgressEvent;
@@ -161,7 +161,7 @@
 
   async function reloadAddonsList() {
     try {
-      const list = await AppAPI.GetScraperAddons();
+      const list = await ScrapersAPI.GetScraperAddons();
       addons = Array.isArray(list) ? (list as AddonView[]) : [];
     } catch (e: any) {
       console.error('[ScraperAddonsManager] Reload failed:', e);
@@ -226,7 +226,7 @@
     sound.playSelect();
     isBusy = true;
     try {
-      const list = await AppAPI.RefreshScraperAddons();
+      const list = await ScrapersAPI.RefreshScraperAddons();
       addons = Array.isArray(list) ? (list as AddonView[]) : [];
       showBanner('info', 'Список модулей обновлён');
     } catch (e: any) {
@@ -239,7 +239,7 @@
   async function handleOpenFolder() {
     sound.playSelect();
     try {
-      await AppAPI.OpenScrapersFolder();
+      await ScrapersAPI.OpenScrapersFolder();
     } catch (e: any) {
       showBanner('error', `Не удалось открыть папку: ${e?.message || e}`, false);
     }
@@ -250,7 +250,7 @@
     isBusy = true;
     banner = null;
     try {
-      const added = await AppAPI.InstallScraperFromFolder();
+      const added = await ScrapersAPI.InstallScraperFromFolder();
       if (added && added.name) {
         showBanner('info', `Модуль "${added.name}" подключён`);
         await reloadAddonsList();
@@ -274,9 +274,9 @@
     try {
       let added: any = null;
       if (req.kind === 'zip') {
-        added = await AppAPI.InstallScraperFromZip();
+        added = await ScrapersAPI.InstallScraperFromZip();
       } else if (req.kind === 'url' && req.url) {
-        added = await AppAPI.InstallScraperFromURL(req.url);
+        added = await ScrapersAPI.InstallScraperFromURL(req.url);
         installUrl = '';
         showUrlForm = false;
       }
@@ -297,7 +297,7 @@
   async function handleToggleAddon(addon: AddonView) {
     sound.playSelect();
     try {
-      await AppAPI.SetScraperAddonEnabled(addon.id, !addon.enabled);
+      await ScrapersAPI.SetScraperAddonEnabled(addon.id, !addon.enabled);
       await reloadAddonsList();
     } catch (e: any) {
       showBanner('error', `Ошибка переключения: ${e?.message || e}`, false);
@@ -308,7 +308,7 @@
     sound.playSelect();
     banner = null;
     try {
-      await AppAPI.RunScraperSource(addonId, sourceId, mode);
+      await ScrapersAPI.RunScraperSource(addonId, sourceId, mode);
     } catch (e: any) {
       showBanner('error', `Не удалось запустить: ${e?.message || e}`, false);
     }
@@ -318,7 +318,7 @@
     sound.playSelect();
     banner = null;
     try {
-      await AppAPI.RunScraperAddonAll(addonId, mode);
+      await ScrapersAPI.RunScraperAddonAll(addonId, mode);
     } catch (e: any) {
       showBanner('error', `Не удалось запустить: ${e?.message || e}`, false);
     }
@@ -327,7 +327,7 @@
   async function handleStopRun() {
     sound.playSelect();
     try {
-      await AppAPI.StopScraperRun();
+      await ScrapersAPI.StopScraperRun();
     } catch (e: any) {
       console.error('[ScraperAddonsManager] Stop error:', e);
     }
@@ -339,7 +339,7 @@
     pendingRemove = null;
     sound.playSelect();
     try {
-      await AppAPI.RemoveScraperAddon(req.addon.id, req.deleteData);
+      await ScrapersAPI.RemoveScraperAddon(req.addon.id, req.deleteData);
       if (expandedAddonId === req.addon.id) expandedAddonId = null;
       showBanner('info', `Модуль "${req.addon.name}" удалён`);
       await reloadAddonsList();
@@ -373,7 +373,7 @@
     sound.playSelect();
     isSavingConfig = true;
     try {
-      await AppAPI.UpdateScraperAddonConfig({
+      await ScrapersAPI.UpdateScraperAddonConfig({
         addonId: addon.id,
         scheduleMode: draftScheduleMode,
         scheduleHours: Math.max(1, Math.min(720, Number(draftScheduleHours) || 6)),
@@ -394,7 +394,7 @@
   async function handleClearLogs() {
     sound.playSelect();
     try {
-      await AppAPI.ClearScraperLogs();
+      await ScrapersAPI.ClearScraperLogs();
       logs = [];
     } catch {}
   }

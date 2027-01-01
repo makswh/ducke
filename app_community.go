@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -19,24 +20,33 @@ import (
 	"gamevault/pkg/signalproto"
 )
 
-func (a *App) requireCommunity() (*community.CommunityService, error) {
-	if a.community == nil {
+// CommunityAPI exposes CommunityAPI RPC methods as a Wails v3 service.
+type CommunityAPI struct {
+	app *App
+}
+
+func NewCommunityAPI(app *App) *CommunityAPI {
+	return &CommunityAPI{app: app}
+}
+
+func (s *CommunityAPI) requireCommunity() (*community.CommunityService, error) {
+	if s.app.community == nil {
 		return nil, errors.New("сервис «Сообщество» не инициализирован")
 	}
-	return a.community, nil
+	return s.app.community, nil
 }
 
 // GetCommunityStatus returns signaling connection status, PeerID, nickname, and unread total.
-func (a *App) GetCommunityStatus() community.CommunityStatus {
-	if a.community == nil {
+func (s *CommunityAPI) GetCommunityStatus() community.CommunityStatus {
+	if s.app.community == nil {
 		return community.CommunityStatus{State: "disconnected"}
 	}
-	return a.community.GetStatus()
+	return s.app.community.GetStatus()
 }
 
 // UpdateCommunityProfile updates nickname and optional local avatar image.
-func (a *App) UpdateCommunityProfile(nickname, avatarPath string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) UpdateCommunityProfile(nickname, avatarPath string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -44,12 +54,12 @@ func (a *App) UpdateCommunityProfile(nickname, avatarPath string) error {
 }
 
 // ExportCommunityKey opens a save dialog and writes an Argon2id+XChaCha20-Poly1305 encrypted .ducke-key backup.
-func (a *App) ExportCommunityKey(passphrase string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ExportCommunityKey(passphrase string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
-	target, err := a.saveFileDialog(
+	target, err := s.app.saveFileDialog(
 		"Экспорт ключа Ducke",
 		"ducke-identity.ducke-key",
 		fileFilter{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
@@ -68,12 +78,12 @@ func (a *App) ExportCommunityKey(passphrase string) (string, error) {
 }
 
 // ImportCommunityKey opens a file dialog, decrypts a .ducke-key backup, and switches the active identity.
-func (a *App) ImportCommunityKey(passphrase string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ImportCommunityKey(passphrase string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
-	src, err := a.openFileDialog(
+	src, err := s.app.openFileDialog(
 		"Импорт ключа Ducke",
 		"",
 		fileFilter{DisplayName: "Ducke Key (*.ducke-key)", Pattern: "*.ducke-key"},
@@ -89,18 +99,18 @@ func (a *App) ImportCommunityKey(passphrase string) (string, error) {
 }
 
 // TestSignalingServer verifies connectivity, Ed25519 auth, and latency of a signaling server URL.
-func (a *App) TestSignalingServer(url string) community.SignalTestResult {
-	if a.community == nil {
+func (s *CommunityAPI) TestSignalingServer(url string) community.SignalTestResult {
+	if s.app.community == nil {
 		return community.SignalTestResult{URL: url, Error: "Сервис не готов"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return community.TestSignalingServer(ctx, a.community.Identity(), strings.TrimSpace(url))
+	return community.TestSignalingServer(ctx, s.app.community.Identity(), strings.TrimSpace(url))
 }
 
 // SelectImageFile opens a native file picker for images (avatars, covers, chat attachments).
-func (a *App) SelectImageFile() (string, error) {
-	return a.openFileDialog(
+func (s *CommunityAPI) SelectImageFile() (string, error) {
+	return s.app.openFileDialog(
 		"Выберите изображение",
 		"",
 		fileFilter{DisplayName: "Images (*.png;*.jpg;*.jpeg;*.webp)", Pattern: "*.png;*.jpg;*.jpeg;*.webp"},
@@ -108,8 +118,8 @@ func (a *App) SelectImageFile() (string, error) {
 }
 
 // GetCommunityRooms returns all joined community rooms.
-func (a *App) GetCommunityRooms() ([]community.RoomSummaryDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetCommunityRooms() ([]community.RoomSummaryDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.RoomSummaryDTO{}, err
 	}
@@ -117,8 +127,8 @@ func (a *App) GetCommunityRooms() ([]community.RoomSummaryDTO, error) {
 }
 
 // CreateCommunityRoom creates a new room owned by this identity.
-func (a *App) CreateCommunityRoom(req community.CreateRoomRequest) (*community.RoomSummaryDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CreateCommunityRoom(req community.CreateRoomRequest) (*community.RoomSummaryDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +136,8 @@ func (a *App) CreateCommunityRoom(req community.CreateRoomRequest) (*community.R
 }
 
 // JoinCommunityRoomByInvite joins a private or public room via ducke://room/... invite link.
-func (a *App) JoinCommunityRoomByInvite(inviteCode string) (*community.RoomSummaryDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) JoinCommunityRoomByInvite(inviteCode string) (*community.RoomSummaryDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -135,8 +145,8 @@ func (a *App) JoinCommunityRoomByInvite(inviteCode string) (*community.RoomSumma
 }
 
 // JoinPublicCommunityRoom joins a public room directly from the signaling directory.
-func (a *App) JoinPublicCommunityRoom(card signalproto.PublicRoomCard, password string) (*community.RoomSummaryDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) JoinPublicCommunityRoom(card signalproto.PublicRoomCard, password string) (*community.RoomSummaryDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -144,8 +154,8 @@ func (a *App) JoinPublicCommunityRoom(card signalproto.PublicRoomCard, password 
 }
 
 // LeaveCommunityRoom leaves and deletes local state for a room (non-owners only).
-func (a *App) LeaveCommunityRoom(roomID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) LeaveCommunityRoom(roomID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -153,8 +163,8 @@ func (a *App) LeaveCommunityRoom(roomID string) error {
 }
 
 // CheckRoomLeaveStatus reports whether the current user can leave, delete, or must transfer ownership first.
-func (a *App) CheckRoomLeaveStatus(roomID string) (*community.RoomLeaveCheckDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CheckRoomLeaveStatus(roomID string) (*community.RoomLeaveCheckDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -162,8 +172,8 @@ func (a *App) CheckRoomLeaveStatus(roomID string) (*community.RoomLeaveCheckDTO,
 }
 
 // OfferRoomOwnership sends a signed two-step ownership transfer offer (owner only).
-func (a *App) OfferRoomOwnership(roomID, targetPeerID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) OfferRoomOwnership(roomID, targetPeerID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -171,8 +181,8 @@ func (a *App) OfferRoomOwnership(roomID, targetPeerID string) error {
 }
 
 // CancelRoomOwnershipOffer revokes a pending ownership transfer offer (owner only).
-func (a *App) CancelRoomOwnershipOffer(roomID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CancelRoomOwnershipOffer(roomID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -180,8 +190,8 @@ func (a *App) CancelRoomOwnershipOffer(roomID string) error {
 }
 
 // AcceptRoomOwnership accepts a pending ownership transfer offer addressed to the current user.
-func (a *App) AcceptRoomOwnership(roomID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) AcceptRoomOwnership(roomID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -189,8 +199,8 @@ func (a *App) AcceptRoomOwnership(roomID string) error {
 }
 
 // DeclineRoomOwnership declines a pending ownership transfer offer addressed to the current user.
-func (a *App) DeclineRoomOwnership(roomID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) DeclineRoomOwnership(roomID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -198,8 +208,8 @@ func (a *App) DeclineRoomOwnership(roomID string) error {
 }
 
 // DeleteEmptyCommunityRoom deletes an empty room (owner only, exact title confirmation required).
-func (a *App) DeleteEmptyCommunityRoom(roomID, confirmTitle string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) DeleteEmptyCommunityRoom(roomID, confirmTitle string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -207,8 +217,8 @@ func (a *App) DeleteEmptyCommunityRoom(roomID, confirmTitle string) error {
 }
 
 // GetRoomInviteLink generates the ducke://room/... invite string for a room.
-func (a *App) GetRoomInviteLink(roomID string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomInviteLink(roomID string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
@@ -216,8 +226,8 @@ func (a *App) GetRoomInviteLink(roomID string) (string, error) {
 }
 
 // UpdateCommunityRoom updates title, description, tags, and public visibility (owner only).
-func (a *App) UpdateCommunityRoom(roomID, title, description string, tags []string, isPublic bool) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) UpdateCommunityRoom(roomID, title, description string, tags []string, isPublic bool) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -225,8 +235,8 @@ func (a *App) UpdateCommunityRoom(roomID, title, description string, tags []stri
 }
 
 // ListPublicCommunityRooms queries the active signaling server's ephemeral public directory.
-func (a *App) ListPublicCommunityRooms(query, tag string) ([]signalproto.PublicRoomCard, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ListPublicCommunityRooms(query, tag string) ([]signalproto.PublicRoomCard, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []signalproto.PublicRoomCard{}, err
 	}
@@ -236,8 +246,8 @@ func (a *App) ListPublicCommunityRooms(query, tag string) ([]signalproto.PublicR
 }
 
 // GetRoomMembers returns online members, roles, and NAT connection types.
-func (a *App) GetRoomMembers(roomID string) ([]community.RoomMemberDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomMembers(roomID string) ([]community.RoomMemberDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.RoomMemberDTO{}, err
 	}
@@ -245,8 +255,8 @@ func (a *App) GetRoomMembers(roomID string) ([]community.RoomMemberDTO, error) {
 }
 
 // SetRoomModerator grants or revokes moderator rights (owner only).
-func (a *App) SetRoomModerator(roomID, peerID string, isMod bool) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SetRoomModerator(roomID, peerID string, isMod bool) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -254,8 +264,8 @@ func (a *App) SetRoomModerator(roomID, peerID string, isMod bool) error {
 }
 
 // BanRoomPeer bans a member and rotates the room's encryption key epoch.
-func (a *App) BanRoomPeer(roomID, peerID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) BanRoomPeer(roomID, peerID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -263,8 +273,8 @@ func (a *App) BanRoomPeer(roomID, peerID string) error {
 }
 
 // UnbanRoomPeer removes a peer from the room's banned list (owner or moderator).
-func (a *App) UnbanRoomPeer(roomID, peerID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) UnbanRoomPeer(roomID, peerID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -272,8 +282,8 @@ func (a *App) UnbanRoomPeer(roomID, peerID string) error {
 }
 
 // RotateCommunityRoomKey generates a new encryption key epoch and distributes it pairwise (owner only).
-func (a *App) RotateCommunityRoomKey(roomID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) RotateCommunityRoomKey(roomID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -281,8 +291,8 @@ func (a *App) RotateCommunityRoomKey(roomID string) error {
 }
 
 // GetRoomBannedPeers returns the room's banned peer list enriched with cached profiles.
-func (a *App) GetRoomBannedPeers(roomID string) ([]community.BannedPeerDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomBannedPeers(roomID string) ([]community.BannedPeerDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.BannedPeerDTO{}, err
 	}
@@ -290,8 +300,8 @@ func (a *App) GetRoomBannedPeers(roomID string) ([]community.BannedPeerDTO, erro
 }
 
 // DeleteRoomMessage deletes a message locally and broadcasts a signed deletion tombstone.
-func (a *App) DeleteRoomMessage(roomID, msgID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) DeleteRoomMessage(roomID, msgID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -299,51 +309,74 @@ func (a *App) DeleteRoomMessage(roomID, msgID string) error {
 }
 
 // GetRoomMessages returns chronological paginated room messages.
-func (a *App) GetRoomMessages(roomID string, beforeTs int64, limit int) ([]database.CommunityMessageRecord, error) {
-	return a.db.GetCommunityMessages(roomID, beforeTs, limit)
+func (s *CommunityAPI) GetRoomMessages(roomID string, beforeTs int64, limit int) ([]database.CommunityMessageRecord, error) {
+	return s.app.db.GetCommunityMessages(roomID, beforeTs, limit)
 }
 
 // SendRoomMessage sends an E2EE text message to a room.
-func (a *App) SendRoomMessage(roomID, body, replyToMsgID string) (database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SendRoomMessage(roomID, body, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
 	return c.SendRoomMessage(roomID, "text", body, replyToMsgID, "")
 }
 
-// SendRoomImage sends an E2EE image attachment (≤ 4 MiB) to a room.
-func (a *App) SendRoomImage(roomID, imagePath, caption string) (database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+// SendRoomImage sends an E2EE image attachment (≤ 10 MiB) to a room.
+func (s *CommunityAPI) SendRoomImage(roomID, imagePath, caption string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
 	return c.SendRoomImage(roomID, imagePath, caption)
 }
 
+// InspectChatImageFile validates a local image file and returns a bounded data URL preview for staging.
+func (s *CommunityAPI) InspectChatImageFile(filePath string) (*community.ChatImagePreviewDTO, error) {
+	return community.InspectChatImageFile(filePath)
+}
+
+// SendRoomImageWithReply sends an E2EE image attachment to a room with an optional reply target.
+func (s *CommunityAPI) SendRoomImageWithReply(roomID, imagePath, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	return c.SendRoomImageWithReply(roomID, imagePath, caption, replyToMsgID)
+}
+
+// SendRoomImageDataURL sends an E2EE image from a validated base64 data URL (e.g. clipboard paste) to a room.
+func (s *CommunityAPI) SendRoomImageDataURL(roomID, dataURL, fileName, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
+	if err != nil {
+		return database.CommunityMessageRecord{}, err
+	}
+	return c.SendRoomImageDataURL(roomID, dataURL, fileName, caption, replyToMsgID)
+}
+
 // MarkRoomRead clears unread message counters for a room.
-func (a *App) MarkRoomRead(roomID string) error {
-	err := a.db.UpdateCommunityRoomUnread(roomID, 0, time.Now().Unix())
-	if err == nil && a.community != nil {
-		a.emitEvent("community:state", a.community.GetStatus())
+func (s *CommunityAPI) MarkRoomRead(roomID string) error {
+	err := s.app.db.UpdateCommunityRoomUnread(roomID, 0, time.Now().Unix())
+	if err == nil && s.app.community != nil {
+		s.app.emitEvent(appevents.CommunityState, s.app.community.GetStatus())
 	}
 	return err
 }
 
 // GetDMConversations returns all DM conversation threads.
-func (a *App) GetDMConversations() ([]database.CommunityDMConversation, error) {
-	return a.db.GetCommunityDMConversations()
+func (s *CommunityAPI) GetDMConversations() ([]database.CommunityDMConversation, error) {
+	return s.app.db.GetCommunityDMConversations()
 }
 
 // GetDMMessages returns chronological paginated direct messages with peerID.
-func (a *App) GetDMMessages(peerID string, beforeTs int64, limit int) ([]database.CommunityDMRecord, error) {
-	_ = a.db.MarkDMRead(peerID)
-	return a.db.GetCommunityDMs(peerID, beforeTs, limit)
+func (s *CommunityAPI) GetDMMessages(peerID string, beforeTs int64, limit int) ([]database.CommunityDMRecord, error) {
+	_ = s.app.db.MarkDMRead(peerID)
+	return s.app.db.GetCommunityDMs(peerID, beforeTs, limit)
 }
 
 // SendDirectMessage sends an E2EE direct message (queued in outbox if peer is offline).
-func (a *App) SendDirectMessage(peerID, body, replyToMsgID string) (database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SendDirectMessage(peerID, body, replyToMsgID string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
@@ -351,23 +384,41 @@ func (a *App) SendDirectMessage(peerID, body, replyToMsgID string) (database.Com
 }
 
 // SendDirectImage sends an E2EE image attachment in a DM.
-func (a *App) SendDirectImage(peerID, imagePath, caption string) (database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SendDirectImage(peerID, imagePath, caption string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
 	return c.SendDirectImage(peerID, imagePath, caption)
 }
 
+// SendDirectImageWithReply sends an E2EE image attachment in a DM with an optional reply target.
+func (s *CommunityAPI) SendDirectImageWithReply(peerID, imagePath, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	return c.SendDirectImageWithReply(peerID, imagePath, caption, replyToMsgID)
+}
+
+// SendDirectImageDataURL sends an E2EE image from a validated base64 data URL (e.g. clipboard paste) in a DM.
+func (s *CommunityAPI) SendDirectImageDataURL(peerID, dataURL, fileName, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
+	if err != nil {
+		return database.CommunityDMRecord{}, err
+	}
+	return c.SendDirectImageDataURL(peerID, dataURL, fileName, caption, replyToMsgID)
+}
+
 // GetCommunityMediaDataURL fetches a cached (or peer-supplied) E2EE media blob as a validated image data URL.
-func (a *App) GetCommunityMediaDataURL(hash string) (string, error) {
-	return a.GetCommunityMediaDataURLScoped(hash, "", "")
+func (s *CommunityAPI) GetCommunityMediaDataURL(hash string) (string, error) {
+	return s.GetCommunityMediaDataURLScoped(hash, "", "")
 }
 
 // GetCommunityMediaDataURLScoped fetches an image strictly from peers authorized for the given scope
 // ("dm" -> only targetID, "room" -> only room members) and enforces safe raster MIME validation.
-func (a *App) GetCommunityMediaDataURLScoped(hash, scope, targetID string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetCommunityMediaDataURLScoped(hash, scope, targetID string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
@@ -383,8 +434,8 @@ func (a *App) GetCommunityMediaDataURLScoped(hash, scope, targetID string) (stri
 }
 
 // SelectChatFile opens a native file picker for sending any file directly in a chat or DM.
-func (a *App) SelectChatFile() (string, error) {
-	return a.openFileDialog(
+func (s *CommunityAPI) SelectChatFile() (string, error) {
+	return s.app.openFileDialog(
 		"Выберите файл для отправки",
 		"",
 		fileFilter{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
@@ -392,8 +443,8 @@ func (a *App) SelectChatFile() (string, error) {
 }
 
 // InspectChatFile runs filename sanitization, extension risk classification, and magic-byte anti-spoofing checks.
-func (a *App) InspectChatFile(filePath string) (community.FileInspection, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) InspectChatFile(filePath string) (community.FileInspection, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return community.FileInspection{}, err
 	}
@@ -401,12 +452,12 @@ func (a *App) InspectChatFile(filePath string) (community.FileInspection, error)
 }
 
 // SendRoomFile validates, indexes, seeds directly from disk, and broadcasts a file message to a room.
-func (a *App) SendRoomFile(roomID, filePath, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SendRoomFile(roomID, filePath, caption, replyToMsgID string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
-	baseCtx := a.ctx
+	baseCtx := s.app.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -414,12 +465,12 @@ func (a *App) SendRoomFile(roomID, filePath, caption, replyToMsgID string) (data
 }
 
 // SendDirectFile validates, indexes, seeds strictly for peerID, and sends a file message in a DM.
-func (a *App) SendDirectFile(peerID, filePath, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SendDirectFile(peerID, filePath, caption, replyToMsgID string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
-	baseCtx := a.ctx
+	baseCtx := s.app.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -427,8 +478,8 @@ func (a *App) SendDirectFile(peerID, filePath, caption, replyToMsgID string) (da
 }
 
 // GetChatFileStatuses returns local existence, independent risk classification, and online seeder counts.
-func (a *App) GetChatFileStatuses(fileIDs []string) (map[string]community.ChatFileStatusDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetChatFileStatuses(fileIDs []string) (map[string]community.ChatFileStatusDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return map[string]community.ChatFileStatusDTO{}, err
 	}
@@ -437,12 +488,12 @@ func (a *App) GetChatFileStatuses(fileIDs []string) (map[string]community.ChatFi
 
 // StartChatFileDownload validates file safety, prompts "Save As..." with a sanitized filename,
 // and enqueues a P2P Swarm download integrated with the unified Downloads manager.
-func (a *App) StartChatFileDownload(fileID string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) StartChatFileDownload(fileID string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
-	if a.downloader == nil {
+	if s.app.downloader == nil {
 		return "", errors.New("менеджер загрузок не инициализирован")
 	}
 	rec, err := c.EnsureChatFileRecord(fileID)
@@ -453,11 +504,11 @@ func (a *App) StartChatFileDownload(fileID string) (string, error) {
 	if risk == community.FileRiskBlocked {
 		return "", errors.New(reason)
 	}
-	target, err := a.saveFileDialog("Сохранить файл", safeName)
+	target, err := s.app.saveFileDialog("Сохранить файл", safeName)
 	if err != nil || target == "" {
 		return "", err
 	}
-	return a.downloader.StartP2PChatFileDownload(downloader.P2PChatFileDownloadRequest{
+	return s.app.downloader.StartP2PChatFileDownload(downloader.P2PChatFileDownloadRequest{
 		FileID:       rec.FileID,
 		RoomID:       rec.RoomID,
 		ManifestHash: rec.ManifestHash,
@@ -468,7 +519,7 @@ func (a *App) StartChatFileDownload(fileID string) (string, error) {
 }
 
 // RevealChatFileInFolder highlights a saved chat file in the OS file manager without executing it.
-func (a *App) RevealChatFileInFolder(filePath string) error {
+func (s *CommunityAPI) RevealChatFileInFolder(filePath string) error {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	if clean == "" {
 		return errors.New("путь к файлу пуст")
@@ -491,8 +542,8 @@ func (a *App) RevealChatFileInFolder(filePath string) error {
 }
 
 // GetRoomShares returns all shared game folders in a room.
-func (a *App) GetRoomShares(roomID string) ([]community.ShareDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomShares(roomID string) ([]community.ShareDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.ShareDTO{}, err
 	}
@@ -500,12 +551,12 @@ func (a *App) GetRoomShares(roomID string) ([]community.ShareDTO, error) {
 }
 
 // CreateSharedFolder indexes a local directory with BLAKE3 and publishes it to the room.
-func (a *App) CreateSharedFolder(req community.CreateShareRequest) (*community.ShareDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CreateSharedFolder(req community.CreateShareRequest) (*community.ShareDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
-	baseCtx := a.ctx
+	baseCtx := s.app.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -513,8 +564,8 @@ func (a *App) CreateSharedFolder(req community.CreateShareRequest) (*community.S
 }
 
 // StartSharedFolderIndex launches folder BLAKE3 hashing in the background and returns the task descriptor immediately.
-func (a *App) StartSharedFolderIndex(req community.CreateShareRequest) (community.IndexTaskDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) StartSharedFolderIndex(req community.CreateShareRequest) (community.IndexTaskDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return community.IndexTaskDTO{}, err
 	}
@@ -522,16 +573,16 @@ func (a *App) StartSharedFolderIndex(req community.CreateShareRequest) (communit
 }
 
 // GetCommunityIndexTasks lists active and recent folder-hashing tasks for a room.
-func (a *App) GetCommunityIndexTasks(roomID string) []community.IndexTaskDTO {
-	if a.community == nil {
+func (s *CommunityAPI) GetCommunityIndexTasks(roomID string) []community.IndexTaskDTO {
+	if s.app.community == nil {
 		return []community.IndexTaskDTO{}
 	}
-	return a.community.GetIndexTasks(roomID)
+	return s.app.community.GetIndexTasks(roomID)
 }
 
 // CancelCommunityIndexTask cancels an active folder-hashing task.
-func (a *App) CancelCommunityIndexTask(taskID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CancelCommunityIndexTask(taskID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -539,30 +590,30 @@ func (a *App) CancelCommunityIndexTask(taskID string) error {
 }
 
 // ClearCommunityIndexTasks clears finished, cancelled, and failed hashing tasks for a room.
-func (a *App) ClearCommunityIndexTasks(roomID string) {
-	if a.community != nil {
-		a.community.ClearFinishedIndexTasks(roomID)
+func (s *CommunityAPI) ClearCommunityIndexTasks(roomID string) {
+	if s.app.community != nil {
+		s.app.community.ClearFinishedIndexTasks(roomID)
 	}
 }
 
 // GetRoomUploadActivity lists peers currently downloading (or recently downloaded) locally seeded shares in a room.
-func (a *App) GetRoomUploadActivity(roomID string) []community.UploadSessionDTO {
-	if a.community == nil {
+func (s *CommunityAPI) GetRoomUploadActivity(roomID string) []community.UploadSessionDTO {
+	if s.app.community == nil {
 		return []community.UploadSessionDTO{}
 	}
-	return a.community.GetRoomUploads(roomID)
+	return s.app.community.GetRoomUploads(roomID)
 }
 
 // ClearRoomUploadActivity removes inactive outgoing upload entries for a room.
-func (a *App) ClearRoomUploadActivity(roomID string) {
-	if a.community != nil {
-		a.community.ClearInactiveUploads(roomID)
+func (s *CommunityAPI) ClearRoomUploadActivity(roomID string) {
+	if s.app.community != nil {
+		s.app.community.ClearInactiveUploads(roomID)
 	}
 }
 
 // UpdateSharedFolder edits metadata of an owned shared folder.
-func (a *App) UpdateSharedFolder(req community.UpdateShareRequest) (*community.ShareDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) UpdateSharedFolder(req community.UpdateShareRequest) (*community.ShareDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -570,36 +621,36 @@ func (a *App) UpdateSharedFolder(req community.UpdateShareRequest) (*community.S
 }
 
 // DeleteSharedFolder removes a shared folder entry locally (and broadcasts signed deletion to the room if owner/moderator).
-func (a *App) DeleteSharedFolder(roomID, shareID string) error {
-	if a.community != nil {
-		return a.community.DeleteSharedFolder(roomID, shareID)
+func (s *CommunityAPI) DeleteSharedFolder(roomID, shareID string) error {
+	if s.app.community != nil {
+		return s.app.community.DeleteSharedFolder(roomID, shareID)
 	}
-	err := a.db.DeleteCommunityShare(shareID)
+	err := s.app.db.DeleteCommunityShare(shareID)
 	if err == nil {
-		a.emitEvent("community:shares:updated", roomID)
+		s.app.emitEvent(appevents.CommunitySharesUpdated, roomID)
 	}
 	return err
 }
 
 // ToggleShareSeeding enables or disables seeding for a locally available shared folder.
-func (a *App) ToggleShareSeeding(shareID string, enabled bool) error {
-	if a.community != nil {
-		return a.community.SetShareSeeding(shareID, enabled)
+func (s *CommunityAPI) ToggleShareSeeding(shareID string, enabled bool) error {
+	if s.app.community != nil {
+		return s.app.community.SetShareSeeding(shareID, enabled)
 	}
-	rec, err := a.db.GetCommunityShare(shareID)
+	rec, err := s.app.db.GetCommunityShare(shareID)
 	if err != nil || rec == nil {
 		return errors.New("раздача не найдена")
 	}
-	if err := a.db.SetShareSeeding(shareID, enabled, ""); err != nil {
+	if err := s.app.db.SetShareSeeding(shareID, enabled, ""); err != nil {
 		return err
 	}
-	a.emitEvent("community:shares:updated", rec.RoomID)
+	s.app.emitEvent(appevents.CommunitySharesUpdated, rec.RoomID)
 	return nil
 }
 
 // FetchShareManifestDetails fetches the verified full file list from online seeders.
-func (a *App) FetchShareManifestDetails(roomID, shareID string) (*community.SharedFolderManifest, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) FetchShareManifestDetails(roomID, shareID string) (*community.SharedFolderManifest, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -609,12 +660,12 @@ func (a *App) FetchShareManifestDetails(roomID, shareID string) (*community.Shar
 }
 
 // StartCommunityVideoStream starts or reuses a progressive P2P download and returns a loopback HTTP Range stream URL.
-func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*community.StreamSessionDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) StartCommunityVideoStream(roomID, shareID, relPath string) (*community.StreamSessionDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
-	rec, err := a.db.GetCommunityShare(shareID)
+	rec, err := s.app.db.GetCommunityShare(shareID)
 	if err != nil || rec == nil || rec.RoomID != roomID {
 		return nil, errors.New("раздача не найдена")
 	}
@@ -640,8 +691,8 @@ func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*commu
 	if !localReady {
 		existingJob := c.TransferEngine().ActiveJob(rec.ManifestHash)
 		hasDiskJob := existingJob != nil && !existingJob.IsStreamOnly()
-		if hasDiskJob && a.cfgManager != nil {
-			dlRoot := a.cfgManager.GetSettings().DownloadPath
+		if hasDiskJob && s.app.cfgManager != nil {
+			dlRoot := s.app.cfgManager.GetSettings().DownloadPath
 			if dlRoot != "" {
 				fallbackLocalDir = filepath.Join(dlRoot, downloader.SanitizeFilename(rec.Title))
 			}
@@ -651,31 +702,31 @@ func (a *App) StartCommunityVideoStream(roomID, shareID, relPath string) (*commu
 }
 
 // StopCommunityVideoStream closes a loopback HTTP streaming session without interrupting the background download.
-func (a *App) StopCommunityVideoStream(token string) {
-	if a.community != nil {
-		a.community.StopVideoStream(token)
+func (s *CommunityAPI) StopCommunityVideoStream(token string) {
+	if s.app.community != nil {
+		s.app.community.StopVideoStream(token)
 	}
 }
 
 // GetExternalVideoPlayers returns installed external video players (plus any user-configured path) and the OS default handler.
-func (a *App) GetExternalVideoPlayers() []community.ExternalPlayerDTO {
+func (s *CommunityAPI) GetExternalVideoPlayers() []community.ExternalPlayerDTO {
 	customPath := ""
-	if a.cfgManager != nil {
-		customPath = a.cfgManager.GetSettings().Community.CustomVideoPlayerPath
+	if s.app.cfgManager != nil {
+		customPath = s.app.cfgManager.GetSettings().Community.CustomVideoPlayerPath
 	}
 	return community.DetectExternalVideoPlayersWithCustom(customPath)
 }
 
 // SelectExternalVideoPlayer opens a native file picker to choose a custom external video player executable.
-func (a *App) SelectExternalVideoPlayer() (string, error) {
+func (s *CommunityAPI) SelectExternalVideoPlayer() (string, error) {
 	if runtime.GOOS == "windows" {
-		return a.openFileDialog(
+		return s.app.openFileDialog(
 			"Выберите видеоплеер",
 			"",
 			fileFilter{DisplayName: "Исполняемые файлы (*.exe)", Pattern: "*.exe"},
 		)
 	}
-	return a.openFileDialog(
+	return s.app.openFileDialog(
 		"Выберите видеоплеер",
 		"",
 		fileFilter{DisplayName: "Все файлы (*)", Pattern: "*"},
@@ -683,28 +734,28 @@ func (a *App) SelectExternalVideoPlayer() (string, error) {
 }
 
 // OpenStreamInExternalPlayer launches a local loopback stream URL in the selected external video player.
-func (a *App) OpenStreamInExternalPlayer(playerID, streamURL, title string) error {
+func (s *CommunityAPI) OpenStreamInExternalPlayer(playerID, streamURL, title string) error {
 	customPath := ""
-	if a.cfgManager != nil {
-		customPath = a.cfgManager.GetSettings().Community.CustomVideoPlayerPath
+	if s.app.cfgManager != nil {
+		customPath = s.app.cfgManager.GetSettings().Community.CustomVideoPlayerPath
 	}
 	return community.OpenInExternalPlayerWithCustom(playerID, streamURL, title, customPath)
 }
 
 // StartCommunityShareDownload enqueues a community shared folder inside DownloadManager.
-func (a *App) StartCommunityShareDownload(roomID, shareID, destPath string) (string, error) {
-	return a.StartCommunityShareDownloadSelected(roomID, shareID, destPath, nil)
+func (s *CommunityAPI) StartCommunityShareDownload(roomID, shareID, destPath string) (string, error) {
+	return s.StartCommunityShareDownloadSelected(roomID, shareID, destPath, nil)
 }
 
 // StartCommunityShareDownloadSelected enqueues a full or selective community shared-folder download inside DownloadManager.
-func (a *App) StartCommunityShareDownloadSelected(roomID, shareID, destPath string, selectedFiles []string) (string, error) {
-	rec, err := a.db.GetCommunityShare(shareID)
+func (s *CommunityAPI) StartCommunityShareDownloadSelected(roomID, shareID, destPath string, selectedFiles []string) (string, error) {
+	rec, err := s.app.db.GetCommunityShare(shareID)
 	if err != nil || rec == nil || rec.RoomID != roomID {
 		return "", errors.New("раздача не найдена")
 	}
 	cover := ""
 	if rec.SteamAppID > 0 {
-		if meta, err := a.db.GetSteamMetadataFromCache(rec.SteamAppID); err == nil && meta != nil {
+		if meta, err := s.app.db.GetSteamMetadataFromCache(rec.SteamAppID); err == nil && meta != nil {
 			cover = meta.HeaderImage
 			if cover == "" {
 				cover = meta.CapsuleImage
@@ -714,7 +765,7 @@ func (a *App) StartCommunityShareDownloadSelected(roomID, shareID, destPath stri
 	var manifest community.SharedFolderManifest
 	_ = json.Unmarshal([]byte(rec.ManifestJSON), &manifest)
 	contentCategory := community.InferShareCategory(manifest.Category, rec.SteamAppID, rec.Tags, manifest.Files)
-	return a.downloader.StartP2PDownload(downloader.P2PDownloadRequest{
+	return s.app.downloader.StartP2PDownload(downloader.P2PDownloadRequest{
 		RoomID:          roomID,
 		ShareID:         shareID,
 		ManifestHash:    rec.ManifestHash,
@@ -729,8 +780,8 @@ func (a *App) StartCommunityShareDownloadSelected(roomID, shareID, destPath stri
 }
 
 // CheckCommunityShareChanges checks whether an owned share's local folder has added, removed, or resized files.
-func (a *App) CheckCommunityShareChanges(shareID string) (*community.ShareFolderDiffDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CheckCommunityShareChanges(shareID string) (*community.ShareFolderDiffDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return nil, err
 	}
@@ -738,8 +789,8 @@ func (a *App) CheckCommunityShareChanges(shareID string) (*community.ShareFolder
 }
 
 // ReindexSharedFolder starts a background re-indexing job for an owned share while preserving its ShareID and metadata.
-func (a *App) ReindexSharedFolder(roomID, shareID string, postInChat bool) (community.IndexTaskDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ReindexSharedFolder(roomID, shareID string, postInChat bool) (community.IndexTaskDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return community.IndexTaskDTO{}, err
 	}
@@ -747,8 +798,8 @@ func (a *App) ReindexSharedFolder(roomID, shareID string, postInChat bool) (comm
 }
 
 // ReconnectCommunityPeer triggers a fresh WebRTC handshake/ICE negotiation with peerID.
-func (a *App) ReconnectCommunityPeer(peerID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ReconnectCommunityPeer(peerID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -756,8 +807,8 @@ func (a *App) ReconnectCommunityPeer(peerID string) error {
 }
 
 // ReconnectRelayedRoomPeers restarts P2P links for all peers currently routed via TURN relay in roomID.
-func (a *App) ReconnectRelayedRoomPeers(roomID string) (int, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) ReconnectRelayedRoomPeers(roomID string) (int, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return 0, err
 	}
@@ -765,16 +816,16 @@ func (a *App) ReconnectRelayedRoomPeers(roomID string) (int, error) {
 }
 
 // GetCommunityNetworkDiagnostics reports VPN/TUN adapter hints and direct vs relayed peer counts.
-func (a *App) GetCommunityNetworkDiagnostics() community.NetworkDiagnosticsDTO {
-	if a.community == nil {
+func (s *CommunityAPI) GetCommunityNetworkDiagnostics() community.NetworkDiagnosticsDTO {
+	if s.app.community == nil {
 		return community.NetworkDiagnosticsDTO{VPNAdapters: []string{}}
 	}
-	return a.community.DiagnoseNetwork()
+	return s.app.community.DiagnoseNetwork()
 }
 
 // SetRoomNotifyMode updates the per-room notification preference ("default" | "all" | "mentions" | "muted").
-func (a *App) SetRoomNotifyMode(roomID, mode string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SetRoomNotifyMode(roomID, mode string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -782,8 +833,8 @@ func (a *App) SetRoomNotifyMode(roomID, mode string) error {
 }
 
 // SearchRoomMessages performs Cyrillic-safe keyword search inside a room's chat history.
-func (a *App) SearchRoomMessages(roomID, query string, limit int) ([]database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SearchRoomMessages(roomID, query string, limit int) ([]database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityMessageRecord{}, err
 	}
@@ -791,8 +842,8 @@ func (a *App) SearchRoomMessages(roomID, query string, limit int) ([]database.Co
 }
 
 // SearchDMMessages performs Cyrillic-safe keyword search inside a DM thread.
-func (a *App) SearchDMMessages(peerID, query string, limit int) ([]database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SearchDMMessages(peerID, query string, limit int) ([]database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityDMRecord{}, err
 	}
@@ -800,8 +851,8 @@ func (a *App) SearchDMMessages(peerID, query string, limit int) ([]database.Comm
 }
 
 // GetRoomMessagesAround returns a chronological slice of room messages centered around targetTs.
-func (a *App) GetRoomMessagesAround(roomID string, targetTs int64) ([]database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomMessagesAround(roomID string, targetTs int64) ([]database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityMessageRecord{}, err
 	}
@@ -809,8 +860,8 @@ func (a *App) GetRoomMessagesAround(roomID string, targetTs int64) ([]database.C
 }
 
 // GetDMMessagesAround returns a chronological slice of DM messages centered around targetTs.
-func (a *App) GetDMMessagesAround(peerID string, targetTs int64) ([]database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetDMMessagesAround(peerID string, targetTs int64) ([]database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityDMRecord{}, err
 	}
@@ -818,8 +869,8 @@ func (a *App) GetDMMessagesAround(peerID string, targetTs int64) ([]database.Com
 }
 
 // GetRoomChatMedia returns image/file attachments shared inside a room chat.
-func (a *App) GetRoomChatMedia(roomID, kind string, limit int) ([]database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomChatMedia(roomID, kind string, limit int) ([]database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityMessageRecord{}, err
 	}
@@ -827,8 +878,8 @@ func (a *App) GetRoomChatMedia(roomID, kind string, limit int) ([]database.Commu
 }
 
 // GetDMChatMedia returns image/file attachments shared inside a DM thread.
-func (a *App) GetDMChatMedia(peerID, kind string, limit int) ([]database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetDMChatMedia(peerID, kind string, limit int) ([]database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []database.CommunityDMRecord{}, err
 	}
@@ -836,8 +887,8 @@ func (a *App) GetDMChatMedia(peerID, kind string, limit int) ([]database.Communi
 }
 
 // EditRoomMessage edits an own room message and broadcasts an encrypted edit envelope.
-func (a *App) EditRoomMessage(roomID, msgID, newBody string) (database.CommunityMessageRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) EditRoomMessage(roomID, msgID, newBody string) (database.CommunityMessageRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
@@ -845,8 +896,8 @@ func (a *App) EditRoomMessage(roomID, msgID, newBody string) (database.Community
 }
 
 // EditDirectMessage edits an outgoing DM message and notifies the peer if online.
-func (a *App) EditDirectMessage(peerID, msgID, newBody string) (database.CommunityDMRecord, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) EditDirectMessage(peerID, msgID, newBody string) (database.CommunityDMRecord, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
@@ -854,8 +905,8 @@ func (a *App) EditDirectMessage(peerID, msgID, newBody string) (database.Communi
 }
 
 // SetRoomMessagePinned pins or unpins a room message (owner/moderator only).
-func (a *App) SetRoomMessagePinned(roomID, msgID string, pinned bool) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SetRoomMessagePinned(roomID, msgID string, pinned bool) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -863,8 +914,8 @@ func (a *App) SetRoomMessagePinned(roomID, msgID string, pinned bool) error {
 }
 
 // GetRoomPinnedMessages returns active pinned messages for a room.
-func (a *App) GetRoomPinnedMessages(roomID string) ([]community.PinnedMessageDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetRoomPinnedMessages(roomID string) ([]community.PinnedMessageDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.PinnedMessageDTO{}, err
 	}
@@ -872,8 +923,8 @@ func (a *App) GetRoomPinnedMessages(roomID string) ([]community.PinnedMessageDTO
 }
 
 // SetCommunityPeerBlocked blocks or unblocks a peer locally for direct messages.
-func (a *App) SetCommunityPeerBlocked(peerID string, blocked bool) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) SetCommunityPeerBlocked(peerID string, blocked bool) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -881,8 +932,8 @@ func (a *App) SetCommunityPeerBlocked(peerID string, blocked bool) error {
 }
 
 // GetBlockedCommunityPeers returns locally blocked peers.
-func (a *App) GetBlockedCommunityPeers() ([]community.BannedPeerDTO, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) GetBlockedCommunityPeers() ([]community.BannedPeerDTO, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return []community.BannedPeerDTO{}, err
 	}
@@ -890,8 +941,8 @@ func (a *App) GetBlockedCommunityPeers() ([]community.BannedPeerDTO, error) {
 }
 
 // DeleteDMConversation deletes local DM history with peerID and stops seeding DM-scoped files.
-func (a *App) DeleteDMConversation(peerID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) DeleteDMConversation(peerID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -899,13 +950,13 @@ func (a *App) DeleteDMConversation(peerID string) error {
 }
 
 // InspectShareFolder inspects a local folder to suggest category, title, cover, and metadata hints.
-func (a *App) InspectShareFolder(localPath string) (*community.FolderInspectionDTO, error) {
+func (s *CommunityAPI) InspectShareFolder(localPath string) (*community.FolderInspectionDTO, error) {
 	return community.InspectShareFolder(localPath)
 }
 
 // PostShareToChat publishes an existing catalog share card into its room chat.
-func (a *App) PostShareToChat(roomID, shareID string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) PostShareToChat(roomID, shareID string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
@@ -913,14 +964,14 @@ func (a *App) PostShareToChat(roomID, shareID string) error {
 }
 
 // SearchMediaForShare searches online metadata & covers by share category (Steam for games, iTunes/TVMaze for video, iTunes for music, OpenLibrary for books).
-func (a *App) SearchMediaForShare(category, query string) ([]community.MediaSearchResult, error) {
+func (s *CommunityAPI) SearchMediaForShare(category, query string) ([]community.MediaSearchResult, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return []community.MediaSearchResult{}, nil
 	}
 	cat := community.NormalizeShareCategory(category)
 	if cat == community.ShareCategoryGame || cat == "" {
-		steamItems, err := a.SearchSteamForShare(q)
+		steamItems, err := s.SearchSteamForShare(q)
 		if err != nil {
 			return []community.MediaSearchResult{}, err
 		}
@@ -939,7 +990,7 @@ func (a *App) SearchMediaForShare(category, query string) ([]community.MediaSear
 		}
 		return out, nil
 	}
-	baseCtx := a.ctx
+	baseCtx := s.app.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -947,11 +998,11 @@ func (a *App) SearchMediaForShare(category, query string) ([]community.MediaSear
 }
 
 // SearchSteamForShare searches Steam Store games for linking a shared folder's metadata.
-func (a *App) SearchSteamForShare(query string) ([]map[string]any, error) {
-	if a.steamService == nil || strings.TrimSpace(query) == "" {
+func (s *CommunityAPI) SearchSteamForShare(query string) ([]map[string]any, error) {
+	if s.app.steamService == nil || strings.TrimSpace(query) == "" {
 		return []map[string]any{}, nil
 	}
-	cands, err := a.steamService.SearchSteamCandidatesWithPriority(strings.TrimSpace(query), true)
+	cands, err := s.app.steamService.SearchSteamCandidatesWithPriority(strings.TrimSpace(query), true)
 	if err != nil || len(cands) == 0 {
 		return []map[string]any{}, nil
 	}
@@ -984,3 +1035,4 @@ func strconvI(v int) string {
 	}
 	return string(buf[i:])
 }
+

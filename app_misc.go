@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"context"
 	"fmt"
 	"log"
@@ -50,10 +51,10 @@ func (a *App) StartUpdateDownload() error {
 		}()
 		ctx := context.Background()
 		_, err := a.updater.DownloadUpdate(ctx, func(p updater.UpdateProgress) {
-			a.emitEvent("update:progress", p)
+			a.emitEvent(appevents.UpdateProgress, p)
 		})
 		if err != nil {
-			a.emitEvent("update:error", err.Error())
+			a.emitEvent(appevents.UpdateError, err.Error())
 		}
 	}()
 	return nil
@@ -76,7 +77,7 @@ func (a *App) StartAutoUpdate() error {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("[Updater] Recovered from panic in auto-update goroutine: %v", r)
-				a.emitEvent("update:error", fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
+				a.emitEvent(appevents.UpdateError, fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
 			}
 		}()
 
@@ -86,26 +87,26 @@ func (a *App) StartAutoUpdate() error {
 			info, err := a.updater.CheckForUpdates(checkCtx)
 			cancel()
 			if err != nil {
-				a.emitEvent("update:error", err.Error())
+				a.emitEvent(appevents.UpdateError, err.Error())
 				return
 			}
 			if info == nil || !info.HasUpdate || info.DownloadURL == "" {
-				a.emitEvent("update:error", "Обновление для этой ОС недоступно для скачивания")
+				a.emitEvent(appevents.UpdateError, "Обновление для этой ОС недоступно для скачивания")
 				return
 			}
 		}
 
 		_, err := a.updater.DownloadUpdate(context.Background(), func(p updater.UpdateProgress) {
-			a.emitEvent("update:progress", p)
+			a.emitEvent(appevents.UpdateProgress, p)
 		})
 		if err != nil {
-			a.emitEvent("update:error", err.Error())
+			a.emitEvent(appevents.UpdateError, err.Error())
 			return
 		}
 
-		a.emitEvent("update:applying", true)
+		a.emitEvent(appevents.UpdateApplying, true)
 		if err := a.updater.ApplyUpdateAndRestart(); err != nil {
-			a.emitEvent("update:error", err.Error())
+			a.emitEvent(appevents.UpdateError, err.Error())
 		}
 	}()
 	return nil

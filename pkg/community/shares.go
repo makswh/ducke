@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -521,7 +522,7 @@ func (s *CommunityService) StartIndexAndPublishFolder(req CreateShareRequest) (I
 	s.indexMu.Unlock()
 
 	if s.emit != nil {
-		s.emit("community:index:tasks", req.RoomID)
+		s.emit(appevents.CommunityIndexTasks, req.RoomID)
 	}
 
 	go func() {
@@ -552,7 +553,7 @@ func (s *CommunityService) StartIndexAndPublishFolder(req CreateShareRequest) (I
 		}
 		s.indexMu.Unlock()
 		if s.emit != nil {
-			s.emit("community:index:tasks", req.RoomID)
+			s.emit(appevents.CommunityIndexTasks, req.RoomID)
 		}
 	}()
 
@@ -603,7 +604,7 @@ func (s *CommunityService) CancelIndexTask(taskID string) error {
 		cancel()
 	}
 	if s.emit != nil {
-		s.emit("community:index:tasks", roomID)
+		s.emit(appevents.CommunityIndexTasks, roomID)
 	}
 	return nil
 }
@@ -618,7 +619,7 @@ func (s *CommunityService) ClearFinishedIndexTasks(roomID string) {
 	}
 	s.indexMu.Unlock()
 	if s.emit != nil {
-		s.emit("community:index:tasks", roomID)
+		s.emit(appevents.CommunityIndexTasks, roomID)
 	}
 }
 
@@ -714,7 +715,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 		}
 		s.indexMu.Unlock()
 		if s.emit != nil {
-			s.emit("community:index:tasks", req.RoomID)
+			s.emit(appevents.CommunityIndexTasks, req.RoomID)
 		}
 	}
 	hashStart := time.Now()
@@ -743,7 +744,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 				s.indexMu.Unlock()
 			}
 			if s.emit != nil {
-				s.emit("community:index:progress", IndexProgressEvent{
+				s.emit(appevents.CommunityIndexProgress, IndexProgressEvent{
 					RoomID:          req.RoomID,
 					LocalPath:       cleanRoot,
 					Title:           title,
@@ -753,7 +754,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 					ProgressPercent: pct,
 				})
 				if taskID != "" {
-					s.emit("community:index:tasks", req.RoomID)
+					s.emit(appevents.CommunityIndexTasks, req.RoomID)
 				}
 			}
 		}
@@ -873,7 +874,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 	}
 
 	if s.emit != nil {
-		s.emit("community:index:progress", IndexProgressEvent{
+		s.emit(appevents.CommunityIndexProgress, IndexProgressEvent{
 			RoomID:          req.RoomID,
 			LocalPath:       cleanRoot,
 			Title:           title,
@@ -882,7 +883,7 @@ func (s *CommunityService) indexAndPublishFolder(ctx context.Context, req Create
 			ProgressPercent: 100,
 			Done:            true,
 		})
-		s.emit("community:shares:updated", req.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, req.RoomID)
 	}
 
 	dto := s.shareRecordToDTO(rec)
@@ -1055,7 +1056,7 @@ func (s *CommunityService) UpdateSharedFolder(req UpdateShareRequest) (*ShareDTO
 		}, "")
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 	dto := s.shareRecordToDTO(*rec)
 	return &dto, nil
@@ -1191,7 +1192,7 @@ func (s *CommunityService) handleShareAnnounce(fromPeerID string, msg CtrlMessag
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", m.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, m.RoomID)
 	}
 }
 
@@ -1210,10 +1211,7 @@ func (s *CommunityService) SetShareSeeding(shareID string, enabled bool) error {
 	if enabled {
 		switch s.checkLocalShareHealth(rec.LocalPath, mPtr) {
 		case shareHealthDriveOffline:
-			s.healthMu.Lock()
-			s.drivePaused[shareID] = true
-			delete(s.missingStrikes, shareID)
-			s.healthMu.Unlock()
+			s.shareHealthState().SetDrivePausedAndResetStrikes(shareID)
 			s.unregisterLocalSeederIfUnused(rec.ManifestHash, shareID)
 			return errors.New("диск с папкой временно недоступен — подключите накопитель")
 		case shareHealthMissing:
@@ -1222,9 +1220,7 @@ func (s *CommunityService) SetShareSeeding(shareID string, enabled bool) error {
 		}
 		s.clearShareHealthState(shareID)
 	} else {
-		s.healthMu.Lock()
-		delete(s.drivePaused, shareID)
-		s.healthMu.Unlock()
+		s.shareHealthState().SetDrivePaused(shareID, false)
 	}
 
 	if err := s.db.SetShareSeeding(shareID, enabled, ""); err != nil {
@@ -1263,7 +1259,7 @@ func (s *CommunityService) SetShareSeeding(shareID string, enabled bool) error {
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 	return nil
 }
@@ -1382,7 +1378,7 @@ func (s *CommunityService) DeleteSharedFolder(roomID, shareID string) error {
 	}
 
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 	return nil
 }
@@ -1417,7 +1413,7 @@ func (s *CommunityService) handleShareDelete(fromPeerID string, msg CtrlMessage)
 		_ = s.db.DeleteCommunityShare(existing.ShareID)
 		s.clearRemoteSeedersIfUnused(existing.ManifestHash)
 		if s.emit != nil {
-			s.emit("community:shares:updated", roomRec.RoomID)
+			s.emit(appevents.CommunitySharesUpdated, roomRec.RoomID)
 		}
 	}
 }
@@ -1480,12 +1476,11 @@ const (
 	manifestMaxGunzipped = 64 * 1024 * 1024
 )
 
-type manifestChunkAssembly struct {
-	chunks     [][]byte
-	received   int
-	totalBytes int
-	compressed bool
-	createdAt  time.Time
+func (s *CommunityService) shareManifestRelay() *manifestRelay {
+	if s.shareManifests == nil {
+		s.shareManifests = newManifestRelay()
+	}
+	return s.shareManifests
 }
 
 func (s *CommunityService) handleFullManifestRequest(fromPeerID string, msg CtrlMessage) {
@@ -1517,23 +1512,13 @@ func (s *CommunityService) handleFullManifestRequest(fromPeerID string, msg Ctrl
 
 	roomID, shareID, manifestHash := rec.RoomID, rec.ShareID, rec.ManifestHash
 	sendKey := fromPeerID + ":" + shareID
-	s.manifestSendMu.Lock()
-	if s.manifestSending == nil {
-		s.manifestSending = make(map[string]time.Time)
-	}
-	if startedAt, active := s.manifestSending[sendKey]; active && time.Since(startedAt) < 20*time.Second {
-		s.manifestSendMu.Unlock()
+	relay := s.shareManifestRelay()
+	if !relay.TryAcquireSend(sendKey, 20*time.Second) {
 		return
 	}
-	s.manifestSending[sendKey] = time.Now()
-	s.manifestSendMu.Unlock()
 
 	go func() {
-		defer func() {
-			s.manifestSendMu.Lock()
-			delete(s.manifestSending, sendKey)
-			s.manifestSendMu.Unlock()
-		}()
+		defer relay.ReleaseSend(sendKey)
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		if _, err := gz.Write(raw); err != nil {
@@ -1603,54 +1588,17 @@ func (s *CommunityService) handleFullManifestChunk(fromPeerID string, msg CtrlMe
 		}
 	}
 	key := fromPeerID + ":" + msg.ShareID + ":" + msg.ManifestHash
-	now := time.Now()
-
-	s.manifestAsmMu.Lock()
-	if s.manifestAsm == nil {
-		s.manifestAsm = make(map[string]*manifestChunkAssembly)
-	}
-	for k, a := range s.manifestAsm {
-		if now.Sub(a.createdAt) > 60*time.Second {
-			delete(s.manifestAsm, k)
-		}
-	}
-	asm := s.manifestAsm[key]
-	if asm == nil || len(asm.chunks) != msg.TotalChunks {
-		asm = &manifestChunkAssembly{
-			chunks:     make([][]byte, msg.TotalChunks),
-			compressed: msg.Compressed,
-			createdAt:  now,
-		}
-		s.manifestAsm[key] = asm
-	}
-	if asm.chunks[msg.ChunkIndex] == nil {
-		if asm.totalBytes+len(msg.ShareJSON) > manifestMaxAsmBytes {
-			delete(s.manifestAsm, key)
-			s.manifestAsmMu.Unlock()
-			return
-		}
-		cp := make([]byte, len(msg.ShareJSON))
-		copy(cp, msg.ShareJSON)
-		asm.chunks[msg.ChunkIndex] = cp
-		asm.received++
-		asm.totalBytes += len(cp)
-		if s.transfer != nil {
-			s.transfer.NotifyManifestProgress(msg.ShareID)
-		}
-	}
-	if asm.received < msg.TotalChunks {
-		s.manifestAsmMu.Unlock()
+	joined, compressed, added, complete, err := s.shareManifestRelay().AddChunk(
+		key, msg.TotalChunks, msg.ChunkIndex, msg.ShareJSON, msg.Compressed, manifestMaxAsmBytes, 60*time.Second,
+	)
+	if err != nil {
 		return
 	}
-	chunks := asm.chunks
-	compressed := asm.compressed
-	totalBytes := asm.totalBytes
-	delete(s.manifestAsm, key)
-	s.manifestAsmMu.Unlock()
-
-	joined := make([]byte, 0, totalBytes)
-	for _, c := range chunks {
-		joined = append(joined, c...)
+	if added && s.transfer != nil {
+		s.transfer.NotifyManifestProgress(msg.ShareID)
+	}
+	if !complete {
+		return
 	}
 	fullJSON := joined
 	if compressed {

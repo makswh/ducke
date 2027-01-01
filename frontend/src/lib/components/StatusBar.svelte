@@ -15,7 +15,7 @@
   } from 'phosphor-svelte';
   import { downloadsStore } from '../stores/downloads.svelte';
   import { formatSpeedRu, formatEta } from '../utils/downloadFormatters';
-  import { GetDiskSpaceInfo, GetStorageDrives } from '../../../bindings/gamevault/app';
+  import { GetDiskSpaceInfo, GetStorageDrives } from '../../../bindings/gamevault/downloadsapi';
   import { WindowGetSize, WindowSetSize, WindowIsMaximised } from '../wails/runtime';
   import type * as main from '../../../bindings/gamevault/models';
   import type * as downloader from '../../../bindings/gamevault/pkg/downloader/models';

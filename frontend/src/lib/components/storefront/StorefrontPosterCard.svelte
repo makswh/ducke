@@ -80,7 +80,7 @@
   onmouseenter={() => cardEl && onHoverStart?.(game, cardEl)}
   onmouseleave={() => onHoverEnd?.()}
   onmousedown={() => onHoverEnd?.()}
-  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-[8px] overflow-hidden cursor-pointer select-none {hasCover ? 'bg-panel' : 'bg-card border border-white/[0.08]'} text-left transition-opacity duration-150 [contain:layout_style_paint]"
+  class="group relative {fluid ? 'w-full' : 'flex-shrink-0 w-[176px] sm:w-[194px]'} aspect-[2/3] rounded-none overflow-hidden cursor-pointer select-none {hasCover ? 'bg-panel' : 'bg-panel border border-white/[0.06]'} text-left ring-1 ring-inset ring-transparent hover:ring-white/35 focus-visible:ring-2 focus-visible:ring-white transition-shadow duration-150 [contain:layout_style_paint]"
 >
   {#if hasCover}
     <img
@@ -91,23 +91,23 @@
       onerror={handleImgError}
       class="absolute inset-0 w-full h-full object-cover"
     />
-    <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent pointer-events-none"></div>
+    <div class="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-transparent pointer-events-none"></div>
   {:else}
-    <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-card px-3 text-center">
+    <div class="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-panel px-3 text-center">
       <span class="text-xl font-medium text-white/30 tracking-wider">{getInitials(displayTitle)}</span>
     </div>
   {/if}
 
   <!-- Quiet status mark when idle (no clutter) -->
   {#if isFavorite || isInstalled}
-    <div class="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none group-hover:opacity-0 transition-opacity duration-150 z-10">
+    <div class="absolute top-0 right-0 flex items-center gap-[1px] pointer-events-none group-hover:opacity-0 transition-opacity duration-150 z-10">
       {#if isInstalled}
-        <span class="w-5 h-5 rounded-[5px] {hasCover ? 'bg-black/60 text-white/75' : 'bg-white/[0.08] text-white/75'} flex items-center justify-center" title="Установлено">
+        <span class="w-5 h-5 rounded-none {hasCover ? 'bg-black/80 text-white/80' : 'bg-white/[0.08] text-white/80'} flex items-center justify-center" title="Установлено">
           <Check size={12} weight="bold" />
         </span>
       {/if}
       {#if isFavorite}
-        <span class="w-5 h-5 rounded-[5px] {hasCover ? 'bg-black/60' : 'bg-white/[0.08]'} flex items-center justify-center text-accent" title="В избранном">
+        <span class="w-5 h-5 rounded-none {hasCover ? 'bg-black/80' : 'bg-white/[0.08]'} flex items-center justify-center text-accent" title="В избранном">
           <BookmarkSimple size={12} weight="fill" />
         </span>
       {/if}
@@ -115,7 +115,7 @@
   {/if}
 
   <!-- Subtle Quick Actions on hover/focus -->
-  <div class="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 z-20">
+  <div class="absolute top-0 right-0 flex items-center gap-[1px] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 z-20">
     <button
       type="button"
       title={isFavorite ? 'Убрать из избранного' : 'В избранное'}
@@ -124,7 +124,7 @@
         e.stopPropagation();
         onToggleFavorite(game);
       }}
-      class="w-7 h-7 rounded-[6px] {hasCover ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/80 hover:text-white'}"
+      class="w-7 h-7 rounded-none {hasCover ? 'bg-black/80 hover:bg-white hover:text-black' : 'bg-white/[0.08] hover:bg-white hover:text-canvas'} flex items-center justify-center transition-colors cursor-pointer {isFavorite ? 'text-accent' : 'text-white/85'}"
     >
       <BookmarkSimple size={14} weight={isFavorite ? 'fill' : 'regular'} />
     </button>
@@ -139,7 +139,7 @@
           onHoverEnd?.();
           onDismiss(game);
         }}
-        class="w-7 h-7 rounded-[6px] {hasCover ? 'bg-black/70 hover:bg-black/90' : 'bg-white/[0.08] hover:bg-white/[0.15]'} text-white/70 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+        class="w-7 h-7 rounded-none {hasCover ? 'bg-black/80 hover:bg-white hover:text-black' : 'bg-white/[0.08] hover:bg-white hover:text-canvas'} text-white/75 flex items-center justify-center transition-colors cursor-pointer"
       >
         <EyeSlash size={14} weight="regular" />
       </button>

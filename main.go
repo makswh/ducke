@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"embed"
 	"log"
 	"os"
@@ -51,7 +52,7 @@ func main() {
 		}
 		app.ShowFromTray()
 		if len(result.Response.UserInfo) > 0 {
-			app.emitEvent("notification:clicked", result.Response.UserInfo)
+			app.emitEvent(appevents.NotificationClicked, result.Response.UserInfo)
 		}
 	})
 
@@ -66,6 +67,10 @@ func main() {
 		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(app),
+			application.NewService(NewCommunityAPI(app)),
+			application.NewService(NewDownloadsAPI(app)),
+			application.NewService(NewScrapersAPI(app)),
+			application.NewService(NewSteamAPI(app)),
 			application.NewService(notifSvc),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -129,7 +134,7 @@ func main() {
 	mainWin.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		if ctx := e.Context(); ctx != nil {
 			if files := ctx.DroppedFiles(); len(files) > 0 {
-				wailsApp.Event.Emit("wails:file-drop", files)
+				wailsApp.Event.Emit(appevents.WailsFileDrop, files)
 			}
 		}
 	})
@@ -158,9 +163,9 @@ func main() {
 					time.Sleep(100 * time.Millisecond)
 				}
 				if app.cfgManager != nil {
-					app.emitEvent("settings:updated", app.cfgManager.GetSettings())
+					app.emitEvent(appevents.SettingsUpdated, app.cfgManager.GetSettings())
 				}
-				app.emitEvent("torrents:updated", nil)
+				app.emitEvent(appevents.TorrentsUpdated, nil)
 			}()
 		})
 	})
@@ -178,10 +183,52 @@ func main() {
 	statusItem := trayMenu.Add("Ducke")
 	statusItem.SetEnabled(false)
 	trayMenu.AddSeparator()
+
 	trayMenu.Add("Открыть Ducke").OnClick(func(_ *application.Context) {
 		app.ShowFromTray()
 	})
+	trayMenu.Add("Режим Big Picture").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("bigpicture", "")
+	})
 	trayMenu.AddSeparator()
+
+	trayMenu.Add("Витрина").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("navigate", "storefront")
+	})
+	trayMenu.Add("Библиотека").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("navigate", "library")
+	})
+	trayMenu.Add("Сообщество").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("navigate", "community")
+	})
+	trayMenu.Add("Загрузки").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("navigate", "downloads")
+	})
+	trayMenu.AddSeparator()
+
+	pauseAllItem := trayMenu.Add("Приостановить все загрузки")
+	pauseAllItem.SetEnabled(false)
+	pauseAllItem.OnClick(func(_ *application.Context) {
+		app.pauseAllFromTray()
+	})
+	resumeAllItem := trayMenu.Add("Возобновить все загрузки")
+	resumeAllItem.SetEnabled(false)
+	resumeAllItem.OnClick(func(_ *application.Context) {
+		app.resumeAllFromTray()
+	})
+	trayMenu.AddSeparator()
+
+	trayMenu.Add("Открыть папку загрузок").OnClick(func(_ *application.Context) {
+		app.openDownloadsFolderFromTray()
+	})
+	trayMenu.Add("Настройки").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("navigate", "settings")
+	})
+	trayMenu.Add("Проверить обновления").OnClick(func(_ *application.Context) {
+		app.triggerTrayAction("check-updates", "")
+	})
+	trayMenu.AddSeparator()
+
 	trayMenu.Add("Выход").OnClick(func(_ *application.Context) {
 		app.QuitApp()
 	})
@@ -196,6 +243,8 @@ func main() {
 	app.sysTray = sysTray
 	app.trayMenu = trayMenu
 	app.trayStatusItem = statusItem
+	app.trayPauseAllItem = pauseAllItem
+	app.trayResumeAllItem = resumeAllItem
 
 	if err := wailsApp.Run(); err != nil {
 		log.Printf("[System] Wails runtime exited with error: %v", err)

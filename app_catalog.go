@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"fmt"
 	"log"
 	"strings"
@@ -90,7 +91,7 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 	log.Printf("[Remote] Connecting to %s server (%s:%d) to scan directory: \"%s\"...",
 		strings.ToUpper(activeServer.Protocol), activeServer.Host, activeServer.Port, remoteDir)
 
-	a.emitEvent("catalog:status", map[string]string{"status": "connecting", "message": "Подключение к серверу..."})
+	a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "connecting", "message": "Подключение к серверу..."})
 	client := remote.NewRemoteClient(activeServer.Protocol)
 	connErr := client.Connect(activeServer)
 	if connErr != nil {
@@ -118,21 +119,21 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 
 	if connErr != nil {
 		log.Printf("[Remote] ERROR: Connection failed: %v", connErr)
-		a.emitEvent("catalog:status", map[string]string{"status": "error", "message": "Ошибка подключения к серверу"})
+		a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "error", "message": "Ошибка подключения к серверу"})
 		return games, fmt.Errorf("failed to connect to server: %w", connErr)
 	}
 	defer client.Close()
 
-	a.emitEvent("catalog:status", map[string]string{"status": "scanning", "message": "Сканирование каталога..."})
+	a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "scanning", "message": "Сканирование каталога..."})
 	remoteItems, err := client.ScanRepositoryProgress(remoteDir, func(foundCount int, currentPath string) {
-		a.emitEvent("catalog:status", map[string]string{
+		a.emitEvent(appevents.CatalogStatus, map[string]string{
 			"status":  "scanning",
 			"message": fmt.Sprintf("Сканирование каталога... (найдено: %d)", foundCount),
 		})
 	})
 	if err != nil {
 		log.Printf("[Remote] ERROR: Repository scan failed: %v", err)
-		a.emitEvent("catalog:status", map[string]string{"status": "error", "message": "Ошибка сканирования репозитория"})
+		a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "error", "message": "Ошибка сканирования репозитория"})
 		return games, fmt.Errorf("failed to scan repository %s: %w", remoteDir, err)
 	}
 
@@ -141,13 +142,13 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 	// Replace old remote games with the new scanned items
 	if err := a.db.ReplaceRemoteGames(remoteItems); err != nil {
 		log.Printf("[Remote] ERROR: Failed to cache games in database: %v", err)
-		a.emitEvent("catalog:status", map[string]string{"status": "error", "message": "Ошибка сохранения каталога"})
+		a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "error", "message": "Ошибка сохранения каталога"})
 		return nil, fmt.Errorf("failed to cache games: %w", err)
 	}
 
 	a.lastScannedServerSig = serverSig
 
-	a.emitEvent("catalog:status", map[string]string{
+	a.emitEvent(appevents.CatalogStatus, map[string]string{
 		"status":  "ready",
 		"message": fmt.Sprintf("Каталог обновлен: %d игр", len(remoteItems)),
 	})
@@ -156,7 +157,7 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 	if finalErr == nil {
 		a.catalogCache = finalGames
 		a.catalogCacheValid = true
-		a.emitEvent("catalog:updated", finalGames)
+		a.emitEvent(appevents.CatalogUpdated, finalGames)
 		res := make([]database.GameEntity, len(finalGames))
 		copy(res, finalGames)
 		return res, nil

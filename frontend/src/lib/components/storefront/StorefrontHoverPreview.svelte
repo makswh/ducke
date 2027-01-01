@@ -158,7 +158,7 @@
   <div
     aria-hidden="true"
     style="left: {position.left}px; top: {position.top}px; width: {PREVIEW_WIDTH}px;"
-    class="fixed z-50 rounded-[10px] bg-elevated pointer-events-none select-none overflow-hidden transition-opacity duration-150"
+    class="fixed z-50 rounded-none border border-white/[0.1] bg-elevated pointer-events-none select-none overflow-hidden transition-opacity duration-150"
   >
     <!-- 16:9 Cycling Screenshots Viewport -->
     <div class="relative w-full aspect-[16/9] bg-panel overflow-hidden">
@@ -182,7 +182,7 @@
         <div class="absolute bottom-2 left-3 right-3 flex items-center gap-1">
           {#each screenshots as _, idx}
             <span
-              class="h-[2px] flex-1 rounded-full transition-colors duration-200 {idx === activeScreenIdx ? 'bg-white/90' : 'bg-white/20'}"
+              class="h-[2px] flex-1 rounded-none transition-colors duration-200 {idx === activeScreenIdx ? 'bg-white/90' : 'bg-white/20'}"
             ></span>
           {/each}
         </div>

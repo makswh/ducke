@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"fmt"
 	"log"
 	"strings"
@@ -184,8 +185,8 @@ func (a *App) AddTorrentSource(sourceURL string) (*config.TorrentSourceConfig, e
 	log.Printf("[Torrent] Added source \"%s\" (%d items, +%d/~%d/conflict=%d) from %s",
 		res.SourceName, res.TotalItems, totalStats.Added, totalStats.Updated, totalStats.SkippedConflict, sourceURL)
 
-	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
-	a.emitEvent("torrents:updated", nil)
+	a.emitEvent(appevents.SettingsUpdated, a.cfgManager.GetSettings())
+	a.emitEvent(appevents.TorrentsUpdated, nil)
 
 	return &srcConfig, nil
 }
@@ -247,8 +248,8 @@ func (a *App) RemoveTorrentSource(id string) error {
 
 	log.Printf("[Torrent] Removed source %s", id)
 
-	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
-	a.emitEvent("torrents:updated", nil)
+	a.emitEvent(appevents.SettingsUpdated, a.cfgManager.GetSettings())
+	a.emitEvent(appevents.TorrentsUpdated, nil)
 	return nil
 }
 
@@ -271,8 +272,8 @@ func (a *App) ToggleTorrentSource(id string, enabled bool) error {
 
 	a.invalidateTorrentCache()
 
-	a.emitEvent("settings:updated", a.cfgManager.GetSettings())
-	a.emitEvent("torrents:updated", nil)
+	a.emitEvent(appevents.SettingsUpdated, a.cfgManager.GetSettings())
+	a.emitEvent(appevents.TorrentsUpdated, nil)
 	return nil
 }
 
@@ -306,7 +307,7 @@ func (a *App) syncSingleSourceInternal(
 
 	emitProgress := func(stage string, processed, added, updated, removed int, errMsg string) {
 		done := int(atomic.LoadInt32(doneCounter))
-		a.emitEvent("torrents:sync-progress", SourceSyncProgressEvent{
+		a.emitEvent(appevents.TorrentsSyncProgress, SourceSyncProgressEvent{
 			SourceID:   src.ID,
 			SourceName: src.Name,
 			Stage:      stage,
@@ -511,10 +512,10 @@ func (a *App) runSyncSources(targets []config.TorrentSourceConfig, force bool) *
 	}
 
 	if metaChanged || report.DataChanged {
-		a.emitEvent("settings:updated", a.cfgManager.GetSettings())
+		a.emitEvent(appevents.SettingsUpdated, a.cfgManager.GetSettings())
 	}
 	if report.DataChanged {
-		a.emitEvent("torrents:updated", nil)
+		a.emitEvent(appevents.TorrentsUpdated, nil)
 	}
 
 	return report

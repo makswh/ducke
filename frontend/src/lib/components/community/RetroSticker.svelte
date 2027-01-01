@@ -1,18 +1,40 @@
 <script module lang="ts">
-  import { gunzipSync, strFromU8 } from 'fflate';
-  import lottie from 'lottie-web/build/player/lottie_light';
+  import type { AnimationItem } from 'lottie-web';
+
+  type StickerRuntime = {
+    gunzipSync: typeof import('fflate').gunzipSync;
+    strFromU8: typeof import('fflate').strFromU8;
+    lottie: typeof import('lottie-web/build/player/lottie_light').default;
+  };
+
+  let runtimePromise: Promise<StickerRuntime> | null = null;
+  function loadStickerRuntime(): Promise<StickerRuntime> {
+    if (!runtimePromise) {
+      runtimePromise = Promise.all([
+        import('fflate'),
+        import('lottie-web/build/player/lottie_light')
+      ]).then(([ff, lt]) => ({
+        gunzipSync: ff.gunzipSync,
+        strFromU8: ff.strFromU8,
+        lottie: lt.default
+      }));
+    }
+    return runtimePromise;
+  }
 
   const tgsJsonCache = new Map<string, Promise<string | null>>();
 
   function fetchTgsJson(url: string): Promise<string | null> {
     let cached = tgsJsonCache.get(url);
     if (!cached) {
-      cached = fetch(url)
-        .then((res) => {
+      cached = Promise.all([
+        loadStickerRuntime(),
+        fetch(url).then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.arrayBuffer();
         })
-        .then((buf) => strFromU8(gunzipSync(new Uint8Array(buf))))
+      ])
+        .then(([rt, buf]) => rt.strFromU8(rt.gunzipSync(new Uint8Array(buf))))
         .catch(() => null);
       tgsJsonCache.set(url, cached);
     }
@@ -67,14 +89,14 @@
     if (!container || !shouldAnimate) return;
 
     let cancelled = false;
-    let anim: ReturnType<typeof lottie.loadAnimation> | null = null;
+    let anim: AnimationItem | null = null;
 
-    fetchTgsJson(url).then((rawJson) => {
+    Promise.all([loadStickerRuntime(), fetchTgsJson(url)]).then(([rt, rawJson]) => {
       if (cancelled || !rawJson || !container) return;
       try {
         // Parse a fresh object per instance because lottie-web mutates animationData in place
         const animationData = JSON.parse(rawJson);
-        anim = lottie.loadAnimation({
+        anim = rt.lottie.loadAnimation({
           container,
           renderer: 'svg',
           loop: true,

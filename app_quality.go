@@ -1,16 +1,17 @@
 package main
 
-func (a *App) CommunityQuality(room, share, hash string) (string, error) {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CommunityQuality(room, share, hash string) (string, error) {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return "", err
 	}
 	return c.QualitySnapshot(room, share, hash)
 }
-func (a *App) CommunityQualityAction(request string) error {
-	c, err := a.requireCommunity()
+func (s *CommunityAPI) CommunityQualityAction(request string) error {
+	c, err := s.requireCommunity()
 	if err != nil {
 		return err
 	}
 	return c.QualityCommand(request)
 }
+

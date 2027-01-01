@@ -21,7 +21,7 @@
     FolderOpen,
     File as FileIcon
   } from 'phosphor-svelte';
-  import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import { downloadsStore } from '../../stores/downloads.svelte';
   import { themeStore } from '../../stores/theme.svelte';
@@ -158,9 +158,9 @@
     try {
       const rows =
         mode === 'dm' && dmPeerId
-          ? await AppAPI.GetDMChatMedia(dmPeerId, mediaFilter, 100)
+          ? await CommunityAPI.GetDMChatMedia(dmPeerId, mediaFilter, 100)
           : room?.roomId
-            ? await AppAPI.GetRoomChatMedia(room.roomId, mediaFilter, 100)
+            ? await CommunityAPI.GetRoomChatMedia(room.roomId, mediaFilter, 100)
             : [];
       const list = Array.isArray(rows) ? rows : [];
       chatMediaItems = list;
@@ -216,7 +216,7 @@
   async function reconnectMember(member: RoomMember) {
     reconnectingPeerId = member.peerId;
     try {
-      await AppAPI.ReconnectCommunityPeer(member.peerId);
+      await CommunityAPI.ReconnectCommunityPeer(member.peerId);
       onToast(`Переподключение к ${member.nickname}…`);
       setTimeout(() => onRefreshMembers(), 1200);
     } catch (e: any) {
@@ -514,7 +514,7 @@
     if (!room) return;
     actionError = '';
     try {
-      await AppAPI.SetRoomModerator(room.roomId, member.peerId, member.role !== 'moderator');
+      await CommunityAPI.SetRoomModerator(room.roomId, member.peerId, member.role !== 'moderator');
       onRefreshMembers();
     } catch (e: any) {
       actionError = e?.message || String(e);
@@ -534,7 +534,7 @@
     confirmBanPeerId = null;
     actionError = '';
     try {
-      await AppAPI.BanRoomPeer(room.roomId, member.peerId);
+      await CommunityAPI.BanRoomPeer(room.roomId, member.peerId);
       expandedPeerId = null;
       onToast(`${member.nickname} забанен`);
       onRefreshMembers();
@@ -855,7 +855,7 @@
                 {#if fStatus?.localExists && fStatus?.localPath}
                   <button
                     type="button"
-                    onclick={() => void AppAPI.RevealChatFileInFolder(fStatus.localPath!)}
+                    onclick={() => void CommunityAPI.RevealChatFileInFolder(fStatus.localPath!)}
                     title="Показать в папке"
                     aria-label="Показать в папке"
                     class="p-1 text-white/45 hover:text-white hover:bg-white/[0.08] cursor-pointer flex-shrink-0"
@@ -865,7 +865,7 @@
                 {:else if att?.fileId}
                   <button
                     type="button"
-                    onclick={() => void AppAPI.StartChatFileDownload(att.fileId)}
+                    onclick={() => void CommunityAPI.StartChatFileDownload(att.fileId)}
                     title="Скачать"
                     aria-label="Скачать"
                     class="p-1 text-accent hover:text-white hover:bg-white/[0.08] cursor-pointer flex-shrink-0"

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"fmt"
 	"log"
 	"os"
@@ -46,7 +47,7 @@ func (a *App) SetFavoriteLaunchConfig(gameID int64, exePath, launchArgs string) 
 	if err := a.db.SetFavoriteLaunchConfig(gameID, exePath, launchArgs); err != nil {
 		return err
 	}
-	a.emitEvent("favorites:updated", nil)
+	a.emitEvent(appevents.FavoritesUpdated, nil)
 	return nil
 }
 

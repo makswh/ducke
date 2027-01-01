@@ -28,10 +28,7 @@
   } from '../types/collections';
   import type { GameEntity } from '../types/game';
   import GameDetailView from './GameDetailView.svelte';
-  import {
-    GetStopGameCompilations,
-    GetStopGameCompilationDetail
-  } from '../../../bindings/gamevault/app';
+  import { GetStopGameCompilations, GetStopGameCompilationDetail } from '../../../bindings/gamevault/app';
   import { BrowserOpenURL } from '../wails/runtime';
   import { cleanCompilationTitle } from '../utils/titleUtils';
 

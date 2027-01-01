@@ -4,6 +4,7 @@
 export {
     BannedPeerDTO,
     ChatFileStatusDTO,
+    ChatImagePreviewDTO,
     CommunityStatus,
     CreateRoomRequest,
     CreateShareRequest,

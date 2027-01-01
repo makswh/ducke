@@ -1,6 +1,7 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -50,35 +51,20 @@ type CommunityService struct {
 	indexMu    sync.Mutex
 	indexTasks map[string]*managedIndexTask
 
-	healthMu            sync.Mutex
-	missingStrikes      map[string]int
-	drivePaused         map[string]bool
+	shareHealth       *shareHealthState
 	shareHealthInterval time.Duration
-	volumeCheckFn       func(string) bool
+	volumeCheckFn     func(string) bool
 
-	manifestAsmMu sync.Mutex
-	manifestAsm   map[string]*manifestChunkAssembly
-
-	manifestSendMu  sync.Mutex
-	manifestSending map[string]time.Time
-
-	natMapper *natMapper
-
-	declinedOffersMu sync.Mutex
-	declinedOffers   map[string]uint64
+	shareManifests *manifestRelay
+	natMapper      *natMapper
+	declinedOffers *declinedOfferTracker
 
 	chatFileSendMu    sync.Mutex
 	countryFilter     *geoip.CountryFilter
 	chatFileSendTimes []time.Time
 
-	chatFileManifestAsmMu sync.Mutex
-	chatFileManifestAsm   map[string]*manifestChunkAssembly
-
-	chatFileManifestSendMu  sync.Mutex
-	chatFileManifestSending map[string]time.Time
-
-	chatFileWaitersMu sync.Mutex
-	chatFileWaiters   map[string]chan *ChatFileManifest
+	chatFileManifests *manifestRelay
+	chatFileWaiters   *chatFileWaiterRegistry
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -122,13 +108,13 @@ func newCommunityService(appDataDir string, db *database.Database, cfg *config.C
 		},
 		metaSync:            newMetadataSyncState(),
 		indexTasks:          make(map[string]*managedIndexTask),
-		missingStrikes:      make(map[string]int),
-		drivePaused:         make(map[string]bool),
+		shareHealth:         newShareHealthState(),
 		shareHealthInterval: 10 * time.Second,
 		volumeCheckFn:       isVolumeAvailable,
-		manifestAsm:         make(map[string]*manifestChunkAssembly),
-		manifestSending:     make(map[string]time.Time),
-		declinedOffers:      make(map[string]uint64),
+		shareManifests:      newManifestRelay(),
+		chatFileManifests:   newManifestRelay(),
+		chatFileWaiters:     newChatFileWaiterRegistry(),
+		declinedOffers:      newDeclinedOfferTracker(),
 	}
 
 	// Set a readable default nickname if unset.
@@ -303,7 +289,7 @@ func (s *CommunityService) ApplySettings(cs config.CommunitySettings) {
 			sc.Stop()
 		}
 		if s.emit != nil {
-			s.emit("community:state", s.GetStatus())
+			s.emit(appevents.CommunityState, s.GetStatus())
 		}
 		return
 	}
@@ -326,7 +312,7 @@ func (s *CommunityService) ApplySettings(cs config.CommunitySettings) {
 		return
 	}
 	if s.emit != nil {
-		s.emit("community:state", s.GetStatus())
+		s.emit(appevents.CommunityState, s.GetStatus())
 	}
 }
 
@@ -340,7 +326,7 @@ func (s *CommunityService) connectSignal(url string) {
 	}
 	if url == "" {
 		if s.emit != nil {
-			s.emit("community:state", s.GetStatus())
+			s.emit(appevents.CommunityState, s.GetStatus())
 		}
 		return
 	}
@@ -349,7 +335,7 @@ func (s *CommunityService) connectSignal(url string) {
 	sc = NewSignalClient(s.id, url, signalCallbacks{
 		onStateChange: func(state ConnectionState, errMsg string) {
 			if s.emit != nil {
-				s.emit("community:state", s.GetStatus())
+				s.emit(appevents.CommunityState, s.GetStatus())
 			}
 		},
 		onConnected: func() {
@@ -599,7 +585,7 @@ func (s *CommunityService) ReplaceIdentity(id *crypto.Identity) error {
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:state", s.GetStatus())
+		s.emit(appevents.CommunityState, s.GetStatus())
 	}
 	return nil
 }
@@ -847,7 +833,7 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 	if incoming.IsBanned(s.id.PeerID) {
 		_ = s.LeaveRoom(incoming.RoomID)
 		if s.emit != nil {
-			s.emit("community:banned", map[string]string{"roomId": incoming.RoomID})
+			s.emit(appevents.CommunityBanned, map[string]string{"roomId": incoming.RoomID})
 		}
 		return
 	}
@@ -878,7 +864,7 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 		}
 	}
 	if newOfferForMe && s.emit != nil {
-		s.emit("community:notify", CommunityNotifyEvent{
+		s.emit(appevents.CommunityNotify, CommunityNotifyEvent{
 			Kind:      "room",
 			MsgID:     fmt.Sprintf("owner-offer:%s:%d", incoming.RoomID, incoming.PendingTransfer.ManifestVersion),
 			RoomID:    incoming.RoomID,
@@ -891,14 +877,14 @@ func (s *CommunityService) handleManifestSync(senderPeerID string, incoming *cry
 		})
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomRec.RoomID)
+		s.emit(appevents.CommunityRoomUpdated, roomRec.RoomID)
 	}
 }
 
 func (s *CommunityService) emitPeersUpdate() {
 	if s.emit != nil {
-		s.emit("community:peers:updated", nil)
-		s.emit("community:state", s.GetStatus())
+		s.emit(appevents.CommunityPeersUpdated, nil)
+		s.emit(appevents.CommunityState, s.GetStatus())
 	}
 }
 
@@ -983,7 +969,7 @@ func (s *CommunityService) CreateRoom(req CreateRoomRequest) (*RoomSummaryDTO, e
 
 	dto := s.roomRecordToDTO(rec)
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return &dto, nil
 }
@@ -1041,7 +1027,7 @@ func (s *CommunityService) JoinRoomByInvite(inviteRaw string) (*RoomSummaryDTO, 
 
 	dto := s.roomRecordToDTO(rec)
 	if s.emit != nil {
-		s.emit("community:room:updated", inv.RoomID)
+		s.emit(appevents.CommunityRoomUpdated, inv.RoomID)
 	}
 	return &dto, nil
 }
@@ -1096,7 +1082,7 @@ func (s *CommunityService) JoinPublicRoom(card signalproto.PublicRoomCard, passw
 	}
 	dto := s.roomRecordToDTO(rec)
 	if s.emit != nil {
-		s.emit("community:room:updated", card.RoomID)
+		s.emit(appevents.CommunityRoomUpdated, card.RoomID)
 	}
 	return &dto, nil
 }
@@ -1146,7 +1132,7 @@ func (s *CommunityService) LeaveRoom(roomID string) error {
 		s.transfer.InvalidateRoomAuth(roomID)
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1221,7 +1207,7 @@ func (s *CommunityService) SetRoomNotifyMode(roomID, mode string) error {
 		return err
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1322,7 +1308,7 @@ func (s *CommunityService) DeleteDMConversation(peerID string) error {
 		return err
 	}
 	if s.emit != nil {
-		s.emit("community:dm:deleted", peerID)
+		s.emit(appevents.CommunityDMDeleted, peerID)
 	}
 	s.emitPeersUpdate()
 	return nil
@@ -1423,7 +1409,7 @@ func (s *CommunityService) SetRoomModerator(roomID, targetPeerID string, isMod b
 	_ = s.db.UpsertCommunityRoom(*rec)
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1513,7 +1499,7 @@ func (s *CommunityService) UnbanRoomPeer(roomID, targetPeerID string) error {
 	}
 	s.mesh.BroadcastCtrl(rec.RendezvousID, CtrlMessage{Type: "manifest_sync", RoomID: roomID, Manifest: &m}, "")
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1553,7 +1539,7 @@ func (s *CommunityService) RotateRoomKey(roomID string) error {
 	}
 	s.sendPairwiseKeyRotation(roomID, rec, &m, newKey)
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1605,7 +1591,7 @@ func (s *CommunityService) BanRoomPeer(roomID, targetPeerID string) error {
 	s.mesh.DisconnectPeer(targetPeerID)
 	go s.purgePeerMetadata(targetPeerID)
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }
@@ -1671,7 +1657,7 @@ func (s *CommunityService) UpdateRoomInfo(roomID, title, description string, tag
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:room:updated", roomID)
+		s.emit(appevents.CommunityRoomUpdated, roomID)
 	}
 	return nil
 }

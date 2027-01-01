@@ -294,6 +294,14 @@ type SignalTestResult struct {
 	Error       string `json:"error,omitempty"`
 }
 
+// ChatImagePreviewDTO carries validated image preview data for staging before send.
+type ChatImagePreviewDTO struct {
+	DataURL  string `json:"dataUrl"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType"`
+}
+
 // ShareFileEntry represents one file inside a shared game folder.
 type ShareFileEntry struct {
 	RelPath string `json:"relPath"`

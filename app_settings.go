@@ -1,6 +1,7 @@
 package main
 
 import (
+	"gamevault/pkg/appevents"
 	"context"
 	"fmt"
 	"log"
@@ -133,7 +134,7 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 			log.Printf("[Torrent] Error pruning orphan torrent games in SaveSettings: %v", err)
 		}
 		a.invalidateTorrentCache()
-		a.emitEvent("torrents:updated", nil)
+		a.emitEvent(appevents.TorrentsUpdated, nil)
 	}
 
 	// Hot-reload community P2P settings (signaling URL, upload speed limit, enable toggle)
@@ -146,7 +147,7 @@ func (a *App) SaveSettings(settings config.AppSettings) error {
 		a.applyWindowTheme(newSettings.Theme)
 	}
 
-	a.emitEvent("settings:updated", newSettings)
+	a.emitEvent(appevents.SettingsUpdated, newSettings)
 	return nil
 }
 
@@ -302,7 +303,7 @@ func (a *App) SetActiveServer(serverID string) error {
 	}
 	a.invalidateCatalogCache()
 	settings := a.cfgManager.GetSettings()
-	a.emitEvent("settings:updated", settings)
+	a.emitEvent(appevents.SettingsUpdated, settings)
 	return nil
 }
 
@@ -314,7 +315,7 @@ func (a *App) UpsertServer(srv config.ServerConfig) error {
 	}
 	a.invalidateCatalogCache()
 	settings := a.cfgManager.GetSettings()
-	a.emitEvent("settings:updated", settings)
+	a.emitEvent(appevents.SettingsUpdated, settings)
 	return nil
 }
 
@@ -325,7 +326,7 @@ func (a *App) DeleteServer(serverID string) error {
 	}
 	a.invalidateCatalogCache()
 	settings := a.cfgManager.GetSettings()
-	a.emitEvent("settings:updated", settings)
+	a.emitEvent(appevents.SettingsUpdated, settings)
 	return nil
 }
 

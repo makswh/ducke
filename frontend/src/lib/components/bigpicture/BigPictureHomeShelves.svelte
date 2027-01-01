@@ -33,14 +33,8 @@
   } from '../../utils/mediaUtils';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import { formatBytesRu } from '../../utils/downloadFormatters';
-  import {
-    GetFavorites,
-    SetFavoriteStatus,
-    RemoveFromFavorites,
-    GetDownloadHistory,
-    LaunchGameByGameID,
-    OpenGameFolder
-  } from '../../../../bindings/gamevault/app';
+  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder } from '../../../../bindings/gamevault/app';
+  import { GetDownloadHistory } from '../../../../bindings/gamevault/downloadsapi';
   import { EventsOn } from '../../wails/runtime';
 
   type LowerTab = 'new' | 'favorites' | 'community' | 'downloads';

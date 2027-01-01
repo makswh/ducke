@@ -8,6 +8,7 @@
     X
   } from 'phosphor-svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import * as CommunityAPI from '../../../../bindings/gamevault/communityapi';
   import { communityStore } from '../../stores/community.svelte';
   import {
     SHARE_CATEGORIES,
@@ -217,7 +218,7 @@
       }
 
       try {
-        const info = await AppAPI.InspectShareFolder(dir);
+        const info = await CommunityAPI.InspectShareFolder(dir);
         if (info) {
           const hints: string[] = [];
           if (!categoryTouched && info.suggestedCategory) {
@@ -251,7 +252,7 @@
 
   async function pickCover() {
     try {
-      const p = await AppAPI.SelectImageFile();
+      const p = await CommunityAPI.SelectImageFile();
       if (p) {
         customCoverPath = p;
         customCoverDataUrl = '';
@@ -268,7 +269,7 @@
     mediaQuery = q;
     isSearchingMedia = true;
     try {
-      const list = await AppAPI.SearchMediaForShare(category, q);
+      const list = await CommunityAPI.SearchMediaForShare(category, q);
       mediaResults = Array.isArray(list) ? (list as MediaSearchResult[]) : [];
     } catch {
       mediaResults = [];
@@ -330,7 +331,7 @@
 
     try {
       if (editingShare && !replaceFiles) {
-        await AppAPI.UpdateSharedFolder({
+        await CommunityAPI.UpdateSharedFolder({
           shareId: editingShare.shareId,
           roomId,
           title: title.trim(),
@@ -348,7 +349,7 @@
         onSaved();
         onClose();
       } else {
-        const task = await AppAPI.StartSharedFolderIndex({
+        const task = await CommunityAPI.StartSharedFolderIndex({
           replaceShareId: editingShare?.shareId,
           roomId,
           localPath,

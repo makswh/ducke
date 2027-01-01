@@ -1,11 +1,13 @@
 package community
 
 import (
+	"gamevault/pkg/appevents"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"gamevault/pkg/database"
@@ -154,18 +156,120 @@ func (s *CommunityService) checkLocalShareHealth(localPath string, manifest *Sha
 	return shareHealthOK
 }
 
+type shareHealthState struct {
+	mu             sync.Mutex
+	missingStrikes map[string]int
+	drivePaused    map[string]bool
+}
+
+func newShareHealthState() *shareHealthState {
+	return &shareHealthState{
+		missingStrikes: make(map[string]int),
+		drivePaused:    make(map[string]bool),
+	}
+}
+
+func (h *shareHealthState) IsDrivePaused(shareID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.drivePaused[shareID]
+}
+
+func (h *shareHealthState) SetDrivePaused(shareID string, paused bool) (wasPaused bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	wasPaused = h.drivePaused[shareID]
+	if paused {
+		if h.drivePaused == nil {
+			h.drivePaused = make(map[string]bool)
+		}
+		h.drivePaused[shareID] = true
+	} else {
+		delete(h.drivePaused, shareID)
+	}
+	return wasPaused
+}
+
+func (h *shareHealthState) SetDrivePausedAndResetStrikes(shareID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.drivePaused == nil {
+		h.drivePaused = make(map[string]bool)
+	}
+	h.drivePaused[shareID] = true
+	delete(h.missingStrikes, shareID)
+}
+
+func (h *shareHealthState) Clear(shareID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.missingStrikes, shareID)
+	delete(h.drivePaused, shareID)
+}
+
+func (h *shareHealthState) IncrementMissingStrike(shareID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.missingStrikes == nil {
+		h.missingStrikes = make(map[string]int)
+	}
+	h.missingStrikes[shareID]++
+	return h.missingStrikes[shareID]
+}
+
+func (h *shareHealthState) ResetStrikes(shareID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.missingStrikes, shareID)
+}
+
+func (h *shareHealthState) SetMissingStrike(shareID string, count int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.missingStrikes == nil {
+		h.missingStrikes = make(map[string]int)
+	}
+	h.missingStrikes[shareID] = count
+}
+
+func (h *shareHealthState) MarkOK(shareID string) (wasPaused bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.missingStrikes, shareID)
+	wasPaused = h.drivePaused[shareID]
+	if wasPaused {
+		delete(h.drivePaused, shareID)
+	}
+	return wasPaused
+}
+
+func (h *shareHealthState) ConsumeMissingStrike(shareID string, immediate bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.missingStrikes == nil {
+		h.missingStrikes = make(map[string]int)
+	}
+	h.missingStrikes[shareID]++
+	if immediate || h.missingStrikes[shareID] >= 2 {
+		delete(h.missingStrikes, shareID)
+		return true
+	}
+	return false
+}
+
+func (s *CommunityService) shareHealthState() *shareHealthState {
+	if s.shareHealth == nil {
+		s.shareHealth = newShareHealthState()
+	}
+	return s.shareHealth
+}
+
 func (s *CommunityService) isShareDrivePaused(shareID string) bool {
-	s.healthMu.Lock()
-	paused := s.drivePaused[shareID]
-	s.healthMu.Unlock()
-	return paused
+	return s.shareHealthState().IsDrivePaused(shareID)
 }
 
 func (s *CommunityService) clearShareHealthState(shareID string) {
-	s.healthMu.Lock()
-	delete(s.missingStrikes, shareID)
-	delete(s.drivePaused, shareID)
-	s.healthMu.Unlock()
+	s.shareHealthState().Clear(shareID)
 }
 
 func (s *CommunityService) shareHealthLoop() {
@@ -209,31 +313,15 @@ func (s *CommunityService) CheckLocalSharesHealth(immediate bool) {
 			}
 			switch s.checkLocalShareHealth(rec.LocalPath, mPtr) {
 			case shareHealthOK:
-				s.healthMu.Lock()
-				delete(s.missingStrikes, rec.ShareID)
-				wasPaused := s.drivePaused[rec.ShareID]
-				if wasPaused {
-					delete(s.drivePaused, rec.ShareID)
-				}
-				s.healthMu.Unlock()
-				if wasPaused {
+				if s.shareHealthState().MarkOK(rec.ShareID) {
 					s.handleDriveReturned(rec, mPtr)
 				}
 			case shareHealthDriveOffline:
-				s.healthMu.Lock()
-				delete(s.missingStrikes, rec.ShareID)
-				s.healthMu.Unlock()
+				s.shareHealthState().ResetStrikes(rec.ShareID)
 				s.handleDriveOffline(rec, mPtr)
 			case shareHealthMissing:
-				s.healthMu.Lock()
-				s.missingStrikes[rec.ShareID]++
-				strikes := s.missingStrikes[rec.ShareID]
-				if immediate || strikes >= 2 {
-					delete(s.missingStrikes, rec.ShareID)
-					s.healthMu.Unlock()
+				if s.shareHealthState().ConsumeMissingStrike(rec.ShareID, immediate) {
 					s.handleMissingLocalShare(rec, mPtr)
-				} else {
-					s.healthMu.Unlock()
 				}
 			}
 		}
@@ -253,9 +341,7 @@ func (s *CommunityService) VerifySingleShareNow(shareID string) {
 	}
 	switch s.checkLocalShareHealth(rec.LocalPath, mPtr) {
 	case shareHealthDriveOffline:
-		s.healthMu.Lock()
-		delete(s.missingStrikes, rec.ShareID)
-		s.healthMu.Unlock()
+		s.shareHealthState().ResetStrikes(rec.ShareID)
 		s.handleDriveOffline(*rec, mPtr)
 	case shareHealthMissing:
 		s.handleMissingLocalShare(*rec, mPtr)
@@ -292,11 +378,7 @@ func (s *CommunityService) clearRemoteSeedersIfUnused(manifestHash string) {
 }
 
 func (s *CommunityService) handleDriveOffline(rec database.CommunityShareRecord, manifest *SharedFolderManifest) {
-	s.healthMu.Lock()
-	alreadyPaused := s.drivePaused[rec.ShareID]
-	s.drivePaused[rec.ShareID] = true
-	s.healthMu.Unlock()
-	if alreadyPaused {
+	if s.shareHealthState().SetDrivePaused(rec.ShareID, true) {
 		return
 	}
 	s.unregisterLocalSeederIfUnused(rec.ManifestHash, rec.ShareID)
@@ -312,7 +394,7 @@ func (s *CommunityService) handleDriveOffline(rec database.CommunityShareRecord,
 		}, "")
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 }
 
@@ -335,7 +417,7 @@ func (s *CommunityService) handleDriveReturned(rec database.CommunityShareRecord
 		}
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 }
 
@@ -363,6 +445,6 @@ func (s *CommunityService) handleMissingLocalShare(rec database.CommunityShareRe
 		}, "")
 	}
 	if s.emit != nil {
-		s.emit("community:shares:updated", rec.RoomID)
+		s.emit(appevents.CommunitySharesUpdated, rec.RoomID)
 	}
 }

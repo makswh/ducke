@@ -1,4 +1,4 @@
-import * as API from '../../../bindings/gamevault/app';
+import * as CommunityAPI from '../../../bindings/gamevault/communityapi';
 
 export { pickSources } from './qualityCatalog';
 export {
@@ -83,7 +83,7 @@ export type Snapshot = {
 };
 
 export async function quality(room: string, share = '', hash = ''): Promise<Snapshot> {
-  const snapshot: Snapshot = JSON.parse(await API.CommunityQuality(room, share, hash));
+  const snapshot: Snapshot = JSON.parse(await CommunityAPI.CommunityQuality(room, share, hash));
   snapshot.Items ??= [];
   snapshot.Versions ??= [];
   return snapshot;
@@ -94,5 +94,5 @@ export function qualityAction(
   Kind: string,
   fields: Record<string, unknown> = {}
 ) {
-  return API.CommunityQualityAction(JSON.stringify({ Room, Kind, ...fields }));
+  return CommunityAPI.CommunityQualityAction(JSON.stringify({ Room, Kind, ...fields }));
 }

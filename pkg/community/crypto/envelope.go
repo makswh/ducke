@@ -19,7 +19,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
-	"lukechampine.com/blake3"
+	"github.com/zeebo/blake3"
 )
 
 const InvitePrefix = "ducke://room/"
@@ -89,11 +89,11 @@ func GenerateRoomKey() ([]byte, error) {
 // When password is empty, any user discovering the signed card can join in one click.
 func DerivePublicRoomKey(roomID, ownerPubKey, password string) []byte {
 	if password == "" {
-		h := blake3.New(32, nil)
+		h := blake3.New()
 		_, _ = h.Write([]byte("ducke-public-room-key-v1:" + roomID + ":" + ownerPubKey))
 		return h.Sum(nil)
 	}
-	saltH := blake3.New(32, nil)
+	saltH := blake3.New()
 	_, _ = saltH.Write([]byte("ducke-pub-salt:" + roomID + ":" + ownerPubKey))
 	salt := saltH.Sum(nil)[:16]
 	return argon2.IDKey([]byte(password), salt, 2, 32*1024, 2, 32)
@@ -372,7 +372,7 @@ func (m *RoomManifest) EffectiveInitialOwnerPubKey() string {
 
 func hashJSON(v any) string {
 	b, _ := json.Marshal(v)
-	h := blake3.New(32, nil)
+	h := blake3.New()
 	_, _ = h.Write(b)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -599,7 +599,7 @@ func deriveRoomMsgKey(roomKey []byte, roomID string, epoch uint32) ([]byte, erro
 }
 
 func roomEnvSignDigest(env *RoomEnvelope) []byte {
-	h := blake3.New(32, nil)
+	h := blake3.New()
 	_, _ = h.Write([]byte("ducke-room-env-v1|"))
 	_, _ = h.Write([]byte(env.RoomID + "|"))
 	_, _ = h.Write([]byte(strconv.FormatUint(uint64(env.KeyEpoch), 10) + "|"))
@@ -704,7 +704,7 @@ type PairwiseEnvelope struct {
 }
 
 func pairwiseDigest(env *PairwiseEnvelope) []byte {
-	h := blake3.New(32, nil)
+	h := blake3.New()
 	_, _ = h.Write([]byte("ducke-dm-v1|"))
 	_, _ = h.Write([]byte(env.MsgID + "|"))
 	_, _ = h.Write([]byte(env.SenderPeerID + "|"))

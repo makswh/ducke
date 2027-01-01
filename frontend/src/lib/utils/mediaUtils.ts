@@ -3,7 +3,7 @@
  * movie stream picking, rating formatting, and monogram utilities.
  */
 import type { SteamMovie } from '../types/game';
-import { ResolveGameCover } from '../../../bindings/gamevault/app';
+import { ResolveGameCover } from '../../../bindings/gamevault/steamapi';
 
 const HORIZONTAL_ASSET_RE = /capsule_231x87|capsule_616x353|capsule_467x181|header\.jpg|header_alt/i;
 const inFlightPortraitLookups = new Set<string>();

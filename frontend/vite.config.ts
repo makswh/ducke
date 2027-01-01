@@ -52,11 +52,8 @@ export default defineConfig({
           if (id.includes('node_modules')) {
             if (id.includes('hls.js')) return 'vendor-hls';
             if (id.includes('lottie-web') || id.includes('fflate')) return 'vendor-lottie';
-            if (id.includes('phosphor-svelte') || id.includes('lucide-svelte')) return 'vendor-icons';
+            if (id.includes('phosphor-svelte')) return 'vendor-icons';
             if (id.includes('svelte')) return 'vendor-svelte';
-          }
-          if (id.includes('/components/bigpicture/') || id.includes('\\components\\bigpicture\\')) {
-            return 'ui-bigpicture';
           }
         }
       }

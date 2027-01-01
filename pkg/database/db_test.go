@@ -396,4 +396,136 @@ func BenchmarkUpsertTorrentGames(b *testing.B) {
 	}
 }
 
+func TestMigrations_SetsUserVersionAndRunsOnce(t *testing.T) {
+	tempDir := t.TempDir()
+
+	db, err := InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+
+	ver, err := db.schemaVersion()
+	if err != nil {
+		t.Fatalf("schemaVersion failed: %v", err)
+	}
+	if ver != latestSchemaVersion {
+		t.Fatalf("expected user_version %d, got %d", latestSchemaVersion, ver)
+	}
+
+	// Insert a row that v1 legacy cleanup would wipe if re-run.
+	if _, err := db.db.Exec(`INSERT INTO steam_metadata (appid, title, cached_at) VALUES (999, 'Steam App 999', 1)`); err != nil {
+		t.Fatalf("insert steam_metadata failed: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	// Reopen DB: migration v1 must NOT re-run.
+	db2, err := InitDB(tempDir)
+	if err != nil {
+		t.Fatalf("reopen InitDB failed: %v", err)
+	}
+	defer db2.Close()
+
+	var title string
+	if err := db2.db.QueryRow(`SELECT title FROM steam_metadata WHERE appid = 999`).Scan(&title); err != nil {
+		t.Fatalf("query steam_metadata failed: %v", err)
+	}
+	if title != "Steam App 999" {
+		t.Fatalf("expected row preserved (migration v1 not re-run), got title=%q", title)
+	}
+}
+
+func TestDeleteCommunityRoom_Atomic(t *testing.T) {
+	db, err := InitDB(t.TempDir())
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.Close()
+
+	const roomID = "room-atomic-1"
+	if err := db.UpsertCommunityRoom(CommunityRoomRecord{
+		RoomID:       roomID,
+		RendezvousID: "rdv-1",
+		SignalURL:    "wss://example.invalid",
+		RoomKey:      []byte("12345678901234567890123456789012"),
+		KeyEpoch:     1,
+		ManifestJSON: "{}",
+	}); err != nil {
+		t.Fatalf("UpsertCommunityRoom failed: %v", err)
+	}
+	if _, err := db.SaveCommunityMessage(CommunityMessageRecord{
+		MsgID:        "msg-1",
+		RoomID:       roomID,
+		SenderPeerID: "peer-1",
+		KeyEpoch:     1,
+		LamportClock: 1,
+		Timestamp:    100,
+		Kind:         "text",
+		Body:         "hello",
+	}); err != nil {
+		t.Fatalf("SaveCommunityMessage failed: %v", err)
+	}
+	if err := db.UpsertPinnedMessage(CommunityPinnedMessageRecord{
+		RoomID:   roomID,
+		MsgID:    "msg-1",
+		PinnedBy: "peer-1",
+		PinnedAt: 101,
+	}); err != nil {
+		t.Fatalf("UpsertPinnedMessage failed: %v", err)
+	}
+	if err := db.UpsertCommunityShare(CommunityShareRecord{
+		ShareID:      "share-1",
+		RoomID:       roomID,
+		OwnerPeerID:  "peer-1",
+		ManifestHash: "abc",
+		Title:        "Share",
+		ManifestJSON: "{}",
+	}); err != nil {
+		t.Fatalf("UpsertCommunityShare failed: %v", err)
+	}
+	if err := db.UpsertShareTombstone(CommunityShareTombstoneRecord{
+		ShareID:       "share-2",
+		RoomID:        roomID,
+		DeletedBy:     "peer-1",
+		DeletedAt:     102,
+		TombstoneJSON: "{}",
+	}); err != nil {
+		t.Fatalf("UpsertShareTombstone failed: %v", err)
+	}
+
+	if err := db.DeleteCommunityRoom(roomID); err != nil {
+		t.Fatalf("DeleteCommunityRoom failed: %v", err)
+	}
+
+	for _, tbl := range []string{
+		"community_rooms",
+		"community_messages",
+		"community_pinned_messages",
+		"community_shares",
+		"community_share_tombstones",
+	} {
+		var count int
+		if err := db.db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE room_id = ?`, tbl), roomID).Scan(&count); err != nil {
+			t.Fatalf("count %s failed: %v", tbl, err)
+		}
+		if count != 0 {
+			t.Fatalf("expected 0 rows in %s after DeleteCommunityRoom, got %d", tbl, count)
+		}
+	}
+}
+
+func TestDatabaseClose_CancelsBackgroundWorkers(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		db, err := InitDB(t.TempDir())
+		if err != nil {
+			t.Fatalf("iter %d: InitDB failed: %v", i, err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatalf("iter %d: Close failed: %v", i, err)
+		}
+	}
+}
+
+
 

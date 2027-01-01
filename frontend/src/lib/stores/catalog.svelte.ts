@@ -1,9 +1,4 @@
-import {
-  GetCatalog,
-  GetTorrentCatalogCount,
-  GetTorrentCatalogChunk,
-  LogMessage
-} from '../../../bindings/gamevault/app';
+import { GetCatalog, GetTorrentCatalogCount, GetTorrentCatalogChunk, LogMessage } from '../../../bindings/gamevault/app';
 import type { GameEntity } from '../types/game';
 
 function logApp(level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG', message: string) {
