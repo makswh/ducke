@@ -35,7 +35,7 @@ import (
 )
 
 // AppVersion is the single source of truth for application version
-const AppVersion = "1.4.4"
+const AppVersion = "1.4.5"
 
 // App struct
 type App struct {
@@ -62,6 +62,10 @@ type App struct {
 	torrentCacheByID    map[int64]int
 	torrentCacheByAppID map[int][]int
 	torrentCacheValid   bool
+
+	queryIndexMu      sync.RWMutex
+	queryIndexVersion atomic.Uint64
+	queryIndexes      map[string]*catalogScopeIndex
 
 	enrichmentInFlight sync.Map
 	dominantColorCache sync.Map
@@ -103,6 +107,36 @@ type App struct {
 	lastTrayText      string
 	lastTrayCanPause  bool
 	lastTrayCanResume bool
+
+	bgWG sync.WaitGroup
+}
+
+// baseContext returns the root cancellable application context, falling back to context.Background() in unit tests.
+func (a *App) baseContext() context.Context {
+	if a != nil {
+		if a.syncCtx != nil {
+			return a.syncCtx
+		}
+		if a.ctx != nil {
+			return a.ctx
+		}
+	}
+	return context.Background()
+}
+
+// spawnBackground runs a tracked background task with panic recovery and root cancellation context.
+func (a *App) spawnBackground(name string, fn func(ctx context.Context)) {
+	ctx := a.baseContext()
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[System] Recovered from panic in %s: %v", name, r)
+			}
+		}()
+		fn(ctx)
+	}()
 }
 
 // NewApp creates a new App application struct
@@ -269,6 +303,7 @@ func (a *App) startup(ctx context.Context) {
 	log.Printf("[System] SQLite database ready (took %v)", time.Since(dbStart))
 
 	a.steamService = metadata.NewSteamService(db)
+	a.steamService.SetBaseContext(a.syncCtx)
 	a.collectionsService = collections.NewStopGameService(db)
 	a.steamManager = steam.NewManager()
 	a.updater = updater.NewUpdater("makswh/ducke", AppVersion, appDataDir)
@@ -363,14 +398,9 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	// Background check for updates after interface finishes initial load (if enabled in settings)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[Updater] Recovered from panic in updater goroutine: %v", r)
-			}
-		}()
+	a.spawnBackground("updater startup check", func(bgCtx context.Context) {
 		select {
-		case <-ctx.Done():
+		case <-bgCtx.Done():
 			return
 		case <-time.After(3 * time.Second):
 		}
@@ -379,7 +409,7 @@ func (a *App) startup(ctx context.Context) {
 			return
 		}
 		if a.updater != nil {
-			checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			checkCtx, cancel := context.WithTimeout(bgCtx, 25*time.Second)
 			defer cancel()
 			info, err := a.updater.CheckForUpdates(checkCtx)
 			if err == nil && info != nil && info.HasUpdate && info.DownloadURL != "" {
@@ -387,40 +417,32 @@ func (a *App) startup(ctx context.Context) {
 				a.emitEvent(appevents.UpdateAvailable, info)
 			}
 		}
-	}()
+	})
 
 	// Pre-warm torrent catalog cache into memory in background immediately
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[Torrent] Recovered from panic in pre-warming goroutine: %v", r)
-			}
-		}()
+	a.spawnBackground("torrent catalog pre-warm", func(_ context.Context) {
 		log.Printf("[Torrent] Starting background catalog pre-warming...")
 		pwStart := time.Now()
 		a.torrentMu.Lock()
-		err := a.ensureTorrentCacheLocked(false)
+		didSync, err := a.ensureTorrentCacheLocked(false)
 		count := len(a.torrentCache)
 		a.torrentMu.Unlock()
-		log.Printf("[Torrent] Background catalog pre-warming finished (games=%d, err=%v, took %v)", count, err, time.Since(pwStart))
-		a.emitEvent(appevents.TorrentsUpdated, nil)
-	}()
+		log.Printf("[Torrent] Background catalog pre-warming finished (games=%d, synced=%v, err=%v, took %v)", count, didSync, err, time.Since(pwStart))
+		if didSync {
+			a.emitEvent(appevents.TorrentsUpdated, nil)
+		}
+	})
 
 	// Start background enrichment without blocking SQLite startup queries
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[System] Recovered from panic in background enrichment starter: %v", r)
-			}
-		}()
+	a.spawnBackground("background enrichment starter", func(bgCtx context.Context) {
 		select {
-		case <-ctx.Done():
+		case <-bgCtx.Done():
 			return
 		case <-time.After(6 * time.Second): // Give frontend quiet time to fetch initial catalog
 		}
 		log.Printf("[System] Starting background enrichment worker...")
 		a.triggerBackgroundEnrichment()
-	}()
+	})
 
 	a.emitEvent(appevents.DownloadsUpdated, nil)
 }
@@ -673,14 +695,14 @@ func (a *App) syncTaskbarProgress() {
 func (a *App) shutdown(ctx context.Context) {
 	a.shutdownOnce.Do(func() {
 		a.shutdownDone.Store(true)
+		if a.syncCancel != nil {
+			a.syncCancel()
+		}
 		if a.winShell != nil {
 			a.winShell.Close()
 		}
 		if a.scraperManager != nil {
 			a.scraperManager.Shutdown()
-		}
-		if a.syncCancel != nil {
-			a.syncCancel()
 		}
 		if a.steamService != nil {
 			a.steamService.StopBackgroundEnrichment()
@@ -690,6 +712,16 @@ func (a *App) shutdown(ctx context.Context) {
 		}
 		if a.downloader != nil {
 			a.downloader.Shutdown()
+		}
+		drainDone := make(chan struct{})
+		go func() {
+			a.bgWG.Wait()
+			close(drainDone)
+		}()
+		select {
+		case <-drainDone:
+		case <-time.After(2 * time.Second):
+			log.Printf("[System] Timed out waiting for background goroutines during shutdown")
 		}
 		if a.db != nil {
 			_ = a.db.Close()

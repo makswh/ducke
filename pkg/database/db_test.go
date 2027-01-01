@@ -526,6 +526,3 @@ func TestDatabaseClose_CancelsBackgroundWorkers(t *testing.T) {
 		}
 	}
 }
-
-
-

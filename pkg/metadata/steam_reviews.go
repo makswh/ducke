@@ -20,7 +20,7 @@ const (
 
 // FetchSteamReviewSummary queries Steam's official appreviews API for community score & review count.
 func (s *SteamService) FetchSteamReviewSummary(appID int) (string, int, int, int) {
-	return s.FetchSteamReviewSummaryCtx(context.Background(), appID, false)
+	return s.FetchSteamReviewSummaryCtx(s.defaultCtx(), appID, false)
 }
 
 // FetchSteamReviewSummaryCtx queries Steam's review summary with context cancellation and negative caching.
@@ -29,7 +29,7 @@ func (s *SteamService) FetchSteamReviewSummaryCtx(ctx context.Context, appID int
 		return "", 0, 0, 0
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if s.memCache != nil {
 		if desc, pct, tot, pos, ok := s.memCache.GetReviewSummary(appID); ok {
@@ -95,7 +95,7 @@ func formatPlaytimeHours(minutes int) string {
 
 // FetchReviews fetches depersonalized community reviews from Steam's official API with pagination support.
 func (s *SteamService) FetchReviews(appID int, cursor string, language string) (*SteamReviewsResponse, error) {
-	return s.FetchReviewsCtx(context.Background(), appID, cursor, language)
+	return s.FetchReviewsCtx(s.defaultCtx(), appID, cursor, language)
 }
 
 // FetchReviewsCtx fetches depersonalized community reviews with context cancellation and bounded cache.
@@ -104,7 +104,7 @@ func (s *SteamService) FetchReviewsCtx(ctx context.Context, appID int, cursor st
 		return &SteamReviewsResponse{Reviews: []SteamAnonymizedReview{}, HasMore: false}, nil
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	cleanLang := strings.TrimSpace(strings.ToLower(language))
 	if cleanLang == "" {

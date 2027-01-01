@@ -1,10 +1,10 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	crand "crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"gamevault/pkg/appevents"
 	"path/filepath"
 	"sync"
 	"sync/atomic"

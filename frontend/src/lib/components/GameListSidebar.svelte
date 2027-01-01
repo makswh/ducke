@@ -54,6 +54,10 @@
     recentGame = null as GameEntity | null,
     isLoading = false,
     loadingStatusText = '',
+    totalCount = undefined as number | undefined,
+    hasMore = false,
+    isLoadingMore = false,
+    onLoadMore = (() => {}) as () => void,
     filterPanelSnippet,
     filterChipsSnippet
   }: {
@@ -75,6 +79,10 @@
     recentGame?: GameEntity | null;
     isLoading?: boolean;
     loadingStatusText?: string;
+    totalCount?: number;
+    hasMore?: boolean;
+    isLoadingMore?: boolean;
+    onLoadMore?: () => void;
     filterPanelSnippet?: Snippet;
     filterChipsSnippet?: Snippet;
   } = $props();
@@ -168,6 +176,11 @@
   function handleScroll() {
     if (!listContainer) return;
     updateScrollPosition();
+    if (hasMore && !isLoadingMore && totalListHeight > 0) {
+      if (scrollTop + containerHeight >= totalListHeight - 900) {
+        onLoadMore();
+      }
+    }
   }
 
   function handleRulerScrollTo(clientY: number) {
@@ -452,7 +465,7 @@
   <div class="h-11 flex items-stretch justify-between flex-shrink-0">
     <div class="px-4 flex items-baseline gap-2 min-w-0 flex-shrink-0 self-center">
       <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-white">{title}</span>
-      <span class="text-[11px] font-mono text-white/40 tabular-nums">{games.length.toLocaleString('ru-RU')}</span>
+      <span class="text-[11px] font-mono text-white/40 tabular-nums">{(totalCount !== undefined ? totalCount : games.length).toLocaleString('ru-RU')}</span>
     </div>
 
     <div class="h-full px-3 rounded-none bg-transparent hover:bg-white/[0.06] flex items-center gap-1.5 relative cursor-pointer transition-colors min-w-0">

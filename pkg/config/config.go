@@ -110,9 +110,33 @@ func (cm *ConfigManager) SaveSettings(settings AppSettings) error {
 	if !settings.MetadataP2P.Configured && cm.settings.MetadataP2P.Configured {
 		settings.MetadataP2P = cm.settings.MetadataP2P
 	}
+	if !settings.Community.Configured && cm.settings.Community.Configured && isZeroCommunitySettings(settings.Community) {
+		settings.Community = cm.settings.Community
+	}
+	if !settings.Notifications.Configured && cm.settings.Notifications.Configured {
+		settings.Notifications = cm.settings.Notifications
+	}
 	settings.Sanitize()
 	cm.settings = settings
 	return cm.save()
+}
+
+func isZeroCommunitySettings(c CommunitySettings) bool {
+	return !c.Enabled &&
+		c.Nickname == "" &&
+		len(c.SignalingServers) == 0 &&
+		c.ActiveSignalingURL == "" &&
+		len(c.CustomSTUNServers) == 0 &&
+		!c.AllowTurnFallback &&
+		!c.AutoSeedDownloads &&
+		c.MaxUploadKBps == 0 &&
+		c.MaxActiveSeeding == 0 &&
+		c.CatchupHistoryDays == 0 &&
+		!c.MuteNotifySound &&
+		!c.MuteDesktopNotify &&
+		c.CustomVideoPlayerPath == "" &&
+		c.PreferredVideoPlayerID == "" &&
+		!c.AlwaysExternalForMKV
 }
 
 // UpdateMetadataP2PSettings normalizes and persists P2P metadata/cache exchange settings.
@@ -300,5 +324,33 @@ func (cm *ConfigManager) save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cm.configPath, data, 0644)
+	dir := filepath.Dir(cm.configPath)
+	tmp, err := os.CreateTemp(dir, "config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpPath, 0600)
+	if err := os.Rename(tmpPath, cm.configPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

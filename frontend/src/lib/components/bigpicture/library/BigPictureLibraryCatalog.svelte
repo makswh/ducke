@@ -8,7 +8,8 @@
   } from 'phosphor-svelte';
   import { sound } from '../../../navigation/audio';
   import { gamepad } from '../../../navigation/gamepad';
-  import { GetStopGameCompilations, GetStopGameCompilationDetail } from '../../../../../bindings/gamevault/app';
+  import { GetStopGameCompilations, GetStopGameCompilationDetail, GetStorefrontPool, QueryStorefrontCategory } from '../../../../../bindings/gamevault/app';
+  import { catalogStore } from '../../../stores/catalog.svelte';
   import type { CompilationDetail, CompilationGame } from '../../../types/collections';
   import type { GameEntity } from '../../../types/game';
   import { storefrontStore } from '../../../stores/storefront.svelte';
@@ -144,11 +145,55 @@
     requestAnimationFrame(() => focusCard(0));
   }
 
-  let preparedPool = $derived.by<PreparedStorefrontPool>(() => prepareStorefrontPool(games as GameEntity[]));
+  const useServerPool = typeof GetStorefrontPool === 'function';
+  let serverCandidates = $state.raw<GameEntity[]>([]);
+  let serverGenreTiles = $state.raw<any[]>([]);
+  let serverPoolSeq = 0;
+  let lastPoolFp = '';
+  let effectiveGames = $derived<GameEntity[]>(useServerPool ? serverCandidates : (games as GameEntity[]));
+
+  $effect(() => {
+    if (!useServerPool) return;
+    const ver = catalogStore.catalogVersion;
+    const favIds = (favorites || [])
+      .map((f: any) => Number(f?.gameId || f?.game?.id || 0))
+      .filter((id: number) => id > 0)
+      .slice(0, 60);
+    const histIds = (downloadHistory || [])
+      .filter((h: any) => h && (h.status === 'completed' || h.isInstalled) && Number(h.gameId) > 0)
+      .map((h: any) => Number(h.gameId))
+      .slice(0, 60);
+    const recentIds = (storefrontStore.recentlyViewed || [])
+      .map((r: any) => Number(r?.id || 0))
+      .filter((id: number) => id > 0)
+      .slice(0, 30);
+    const prefGenres = Array.isArray(storefrontStore.preferredGenres)
+      ? storefrontStore.preferredGenres.slice(0, 8)
+      : [];
+    const fp = `${ver}|${favIds.join(',')}|${histIds.join(',')}|${prefGenres.join(',')}`;
+    if (fp === lastPoolFp && serverCandidates.length > 0) return;
+    lastPoolFp = fp;
+    const seq = ++serverPoolSeq;
+    GetStorefrontPool({
+      favoriteIds: favIds,
+      historyGameIds: histIds,
+      recentlyViewedIds: recentIds,
+      preferredGenres: prefGenres,
+      limit: 750
+    })
+      .then((res) => {
+        if (seq !== serverPoolSeq) return;
+        serverCandidates = Array.isArray(res?.candidates) ? (res.candidates as GameEntity[]) : [];
+        serverGenreTiles = Array.isArray(res?.genreTiles) ? res.genreTiles : [];
+      })
+      .catch(() => {});
+  });
+
+  let preparedPool = $derived.by<PreparedStorefrontPool>(() => prepareStorefrontPool(effectiveGames));
 
   let tasteProfile = $derived.by(() =>
     buildTasteProfile(
-      games as GameEntity[],
+      effectiveGames,
       favorites,
       downloadHistory,
       storefrontStore.recentlyViewed,
@@ -219,8 +264,11 @@
   });
 
   let genreTiles = $derived.by(() => {
-    if (storefrontStore.dismissedCount === 0) return preparedPool.genreTiles;
-    return getGenreTileStats(games as GameEntity[], storefrontStore.isDismissed);
+    if (storefrontStore.dismissedCount === 0) {
+      if (useServerPool && serverGenreTiles.length > 0) return serverGenreTiles;
+      return preparedPool.genreTiles;
+    }
+    return getGenreTileStats(effectiveGames, storefrontStore.isDismissed);
   });
 
   function filterCompList(comps: CompilationDetail[]) {
@@ -264,7 +312,7 @@
   }
 
   async function loadInitialCompilations(force = false) {
-    if (games.length === 0 || isStopGameLoading) return;
+    if (effectiveGames.length === 0 || isStopGameLoading) return;
     if (storefrontStore.hasLoadedInitialCompilations && !force) return;
 
     try {
@@ -302,7 +350,7 @@
   }
 
   async function loadMoreCompilations() {
-    if (isLoadingMore || isStopGameLoading || !hasMoreCompilations || games.length === 0) return;
+    if (isLoadingMore || isStopGameLoading || !hasMoreCompilations || effectiveGames.length === 0) return;
     const now = Date.now();
     if (now - lastAutoLoadTs < 600) return;
     lastAutoLoadTs = now;
@@ -382,7 +430,24 @@
   }
 
   function openCategory(categoryIdOrLabel: string) {
-    const res = filterGamesByCategory(games as GameEntity[], categoryIdOrLabel, storefrontStore.isDismissed);
+    if (typeof QueryStorefrontCategory === 'function') {
+      const localRes = filterGamesByCategory(effectiveGames, categoryIdOrLabel, storefrontStore.isDismissed);
+      openCollection(localRes.title, localRes.games, `${localRes.games.length} игр`);
+      QueryStorefrontCategory(categoryIdOrLabel, 240)
+        .then((res) => {
+          if (!res || !Array.isArray(res.games) || !activeCollection) return;
+          const isExcl = storefrontStore.isDismissed;
+          const filtered = res.games.filter((g) => g && !isExcl(g as GameEntity));
+          activeCollection = {
+            title: res.title || localRes.title,
+            subtitle: `${res.total || filtered.length} игр`,
+            games: filtered
+          };
+        })
+        .catch(() => {});
+      return;
+    }
+    const res = filterGamesByCategory(effectiveGames, categoryIdOrLabel, storefrontStore.isDismissed);
     openCollection(res.title, res.games, `${res.games.length} игр`);
   }
 
@@ -514,7 +579,7 @@
             data-nav-row
             type="button"
             onclick={onViewAll}
-            class="h-7 px-2.5 rounded-[4px] text-xs font-medium text-[#94a3b8] hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+            class="h-7 px-2.5 rounded-none text-[11px] font-semibold uppercase tracking-[0.08em] text-[#94a3b8] hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
           >
             <span>Все</span>
             <CaretRight size={13} />
@@ -537,7 +602,7 @@
               sound.playSelect();
               onSelectGame(g);
             }}
-            class="group shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] relative cursor-pointer transition-transform duration-150 focus:outline-none text-left"
+            class="group shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] relative cursor-pointer transition-transform duration-150 focus:outline-none text-left"
           >
             {#if img && !brokenCovers[key] && !brokenCovers[img]}
               <img
@@ -597,14 +662,14 @@
   {:else if activeCollection}
     <!-- Inline Collection / Genre Drilldown -->
     <div class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
-        <div class="flex items-center gap-3 min-w-0">
+      <div class="h-12 -mx-6 sm:-mx-8 -mt-6 px-6 sm:px-8 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#0d1117]/60">
+        <div class="flex items-center gap-4 min-w-0 h-full">
           <button
             data-nav-item
             data-nav-row
             type="button"
             onclick={closeCollection}
-            class="h-9 px-3.5 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+            class="h-full -ml-6 sm:-ml-8 px-5 rounded-none border-r border-white/[0.06] bg-transparent hover:bg-white/[0.08] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors shrink-0"
           >
             <ArrowLeft size={15} />
             <span>Назад</span>
@@ -650,15 +715,15 @@
     </div>
   {:else}
     <!-- Top Catalog Utility Row -->
-    <div data-nav-orientation="horizontal" class="flex items-center justify-between gap-4">
-      <span class="text-xs text-[#8e95a2]">Подборки на основе вашей библиотеки и редакции</span>
-      <div class="flex items-center gap-2 shrink-0">
+    <div data-nav-orientation="horizontal" class="-mx-6 sm:-mx-8 -mt-6 px-6 sm:px-8 h-11 bg-[#0d1117]/40 border-b border-white/[0.06] flex items-center justify-between gap-4">
+      <span class="text-xs text-[#8e95a2] truncate">Подборки на основе вашей библиотеки и редакции</span>
+      <div class="flex items-stretch h-full shrink-0 -mr-6 sm:-mr-8 border-l border-white/[0.06] divide-x divide-white/[0.06]">
         <button
           data-nav-item
           data-nav-row
           type="button"
           onclick={refreshCatalog}
-          class="h-8 px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+          class="h-full px-4 rounded-none bg-transparent hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
         >
           <ArrowsClockwise size={13} class={isStopGameLoading ? 'animate-spin' : ''} />
           <span>Обновить</span>
@@ -671,7 +736,7 @@
             sound.playTab();
             onOpenAll();
           }}
-          class="h-8 px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
+          class="h-full px-4 rounded-none bg-transparent hover:bg-white/[0.08] text-[#cbd5e1] hover:text-white text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
         >
           <span>Все игры</span>
           <CaretRight size={13} />
@@ -696,7 +761,7 @@
                 coreFeed.personalizedFull.map((x) => x.game),
                 'На основе ваших жанров и библиотеки'
               )}
-            class="h-7 px-2.5 rounded-[4px] text-xs font-medium text-[#94a3b8] hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+            class="h-7 px-2.5 rounded-none text-[11px] font-semibold uppercase tracking-[0.08em] text-[#94a3b8] hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
           >
             <span>Все</span>
             <CaretRight size={13} />
@@ -718,7 +783,7 @@
                 sound.playSelect();
                 onSelectGame(rec.game);
               }}
-              class="shrink-0 w-[300px] sm:w-[340px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] text-left cursor-pointer transition-transform duration-150 focus:outline-none"
+              class="shrink-0 w-[300px] sm:w-[340px] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] text-left cursor-pointer transition-transform duration-150 focus:outline-none"
             >
               <div class="aspect-[460/215] w-full bg-[#0d1117] overflow-hidden">
                 {#if img && !brokenCovers[key] && !brokenCovers[img]}
@@ -769,23 +834,28 @@
       )}
     {/if}
 
-    <!-- 3. Flat SteamOS Genre Tiles -->
-    {#if genreTiles.length > 0}
-      <section class="space-y-1.5">
-        <h2 class="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#cbd5e1]">
-          Категории и жанры
-        </h2>
-        <div data-nav-orientation="horizontal" class="flex gap-3 overflow-x-auto py-3 px-2 -mx-2 no-scrollbar">
-          {#each genreTiles as tile (tile.id)}
+    <!-- 3. SteamOS 3 Hairline Genre Matrix -->
+    {#if genreTiles.filter((t) => t.count > 0).length > 0}
+      <section class="-mx-6 sm:-mx-8 border-y border-white/[0.06]">
+        <div class="px-6 sm:px-8 h-9 border-b border-white/[0.06] bg-[#0d1117]/40 flex items-center">
+          <h2 class="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#cbd5e1]">
+            Категории и жанры
+          </h2>
+        </div>
+        <div data-nav-orientation="horizontal" class="grid grid-cols-2 sm:grid-cols-4 gap-[1px] bg-white/[0.06]">
+          {#each genreTiles.filter((t) => t.count > 0) as tile (tile.id)}
+            {@const abs = Math.abs(tile.count) % 100}
+            {@const last = abs % 10}
+            {@const word = (abs >= 11 && abs <= 19) ? 'игр' : (last === 1 ? 'игра' : (last >= 2 && last <= 4 ? 'игры' : 'игр'))}
             <button
               data-nav-item
               data-nav-row
               type="button"
               onclick={() => openCategory(tile.id)}
-              class="shrink-0 h-14 px-5 rounded-[4px] bg-[#11141c] border border-white/[0.08] hover:bg-white/[0.08] flex flex-col items-start justify-center cursor-pointer transition-colors"
+              class="h-[72px] px-5 rounded-none bg-[#07080a] hover:bg-[#0d1117] flex flex-col items-start justify-center text-left cursor-pointer transition-colors"
             >
-              <span class="text-sm font-semibold text-white whitespace-nowrap">{tile.label}</span>
-              <span data-row-muted class="text-[11px] font-mono text-[#8e95a2] tabular-nums">{tile.count}</span>
+              <span class="text-sm font-semibold text-white whitespace-nowrap truncate max-w-full">{tile.label}</span>
+              <span data-row-muted class="text-[11px] font-mono text-[#8e95a2] tabular-nums mt-0.5">{tile.count.toLocaleString('ru-RU')} {word}</span>
             </button>
           {/each}
         </div>

@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/config"
 	"gamevault/pkg/database"
 	"gamevault/pkg/downloader"
+	"github.com/zeebo/blake3"
 	_ "modernc.org/sqlite"
 )
 

@@ -57,6 +57,18 @@
   import GameMediaLightboxModal from './gamedetail/GameMediaLightboxModal.svelte';
   import GameLaunchConfigModal from './gamedetail/GameLaunchConfigModal.svelte';
   import GameSteamLinkModal from './gamedetail/GameSteamLinkModal.svelte';
+  import GameDetailMediaStage from './gamedetail/GameDetailMediaStage.svelte';
+  import GameDetailReviewsTab from './gamedetail/GameDetailReviewsTab.svelte';
+  import GameDetailSpecsTab from './gamedetail/GameDetailSpecsTab.svelte';
+  import {
+    formatGameSizeDisplay,
+    formatReviewsCountRu,
+    cleanSourceDisplayName,
+    getContrastTextColor,
+    getHeaderBannerUrl as getHeaderBannerUrlHelper,
+    getPrimaryCoverUrl as getPrimaryCoverUrlHelper,
+    getHeroBackgroundUrl as getHeroBackgroundUrlHelper
+  } from '../utils/gameDetailHelpers';
   import type {
     GameEntity,
     GameVariant,
@@ -540,12 +552,6 @@
     } catch {}
   }
 
-  function cleanSourceDisplayName(name: string): string {
-    if (!name) return '';
-    const firstPart = name.split('|')[0].trim();
-    return firstPart || name;
-  }
-
   function formatSourceName(rawSource: string | undefined): string {
     if (!rawSource) return '';
     const s = rawSource.trim();
@@ -773,33 +779,6 @@
     }
   });
 
-  // Calculate contrast text color for accent
-  function getContrastTextColor(colorStr: string): string {
-    let r = 102, g = 192, b = 244;
-    if (!colorStr) return '#000000';
-    if (colorStr.startsWith('#')) {
-      const hex = colorStr.replace('#', '');
-      if (hex.length === 3) {
-        r = parseInt(hex[0] + hex[0], 16);
-        g = parseInt(hex[1] + hex[1], 16);
-        b = parseInt(hex[2] + hex[2], 16);
-      } else if (hex.length >= 6) {
-        r = parseInt(hex.slice(0, 2), 16);
-        g = parseInt(hex.slice(2, 4), 16);
-        b = parseInt(hex.slice(4, 6), 16);
-      }
-    } else if (colorStr.startsWith('rgb')) {
-      const matches = colorStr.match(/\d+/g);
-      if (matches && matches.length >= 3) {
-        r = parseInt(matches[0], 10);
-        g = parseInt(matches[1], 10);
-        b = parseInt(matches[2], 10);
-      }
-    }
-    const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-    return yiq >= 135 ? '#000000' : '#ffffff';
-  }
-
   let dynamicAccentTextColor = $derived.by(() => getContrastTextColor(dynamicAccentColor));
 
   // Determine if cover is landscape
@@ -1021,96 +1000,19 @@
 
 
   function formatSizeDisplay(g: GameEntity | null): string {
-    if (!g) return '';
-    if (g.sizeDisplay && g.sizeDisplay.trim() !== '' && g.sizeDisplay.toLowerCase() !== 'unknown') {
-      return g.sizeDisplay;
-    }
-    if (g.sizeBytes && g.sizeBytes > 0) {
-      const gb = g.sizeBytes / (1024 * 1024 * 1024);
-      if (gb >= 1) return `${gb.toFixed(1)} GB`;
-      const mb = g.sizeBytes / (1024 * 1024);
-      return `${mb.toFixed(0)} MB`;
-    }
-    return '';
-  }
-
-  function isHorizontalAsset(url: string): boolean {
-    if (!url) return false;
-    return /capsule_231x87|capsule_616x353|capsule_467x181|header\.jpg|header_alt/i.test(url);
+    return formatGameSizeDisplay(g);
   }
 
   function getHeaderBannerUrl(g: GameEntity | null): string {
-    if (!g) return '';
-    if (g.steamAppId && g.steamAppId > 0) {
-      const header = toSteamImageProxyUrl(
-        `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/header.jpg`,
-        g.steamAppId,
-        'header'
-      );
-      if (header && !imageLoadFailed[header]) return header;
-    }
-    if (g.headerImage && !imageLoadFailed[g.headerImage]) return g.headerImage;
-    if (pageDetails?.bannerUrl && !imageLoadFailed[pageDetails.bannerUrl]) return pageDetails.bannerUrl;
-    if (g.capsuleImage && !imageLoadFailed[g.capsuleImage]) return g.capsuleImage;
-    return getPrimaryCoverUrl(g);
+    return getHeaderBannerUrlHelper(g, pageDetails, imageLoadFailed);
   }
 
   function getPrimaryCoverUrl(g: GameEntity | null): string {
-    if (!g) return '';
-    if (pageDetails?.coverUrl && !imageLoadFailed[pageDetails.coverUrl]) {
-      return pageDetails.coverUrl;
-    }
-    if (g.capsuleImage && !isHorizontalAsset(g.capsuleImage) && !imageLoadFailed[g.capsuleImage]) {
-      return g.capsuleImage;
-    }
-    if (g.steamAppId && g.steamAppId > 0) {
-      const libUrl = `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/library_600x900.jpg`;
-      if (!imageLoadFailed[libUrl]) return libUrl;
-      const akamaiUrl = `https://steamcdn-a.akamaihd.net/steam/apps/${g.steamAppId}/library_600x900.jpg`;
-      if (!imageLoadFailed[akamaiUrl]) return akamaiUrl;
-    }
-    if (g.capsuleImage && !imageLoadFailed[g.capsuleImage]) return g.capsuleImage;
-    if (g.headerImage && !imageLoadFailed[g.headerImage]) return g.headerImage;
-    return '';
+    return getPrimaryCoverUrlHelper(g, pageDetails, imageLoadFailed);
   }
 
   function getHeroBackgroundUrl(g: GameEntity | null): string {
-    if (!g) return '';
-    if (g.steamAppId && g.steamAppId > 0) {
-      const heroUrl = toSteamImageProxyUrl(
-        `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/library_hero.jpg`,
-        g.steamAppId,
-        'background'
-      );
-      if (heroUrl && !imageLoadFailed[heroUrl]) return heroUrl;
-    }
-    if (pageDetails?.backgroundUrl && !imageLoadFailed[pageDetails.backgroundUrl]) {
-      return pageDetails.backgroundUrl;
-    }
-    if (g.backgroundImage && !imageLoadFailed[g.backgroundImage]) {
-      return g.backgroundImage;
-    }
-    if (g.steamAppId && g.steamAppId > 0) {
-      const v6b = toSteamImageProxyUrl(
-        `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/page_bg_generated_v6b.jpg`,
-        g.steamAppId,
-        'background'
-      );
-      if (v6b && !imageLoadFailed[v6b]) return v6b;
-      const pageBg = toSteamImageProxyUrl(
-        `https://shared.steamstatic.com/store_item_assets/steam/apps/${g.steamAppId}/page.bg.jpg`,
-        g.steamAppId,
-        'background'
-      );
-      if (pageBg && !imageLoadFailed[pageBg]) return pageBg;
-    }
-    if (g.headerImage && !imageLoadFailed[g.headerImage]) {
-      return g.headerImage;
-    }
-    if (g.screenshots && g.screenshots.length > 0 && !imageLoadFailed[g.screenshots[0]]) {
-      return g.screenshots[0];
-    }
-    return '';
+    return getHeroBackgroundUrlHelper(g, pageDetails, imageLoadFailed);
   }
 
   // Unified Media List
@@ -1295,18 +1197,7 @@
   }
 
   function formatReviewsCount(count: number): string {
-    if (!count || count <= 0) return '0 обзоров';
-    const n = Math.abs(count) % 100;
-    const n1 = n % 10;
-    let word = 'обзоров';
-    if (n > 10 && n < 20) {
-      word = 'обзоров';
-    } else if (n1 > 1 && n1 < 5) {
-      word = 'обзора';
-    } else if (n1 === 1) {
-      word = 'обзор';
-    }
-    return `${count.toLocaleString('ru-RU')} ${word}`;
+    return formatReviewsCountRu(count);
   }
 
   async function handleBrowseFolder() {
@@ -2767,192 +2658,25 @@
         <!-- ZONE 4+5: Unified 12-Column Media Cinema, Tabbed Deep Content & Continuous Right Dossier -->
         <div class="grid grid-cols-12 xl:grid-rows-[auto_1fr] gap-0 border-b border-white/[0.06] w-full">
           <!-- Child 1: Media Cinema (Top-Left on xl, 1st on <xl) -->
-          <div class="col-span-12 xl:col-span-8 xl:col-start-1 xl:row-start-1 xl:border-r border-b border-white/[0.06] flex flex-col min-w-0">
-            <div
-              data-surface="dark"
-              bind:this={screenshotViewport}
-              class="relative w-full aspect-video overflow-hidden group/viewer flex items-center justify-center select-none rounded-none bg-black {isScreenshotFullscreen ? 'w-screen h-screen max-w-none max-h-none' : 'max-h-[540px]'}"
-            >
-              {#if activeMedia?.type === 'video'}
-                {#if communityOnlyMode}
-                  <div class="relative w-full h-full flex items-center justify-center bg-black">
-                    {#if activeMedia.thumbnail}
-                      <img src={activeMedia.thumbnail} alt={activeMedia.name} class="w-full h-full object-cover opacity-35" />
-                    {/if}
-                    <div class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center bg-black/55">
-                      <Film class="w-7 h-7 text-white/60" />
-                      <div class="text-sm font-medium text-white">Видеотрейлеры недоступны</div>
-                      <p class="text-xs text-white/65 max-w-md">
-                        Включён режим «Только из сообщества» — внешние видеопотоки Steam отключены. Скриншоты и превью доступны из локального и P2P-кеша.
-                      </p>
-                    </div>
-                  </div>
-                {:else if countryFilterActive && !allowExternalTrailer}
-                  <div class="relative w-full h-full flex items-center justify-center bg-black">
-                    {#if activeMedia.thumbnail}
-                      <img src={activeMedia.thumbnail} alt={activeMedia.name} class="w-full h-full object-cover opacity-45" />
-                    {/if}
-                    <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center bg-black/55">
-                      <Film class="w-7 h-7 text-white/75" />
-                      <div class="space-y-1">
-                        <div class="text-sm font-medium text-white">{activeMedia.name}</div>
-                        <p class="text-xs text-white/70 max-w-md">
-                          Включён фильтр стран. Видеопоток загружается напрямую с серверов Steam (внешний трафик).
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        data-nav-item
-                        onclick={() => (allowExternalTrailer = true)}
-                        class="h-9 px-5 rounded-none bg-white text-[#07080a] hover:bg-white/90 text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Play class="w-3.5 h-3.5 fill-current" />
-                        <span>Загрузить трейлер</span>
-                      </button>
-                    </div>
-                  </div>
-                {:else}
-                  <VideoPlayer
-                    hls={activeMedia.hls}
-                    mp4={activeMedia.mp4}
-                    webm={activeMedia.webm}
-                    poster={activeMedia.thumbnail}
-                    title={activeMedia.name}
-                    autoplay={false}
-                    controls={true}
-                  />
-                {/if}
-              {:else if activeMedia?.type === 'image'}
-                <button
-                  type="button"
-                  class="w-full h-full p-0 m-0 bg-black flex items-center justify-center cursor-zoom-in"
-                  onclick={openMediaLightbox}
-                  ondblclick={toggleScreenshotFullscreen}
-                  aria-label="Открыть скриншот в просмотрщике"
-                >
-                  <img
-                    src={activeMedia.url}
-                    alt={activeMedia.name}
-                    class="w-full h-full object-contain select-none"
-                  />
-                </button>
-
-                {#if mediaList.length > 1}
-                  <button
-                    type="button"
-                    data-nav-item
-                    class="absolute left-0 top-1/2 -translate-y-1/2 w-10 h-14 rounded-none bg-black/75 hover:bg-white hover:text-black text-white opacity-0 group-hover/viewer:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 flex items-center justify-center cursor-pointer z-20"
-                    onclick={prevMedia}
-                    title="Предыдущее [←]"
-                    aria-label="Предыдущее медиа"
-                  >
-                    <ChevronLeft class="w-5 h-5 stroke-[2.5]" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-nav-item
-                    class="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-14 rounded-none bg-black/75 hover:bg-white hover:text-black text-white opacity-0 group-hover/viewer:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 flex items-center justify-center cursor-pointer z-20"
-                    onclick={nextMedia}
-                    title="Следующее [→]"
-                    aria-label="Следующее медиа"
-                  >
-                    <ChevronRight class="w-5 h-5 stroke-[2.5]" />
-                  </button>
-                {/if}
-
-                <div class="absolute top-0 right-0 flex items-center opacity-0 group-hover/viewer:opacity-100 focus-within:opacity-100 transition-opacity duration-150 z-20">
-                  <button
-                    type="button"
-                    data-nav-item
-                    class="p-2.5 rounded-none bg-black/75 hover:bg-white hover:text-black text-white cursor-pointer transition-colors duration-150"
-                    onclick={openMediaLightbox}
-                    title="Открыть просмотрщик"
-                  >
-                    <Maximize2 class="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div class="absolute bottom-0 left-0 px-3 py-1.5 rounded-none bg-black/80 text-[11px] font-medium text-white/85 pointer-events-none flex items-center gap-2">
-                  <ImageIcon class="w-3.5 h-3.5 text-white/55" />
-                  <span class="font-mono text-white/90 tabular-nums">{padIndex(activeMediaIndex + 1)} / {padIndex(mediaList.length)}</span>
-                </div>
-              {:else if headerBannerUrl}
-                <img
-                  src={headerBannerUrl}
-                  alt={getDisplayTitle(g)}
-                  class="w-full h-full object-cover"
-                />
-              {:else if hasCover}
-                <img
-                  src={coverUrl}
-                  alt={getDisplayTitle(g)}
-                  class="w-full h-full object-cover"
-                />
-              {:else}
-                <div class="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
-                  <div class="w-12 h-12 rounded-none bg-white/[0.04] flex items-center justify-center text-white/40">
-                    <Disc class="w-6 h-6 stroke-[1.5]" />
-                  </div>
-                  <div class="text-xs text-white/45">
-                    Нет медиаматериалов
-                  </div>
-                </div>
-              {/if}
-            </div>
-
-            <!-- Flush Edge-to-Edge Filmstrip -->
-            {#if mediaList.length > 1}
-              <div
-                data-surface="dark"
-                class="flex items-stretch gap-[2px] h-[76px] overflow-x-auto border-t border-white/[0.06] bg-[#07080a] flex-shrink-0"
-                onwheel={(e) => {
-                  const el = e.currentTarget as HTMLDivElement;
-                  if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                    e.preventDefault();
-                    el.scrollLeft += e.deltaY;
-                  }
-                }}
-              >
-                {#each mediaList as item, idx}
-                  <button
-                    data-nav-item
-                    data-surface="dark"
-                    type="button"
-                    class="relative flex-shrink-0 h-full aspect-video rounded-none overflow-hidden bg-black transition-opacity duration-150 cursor-pointer group/thumb text-left {activeMediaIndex === idx ? 'opacity-100' : 'opacity-45 hover:opacity-85'}"
-                    onclick={() => (activeMediaIndex = idx)}
-                    title={item.name}
-                  >
-                    <img
-                      src={item.type === 'video' ? item.thumbnail : item.url}
-                      alt={item.name}
-                      class="w-full h-full object-cover"
-                    />
-
-                    {#if item.type === 'video'}
-                      <div class="absolute inset-0 pb-4 bg-black/30 flex items-center justify-center group-hover/thumb:bg-black/15 transition-colors duration-150">
-                        <div class="w-6 h-6 rounded-none bg-black/80 flex items-center justify-center text-white">
-                          <Play size={11} weight="fill" />
-                        </div>
-                      </div>
-                      <span class="absolute bottom-0 inset-x-0 text-[9px] leading-tight font-medium text-white truncate px-1.5 py-0.5 bg-black/85 rounded-none flex items-center gap-1 z-10">
-                        <Film class="w-2.5 h-2.5 text-white/80 shrink-0" />
-                        <span class="truncate">{item.name}</span>
-                      </span>
-                    {:else}
-                      <span class="absolute bottom-0 right-0 text-[9px] leading-tight font-mono font-medium text-white/90 px-1.5 py-0.5 bg-black/85 rounded-none z-10 tabular-nums">
-                        {padIndex(idx + 1)}
-                      </span>
-                    {/if}
-
-                    {#if activeMediaIndex === idx}
-                      <span class="absolute bottom-0 inset-x-0 h-[2px] bg-accent z-20"></span>
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
+          <GameDetailMediaStage
+            gameTitle={getDisplayTitle(g)}
+            {mediaList}
+            {activeMedia}
+            bind:activeMediaIndex
+            {isScreenshotFullscreen}
+            bind:screenshotViewport
+            {communityOnlyMode}
+            {countryFilterActive}
+            bind:allowExternalTrailer
+            {headerBannerUrl}
+            {coverUrl}
+            {hasCover}
+            {padIndex}
+            onOpenLightbox={openMediaLightbox}
+            onToggleFullscreen={toggleScreenshotFullscreen}
+            onPrev={prevMedia}
+            onNext={nextMedia}
+          />
 
           <!-- Child 2: Ascetic Swiss Dossier Rail (Right 4 Columns spanning rows 1-2 on xl, 2nd on <xl) -->
           <div class="col-span-12 xl:col-span-4 xl:col-start-9 xl:row-start-1 xl:row-span-2 flex flex-col min-w-0 bg-canvas border-b xl:border-b-0 border-white/[0.06]">
@@ -3221,206 +2945,25 @@
             </div>
 
             {#if activeTab === 'reviews' && g.steamAppId && g.steamAppId > 0}
-              <!-- Reviews Tab -->
-              <div>
-                <!-- Sentiment Telemetry Header -->
-                <div class="px-6 sm:px-8 py-5 border-b border-white/[0.06] bg-panel/30 flex flex-wrap items-center justify-between gap-6">
-                  <div class="flex items-center gap-4">
-                    {#if g.reviewPercent && g.reviewPercent > 0}
-                      {@const isPositive = g.reviewPercent >= 70}
-                      {@const isMixed = g.reviewPercent >= 40 && g.reviewPercent < 70}
-                      <span class="text-3xl font-bold font-mono tabular-nums {isPositive ? 'text-accent' : isMixed ? 'text-amber-400' : 'text-rose-400'}">
-                        {g.reviewPercent}%
-                      </span>
-                    {/if}
-                    <div class="space-y-0.5">
-                      <div class="text-sm font-medium text-white">
-                        {g.reviewScoreDesc || 'Отзывы игроков Steam'}
-                      </div>
-                      {#if (g.totalReviews || steamReviewsTotal) > 0}
-                        <div class="text-xs font-mono text-white/45 tabular-nums">
-                          {formatReviewsCount(g.totalReviews || steamReviewsTotal)}
-                        </div>
-                      {/if}
-                    </div>
-                  </div>
-
-                  <div class="flex items-center gap-2">
-                    <div class="inline-flex gap-1 text-xs">
-                      <button
-                        type="button"
-                        class="px-3.5 py-1.5 rounded-none transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'russian' ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
-                        onclick={() => handleLanguageChange('russian')}
-                      >
-                        Русские
-                      </button>
-                      <button
-                        type="button"
-                        class="px-3.5 py-1.5 rounded-none transition-colors duration-150 cursor-pointer text-xs {reviewLanguage === 'all' ? 'bg-white/[0.12] text-white font-medium' : 'bg-white/[0.04] text-white/55 hover:text-white hover:bg-white/[0.08]'}"
-                        onclick={() => handleLanguageChange('all')}
-                      >
-                        Все
-                      </button>
-                    </div>
-
-                    <button
-                      data-nav-item
-                      type="button"
-                      class="hidden sm:inline-flex items-center gap-1.5 text-xs text-white/65 hover:text-white px-3.5 py-1.5 rounded-none bg-white/[0.05] hover:bg-white/[0.11] transition-colors duration-150 cursor-pointer"
-                      onclick={handleOpenSteamStore}
-                      title="Открыть в Steam"
-                    >
-                      <SteamLogo size={13} weight="bold" />
-                      <span>Открыть в Steam</span>
-                      <ExternalLink class="w-3 h-3 text-white/40" />
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Review Ledger Rows -->
-                {#if isLoadingReviews}
-                  <div class="divide-y divide-white/[0.05]">
-                    {#each [1, 2, 3] as _}
-                      <div class="px-6 sm:px-8 py-6 flex flex-col md:flex-row gap-4 md:gap-6 animate-pulse">
-                        <div class="md:w-36 lg:w-40 flex-shrink-0 space-y-2">
-                          <div class="h-4 w-28 bg-white/[0.07] rounded-none"></div>
-                          <div class="h-3 w-20 bg-white/[0.05] rounded-none"></div>
-                        </div>
-                        <div class="flex-1 space-y-2">
-                          <div class="h-3 w-full bg-white/[0.04] rounded-none"></div>
-                          <div class="h-3 w-5/6 bg-white/[0.04] rounded-none"></div>
-                          <div class="h-3 w-2/3 bg-white/[0.04] rounded-none"></div>
-                        </div>
-                      </div>
-                    {/each}
-                  </div>
-                {:else if reviewsError && steamReviews.length === 0}
-                  <div class="px-6 py-12 text-center text-xs text-white/45 space-y-2.5">
-                    <p>Не удалось загрузить отзывы Steam.</p>
-                    <p class="text-[11px] text-white/35 break-words">{reviewsError}</p>
-                    <button
-                      type="button"
-                      class="px-4 py-1.5 rounded-none bg-white/[0.05] hover:bg-white/[0.11] text-accent hover:text-white cursor-pointer transition-colors duration-150"
-                      onclick={() => loadSteamReviews(true, true)}
-                    >
-                      Повторить
-                    </button>
-                  </div>
-                {:else if steamReviews.length === 0}
-                  <div class="px-6 py-12 text-center text-xs text-white/45 space-y-2">
-                    <p>Отзывов нет{reviewLanguage === 'russian' ? ' на русском' : ''}.</p>
-                    {#if reviewLanguage === 'russian'}
-                      <button
-                        type="button"
-                        class="text-accent hover:text-white cursor-pointer transition-colors duration-150"
-                        onclick={() => handleLanguageChange('all')}
-                      >
-                        Показать на всех языках
-                      </button>
-                    {/if}
-                  </div>
-                {:else}
-                  <div class="divide-y divide-white/[0.05]">
-                    {#each steamReviews as rev (rev.id)}
-                      {@const isExpanded = !!expandedReviewIds[rev.id]}
-                      {@const isLong = rev.review.length > 340 || rev.review.split('\n').length > 5}
-
-                      <div class="px-6 sm:px-8 py-6 hover:bg-white/[0.02] transition-colors duration-150 flex flex-col md:flex-row gap-4 md:gap-6">
-                        <!-- Left Meta Rail -->
-                        <div class="md:w-36 lg:w-40 flex-shrink-0 space-y-1.5 text-xs">
-                          {#if rev.votedUp}
-                            <div class="inline-flex items-center gap-1.5 text-accent font-medium">
-                              <ThumbsUp class="w-3.5 h-3.5" weight="fill" />
-                              <span>Рекомендую</span>
-                            </div>
-                          {:else}
-                            <div class="inline-flex items-center gap-1.5 text-rose-400 font-medium">
-                              <ThumbsDown class="w-3.5 h-3.5" weight="fill" />
-                              <span>Не рекомендую</span>
-                            </div>
-                          {/if}
-
-                          <div class="font-mono text-white/60 tabular-nums">
-                            {String(rev.playtimeHours ?? '').includes('ч') ? rev.playtimeHours : `${rev.playtimeHours} ч.`}
-                          </div>
-                          <div class="font-mono text-[11px] text-white/40 tabular-nums">
-                            {formatReviewDate(rev.timestampCreated)}
-                          </div>
-
-                          {#if rev.votesUp > 0 || rev.votesFunny > 0}
-                            <div class="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-white/40 tabular-nums">
-                              {#if rev.votesUp > 0}
-                                <span class="inline-flex items-center gap-1">
-                                  <ThumbsUp class="w-3 h-3" />
-                                  <span>{rev.votesUp.toLocaleString('ru-RU')}</span>
-                                </span>
-                              {/if}
-                              {#if rev.votesFunny > 0}
-                                <span class="inline-flex items-center gap-1">
-                                  <Smiley class="w-3.5 h-3.5" />
-                                  <span>{rev.votesFunny.toLocaleString('ru-RU')}</span>
-                                </span>
-                              {/if}
-                            </div>
-                          {/if}
-                        </div>
-
-                        <!-- Right Prose Column -->
-                        <div class="flex-1 min-w-0 max-w-[72ch] space-y-2.5">
-                          <div class="relative">
-                            <div
-                              class="text-[13.5px] text-white/80 leading-relaxed break-words font-normal {isLong && !isExpanded ? 'max-h-36 sm:max-h-40 overflow-hidden' : ''}"
-                              style={isLong && !isExpanded ? '-webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent 100%); mask-image: linear-gradient(to bottom, #000 60%, transparent 100%);' : ''}
-                            >
-                              {@html formatSteamReviewBBCode(rev.review)}
-                            </div>
-                          </div>
-
-                          {#if isLong}
-                            <button
-                              type="button"
-                              class="inline-flex items-center gap-1 text-xs text-accent hover:text-white font-medium transition-colors duration-150 cursor-pointer"
-                              onclick={() => toggleReviewExpand(rev.id)}
-                            >
-                              <span>{isExpanded ? 'Свернуть' : 'Читать'}</span>
-                              <ChevronDown class="w-3.5 h-3.5 transition-transform duration-200 {isExpanded ? 'rotate-180' : ''}" />
-                            </button>
-                          {/if}
-                        </div>
-                      </div>
-                    {/each}
-                  </div>
-
-                  {#if steamReviewsHasMore}
-                    <button
-                      data-nav-item
-                      type="button"
-                      disabled={isLoadingMoreReviews}
-                      class="w-full py-4 rounded-none bg-white/[0.025] hover:bg-white/[0.06] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                      onclick={() => loadSteamReviews(false)}
-                    >
-                      {#if isLoadingMoreReviews}
-                        <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent" />
-                        <span>Загрузка...</span>
-                      {:else}
-                        <ChevronDown class="w-3.5 h-3.5" />
-                        <span>Показать ещё</span>
-                      {/if}
-                    </button>
-                  {/if}
-                {/if}
-              </div>
+              <GameDetailReviewsTab
+                game={g}
+                {steamReviews}
+                {steamReviewsTotal}
+                {steamReviewsHasMore}
+                {isLoadingReviews}
+                {isLoadingMoreReviews}
+                {reviewsError}
+                {reviewLanguage}
+                {expandedReviewIds}
+                onLanguageChange={handleLanguageChange}
+                onOpenSteamStore={handleOpenSteamStore}
+                onRetryLoad={() => loadSteamReviews(true, true)}
+                onLoadMore={() => loadSteamReviews(false)}
+                onToggleExpand={toggleReviewExpand}
+              />
 
             {:else if activeTab === 'requirements' && g.pcRequirements}
-              <!-- Requirements Tab -->
-              <div class="px-6 sm:px-8 py-7 max-w-[82ch] space-y-4">
-                <h3 class="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">
-                  Системные требования
-                </h3>
-                <div class="steam-html-content text-sm text-white/70 leading-relaxed [&_ul]:my-2.5 [&_ul]:pl-5 [&_li]:mb-1.5 [&_strong]:text-white/95 [&_h2]:text-xs [&_h2]:uppercase [&_h2]:tracking-wider [&_h2]:text-white/85">
-                  {@html sanitizeSteamHtml(g.pcRequirements)}
-                </div>
-              </div>
+              <GameDetailSpecsTab pcRequirements={g.pcRequirements} />
 
             {:else if activeTab === 'specs'}
               <!-- Specs / Technical Release Ledger Tab -->

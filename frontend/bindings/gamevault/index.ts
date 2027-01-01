@@ -16,6 +16,11 @@ export {
 
 export {
     AppInfo,
+    CatalogFacetItem,
+    CatalogFacetsResponse,
+    CatalogLookupRequest,
+    CatalogPageResponse,
+    CatalogQueryRequest,
     ConnectionTestResult,
     DiskSpaceInfo,
     FavoriteLaunchConfig,
@@ -24,5 +29,9 @@ export {
     MetadataRoomOption,
     SourceSyncItemReport,
     SourceSyncReport,
-    SteamSearchResult
+    SteamSearchResult,
+    StorefrontCategoryResponse,
+    StorefrontGenreTile,
+    StorefrontPoolRequest,
+    StorefrontPoolResponse
 } from "./models.js";

@@ -23,13 +23,13 @@ const (
 
 // FetchGameIcon retrieves the authentic game icon from Steam Community Search or SteamGridDB.
 func (s *SteamService) FetchGameIcon(appID int, gameTitle string) string {
-	return s.FetchGameIconCtx(context.Background(), appID, gameTitle, false)
+	return s.FetchGameIconCtx(s.defaultCtx(), appID, gameTitle, false)
 }
 
 // FetchGameIconCtx retrieves the authentic game icon with context cancellation, negative caching, and SingleFlight.
 func (s *SteamService) FetchGameIconCtx(ctx context.Context, appID int, gameTitle string, priority bool) string {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if appID > 0 && s.memCache != nil {
 		if cached, ok := s.memCache.GetIcon(appID); ok {
@@ -118,7 +118,7 @@ func (s *SteamService) fetchGameIconInternal(ctx context.Context, appID int, cle
 
 // FetchAppTags fetches popular user tags for a Steam app using the lightweight apphoverpublic endpoint.
 func (s *SteamService) FetchAppTags(appID int) []string {
-	return s.FetchAppTagsCtx(context.Background(), appID, false)
+	return s.FetchAppTagsCtx(s.defaultCtx(), appID, false)
 }
 
 // FetchAppTagsCtx fetches popular user tags with context cancellation, EN fallback, and negative caching.
@@ -127,7 +127,7 @@ func (s *SteamService) FetchAppTagsCtx(ctx context.Context, appID int, priority 
 		return nil
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if s.memCache != nil {
 		if tags, ok := s.memCache.GetTags(appID); ok {
@@ -177,7 +177,7 @@ func (s *SteamService) fetchAppTagsByLang(ctx context.Context, appID int, lang s
 
 // verifyCDNAsset performs a lightweight check to confirm asset presence on Steam CDN.
 func (s *SteamService) verifyCDNAsset(assetURL string) bool {
-	return s.verifyCDNAssetCtx(context.Background(), assetURL, false)
+	return s.verifyCDNAssetCtx(s.defaultCtx(), assetURL, false)
 }
 
 func (s *SteamService) verifyCDNAssetCtx(ctx context.Context, assetURL string, priority bool) bool {
@@ -185,7 +185,7 @@ func (s *SteamService) verifyCDNAssetCtx(ctx context.Context, assetURL string, p
 		return false
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if s.memCache != nil {
 		if valid, ok := s.memCache.GetCDN(assetURL); ok {

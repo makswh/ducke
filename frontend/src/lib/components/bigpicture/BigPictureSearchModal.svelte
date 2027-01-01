@@ -5,8 +5,10 @@
   import { gamepad } from '../../navigation/gamepad';
   import { getGlyphLabel } from '../../navigation/controllerGlyphs';
   import { inputStore } from '../../navigation/inputStore.svelte';
+  import { SearchCatalogQuick } from '../../../../bindings/gamevault/app';
   import { mergeCatalogPools } from '../../utils/catalogLookup';
   import { buildGameSearchIndex, prepareSearchQuery, scoreGameSearch, type GameSearchIndex } from '../../utils/searchEngine';
+  import { emitUIEvent, onUIEvent } from '../../utils/uiBus';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import { getInitials, getVerticalCoverUrl, sanitizeMediaUrl } from '../../utils/mediaUtils';
   import { computeFixedVirtualRange } from '../../utils/virtualList';
@@ -38,12 +40,18 @@
   let debouncedQuery = $state<string>('');
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let brokenThumbs = $state<Record<string, boolean>>({});
+  let serverResults = $state.raw<{ items: any[]; total: number }>({ items: [], total: 0 });
+  let isSearching = $state<boolean>(false);
+  let searchSeq = 0;
+
+  const useServerSearch = typeof SearchCatalogQuick === 'function';
 
   $effect(() => {
     const raw = searchQuery;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (!raw.trim()) {
       debouncedQuery = '';
+      serverResults = { items: [], total: 0 };
     } else {
       debounceTimer = setTimeout(() => {
         debouncedQuery = raw;
@@ -51,8 +59,35 @@
     }
   });
 
+  $effect(() => {
+    if (!useServerSearch || !isOpen) return;
+    const q = debouncedQuery.trim();
+    if (!q) {
+      serverResults = { items: [], total: 0 };
+      isSearching = false;
+      return;
+    }
+    const seq = ++searchSeq;
+    isSearching = true;
+    SearchCatalogQuick(q, 60)
+      .then((res) => {
+        if (seq !== searchSeq) return;
+        serverResults = {
+          items: Array.isArray(res?.items) ? res.items : [],
+          total: Number(res?.total || 0)
+        };
+      })
+      .catch(() => {
+        if (seq !== searchSeq) return;
+        serverResults = { items: [], total: 0 };
+      })
+      .finally(() => {
+        if (seq === searchSeq) isSearching = false;
+      });
+  });
+
   let indexedPool = $derived.by(() => {
-    if (!isOpen) return [];
+    if (useServerSearch || !isOpen) return [];
     const pool = mergeCatalogPools(games, torrentGames);
     return pool.map((g) => ({
       game: g,
@@ -61,6 +96,7 @@
   });
 
   let searchResults = $derived.by(() => {
+    if (useServerSearch) return serverResults;
     const pq = prepareSearchQuery(debouncedQuery);
     if (!pq) return { items: [] as any[], total: 0 };
 
@@ -110,7 +146,7 @@
 
   $effect(() => {
     if (isOpen) {
-      window.dispatchEvent(new CustomEvent('app:modal-opened'));
+      emitUIEvent('app:modal-opened');
       setTimeout(() => {
         inputEl?.focus();
         inputEl?.select();
@@ -121,31 +157,29 @@
   function closeModal() {
     sound.playBack();
     onClose();
-    window.dispatchEvent(new CustomEvent('app:modal-closed'));
+    emitUIEvent('app:modal-closed');
   }
 
   function openResult(g: any) {
     sound.playSelect();
     onSelectGame(g);
     onClose();
-    window.dispatchEvent(new CustomEvent('app:modal-closed'));
+    emitUIEvent('app:modal-closed');
   }
 
   function showAllInLibrary() {
     sound.playSelect();
     onViewAllInLibrary(searchQuery);
     onClose();
-    window.dispatchEvent(new CustomEvent('app:modal-closed'));
+    emitUIEvent('app:modal-closed');
   }
 
   onMount(() => {
-    const onModalClose = (e: Event) => {
+    return onUIEvent('app:modal-close', (_detail, e) => {
       if (!isOpen) return;
       closeModal();
       e.preventDefault();
-    };
-    window.addEventListener('app:modal-close', onModalClose);
-    return () => window.removeEventListener('app:modal-close', onModalClose);
+    });
   });
 
   onDestroy(() => {
@@ -164,7 +198,7 @@
   >
     <div
       data-nav-orientation="vertical"
-      class="bp-modal-panel w-full max-w-4xl bg-[#0d1117] border border-white/10 rounded-[6px] overflow-hidden flex flex-col max-h-[82vh]"
+      class="bp-modal-panel w-full max-w-4xl bg-[#0d1117] border border-white/10 rounded-none overflow-hidden flex flex-col max-h-[82vh]"
     >
       <!-- Top SteamOS Search Bar -->
       <div class="px-5 py-3.5 border-b border-white/[0.06] flex items-center gap-3.5 bg-[#07080a]">
@@ -198,7 +232,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="w-8 h-8 rounded-[4px] text-[#94a3b8] hover:text-white hover:bg-white/[0.08] cursor-pointer flex items-center justify-center"
+            class="w-8 h-8 rounded-none text-[#94a3b8] hover:text-white hover:bg-white/[0.08] cursor-pointer flex items-center justify-center"
             onclick={() => {
               searchQuery = '';
               inputEl?.focus();
@@ -212,11 +246,11 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="px-3 h-8 rounded-[4px] text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] text-white cursor-pointer transition-colors flex items-center gap-2 shrink-0"
+          class="px-3 h-8 rounded-none text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] text-white cursor-pointer transition-colors flex items-center gap-2 shrink-0"
           onclick={closeModal}
         >
           <span>Закрыть</span>
-          <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[3px] bg-white/[0.12] font-mono text-[10px] flex items-center justify-center">
+          <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-none bg-white/[0.12] font-mono text-[10px] flex items-center justify-center">
             {getGlyphLabel('back', inputStore.activeInputKind)}
           </span>
         </button>
@@ -256,7 +290,7 @@
                 onclick={() => openResult(item)}
               >
                 <div class="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div class="w-20 h-10 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0 flex items-center justify-center">
+                  <div class="w-20 h-10 rounded-none bg-[#11141c] overflow-hidden flex-shrink-0 flex items-center justify-center">
                     {#if thumb && !brokenThumbs[thumb]}
                       <img
                         src={thumb}
@@ -307,7 +341,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-4 h-8 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white cursor-pointer transition-colors"
+            class="px-4 h-8 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white cursor-pointer transition-colors"
             onclick={showAllInLibrary}
           >
             Показать все в библиотеке →

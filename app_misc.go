@@ -33,7 +33,7 @@ func (a *App) CheckForUpdates() (*updater.UpdateInfo, error) {
 	if a.updater == nil {
 		return nil, fmt.Errorf("updater service not initialized")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(a.baseContext(), 25*time.Second)
 	defer cancel()
 	return a.updater.CheckForUpdates(ctx)
 }
@@ -43,20 +43,14 @@ func (a *App) StartUpdateDownload() error {
 	if a.updater == nil {
 		return fmt.Errorf("updater service not initialized")
 	}
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[Updater] Recovered from panic in download goroutine: %v", r)
-			}
-		}()
-		ctx := context.Background()
+	a.spawnBackground("updater download", func(ctx context.Context) {
 		_, err := a.updater.DownloadUpdate(ctx, func(p updater.UpdateProgress) {
 			a.emitEvent(appevents.UpdateProgress, p)
 		})
 		if err != nil {
 			a.emitEvent(appevents.UpdateError, err.Error())
 		}
-	}()
+	})
 	return nil
 }
 
@@ -73,17 +67,10 @@ func (a *App) StartAutoUpdate() error {
 	if a.updater == nil {
 		return fmt.Errorf("updater service not initialized")
 	}
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("[Updater] Recovered from panic in auto-update goroutine: %v", r)
-				a.emitEvent(appevents.UpdateError, fmt.Sprintf("Внутренняя ошибка обновления: %v", r))
-			}
-		}()
-
+	a.spawnBackground("updater auto-update", func(ctx context.Context) {
 		st := a.updater.GetStatus()
 		if st.UpdateInfo == nil || !st.UpdateInfo.HasUpdate || st.UpdateInfo.DownloadURL == "" {
-			checkCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			info, err := a.updater.CheckForUpdates(checkCtx)
 			cancel()
 			if err != nil {
@@ -96,7 +83,7 @@ func (a *App) StartAutoUpdate() error {
 			}
 		}
 
-		_, err := a.updater.DownloadUpdate(context.Background(), func(p updater.UpdateProgress) {
+		_, err := a.updater.DownloadUpdate(ctx, func(p updater.UpdateProgress) {
 			a.emitEvent(appevents.UpdateProgress, p)
 		})
 		if err != nil {
@@ -108,7 +95,7 @@ func (a *App) StartAutoUpdate() error {
 		if err := a.updater.ApplyUpdateAndRestart(); err != nil {
 			a.emitEvent(appevents.UpdateError, err.Error())
 		}
-	}()
+	})
 	return nil
 }
 

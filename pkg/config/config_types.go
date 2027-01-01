@@ -71,6 +71,7 @@ type CommunitySettings struct {
 	CustomVideoPlayerPath  string   `json:"customVideoPlayerPath,omitempty"`
 	PreferredVideoPlayerID string   `json:"preferredVideoPlayerId,omitempty"`
 	AlwaysExternalForMKV   bool     `json:"alwaysExternalForMkv,omitempty"`
+	Configured             bool     `json:"configured,omitempty"`
 	initialized            bool
 }
 

@@ -84,7 +84,7 @@
           data-nav-row
           type="button"
           disabled={isCheckingUpdate || isDownloadingUpdate || isApplyingUpdate}
-          class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2 disabled:opacity-50"
+          class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2 disabled:opacity-50"
           onclick={onCheckUpdates}
         >
           <RefreshCw class="w-3.5 h-3.5 {isCheckingUpdate ? 'animate-spin' : ''}" />
@@ -93,7 +93,7 @@
       </div>
 
       {#if updateCheckMessage}
-        <div class="p-3 rounded-[4px] bg-white/[0.04] text-xs text-[#cbd5e1] flex items-center justify-between">
+        <div class="p-3 rounded-none bg-white/[0.04] text-xs text-[#cbd5e1] flex items-center justify-between">
           <span>{updateCheckMessage}</span>
           <button type="button" onclick={() => (updateCheckMessage = null)} class="text-[#8e95a2] hover:text-white p-1 cursor-pointer">
             <X class="w-3.5 h-3.5" />
@@ -102,7 +102,7 @@
       {/if}
 
       {#if updateErrorMessage}
-        <div class="p-3 rounded-[4px] bg-rose-500/10 text-xs text-rose-300 flex items-center justify-between">
+        <div class="p-3 rounded-none bg-rose-500/10 text-xs text-rose-300 flex items-center justify-between">
           <span>{updateErrorMessage}</span>
           <button type="button" onclick={() => (updateErrorMessage = null)} class="text-rose-400 hover:text-white p-1 cursor-pointer">
             <X class="w-3.5 h-3.5" />
@@ -111,7 +111,7 @@
       {/if}
 
       {#if updateCheckResult?.assetMissing}
-        <div class="p-3 rounded-[4px] bg-white/[0.04] border border-white/10 text-xs text-[#cbd5e1] flex items-center justify-between gap-3">
+        <div class="p-3 rounded-none bg-white/[0.04] border border-white/10 text-xs text-[#cbd5e1] flex items-center justify-between gap-3">
           <span>
             Релиз v{String(updateCheckResult.latestVersion || '').replace(/^v/i, '')} опубликован, но сборка для этой ОС ещё не загружена.
           </span>
@@ -120,7 +120,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="px-3 h-8 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer transition-colors shrink-0"
+              class="px-3 h-8 rounded-none bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer transition-colors shrink-0"
               onclick={() => onOpenReleaseUrl(updateCheckResult.releaseUrl)}
             >
               Открыть релиз
@@ -130,7 +130,7 @@
       {/if}
 
       {#if updateCheckResult?.hasUpdate && updateCheckResult?.downloadUrl}
-        <div class="p-4 rounded-[4px] bg-[#11141c] border border-accent/30 space-y-3">
+        <div class="p-4 rounded-none bg-[#11141c] border border-accent/30 space-y-3">
           <div class="flex items-center justify-between gap-4">
             <div class="flex items-center gap-2">
               <span class="text-accent text-xs font-semibold">
@@ -153,7 +153,7 @@
                 data-nav-item
                 data-nav-row
                 type="button"
-                class="px-4 h-9 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
+                class="px-4 h-9 rounded-none bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
                 onclick={onStartDownloadUpdate}
               >
                 <Download class="w-4 h-4" />
@@ -164,7 +164,7 @@
                 data-nav-item
                 data-nav-row
                 type="button"
-                class="px-4 h-9 rounded-[4px] bg-emerald-500 hover:bg-emerald-400 text-[#07080a] text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
+                class="px-4 h-9 rounded-none bg-emerald-500 hover:bg-emerald-400 text-[#07080a] text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
                 onclick={onApplyUpdate}
               >
                 <Check class="w-4 h-4" />
@@ -179,7 +179,7 @@
                 <span>Загрузка обновления...</span>
                 <span>{updateProgress.percent.toFixed(0)}% ({((updateProgress.speedBytesPerSec || 0) / (1024 * 1024)).toFixed(1)} МБ/с)</span>
               </div>
-              <div class="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div class="h-1.5 w-full bg-white/10 rounded-none overflow-hidden">
                 <div class="h-full bg-accent transition-all duration-200" style="width: {updateProgress.percent}%"></div>
               </div>
             </div>
@@ -211,9 +211,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {autoCheckUpdates ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {autoCheckUpdates ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {autoCheckUpdates ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {autoCheckUpdates ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 
@@ -226,7 +226,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5"
+        class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5"
         onclick={() => {
           sound.playSelect();
           onOpenConfigFolder();
@@ -251,7 +251,7 @@
           data-nav-row
           type="button"
           disabled={isClearingCache}
-          class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-50"
+          class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-50"
           onclick={onClearCache}
         >
           <RefreshCw class="w-3.5 h-3.5 {isClearingCache ? 'animate-spin' : ''}" />
@@ -274,9 +274,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {enableLogs ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {enableLogs ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {enableLogs ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {enableLogs ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 
@@ -285,7 +285,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-5 h-10 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+        class="px-5 h-10 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
         onclick={() => {
           sound.playSelect();
           onSwitchToDesktop();
@@ -299,7 +299,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-5 h-10 rounded-[4px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+        class="px-5 h-10 rounded-none bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
         onclick={() => {
           sound.playBack();
           onCloseApp();

@@ -498,7 +498,7 @@
   <div data-nav-zone="modal" class="fixed inset-0 z-[100] pointer-events-none flex flex-col justify-between p-6 sm:p-10 select-none">
     <!-- Top Info Bar -->
     <div class="flex items-start justify-between">
-      <div class="pointer-events-auto flex items-center gap-3 px-4 h-10 rounded-[4px] bg-[#07080a]/90 text-white text-xs font-semibold border border-white/10 max-w-xl">
+      <div class="pointer-events-auto flex items-center gap-3 px-4 h-10 rounded-none bg-[#07080a]/90 text-white text-xs font-semibold border border-white/10 max-w-xl">
         {#if activeMedia?.type === 'video'}
           <Film class="w-4 h-4 text-accent flex-shrink-0" />
         {:else}
@@ -514,12 +514,12 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="pointer-events-auto px-4 h-10 rounded-[4px] bg-[#07080a]/90 hover:bg-[#11141c] text-white text-xs font-semibold flex items-center gap-2 border border-white/10 cursor-pointer transition-colors"
+        class="pointer-events-auto px-4 h-10 rounded-none bg-[#07080a]/90 hover:bg-[#11141c] text-white text-xs font-semibold flex items-center gap-2 border border-white/10 cursor-pointer transition-colors"
         onclick={exitTheater}
       >
         <ArrowDown class="w-4 h-4 text-accent" />
         <span>Назад</span>
-        <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[3px] bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
+        <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-none bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
       </button>
     </div>
 
@@ -530,7 +530,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="pointer-events-auto w-12 h-12 rounded-[4px] bg-[#07080a]/80 hover:bg-[#07080a] text-white/85 hover:text-white cursor-pointer transition-colors flex items-center justify-center"
+          class="pointer-events-auto w-12 h-12 rounded-none bg-[#07080a]/80 hover:bg-[#07080a] text-white/85 hover:text-white cursor-pointer transition-colors flex items-center justify-center"
           onclick={prevMedia}
           title="Предыдущий"
         >
@@ -540,7 +540,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="pointer-events-auto w-12 h-12 rounded-[4px] bg-[#07080a]/80 hover:bg-[#07080a] text-white/85 hover:text-white cursor-pointer transition-colors flex items-center justify-center"
+          class="pointer-events-auto w-12 h-12 rounded-none bg-[#07080a]/80 hover:bg-[#07080a] text-white/85 hover:text-white cursor-pointer transition-colors flex items-center justify-center"
           onclick={nextMedia}
           title="Следующий"
         >
@@ -551,13 +551,13 @@
 
     <!-- Bottom Controls -->
     <div class="flex items-center justify-between gap-4">
-      <div class="pointer-events-auto flex items-center gap-1.5 bg-[#07080a]/95 p-1.5 rounded-[4px] border border-white/10">
+      <div class="pointer-events-auto flex items-center gap-1.5 bg-[#07080a]/95 p-1.5 rounded-none border border-white/10">
         {#if activeMedia?.type === 'video'}
           <button
             data-nav-item
             data-nav-row
             type="button"
-            class="w-10 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
+            class="w-10 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
             onclick={togglePlayPause}
             title={isVideoPlaying ? 'Пауза' : 'Играть'}
           >
@@ -572,7 +572,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="w-10 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
+            class="w-10 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
             onclick={toggleMute}
             title={isVideoMuted ? 'Включить звук' : 'Выключить звук'}
           >
@@ -589,7 +589,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="w-10 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
+            class="w-10 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.16] text-white cursor-pointer transition-colors flex items-center justify-center"
             onclick={prevMedia}
             title="Предыдущий [←]"
           >
@@ -598,7 +598,7 @@
           <button
             data-nav-item
             type="button"
-            class="p-2.5 rounded-[8px] bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors focus:ring-1 focus:ring-white focus:outline-none"
+            class="p-2.5 rounded-none bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors focus:ring-1 focus:ring-white focus:outline-none"
             onclick={nextMedia}
             title="Следующий [→]"
           >
@@ -607,7 +607,7 @@
         {/if}
       </div>
 
-      <div class="pointer-events-auto hidden sm:flex items-center gap-3 px-3.5 py-2 rounded-[10px] bg-canvas/95 text-xs text-muted border border-white/10">
+      <div class="pointer-events-auto hidden sm:flex items-center gap-3 px-3.5 py-2 rounded-none bg-canvas/95 text-xs text-muted border border-white/10">
         <span>[← / →] Медиа</span>
         <span>·</span>
         <span>[A / Space] Пауза</span>

@@ -45,6 +45,7 @@ type SteamService struct {
 	sgdb           *SteamGridDBService
 	p2pProvider    P2PMetadataProvider
 	imageCache     *SteamImageCache
+	baseCtx        context.Context
 	workerCtx      context.Context
 	cancelFunc       context.CancelFunc
 	workerWG         sync.WaitGroup
@@ -88,6 +89,27 @@ func NewSteamService(db *database.Database) *SteamService {
 		sgdb:          NewSteamGridDBService(""),
 		failedBackoff: make(map[int64]backoffEntry),
 	}
+}
+
+// SetBaseContext sets the root cancellable context used for default metadata requests.
+func (s *SteamService) SetBaseContext(ctx context.Context) {
+	s.mu.Lock()
+	s.baseCtx = ctx
+	sgdb := s.sgdb
+	s.mu.Unlock()
+	if sgdb != nil {
+		sgdb.SetBaseContext(ctx)
+	}
+}
+
+func (s *SteamService) defaultCtx() context.Context {
+	s.mu.Lock()
+	ctx := s.baseCtx
+	s.mu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }
 
 // SetP2PProvider attaches the community P2P metadata provider.

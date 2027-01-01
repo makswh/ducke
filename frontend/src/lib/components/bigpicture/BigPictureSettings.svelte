@@ -44,7 +44,11 @@
     countryAllowLan?: boolean;
     countryStrictMode?: boolean;
     countryPolicyConfigured?: boolean;
+    enableTorrentUtp?: boolean;
+    torrentUtpConfigured?: boolean;
+    community?: any;
     notifications?: any;
+    metadataP2p?: any;
   }
 
   interface Props {
@@ -173,7 +177,22 @@
           countryAllowLan: current.countryAllowLan !== undefined ? !!current.countryAllowLan : true,
           countryStrictMode: !!current.countryStrictMode,
           countryPolicyConfigured: true,
-          notifications: current.notifications ? { ...current.notifications } : undefined
+          enableTorrentUtp: current.enableTorrentUtp,
+          torrentUtpConfigured: current.torrentUtpConfigured,
+          community: current.community
+            ? {
+                ...current.community,
+                signalingServers: Array.isArray(current.community.signalingServers) ? [...current.community.signalingServers] : current.community.signalingServers,
+                customStunServers: Array.isArray(current.community.customStunServers) ? [...current.community.customStunServers] : current.community.customStunServers
+              }
+            : undefined,
+          notifications: current.notifications ? { ...current.notifications } : undefined,
+          metadataP2p: current.metadataP2p
+            ? {
+                ...current.metadataP2p,
+                trustedRoomIds: Array.isArray(current.metadataP2p.trustedRoomIds) ? [...current.metadataP2p.trustedRoomIds] : current.metadataP2p.trustedRoomIds
+              }
+            : undefined
         };
 
         if (!selectedServerId && activeServer) {
@@ -260,7 +279,14 @@
 
   function triggerSave() {
     handleServerFieldChange();
-    onSaveSettings(localSettings);
+    const merged: AppSettings = {
+      ...(settings || {}),
+      ...localSettings,
+      community: localSettings.community ?? settings?.community,
+      notifications: localSettings.notifications ?? settings?.notifications,
+      metadataP2p: localSettings.metadataP2p ?? settings?.metadataP2p
+    };
+    onSaveSettings(merged);
     saveFeedbackVisible = true;
     setTimeout(() => {
       saveFeedbackVisible = false;
@@ -635,7 +661,7 @@
           data-nav-row
           data-settings-cat={item.id}
           type="button"
-          class="w-full h-11 flex items-center gap-3 px-5 text-sm font-medium transition-colors cursor-pointer text-left border-l-[3px] {activeCategory === item.id ? 'border-accent bg-white/[0.08] text-white' : 'border-transparent text-[#cbd5e1] hover:text-white hover:bg-white/[0.05]'}"
+          class="w-full h-11 flex items-center gap-3 px-5 text-sm transition-colors cursor-pointer text-left {activeCategory === item.id ? 'bg-white/[0.09] text-white font-semibold' : 'font-medium text-[#cbd5e1] hover:text-white hover:bg-white/[0.05]'}"
           onfocus={() => {
             if (activeCategory !== item.id) selectCategory(item.id as SettingsCategory);
           }}
@@ -654,7 +680,7 @@
     </nav>
 
     {#if saveFeedbackVisible}
-      <div class="m-4 p-3 rounded-[10px] bg-emerald-500/20 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-2">
+      <div class="m-4 p-3 rounded-none border border-emerald-500/30 bg-emerald-500/15 text-emerald-300 text-xs font-mono font-bold flex items-center justify-center gap-2">
         <Check class="w-4 h-4" />
         <span>СОХРАНЕНО</span>
       </div>

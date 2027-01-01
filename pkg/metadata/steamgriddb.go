@@ -124,6 +124,7 @@ type SteamGridDBService struct {
 	apiKey        string
 	sf            SingleFlightGroup
 	mu            sync.RWMutex
+	baseCtx       context.Context
 	assetCache    map[string]sgdbAssetCacheEntry
 	searchCache   map[string]sgdbSearchCacheEntry
 	cooldownUntil time.Time
@@ -238,9 +239,26 @@ func (s *SteamGridDBService) setAssetCache(key string, assets *SteamGridDBAssets
 	s.assetCache[key] = sgdbAssetCacheEntry{assets: assets, expiresAt: time.Now().Add(ttl)}
 }
 
+// SetBaseContext attaches the root cancellable context for default SteamGridDB requests.
+func (s *SteamGridDBService) SetBaseContext(ctx context.Context) {
+	s.mu.Lock()
+	s.baseCtx = ctx
+	s.mu.Unlock()
+}
+
+func (s *SteamGridDBService) defaultCtx() context.Context {
+	s.mu.RLock()
+	ctx := s.baseCtx
+	s.mu.RUnlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 func (s *SteamGridDBService) doGET(ctx context.Context, endpoint, referer string) ([]byte, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -278,7 +296,7 @@ func (s *SteamGridDBService) doGET(ctx context.Context, endpoint, referer string
 
 // SearchGame searches SteamGridDB for the best matching game.
 func (s *SteamGridDBService) SearchGame(gameTitle string) (*SteamGridDBSearchItem, error) {
-	return s.SearchGameCtx(context.Background(), gameTitle)
+	return s.SearchGameCtx(s.defaultCtx(), gameTitle)
 }
 
 // SearchGameCtx searches SteamGridDB with context cancellation and SingleFlight deduplication.
@@ -357,7 +375,7 @@ func (s *SteamGridDBService) SearchGameCtx(ctx context.Context, gameTitle string
 
 // FetchGameAssets fetches covers, heroes, and logos for a given SteamGridDB game ID.
 func (s *SteamGridDBService) FetchGameAssets(gameID int) (*SteamGridDBAssets, error) {
-	return s.FetchGameAssetsCtx(context.Background(), gameID)
+	return s.FetchGameAssetsCtx(s.defaultCtx(), gameID)
 }
 
 // FetchGameAssetsCtx fetches SteamGridDB assets with context cancellation and SingleFlight deduplication.
@@ -460,7 +478,7 @@ func (s *SteamGridDBService) FetchGameAssetsCtx(ctx context.Context, gameID int)
 
 // FindAssetsForGame searches for a game by title and retrieves its assets.
 func (s *SteamGridDBService) FindAssetsForGame(title string) (*SteamGridDBAssets, error) {
-	return s.FindAssetsForGameCtx(context.Background(), title)
+	return s.FindAssetsForGameCtx(s.defaultCtx(), title)
 }
 
 // FindAssetsForGameCtx searches for a game by title and retrieves its assets with SingleFlight coalescing.

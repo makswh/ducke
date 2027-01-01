@@ -302,6 +302,14 @@ func (d *Database) scanGameLite(scanner rowScanner) (GameEntity, error) {
 		g.SteamTitle = ""
 	}
 
+	// Strip heavy URI/magnet strings from lite catalog list rows once SourceType and Hosters are known.
+	// Full URIs/MagnetURI/RemotePath are loaded on demand via GetGameByID / GetGamePageDetails.
+	if g.SourceType == "torrent" || g.SourceType == "ddl" {
+		g.MagnetURI = ""
+		g.URIs = nil
+		g.RemotePath = ""
+	}
+
 	return g, nil
 }
 
@@ -574,8 +582,11 @@ func DeduplicateGames(games []GameEntity) []GameEntity {
 			seenVariants[vKey] = true
 			remotePath := item.RemotePath
 			magnetURI := item.MagnetURI
-			if item.SourceType == "torrent" || strings.HasPrefix(remotePath, "magnet:") {
+			uris := item.URIs
+			if item.SourceType == "torrent" || item.SourceType == "ddl" || strings.HasPrefix(remotePath, "magnet:") {
 				remotePath = ""
+				magnetURI = ""
+				uris = nil
 			}
 			variants = append(variants, GameVariant{
 				ID:            item.ID,
@@ -587,6 +598,8 @@ func DeduplicateGames(games []GameEntity) []GameEntity {
 				TorrentSource: item.TorrentSource,
 				RemotePath:    remotePath,
 				MagnetURI:     magnetURI,
+				URIs:          uris,
+				Hosters:       item.Hosters,
 				UploadDate:    item.UploadDate,
 				CreatedAt:     item.CreatedAt,
 				UpdatedAt:     item.UpdatedAt,
@@ -594,8 +607,10 @@ func DeduplicateGames(games []GameEntity) []GameEntity {
 				SteamAppID:    item.SteamAppID,
 			})
 		}
-		if primary.SourceType == "torrent" || strings.HasPrefix(primary.RemotePath, "magnet:") {
+		if primary.SourceType == "torrent" || primary.SourceType == "ddl" || strings.HasPrefix(primary.RemotePath, "magnet:") {
 			primary.RemotePath = ""
+			primary.MagnetURI = ""
+			primary.URIs = nil
 		}
 		if len(variants) <= 1 {
 			primary.Variants = make([]GameVariant, 0)

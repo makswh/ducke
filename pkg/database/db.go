@@ -59,7 +59,11 @@ func withRetry(fn func() error, maxRetries int) error {
 			return nil
 		}
 		errMsg := strings.ToLower(err.Error())
-		if strings.Contains(errMsg, "database is locked") || strings.Contains(errMsg, "busy") {
+		if strings.Contains(errMsg, "database is locked") ||
+			strings.Contains(errMsg, "database table is locked") ||
+			strings.Contains(errMsg, "sqlite_busy") ||
+			strings.Contains(errMsg, "sqlite_locked") ||
+			strings.Contains(errMsg, "busy") {
 			time.Sleep(time.Duration(25*(attempt+1)) * time.Millisecond)
 			continue
 		}
@@ -74,7 +78,7 @@ func InitDB(appDir string) (*Database, error) {
 	}
 
 	dbPath := filepath.Join(appDir, "gamevault.db")
-	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=foreign_keys(1)&_pragma=wal_autocheckpoint(1000)", filepath.ToSlash(dbPath))
+	dsn := fmt.Sprintf("%s?_txlock=immediate&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=foreign_keys(1)&_pragma=wal_autocheckpoint(1000)", filepath.ToSlash(dbPath))
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

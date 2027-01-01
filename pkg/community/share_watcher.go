@@ -1,8 +1,8 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"encoding/json"
+	"gamevault/pkg/appevents"
 	"os"
 	"path/filepath"
 	"runtime"

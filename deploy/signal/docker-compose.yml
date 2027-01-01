@@ -13,6 +13,7 @@ services:
       SIGNAL_TURN_PORT: "3478"
       SIGNAL_TURN_SECRET: "${TURN_SECRET:-}"
       SIGNAL_ALLOW_PUBLIC_DIR: "true"
+      SIGNAL_TRUST_PROXY: "true"
       SIGNAL_MAX_PEERS: "10000"
     ports:
       - "3478:3478/udp"

@@ -70,6 +70,7 @@ export class GamepadEngine {
           this.focusFirstInZone('grid') || this.focusFirstInZone('list') || this.focusFirstInZone('detail');
         }
       }, 220);
+      this.syncPollingLoop();
     });
 
     window.addEventListener('gamepaddisconnected', (e: GamepadEvent) => {
@@ -85,6 +86,7 @@ export class GamepadEngine {
       if (!anyRemaining && this.currentFocusedEl) {
         this.currentFocusedEl.classList.remove('gamepad-focused');
       }
+      this.syncPollingLoop();
     });
 
     window.addEventListener('app:modal-opened', () => {
@@ -135,23 +137,55 @@ export class GamepadEngine {
     });
   }
 
+  private handleVisibilityChange = () => {
+    this.syncPollingLoop();
+  };
+
+  private syncPollingLoop() {
+    const shouldPoll =
+      this.isRunning &&
+      (typeof document === 'undefined' || !document.hidden) &&
+      this.getConnectedGamepads().length > 0;
+
+    if (shouldPoll) {
+      if (this.rafId === null) {
+        this.rafId = requestAnimationFrame(this.loop);
+      }
+    } else {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      this.heldDirection = null;
+      this.lastStickDir = null;
+    }
+  }
+
   public start() {
     if (this.isRunning) return;
     this.isRunning = true;
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     const existing = this.getConnectedGamepads();
     if (existing.length > 0) {
       inputStore.setGamepadConnected(true, existing[0].id);
       this.onControllerStateChange?.(true, existing[0].id);
     }
-    this.loop();
+    this.syncPollingLoop();
   }
 
   public stop() {
     this.isRunning = false;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.heldDirection = null;
+    this.lastStickDir = null;
     this.enableKeyboardNav(false);
   }
 
@@ -360,9 +394,13 @@ export class GamepadEngine {
   }
 
   private loop = () => {
+    this.rafId = null;
     if (!this.isRunning) return;
-    this.pollGamepad();
-    this.rafId = requestAnimationFrame(this.loop);
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.pollGamepad()) return;
+    if (this.isRunning && (typeof document === 'undefined' || !document.hidden)) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
   };
 
   private getConnectedGamepads(): Gamepad[] {
@@ -429,12 +467,13 @@ export class GamepadEngine {
     return null;
   }
 
-  private pollGamepad() {
+  private pollGamepad(): boolean {
     const gp = this.getActiveGamepad();
     if (!gp) {
       this.heldDirection = null;
       this.lastStickDir = null;
-      return;
+      this.syncPollingLoop();
+      return false;
     }
 
     const now = Date.now();
@@ -477,7 +516,7 @@ export class GamepadEngine {
             this.heldDirection = currentDir;
             this.lastStepTime = now;
           }
-          return;
+          return true;
         }
       }
 
@@ -616,6 +655,7 @@ export class GamepadEngine {
       sound.playTab();
       window.dispatchEvent(new CustomEvent('app:toggle-menu'));
     });
+    return true;
   }
 
   private handleButtonPress(gp: Gamepad, index: number, callback: () => void) {

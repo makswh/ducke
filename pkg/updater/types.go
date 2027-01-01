@@ -14,6 +14,7 @@ type UpdateInfo struct {
 	DownloadURL    string    `json:"downloadUrl"`
 	AssetName      string    `json:"assetName"`
 	AssetSize      int64     `json:"assetSize"`
+	AssetSHA256    string    `json:"assetSha256,omitempty"`
 	AssetMissing   bool      `json:"assetMissing,omitempty"`
 }
 

@@ -293,6 +293,20 @@ func TestMesh_StrayAnswerAndEarlyICE(t *testing.T) {
 	if len(drained) != earlyICEMaxPerPeer {
 		t.Fatalf("expected %d buffered early ICE candidates, got %d", earlyICEMaxPerPeer, len(drained))
 	}
+
+	// 3. Concurrent bufferEarlyICE and ReconnectPeer/clearEarlyICE must never race or panic.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cand := webrtc.ICECandidateInit{Candidate: "candidate:1 1 udp 2122260223 127.0.0.1 12345 typ host"}
+		for i := 0; i < 100; i++ {
+			m.bufferEarlyICE("peer-race", cand)
+		}
+	}()
+	for i := 0; i < 50; i++ {
+		m.clearEarlyICE("peer-race")
+	}
+	<-done
 }
 
 func TestMesh_LargeRoomProactiveOfferAndRefresh(t *testing.T) {

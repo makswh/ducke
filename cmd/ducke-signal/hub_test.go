@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -757,5 +758,111 @@ func TestModeratorHeartbeatAndOwnerOnlyUnpublish(t *testing.T) {
 	_ = json.Unmarshal(listEnv2.Payload, &list2)
 	if list2.Total != 0 {
 		t.Fatalf("expected owner unpublish to remove card, got %+v", list2)
+	}
+}
+
+func TestClientConn_ConcurrentEnqueueAndClose_NoPanic(t *testing.T) {
+	_, _, wsURL := startTestSignalServer(t, HubConfig{AllowPublicDir: true})
+	p := dialAndAuth(t, wsURL)
+	c := &ClientConn{
+		peerID: p.peerID,
+		conn:   p.conn,
+		send:   make(chan []byte, 4),
+		done:   make(chan struct{}),
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				c.enqueue([]byte(`{"type":"ping"}`))
+			}
+		}()
+	}
+	go func() {
+		time.Sleep(time.Millisecond)
+		c.closeConn()
+		c.closeConn()
+	}()
+	wg.Wait()
+	c.closeConn()
+}
+
+func TestExtractClientIP_TrustProxy(t *testing.T) {
+	hUntrusted := NewHub(HubConfig{TrustProxy: false})
+	defer hUntrusted.Close()
+	req := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	req.RemoteAddr = "127.0.0.1:5555"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got := hUntrusted.extractClientIP(req); got != "127.0.0.1" {
+		t.Fatalf("untrusted hub must ignore X-Forwarded-For, got %q", got)
+	}
+
+	hTrusted := NewHub(HubConfig{TrustProxy: true})
+	defer hTrusted.Close()
+	if got := hTrusted.extractClientIP(req); got != "203.0.113.9" {
+		t.Fatalf("trusted hub should accept valid X-Forwarded-For from loopback, got %q", got)
+	}
+
+	reqBadXFF := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	reqBadXFF.RemoteAddr = "127.0.0.1:5555"
+	reqBadXFF.Header.Set("X-Forwarded-For", "not-an-ip")
+	if got := hTrusted.extractClientIP(reqBadXFF); got != "127.0.0.1" {
+		t.Fatalf("invalid X-Forwarded-For must fall back to RemoteAddr, got %q", got)
+	}
+
+	reqPublicRemote := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	reqPublicRemote.RemoteAddr = "198.51.100.2:4444"
+	reqPublicRemote.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got := hTrusted.extractClientIP(reqPublicRemote); got != "198.51.100.2" {
+		t.Fatalf("trusted hub must ignore X-Forwarded-For from non-proxy public IP, got %q", got)
+	}
+}
+
+func TestHubRejectsFrameExceedingMaxFrameBytes(t *testing.T) {
+	_, hub, wsURL := startTestSignalServer(t, HubConfig{AllowPublicDir: true})
+	p := dialAndAuth(t, wsURL)
+	defer p.conn.Close()
+
+	oversized := make([]byte, signalproto.MaxFrameBytes+512)
+	for i := range oversized {
+		oversized[i] = 'a'
+	}
+	if err := p.conn.WriteMessage(websocket.TextMessage, oversized); err != nil {
+		t.Fatalf("write oversized frame: %v", err)
+	}
+	_ = p.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, b, err := p.conn.ReadMessage()
+	if err != nil {
+		if !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+			t.Fatalf("expected close 1009 (CloseMessageTooBig), got: %v", err)
+		}
+	} else {
+		var resp signalproto.Envelope
+		if uerr := json.Unmarshal(b, &resp); uerr != nil {
+			t.Fatalf("unmarshal server error frame: %v", uerr)
+		}
+		if resp.Type != signalproto.TypeError {
+			t.Fatalf("expected error for oversized frame, got %s", resp.Type)
+		}
+		var ep signalproto.ErrorPayload
+		_ = json.Unmarshal(resp.Payload, &ep)
+		if ep.Code != signalproto.ErrPayloadTooLarge {
+			t.Fatalf("expected %s, got %s", signalproto.ErrPayloadTooLarge, ep.Code)
+		}
+	}
+
+	// Ensure hub cleaned up the dropped connection cleanly.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if hub.Stats().OnlinePeers == 0 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := hub.Stats().OnlinePeers; got != 0 {
+		t.Fatalf("expected 0 online peers after oversized frame disconnect, got %d", got)
 	}
 }

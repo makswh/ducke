@@ -19,6 +19,7 @@ export class UpdateInfo {
     "downloadUrl": string;
     "assetName": string;
     "assetSize": number;
+    "assetSha256"?: string;
     "assetMissing"?: boolean;
 
     /** Creates a new UpdateInfo instance. */

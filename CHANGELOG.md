@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.4.5] - 2027-01-01
+
+### Big Picture в стиле SteamOS 3
+- Переработаны все 27 компонентов `frontend/src/lib/components/bigpicture/**`: прямые углы (`rounded-none`), плоские подчёркнутые вкладки, строгие переключатели, без декоративных левых полос и визуального шума.
+
+### Память, скорость старта и серверный каталог
+- Схема БД обновлена до `user_version = 2`: добавлен полнотекстовый индекс `FTS5` по каталогу игр и частичные индексы вложений сообщества (`file_id`, `media_hash`).
+- Реализована серверная фильтрация, умный поиск, сортировка, фасеты и пагинация (`QueryCatalogPage`, `GetCatalogFacets`, `SearchCatalogQuick`).
+- Убран стриминг 17k игр в WebView2: Витрина, Big Picture, Загрузки и Избранное переведены на ограниченные серверные RPC (`GetStorefrontPool`, `QueryStorefrontCategory`, `LookupCatalogGames`).
+- Устранена тройная перезагрузка каталога при старте приложения.
+
+### Стабилизация, гонки и безопасность
+- Закрыты паники `send on closed channel` в `pkg/community/signal_client.go` (`signalSession` с `stopCh` / `stopOnce`) и `cmd/ducke-signal/hub.go` (`ClientConn.done`).
+- Исправлена блокировка `earlyICEMu` в `pkg/community/mesh_topology.go` (`ReconnectPeer`).
+- Переведён `catalogScopeIndex` на иммутабельные снапшоты и инкрементальное copy-on-write обновление (`patchQueryIndexesEnriched`, `patchQueryIndexesFavorite`, `patchQueryIndexesReview`) без гонок данных и постоянного перестроения всего индекса.
+- Исправлено сохранение `CommunitySettings` в `BigPictureSettings.svelte` и добавлена защита от затирания в `ConfigManager.SaveSettings` (`Configured`).
+- В SQLite включён `_txlock=immediate` (`BEGIN IMMEDIATE`), все операции записи `pkg/database` переведены на единый `withWriteLock` / `withWriteTx` с retry; восстановлена полная 24-колоночная проекция `GetDownloadRecordByGameID`.
+- В `pkg/config` реализована атомарная запись `config.json` через временный файл, `Sync`, `Close` и `os.Rename`.
+- Усилен `SanitizeShareRelPath`: блокируются двоеточия/NTFS ADS, управляющие и запрещённые символы Windows, а также зарезервированные имена с несколькими расширениями и пробелами перед точкой.
+- В `ducke-signal`: доверие к `X-Forwarded-For` ограничено флагом `--trust-proxy` / `SIGNAL_TRUST_PROXY` (по умолчанию выключено, разрешено только для loopback/private прокси), согласован лимит фреймов 64 КиБ и добавлена обработка `websocket.ErrReadLimit`.
+- В `pkg/updater`: добавлена потоковая проверка SHA-256 (по `GitHubAsset.Digest` или `SHA256SUMS*.txt`), генерация контрольных сумм в `release.yml`, валидация и экранирование путей в Windows `.bat` (`%`, `!`).
+- Запрещён тихий даунгрейд FTPS→FTP (`pkg/remote/client.go`, `app_catalog.go`), `NewRemoteClient("ftps")` возвращает `*FTPClient`, и исправлен implicit TLS при кастомном `DialWithDialFunc`.
+
+### Архитектура, CI и оптимизация бандла
+- Декомпозированы `GameDetailView`, `SettingsView`, `pkg/database/community*` и `pkg/community/{service,shares}*`; введены типизированные `uiBus.ts` и `storage.ts`; добавлены корневые контексты и корректное завершение фоновых задач (`bgWG`).
+- Расширен CI: добавлен `backend-linux-race` (`go test -race -tags gtk3` по всем пакетам + проверка `wails3 generate bindings`), добавлены `pkg/downloader`, `pkg/metadata` и `frontend/tests/*.test.mjs`.
+- Удалены мёртвые JPEG (`ducke_crest.jpg`, `gold_divider.jpg`, `sanctuary_bg.jpg`), шрифты `google_sans` пережаты из TTF в WOFF2 (`11.20 МБ → 2.83 МБ`), отключён вечный `requestAnimationFrame` в `gamepad.ts` без подключённого геймпада и в скрытом окне.
+
 ## [1.4.4] - 2027-01-01
 
 ### Быстрые действия в трее

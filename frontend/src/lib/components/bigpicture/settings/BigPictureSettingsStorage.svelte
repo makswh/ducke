@@ -60,7 +60,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
         onclick={onBrowseFolder}
       >
         Выбрать папку
@@ -82,7 +82,7 @@
                 <div class="flex items-center gap-2.5">
                   <span class="text-base font-semibold text-white truncate">{drive.label}</span>
                   {#if drive.isDefault}
-                    <span class="px-2 py-0.5 rounded-[4px] text-[10px] font-semibold bg-accent/15 text-accent">
+                    <span class="px-2 py-0.5 rounded-none text-[10px] font-semibold bg-accent/15 text-accent">
                       По умолчанию
                     </span>
                   {/if}
@@ -98,7 +98,7 @@
             </div>
           </div>
 
-          <div class="w-full h-2.5 rounded-full bg-white/[0.08] overflow-hidden flex">
+          <div class="w-full h-2.5 rounded-none bg-white/[0.08] overflow-hidden flex">
             {#if duckePct > 0}
               <div class="h-full bg-accent transition-all duration-300" style="width: {duckePct}%;"></div>
             {/if}
@@ -109,17 +109,17 @@
 
           <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
             <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-[2px] bg-accent"></span>
+              <span class="w-2.5 h-2.5 rounded-none bg-accent"></span>
               <span class="text-[#cbd5e1]">Ducke</span>
               <span class="font-mono text-[#8e95a2] tabular-nums">{drive.duckeGB}</span>
             </div>
             <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-[2px] bg-white/25"></span>
+              <span class="w-2.5 h-2.5 rounded-none bg-white/25"></span>
               <span class="text-[#cbd5e1]">Другие данные</span>
               <span class="font-mono text-[#8e95a2] tabular-nums">{formatBytesRu(otherBytes)}</span>
             </div>
             <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-[2px] bg-white/[0.08]"></span>
+              <span class="w-2.5 h-2.5 rounded-none bg-white/[0.08]"></span>
               <span class="text-[#cbd5e1]">Свободно</span>
               <span class="font-mono text-[#8e95a2] tabular-nums">{drive.freeGB}</span>
             </div>
@@ -131,7 +131,7 @@
                 data-nav-item
                 data-nav-row
                 type="button"
-                class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
+                class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
                 onclick={() => onSetDefaultDrive(drive)}
               >
                 Сделать основным
@@ -142,7 +142,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
+              class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors"
               onclick={onBrowseFolder}
             >
               Выбрать папку
@@ -152,7 +152,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="px-4 h-9 rounded-[4px] bg-white/[0.05] hover:bg-white/[0.10] text-[#cbd5e1] text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5"
+              class="px-4 h-9 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-[#cbd5e1] text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5"
               onclick={() => {
                 sound.playSelect();
                 onOpenFolder(drive.isDefault ? downloadPath : drive.path);

@@ -22,9 +22,9 @@ const (
 	// ProtocolVersion is the current wire protocol version.
 	ProtocolVersion = "1.0"
 
-	// MaxFrameBytes is the hard limit on a single WebSocket JSON frame (16 KiB).
-	// Sufficient for WebRTC SDP/ICE and PublicRoomCard; prevents tunneling files or media.
-	MaxFrameBytes = 16384
+	// MaxFrameBytes is the hard limit on a single WebSocket JSON frame (64 KiB).
+	// Sufficient for WebRTC SDP/ICE, PublicRoomCard, and signed moderator RoomManifest; prevents tunneling files or media.
+	MaxFrameBytes = 65536
 
 	// MaxSignalDataBytes is the hard limit on SignalPayload.Data (12 KiB).
 	MaxSignalDataBytes = 12288

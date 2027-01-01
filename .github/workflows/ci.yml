@@ -36,6 +36,9 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Node unit tests
+        run: node --test tests/*.test.mjs
+
       - name: Production build
         run: npm run build
 
@@ -75,10 +78,62 @@ jobs:
       - name: Go tests (core packages)
         run: >
           go test -count=1 . ./pkg/database ./pkg/config ./pkg/title ./pkg/remote
-          ./pkg/scrapers ./pkg/community/crypto ./pkg/signalproto ./pkg/geoip
-          ./pkg/steam ./pkg/updater ./cmd/ducke-signal
+          ./pkg/scrapers ./pkg/downloader ./pkg/metadata ./pkg/community/crypto
+          ./pkg/signalproto ./pkg/geoip ./pkg/steam ./pkg/updater ./cmd/ducke-signal
 
       - name: Go tests (community unit & security)
         run: >
           go test -count=1 ./pkg/community
-          -run "TestManifestRelay|TestShareHealth|TestPrepareChatImage|TestDecodeChatImageDataURL|TestSendRoomImageDataURL|TestChatFileManifest|TestOwnership|TestFileSecurity|TestMetadataSync|TestVerify"
+          -run "TestSignalClient|TestMesh|TestSanitizeShareRelPath|TestManifestRelay|TestShareHealth|TestPrepareChatImage|TestDecodeChatImageDataURL|TestSendRoomImageDataURL|TestChatFileManifest|TestOwnership|TestFileSecurity|TestMetadataSync|TestVerify"
+
+  backend-linux-race:
+    runs-on: ubuntu-24.04
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend assets for go:embed
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify Wails bindings are up to date
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          wails3 generate bindings -ts -d frontend/bindings
+          git diff --exit-code -- frontend/bindings
+
+      - name: Go vet (Linux)
+        run: go vet -tags gtk3 ./...
+
+      - name: Go tests with -race (all packages)
+        run: >
+          go test -race -tags gtk3 -count=1 . ./pkg/database ./pkg/config ./pkg/title ./pkg/remote
+          ./pkg/scrapers ./pkg/downloader ./pkg/metadata ./pkg/community/crypto
+          ./pkg/signalproto ./pkg/geoip ./pkg/steam ./pkg/updater ./cmd/ducke-signal
+
+      - name: Go tests with -race (community)
+        run: >
+          go test -race -tags gtk3 -count=1 ./pkg/community
+          -run "TestSignalClient|TestMesh|TestSanitizeShareRelPath|TestManifestRelay|TestShareHealth|TestPrepareChatImage|TestDecodeChatImageDataURL|TestSendRoomImageDataURL|TestChatFileManifest|TestOwnership|TestFileSecurity|TestMetadataSync|TestVerify"

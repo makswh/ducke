@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	shell32DLL         = syscall.NewLazyDLL("shell32.dll")
-	procShellExecuteW  = shell32DLL.NewProc("ShellExecuteW")
+	shell32DLL        = syscall.NewLazyDLL("shell32.dll")
+	procShellExecuteW = shell32DLL.NewProc("ShellExecuteW")
 )
 
 const swShowNormal = 1

@@ -1,5 +1,7 @@
 package database
 
+import "database/sql"
+
 // Quality documents are scoped to a local profile. A row is the latest signed
 // revision of one logical object. Local-only kinds never join room replication.
 type QualityRow struct {
@@ -46,29 +48,26 @@ func (d *Database) QualityItem(profile, room, kind, key string) string {
 }
 
 func (d *Database) SaveQuality(profile string, items ...QualityRow) (bool, error) {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-	tx, err := d.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
 	changed := false
-	for _, r := range items {
-		res, e := tx.Exec(`
-			INSERT INTO community_quality_v1 (profile, room, kind, object_key, revision, payload)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(profile, room, kind, object_key) DO UPDATE SET
-				revision = excluded.revision,
-				payload  = excluded.payload
-			WHERE excluded.revision > revision
-			   OR (excluded.revision = revision AND excluded.payload > payload)
-		`, profile, r.Room, r.Kind, r.Key, r.Revision, r.Payload)
-		if e != nil {
-			return false, e
+	err := d.withWriteTx(func(tx *sql.Tx) error {
+		changed = false
+		for _, r := range items {
+			res, e := tx.Exec(`
+				INSERT INTO community_quality_v1 (profile, room, kind, object_key, revision, payload)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(profile, room, kind, object_key) DO UPDATE SET
+					revision = excluded.revision,
+					payload  = excluded.payload
+				WHERE excluded.revision > revision
+				   OR (excluded.revision = revision AND excluded.payload > payload)
+			`, profile, r.Room, r.Kind, r.Key, r.Revision, r.Payload)
+			if e != nil {
+				return e
+			}
+			n, _ := res.RowsAffected()
+			changed = changed || n > 0
 		}
-		n, _ := res.RowsAffected()
-		changed = changed || n > 0
-	}
-	return changed, tx.Commit()
+		return nil
+	})
+	return changed, err
 }

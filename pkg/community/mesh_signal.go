@@ -59,6 +59,15 @@ func (m *MeshManager) pruneEarlyICE() {
 	m.earlyICEMu.Unlock()
 }
 
+func (m *MeshManager) clearEarlyICE(peerID string) {
+	if peerID == "" {
+		return
+	}
+	m.earlyICEMu.Lock()
+	delete(m.earlyICE, peerID)
+	m.earlyICEMu.Unlock()
+}
+
 // EnsureDirectConnection establishes a direct on-demand WebRTC connection (for DM or Swarm).
 func (m *MeshManager) EnsureDirectConnection(peerID, rendezvousID, purpose string) error {
 	if peerID == "" || peerID == m.localID {

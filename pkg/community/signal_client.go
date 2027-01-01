@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/geoip"
 	"gamevault/pkg/signalproto"
+	"github.com/gorilla/websocket"
 )
 
 type signalCallbacks struct {
@@ -28,14 +28,26 @@ type signalCallbacks struct {
 	onConnected   func()
 }
 
+type signalSession struct {
+	conn     *websocket.Conn
+	sendCh   chan []byte
+	stopCh   chan struct{}
+	stopOnce sync.Once
+}
+
+func (s *signalSession) stop() {
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
+}
+
 // SignalClient manages the resilient WSS session to a Ducke signaling server.
 type SignalClient struct {
-	id     *crypto.Identity
-	url    string
-	cb     signalCallbacks
-	conn   *websocket.Conn
-	connMu sync.Mutex
-	sendCh chan []byte
+	id      *crypto.Identity
+	url     string
+	cb      signalCallbacks
+	session *signalSession
+	connMu  sync.Mutex
 
 	state       atomic.Value // ConnectionState
 	lastErr     atomic.Value // string
@@ -68,12 +80,12 @@ func (sc *SignalClient) SetCountryFilter(f *geoip.CountryFilter) {
 // NewSignalClient constructs a SignalClient (call Start to connect).
 func NewSignalClient(id *crypto.Identity, serverURL string, cb signalCallbacks) *SignalClient {
 	sc := &SignalClient{
-		id:      id,
-		url:     serverURL,
-		cb:      cb,
+		id:           id,
+		url:          serverURL,
+		cb:           cb,
 		rooms:        make(map[string]struct{}),
 		sessionRooms: make(map[string]struct{}),
-		pending: make(map[string]chan signalproto.Envelope),
+		pending:      make(map[string]chan signalproto.Envelope),
 	}
 	sc.state.Store(StateDisconnected)
 	sc.lastErr.Store("")
@@ -96,10 +108,11 @@ func (sc *SignalClient) Stop() {
 		sc.cancel()
 	}
 	sc.connMu.Lock()
-	conn := sc.conn
+	sess := sc.session
 	sc.connMu.Unlock()
-	if conn != nil {
-		_ = conn.Close()
+	if sess != nil {
+		sess.stop()
+		_ = sess.conn.Close()
 	}
 	sc.wg.Wait()
 	sc.setState(StateDisconnected, "")
@@ -166,12 +179,15 @@ func (sc *SignalClient) connectAndServe(onAuthenticated func()) error {
 	if err != nil {
 		return err
 	}
+	var sess *signalSession
 	defer func() {
+		if sess != nil {
+			sess.stop()
+		}
 		_ = conn.Close()
 		sc.connMu.Lock()
-		if sc.conn == conn {
-			sc.conn = nil
-			sc.sendCh = nil
+		if sess != nil && sc.session == sess {
+			sc.session = nil
 		}
 		sc.connMu.Unlock()
 		sc.roomsMu.Lock()
@@ -205,10 +221,13 @@ func (sc *SignalClient) connectAndServe(onAuthenticated func()) error {
 	sc.turnEnabled.Store(authOK.TurnEnabled)
 	sc.publicDir.Store(authOK.PublicDir)
 
-	sendCh := make(chan []byte, 128)
+	sess = &signalSession{
+		conn:   conn,
+		sendCh: make(chan []byte, 128),
+		stopCh: make(chan struct{}),
+	}
 	sc.connMu.Lock()
-	sc.conn = conn
-	sc.sendCh = sendCh
+	sc.session = sess
 	sc.connMu.Unlock()
 
 	writeDone := make(chan struct{})
@@ -220,10 +239,9 @@ func (sc *SignalClient) connectAndServe(onAuthenticated func()) error {
 			select {
 			case <-sc.ctx.Done():
 				return
-			case msg, ok := <-sendCh:
-				if !ok {
-					return
-				}
+			case <-sess.stopCh:
+				return
+			case msg := <-sess.sendCh:
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 					_ = conn.Close()
@@ -278,7 +296,7 @@ func (sc *SignalClient) connectAndServe(onAuthenticated func()) error {
 	for {
 		_, msgBytes, err := conn.ReadMessage()
 		if err != nil {
-			close(sendCh)
+			sess.stop()
 			<-writeDone
 			return err
 		}
@@ -356,13 +374,15 @@ func (sc *SignalClient) send(msgType, id string, payload any) error {
 		return err
 	}
 	sc.connMu.Lock()
-	ch := sc.sendCh
+	sess := sc.session
 	sc.connMu.Unlock()
-	if ch == nil {
+	if sess == nil {
 		return errors.New("not connected to signaling server")
 	}
 	select {
-	case ch <- frame:
+	case <-sess.stopCh:
+		return errors.New("not connected to signaling server")
+	case sess.sendCh <- frame:
 		return nil
 	default:
 		return errors.New("signaling send buffer full")

@@ -61,7 +61,7 @@
     data-nav-item
     data-nav-row
     type="button"
-    class="h-8 px-3 rounded-[4px] flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors {highlighted
+    class="h-8 px-3 rounded-none border border-white/[0.08] flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors {highlighted
       ? 'bg-white/[0.12] text-white'
       : 'bg-white/[0.06] hover:bg-white/[0.10] text-[#cbd5e1] hover:text-white'}"
     onclick={toggle}
@@ -85,7 +85,7 @@
     <div
       data-nav-zone="modal"
       data-nav-orientation="vertical"
-      class="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-[6px] bg-[#0d1117] border border-white/10 py-1 bp-modal-panel"
+      class="absolute right-0 top-full mt-1 z-50 w-56 rounded-none bg-[#0d1117] border border-white/10 py-0 divide-y divide-white/[0.04] bp-modal-panel"
     >
       {#each options as opt (opt.id)}
         <button

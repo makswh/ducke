@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
+	"github.com/google/uuid"
 )
 
 func setupTwoPeerRoomForWatcher(t *testing.T) (context.Context, context.CancelFunc, *CommunityService, *CommunityService, *RoomSummaryDTO) {

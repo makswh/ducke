@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/pion/webrtc/v4"
 	"gamevault/pkg/geoip"
+	"github.com/pion/webrtc/v4"
 )
 
 // extractCandidateIP parses the IP literal from an ICE candidate attribute string

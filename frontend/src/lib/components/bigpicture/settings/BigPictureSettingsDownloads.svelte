@@ -78,7 +78,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="w-9 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
+          class="w-9 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
           onclick={() => adjustConcurrent(-1)}
         >
           −
@@ -88,7 +88,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="w-9 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
+          class="w-9 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center font-semibold text-base cursor-pointer transition-colors"
           onclick={() => adjustConcurrent(1)}
         >
           +
@@ -109,7 +109,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="h-9 px-4 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
+            class="h-9 px-4 rounded-none text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
             onclick={() => setSpeedLimit(preset.kbps)}
           >
             {preset.label}
@@ -131,7 +131,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="h-9 px-4 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
+            class="h-9 px-4 rounded-none text-xs font-semibold cursor-pointer transition-colors {active ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.12] hover:text-white'}"
             onclick={() => setUploadSpeedLimit(preset.kbps)}
           >
             {preset.label}
@@ -159,9 +159,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {autoExtractArchives ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {autoExtractArchives ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {autoExtractArchives ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {autoExtractArchives ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 
@@ -180,9 +180,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {bpPreferences.soundEnabled ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {bpPreferences.soundEnabled ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {bpPreferences.soundEnabled ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {bpPreferences.soundEnabled ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 
@@ -204,9 +204,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {bpPreferences.ambientTrailersEnabled ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {bpPreferences.ambientTrailersEnabled ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {bpPreferences.ambientTrailersEnabled ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {bpPreferences.ambientTrailersEnabled ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 
@@ -229,9 +229,9 @@
       </div>
       <span
         data-keep-color
-        class="w-11 h-6 rounded-full relative transition-colors shrink-0 {steamDeckMode ? 'bg-accent' : 'bg-white/15'}"
+        class="w-11 h-6 rounded-none relative transition-colors shrink-0 {steamDeckMode ? 'bg-accent' : 'bg-white/15'}"
       >
-        <span class="w-4 h-4 rounded-full bg-white absolute top-1 transition-transform {steamDeckMode ? 'left-6' : 'left-1'}"></span>
+        <span class="w-4 h-4 rounded-none bg-white absolute top-1 transition-transform {steamDeckMode ? 'left-6' : 'left-1'}"></span>
       </span>
     </button>
 

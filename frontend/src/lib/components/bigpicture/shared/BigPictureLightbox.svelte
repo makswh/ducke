@@ -74,7 +74,7 @@
       data-nav-item
       data-nav-row
       type="button"
-      class="absolute top-6 right-6 w-10 h-10 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
+      class="absolute top-6 right-6 w-10 h-10 rounded-none bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
       onclick={(e) => {
         e.stopPropagation();
         close();
@@ -89,7 +89,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
+        class="absolute left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-none bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
         onclick={(e) => {
           e.stopPropagation();
           prev();
@@ -103,7 +103,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
+        class="absolute right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-none bg-white/[0.10] hover:bg-white/[0.18] text-white cursor-pointer transition-colors z-20 flex items-center justify-center"
         onclick={(e) => {
           e.stopPropagation();
           next();
@@ -115,7 +115,7 @@
     {/if}
 
     <div
-      class="bp-modal-panel max-w-6xl max-h-[85vh] rounded-[4px] overflow-hidden border border-white/10 bg-black"
+      class="bp-modal-panel max-w-6xl max-h-[85vh] rounded-none overflow-hidden border border-white/10 bg-black"
       onclick={(e) => e.stopPropagation()}
       role="presentation"
     >

@@ -141,12 +141,9 @@
               activeQamTab = tab.id;
             }}
             class="relative w-full h-11 flex items-center justify-center cursor-pointer transition-colors {active
-              ? 'bg-white/[0.10] text-white'
+              ? 'bg-white/[0.12] text-white'
               : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
           >
-            {#if active}
-              <span data-keep-color class="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-sm bg-accent"></span>
-            {/if}
             <Icon size={18} />
           </button>
         {/each}
@@ -163,9 +160,9 @@
             {#if currentDownload}
               {@const pct = Math.max(0, Math.min(100, currentDownload.progressPercent || 0))}
               {@const isActive = currentDownload.status === 'downloading' || currentDownload.status === 'scanning'}
-              <div class="p-3 rounded-[4px] bg-[#11141c] border border-white/[0.06] space-y-2">
+              <div class="p-3 rounded-none bg-[#11141c] border border-white/[0.06] space-y-2">
                 <div class="text-xs font-semibold text-white truncate">{currentDownload.gameTitle}</div>
-                <div class="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                <div class="h-[3px] w-full rounded-none bg-white/[0.08] overflow-hidden">
                   <div class="h-full bg-accent transition-all duration-200" style="width: {pct}%"></div>
                 </div>
                 <div class="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#94a3b8]">
@@ -252,10 +249,10 @@
               </span>
               <span
                 data-keep-color
-                class="w-9 h-5 rounded-full relative transition-colors shrink-0 {bpPreferences.soundEnabled ? 'bg-accent' : 'bg-white/15'}"
+                class="w-10 h-5 rounded-none border relative transition-colors shrink-0 {bpPreferences.soundEnabled ? 'bg-accent border-accent' : 'bg-white/[0.06] border-white/15'}"
               >
                 <span
-                  class="w-3.5 h-3.5 rounded-full bg-white absolute top-[3px] transition-transform {bpPreferences.soundEnabled ? 'left-[19px]' : 'left-[3px]'}"
+                  class="w-4 h-3.5 rounded-none bg-white absolute top-[2px] transition-all {bpPreferences.soundEnabled ? 'left-[20px]' : 'left-[2px]'}"
                 ></span>
               </span>
             </button>
@@ -275,10 +272,10 @@
               </span>
               <span
                 data-keep-color
-                class="w-9 h-5 rounded-full relative transition-colors shrink-0 {bpPreferences.ambientTrailersEnabled ? 'bg-accent' : 'bg-white/15'}"
+                class="w-10 h-5 rounded-none border relative transition-colors shrink-0 {bpPreferences.ambientTrailersEnabled ? 'bg-accent border-accent' : 'bg-white/[0.06] border-white/15'}"
               >
                 <span
-                  class="w-3.5 h-3.5 rounded-full bg-white absolute top-[3px] transition-transform {bpPreferences.ambientTrailersEnabled ? 'left-[19px]' : 'left-[3px]'}"
+                  class="w-4 h-3.5 rounded-none bg-white absolute top-[2px] transition-all {bpPreferences.ambientTrailersEnabled ? 'left-[20px]' : 'left-[2px]'}"
                 ></span>
               </span>
             </button>

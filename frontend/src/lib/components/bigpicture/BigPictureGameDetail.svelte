@@ -974,9 +974,11 @@
             <button
               data-nav-item
               type="button"
-              class="h-12 px-8 rounded-[4px] font-bold text-sm uppercase tracking-wide flex items-center gap-2.5 cursor-pointer transition-colors {isCompleted
-                ? 'bg-emerald-500 hover:bg-emerald-400 text-[#07080a]'
-                : 'bg-accent hover:bg-accent-hover text-accent-fg'}"
+              class="h-12 px-8 rounded-none font-semibold text-xs uppercase tracking-[0.1em] flex items-center gap-2.5 cursor-pointer transition-colors {isCompleted
+                ? 'bg-emerald-400 hover:bg-emerald-300 text-[#07080a]'
+                : isDownloading
+                  ? 'bg-accent hover:bg-accent-hover text-accent-fg'
+                  : 'bg-white hover:bg-white/90 text-[#07080a]'}"
               onclick={handlePrimaryAction}
             >
               {#if isCompleted}
@@ -1025,12 +1027,12 @@
           </div>
 
           <!-- 3 Flat SteamOS Square Icon Buttons -->
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-[1px] bg-white/[0.08] border border-white/[0.08] shrink-0">
             <button
               data-nav-item
               data-nav-row
               type="button"
-              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] flex items-center justify-center cursor-pointer transition-colors"
+              class="w-11 h-11 rounded-none bg-[#11141c] hover:bg-white/[0.10] flex items-center justify-center cursor-pointer transition-colors"
               onclick={handleQuickToggleFavorite}
               title={currentFavoriteStatus ? 'В избранном' : 'В избранное'}
             >
@@ -1040,7 +1042,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              class="w-11 h-11 rounded-none bg-[#11141c] hover:bg-white/[0.10] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               onclick={toggleActionMenu}
               title="Свойства и опции"
             >
@@ -1050,7 +1052,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="w-11 h-11 rounded-[4px] bg-[#11141c] hover:bg-white/[0.10] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              class="w-11 h-11 rounded-none bg-[#11141c] hover:bg-white/[0.10] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               onclick={openDescriptionModal}
               title="Подробная информация"
             >
@@ -1059,9 +1061,9 @@
           </div>
         </div>
 
-        <!-- SteamOS LB/RB Sub-Tabs with flanking glyph badges -->
-        <div data-nav-orientation="horizontal" class="flex items-center gap-6 border-b border-white/[0.06]">
-          <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+        <!-- SteamOS 3 LB/RB Sub-Tabs with flanking glyph badges -->
+        <div data-nav-orientation="horizontal" class="h-11 flex items-stretch gap-5 border-b border-white/[0.06]">
+          <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
             {getGlyphLabel('lb', inputKind)}
           </span>
           <button
@@ -1071,9 +1073,12 @@
               sound.playTab();
               activeSubTab = 'overview';
             }}
-            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'overview' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+            class="relative h-full text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer {activeSubTab === 'overview' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
           >
-            Обзор
+            <span>Обзор</span>
+            {#if activeSubTab === 'overview'}
+              <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+            {/if}
           </button>
           <button
             data-nav-item
@@ -1082,9 +1087,12 @@
               sound.playTab();
               activeSubTab = 'media';
             }}
-            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'media' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+            class="relative h-full text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer {activeSubTab === 'media' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
           >
-            Медиа ({movieList.length + gameScreenshots.length})
+            <span>Медиа ({movieList.length + gameScreenshots.length})</span>
+            {#if activeSubTab === 'media'}
+              <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+            {/if}
           </button>
           <button
             data-nav-item
@@ -1094,19 +1102,22 @@
               activeSubTab = 'reviews';
               if (steamReviews.length === 0) loadSteamReviews(true);
             }}
-            class="pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer {activeSubTab === 'reviews' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+            class="relative h-full text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer {activeSubTab === 'reviews' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
           >
-            Отзывы
+            <span>Отзывы</span>
+            {#if activeSubTab === 'reviews'}
+              <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+            {/if}
           </button>
-          <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+          <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
             {getGlyphLabel('rb', inputKind)}
           </span>
         </div>
 
         <!-- Sub-tab Content -->
         {#if activeSubTab === 'overview'}
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div class="lg:col-span-2 space-y-3">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-0 border border-white/[0.06]">
+            <div class="lg:col-span-8 p-6 lg:border-r border-white/[0.06] space-y-3">
               <p class="text-sm text-[#cbd5e1] leading-relaxed whitespace-pre-line">
                 {activeGame.shortDescription || 'Описание пока не загружено.'}
               </p>
@@ -1119,7 +1130,7 @@
                 Полное описание и детали →
               </button>
             </div>
-            <div class="p-4 rounded-[8px] bg-[#11141c] border border-white/[0.06] space-y-2.5 text-xs">
+            <div class="lg:col-span-4 p-6 bg-[#0d1117]/60 border-t lg:border-t-0 border-white/[0.06] space-y-2.5 text-xs">
               <div class="flex justify-between gap-3">
                 <span class="text-[#8e95a2]">Источник</span>
                 <span class="text-white text-right">{downloadSourceName}</span>
@@ -1157,7 +1168,7 @@
                 data-nav-item
                 type="button"
                 onclick={() => mediaPlayerRef?.enterTheater(0)}
-                class="h-10 px-4 rounded-[8px] bg-[#11141c] border border-white/10 hover:bg-white/[0.08] text-white text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                class="h-10 px-4 rounded-none bg-[#11141c] border border-white/10 hover:bg-white/[0.08] text-white text-xs font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <Volume2 size={16} class="text-accent" />
                 <span>Смотреть трейлер ({movieList.length})</span>
@@ -1171,7 +1182,7 @@
                     data-nav-card
                     type="button"
                     onclick={() => (lightboxIndex = idx)}
-                    class="aspect-[16/9] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
+                    class="aspect-[16/9] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
                   >
                     <img src={sc} alt="" loading="lazy" class="w-full h-full object-cover" />
                   </button>
@@ -1191,7 +1202,7 @@
                   reviewLanguage = 'russian';
                   loadSteamReviews(true);
                 }}
-                class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer {reviewLanguage === 'russian' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06]'}"
+                class="h-8 px-3.5 rounded-none text-xs font-medium cursor-pointer {reviewLanguage === 'russian' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06] hover:text-white'}"
               >
                 Русские
               </button>
@@ -1202,7 +1213,7 @@
                   reviewLanguage = 'all';
                   loadSteamReviews(true);
                 }}
-                class="h-8 px-3 rounded-[6px] text-xs font-medium cursor-pointer {reviewLanguage === 'all' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06]'}"
+                class="h-8 px-3.5 rounded-none text-xs font-medium cursor-pointer {reviewLanguage === 'all' ? 'bg-white text-[#07080a]' : 'bg-[#11141c] text-[#94a3b8] border border-white/[0.06] hover:text-white'}"
               >
                 Все языки
               </button>
@@ -1213,10 +1224,10 @@
               <p class="text-xs text-[#8e95a2]">Отзывы не найдены.</p>
             {:else}
               <div bind:this={reviewsListEl} class="relative w-full" style="height: {detailReviewsVirtual.totalHeight}px;">
-                <div class="space-y-2.5" style="transform: translateY({detailReviewsVirtual.offsetY}px); will-change: transform;">
+                <div class="divide-y divide-white/[0.06]" style="transform: translateY({detailReviewsVirtual.offsetY}px); will-change: transform;">
                   {#each visibleDetailReviews as rev, revIdx (`${detailReviewsVirtual.startIndex + revIdx}-${rev.review?.slice(0, 24) || ''}`)}
                     {@const absIdx = detailReviewsVirtual.startIndex + revIdx}
-                    <div use:measureDetailReview={absIdx} class="p-4 rounded-[8px] bg-[#11141c] border border-white/[0.06] space-y-1.5">
+                    <div use:measureDetailReview={absIdx} class="py-4 px-1 space-y-1.5">
                       <div class="text-xs font-semibold {rev.votedUp ? 'text-accent' : 'text-rose-400'}">
                         {rev.votedUp ? 'Рекомендую' : 'Не рекомендую'}
                       </div>
@@ -1317,9 +1328,9 @@
     >
       <div
         data-nav-orientation="vertical"
-        class="w-full max-w-sm rounded-[6px] bg-[#0d1117] border border-white/10 py-2 bp-modal-panel"
+        class="w-full max-w-sm rounded-none bg-[#0d1117] border border-white/10 py-0 bp-modal-panel"
       >
-        <div class="px-2 pb-2.5 mb-1 border-b border-white/[0.06]">
+        <div class="px-5 py-3.5 border-b border-white/[0.06]">
           <div class="text-sm font-semibold text-white truncate">{displayTitle}</div>
           <div class="text-[11px] text-[#8e95a2]">Действия</div>
         </div>

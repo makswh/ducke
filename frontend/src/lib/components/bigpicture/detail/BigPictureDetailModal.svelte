@@ -20,6 +20,7 @@
   import { inputStore } from '../../../navigation/inputStore.svelte';
   import { formatTorrentSourceName } from '../../../utils/sourceFormatter';
   import { getDisplayTitle } from '../../../utils/titleUtils';
+  import { sanitizeSteamHtml } from '../../../utils/sanitizeHtml';
   import { formatSteamReviewBBCode, formatReviewDate } from '../../../utils/steamReviewFormatter';
   import { computeVariableVirtualRange } from '../../../utils/virtualList';
   import type { GameEntity, GameVariant, GamePageDetails, SteamAnonymizedReview } from '../../../types/game';
@@ -202,7 +203,7 @@
     data-nav-zone="modal"
     class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 sm:p-8 select-none"
   >
-    <div class="bp-modal-panel w-full max-w-5xl h-[88vh] bg-[#0d1117] border border-white/10 rounded-[6px] flex flex-col overflow-hidden">
+    <div class="bp-modal-panel w-full max-w-5xl h-[88vh] bg-[#0d1117] border border-white/10 rounded-none flex flex-col overflow-hidden">
       <!-- Top Bar -->
       <div class="px-6 sm:px-8 pt-5 pb-4 flex items-center justify-between flex-shrink-0 bg-[#0d1117] border-b border-white/[0.06]">
         <div class="min-w-0 flex-1 pr-4">
@@ -228,18 +229,18 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="px-3.5 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+          class="px-3.5 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
           onclick={onClose}
         >
           <span>Закрыть</span>
-          <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[4px] bg-white/[0.12] font-mono text-[10px] flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
+          <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-none bg-white/[0.12] font-mono text-[10px] flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
         </button>
       </div>
 
       <!-- Tabs Rail -->
       <div class="px-6 sm:px-8 border-b border-white/[0.08] flex items-center justify-between flex-shrink-0 bg-[#0d1117] gap-4">
         <div data-nav-orientation="horizontal" class="flex items-center gap-1 sm:gap-2 flex-1 min-w-0 overflow-x-auto no-scrollbar">
-          <span class="hidden sm:inline-flex items-center justify-center px-1.5 h-5 min-w-5 rounded-[4px] bg-white/[0.10] border border-white/10 font-mono text-[10px] font-semibold text-white/85 mr-1">
+          <span class="hidden sm:inline-flex items-center justify-center px-1.5 h-5 min-w-5 rounded-none bg-white/[0.10] border border-white/10 font-mono text-[10px] font-semibold text-white/85 mr-1">
             {getGlyphLabel('lb', inputStore.activeInputKind)}
           </span>
 
@@ -289,7 +290,7 @@
             </button>
           {/if}
 
-          <span class="hidden sm:inline-flex items-center justify-center px-1.5 h-5 min-w-5 rounded-[4px] bg-white/[0.10] border border-white/10 font-mono text-[10px] font-semibold text-white/85 ml-1">
+          <span class="hidden sm:inline-flex items-center justify-center px-1.5 h-5 min-w-5 rounded-none bg-white/[0.10] border border-white/10 font-mono text-[10px] font-semibold text-white/85 ml-1">
             {getGlyphLabel('rb', inputStore.activeInputKind)}
           </span>
         </div>
@@ -327,7 +328,7 @@
                 <span class="text-xs font-bold uppercase tracking-wider text-muted block">Жанры и теги</span>
                 <div class="flex items-center gap-2 flex-wrap text-xs">
                   {#each activeGame.genres as genreName}
-                    <span class="px-3 py-1 rounded-sm bg-white/[0.06] text-white font-medium">{genreName}</span>
+                    <span class="px-3 py-1 rounded-none bg-white/[0.06] text-white font-medium">{genreName}</span>
                   {/each}
                 </div>
               </div>
@@ -338,8 +339,8 @@
             {#if activeGame?.reviewPercent || activeGame?.reviewScoreDesc}
               {@const isPositive = (activeGame.reviewPercent || 0) >= 70}
               {@const isMixed = (activeGame.reviewPercent || 0) >= 40 && (activeGame.reviewPercent || 0) < 70}
-              <div class="p-5 rounded-md bg-panel border border-white/10 flex items-center gap-4">
-                <div class="w-14 h-14 rounded-[4px] flex items-center justify-center font-bold text-lg {isPositive ? 'bg-accent/15 text-accent' : isMixed ? 'bg-white/[0.08] text-[#cbd5e1]' : 'bg-rose-500/15 text-rose-400'}">
+              <div class="p-5 rounded-none bg-panel border border-white/10 flex items-center gap-4">
+                <div class="w-14 h-14 rounded-none flex items-center justify-center font-bold text-lg {isPositive ? 'bg-accent/15 text-accent' : isMixed ? 'bg-white/[0.08] text-[#cbd5e1]' : 'bg-rose-500/15 text-rose-400'}">
                   {activeGame.reviewPercent || 0}%
                 </div>
                 <div class="space-y-1">
@@ -354,8 +355,8 @@
                 </div>
               </div>
             {:else if activeGame?.metacriticScore}
-              <div class="p-5 rounded-md bg-panel border border-white/10 flex items-center gap-4">
-                <div class="w-14 h-14 rounded bg-emerald-500/15 text-emerald-400 flex items-center justify-center font-black text-lg">
+              <div class="p-5 rounded-none bg-panel border border-white/10 flex items-center gap-4">
+                <div class="w-14 h-14 rounded-none bg-emerald-500/15 text-emerald-400 flex items-center justify-center font-black text-lg">
                   {activeGame.metacriticScore}
                 </div>
                 <div class="space-y-1">
@@ -365,7 +366,7 @@
               </div>
             {/if}
 
-            <div class="bg-panel border border-white/10 rounded-md p-6 divide-y divide-white/[0.06] text-sm">
+            <div class="bg-panel border border-white/10 rounded-none p-6 divide-y divide-white/[0.06] text-sm">
               <div class="pb-3.5 flex items-center justify-between gap-4">
                 <span class="text-muted">Разработчик</span>
                 <span class="font-bold text-white text-right">{activeGame?.developers?.join(', ') || '—'}</span>
@@ -406,11 +407,11 @@
           <div class="max-w-4xl mx-auto space-y-6">
             <span class="text-xs font-bold uppercase tracking-wider text-muted block">Системные требования</span>
             {#if activeGame?.pcRequirements}
-              <div class="steam-html-content text-sm sm:text-base text-subtle leading-relaxed bg-panel border border-white/10 rounded-md p-6">
-                {@html activeGame.pcRequirements}
+              <div class="steam-html-content text-sm sm:text-base text-subtle leading-relaxed bg-panel border border-white/10 rounded-none p-6">
+                {@html sanitizeSteamHtml(activeGame.pcRequirements)}
               </div>
             {:else}
-              <div class="p-6 rounded-md bg-panel border border-white/10 text-sm text-[#64748b]">
+              <div class="p-6 rounded-none bg-panel border border-white/10 text-sm text-[#64748b]">
                 Информация о системных требованиях отсутствует
               </div>
             {/if}
@@ -422,7 +423,7 @@
             </div>
             {#each activeVariantsList as variant (variant.id)}
               {@const isSel = activeVariant?.id === variant.id}
-              <div class="w-full flex items-center justify-between px-3 py-3.5 rounded-[8px] {isSel ? 'bg-white/[0.08] text-white' : 'hover:bg-white/[0.04] text-muted'}">
+              <div class="w-full flex items-center justify-between px-3 py-3.5 rounded-none {isSel ? 'bg-white/[0.08] text-white' : 'hover:bg-white/[0.04] text-muted'}">
                 <div class="min-w-0 flex-1 pr-4">
                   <div class="text-sm font-semibold text-white truncate">{variant.rawName}</div>
                   <div class="text-xs text-[#64748b] font-mono flex items-center gap-2.5 mt-1">
@@ -448,7 +449,7 @@
                     data-nav-item
                     data-nav-row
                     type="button"
-                    class="px-3.5 h-8 rounded-[4px] bg-white text-[#07080a] font-semibold text-xs hover:bg-white/90 transition-colors cursor-pointer"
+                    class="px-3.5 h-8 rounded-none bg-white text-[#07080a] font-semibold text-xs hover:bg-white/90 transition-colors cursor-pointer"
                     onclick={() => {
                       onDownloadVariant(variant.id);
                       onClose();
@@ -476,7 +477,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="px-3 py-1.5 rounded-[10px] font-medium cursor-pointer transition-colors {reviewLanguage === 'russian' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+                    class="px-3 py-1.5 rounded-none font-medium cursor-pointer transition-colors {reviewLanguage === 'russian' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white hover:bg-white/[0.05]'}"
                     onclick={() => onLanguageChange('russian')}
                   >
                     Русские
@@ -484,7 +485,7 @@
                   <button
                     data-nav-item
                     type="button"
-                    class="px-3 py-1.5 rounded-[10px] font-medium cursor-pointer transition-colors {reviewLanguage === 'all' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white hover:bg-white/[0.05]'}"
+                    class="px-3 py-1.5 rounded-none font-medium cursor-pointer transition-colors {reviewLanguage === 'all' ? 'bg-white/15 text-white font-bold' : 'text-white/50 hover:text-white hover:bg-white/[0.05]'}"
                     onclick={() => onLanguageChange('all')}
                   >
                     Все языки
@@ -494,7 +495,7 @@
                 <button
                   data-nav-item
                   type="button"
-                  class="px-3.5 py-2 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.10] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  class="px-3.5 py-2 rounded-none bg-white/[0.05] hover:bg-white/[0.10] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   onclick={onOpenSteamStore}
                 >
                   <SteamLogo size={14} weight="bold" />
@@ -507,10 +508,10 @@
             {#if isLoadingReviews}
               <div class="space-y-4">
                 {#each [1, 2, 3] as _}
-                  <div class="p-5 rounded-[14px] bg-white/[0.025] space-y-3 animate-pulse">
-                    <div class="h-5 w-32 bg-white/10 rounded-[8px]"></div>
-                    <div class="h-3.5 w-full bg-white/5 rounded-[6px]"></div>
-                    <div class="h-3.5 w-3/4 bg-white/5 rounded-[6px]"></div>
+                  <div class="p-5 rounded-none bg-white/[0.025] space-y-3 animate-pulse">
+                    <div class="h-5 w-32 bg-white/10 rounded-none"></div>
+                    <div class="h-3.5 w-full bg-white/5 rounded-none"></div>
+                    <div class="h-3.5 w-3/4 bg-white/5 rounded-none"></div>
                   </div>
                 {/each}
               </div>
@@ -534,7 +535,7 @@
                 <div class="space-y-4" style="transform: translateY({modalReviewsVirtual.offsetY}px); will-change: transform;">
                 {#each visibleModalReviews as rev, idx (rev.id)}
                   {@const absIdx = modalReviewsVirtual.startIndex + idx}
-                  <div use:measureModalReview={absIdx} class="p-5 rounded-[6px] bg-[#11141c] border border-white/[0.06] space-y-3">
+                  <div use:measureModalReview={absIdx} class="p-5 rounded-none bg-[#11141c] border border-white/[0.06] space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2.5">
                       <div class="flex items-center gap-2.5">
                         <span class="inline-flex items-center gap-1.5 text-xs font-semibold {rev.votedUp ? 'text-accent' : 'text-rose-400'}">

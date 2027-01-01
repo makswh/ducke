@@ -57,6 +57,7 @@ func main() {
 	turnMaxKBps := flag.Int("turn-max-kbps", envInt("SIGNAL_TURN_MAX_KBPS", 32), "Per-allocation TURN relay limit in KB/s (protects budget VPS bandwidth)")
 	maxPeers := flag.Int("max-peers", envInt("SIGNAL_MAX_PEERS", 10000), "Maximum concurrent online peers")
 	allowPublicDir := flag.Bool("allow-public-dir", envBool("SIGNAL_ALLOW_PUBLIC_DIR", true), "Enable ephemeral public room directory")
+	trustProxy := flag.Bool("trust-proxy", envBool("SIGNAL_TRUST_PROXY", false), "Trust X-Forwarded-For from loopback/private reverse proxy")
 	stunURLsRaw := flag.String("stun-urls", envString("SIGNAL_STUN_URLS", "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302"), "Comma-separated STUN URLs advertised to clients")
 	flag.Parse()
 
@@ -105,6 +106,7 @@ func main() {
 	hub := NewHub(HubConfig{
 		MaxPeers:       *maxPeers,
 		AllowPublicDir: *allowPublicDir,
+		TrustProxy:     *trustProxy,
 		TurnEnabled:    *enableTURN,
 		TurnSecret:     *turnSecret,
 		TurnPublicIP:   *publicIP,

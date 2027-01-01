@@ -24,17 +24,16 @@ func (d *Database) GetStopGameCache(key string, maxAge time.Duration) (string, b
 
 // SetStopGameCache stores JSON in stopgame_cache
 func (d *Database) SetStopGameCache(key string, responseJSON string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`
-		INSERT INTO stopgame_cache (cache_key, response_json, updated_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(cache_key) DO UPDATE SET
-			response_json = excluded.response_json,
-			updated_at = excluded.updated_at
-	`, key, responseJSON, time.Now().Unix())
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`
+			INSERT INTO stopgame_cache (cache_key, response_json, updated_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT(cache_key) DO UPDATE SET
+				response_json = excluded.response_json,
+				updated_at = excluded.updated_at
+		`, key, responseJSON, time.Now().Unix())
+		return err
+	})
 }
 
 // LibraryMatcher holds indexed pointers for fast, memory-efficient external game title matching

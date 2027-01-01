@@ -31,6 +31,9 @@
     scoreGameSearch,
     type GameSearchIndex
   } from '../utils/searchEngine';
+  import { QueryCatalogPage, GetCatalogFacets } from '../../../bindings/gamevault/app';
+  import { catalogStore } from '../stores/catalog.svelte';
+  import { readStorageString, writeStorageString, readStorageJSON, writeStorageJSON, removeStorageKey } from '../utils/storage';
   import { downloadsStore } from '../stores/downloads.svelte';
   import GameDetailView from './GameDetailView.svelte';
   import GameListSidebar from './GameListSidebar.svelte';
@@ -42,6 +45,7 @@
 
   let {
     games = [] as GameEntity[],
+    catalogScope = null as 'torrent' | 'ftp' | 'all' | null,
     searchQuery = $bindable<string>(''),
     downloadPath = '',
     isLoading = false,
@@ -60,33 +64,20 @@
   const SAVED_SOURCE_KEY = 'ducke_catalog_selected_source';
 
   function getStoredFilter(key: string, fallback: string): string {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const v = localStorage.getItem(key);
-        if (v) return v;
-      }
-    } catch {}
-    return fallback;
+    return readStorageString(key, fallback);
   }
 
   type CatalogSortType = 'added_desc' | 'updated_desc' | 'date_desc' | 'name' | 'size_desc' | 'size_asc' | 'rating_desc' | 'popular_desc';
   let selectedSort = $state<CatalogSortType>(
-    getStoredFilter(SAVED_SORT_KEY, 'added_desc') as any
+    getStoredFilter(SAVED_SORT_KEY, 'added_desc') as CatalogSortType
   );
   let selectedSource = $state<SourceFilterType>(
     getStoredFilter(SAVED_SOURCE_KEY, 'all') as SourceFilterType
   );
   let selectedGenre = $state<string>(getStoredFilter(SAVED_GENRE_KEY, 'all'));
-  let selectedTags = $state<string[]>((() => {
-    try {
-      const v = localStorage.getItem(SAVED_TAGS_KEY);
-      if (v) {
-        const parsed = JSON.parse(v);
-        if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string');
-      }
-    } catch {}
-    return [];
-  })());
+  let selectedTags = $state<string[]>(
+    readStorageJSON<unknown[]>(SAVED_TAGS_KEY, []).filter((x): x is string => typeof x === 'string')
+  );
   let selectedRating = $state<string>(getStoredFilter(SAVED_RATING_KEY, 'all'));
   let selectedSize = $state<string>(getStoredFilter(SAVED_SIZE_KEY, 'all'));
   let selectedYear = $state<string>(getStoredFilter(SAVED_YEAR_KEY, 'all'));
@@ -94,12 +85,8 @@
   let filterCollections = $state<boolean>(false);
 
   // Очищаем сохраненные ключи, чтобы фильтры гарантированно не включались по умолчанию
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('ducke_catalog_filter_controller');
-      localStorage.removeItem('ducke_catalog_filter_collections');
-    }
-  } catch {}
+  removeStorageKey('ducke_catalog_filter_controller');
+  removeStorageKey('ducke_catalog_filter_collections');
 
   let isFilterHubOpen = $state<boolean>(false);
   let isSearchOpen = $state<boolean>(false);
@@ -132,17 +119,13 @@
   ];
 
   $effect(() => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(SAVED_SORT_KEY, selectedSort);
-        localStorage.setItem(SAVED_SOURCE_KEY, selectedSource);
-        localStorage.setItem(SAVED_GENRE_KEY, selectedGenre);
-        localStorage.setItem(SAVED_TAGS_KEY, JSON.stringify(selectedTags));
-        localStorage.setItem(SAVED_RATING_KEY, selectedRating);
-        localStorage.setItem(SAVED_SIZE_KEY, selectedSize);
-        localStorage.setItem(SAVED_YEAR_KEY, selectedYear);
-      }
-    } catch {}
+    writeStorageString(SAVED_SORT_KEY, selectedSort);
+    writeStorageString(SAVED_SOURCE_KEY, selectedSource);
+    writeStorageString(SAVED_GENRE_KEY, selectedGenre);
+    writeStorageJSON(SAVED_TAGS_KEY, selectedTags);
+    writeStorageString(SAVED_RATING_KEY, selectedRating);
+    writeStorageString(SAVED_SIZE_KEY, selectedSize);
+    writeStorageString(SAVED_YEAR_KEY, selectedYear);
   });
 
   let activeFilterCount = $derived.by(() => {
@@ -201,7 +184,23 @@
   }
 
   let selectedGameId = $state<number | null>(null);
+  let lastSelectedGame = $state<GameEntity | null>(null);
   let imageLoadFailed = $state<Record<string, boolean>>({});
+
+  // Server-side query state (used when catalogScope is set)
+  const SERVER_PAGE_SIZE = 200;
+  let useServerQuery = $derived(
+    catalogScope !== null && typeof QueryCatalogPage === 'function' && typeof GetCatalogFacets === 'function'
+  );
+  let serverItems = $state.raw<GameEntity[]>([]);
+  let serverTotal = $state<number>(0);
+  let serverHasMore = $state<boolean>(false);
+  let isServerLoading = $state<boolean>(false);
+  let isServerLoadingMore = $state<boolean>(false);
+  let serverGenres = $state.raw<{ name: string; count: number }[]>([]);
+  let serverTags = $state.raw<{ name: string; count: number }[]>([]);
+  let serverQuerySeq = 0;
+  let serverFacetsSeq = 0;
 
   // Debounced search query (150ms) to keep input instantaneous on 10k+ libraries
   let debouncedSearchQuery = $state<string>('');
@@ -275,8 +274,101 @@
     return (b.id || 0) - (a.id || 0);
   }
 
+  // Fetch server-side facets when catalogScope or catalogVersion changes
+  $effect(() => {
+    if (!useServerQuery || !catalogScope) return;
+    const scope = catalogScope;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const seq = ++serverFacetsSeq;
+    GetCatalogFacets(scope)
+      .then((res) => {
+        if (seq !== serverFacetsSeq) return;
+        serverGenres = Array.isArray(res?.genres) ? res.genres : [];
+        serverTags = Array.isArray(res?.tags) ? res.tags : [];
+      })
+      .catch(() => {});
+  });
+
+  // Fetch first page whenever query/filter/sort/scope/catalogVersion changes
+  $effect(() => {
+    if (!useServerQuery || !catalogScope) return;
+    const scope = catalogScope;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const req = {
+      scope,
+      query: debouncedSearchQuery,
+      source: selectedSource,
+      genre: selectedGenre,
+      tags: Array.isArray(selectedTags) ? selectedTags : [],
+      rating: selectedRating,
+      size: selectedSize,
+      year: selectedYear,
+      controllerOnly: filterController,
+      collectionsOnly: filterCollections,
+      sort: selectedSort,
+      offset: 0,
+      limit: SERVER_PAGE_SIZE
+    };
+    const seq = ++serverQuerySeq;
+    isServerLoading = true;
+    isServerLoadingMore = false;
+    QueryCatalogPage(req)
+      .then((res) => {
+        if (seq !== serverQuerySeq) return;
+        serverItems = Array.isArray(res?.items) ? (res.items as GameEntity[]) : [];
+        serverTotal = Number(res?.total || 0);
+        serverHasMore = !!res?.hasMore;
+      })
+      .catch(() => {
+        if (seq !== serverQuerySeq) return;
+        serverItems = [];
+        serverTotal = 0;
+        serverHasMore = false;
+      })
+      .finally(() => {
+        if (seq === serverQuerySeq) isServerLoading = false;
+      });
+  });
+
+  function loadMoreServerGames() {
+    if (!useServerQuery || !catalogScope || !serverHasMore || isServerLoading || isServerLoadingMore) return;
+    const seq = serverQuerySeq;
+    isServerLoadingMore = true;
+    QueryCatalogPage({
+      scope: catalogScope,
+      query: debouncedSearchQuery,
+      source: selectedSource,
+      genre: selectedGenre,
+      tags: Array.isArray(selectedTags) ? selectedTags : [],
+      rating: selectedRating,
+      size: selectedSize,
+      year: selectedYear,
+      controllerOnly: filterController,
+      collectionsOnly: filterCollections,
+      sort: selectedSort,
+      offset: serverItems.length,
+      limit: SERVER_PAGE_SIZE
+    })
+      .then((res) => {
+        if (seq !== serverQuerySeq) return;
+        const next = Array.isArray(res?.items) ? (res.items as GameEntity[]) : [];
+        if (next.length > 0) {
+          serverItems = serverItems.concat(next);
+        }
+        serverTotal = Number(res?.total || serverItems.length);
+        serverHasMore = !!res?.hasMore;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (seq === serverQuerySeq) isServerLoadingMore = false;
+      });
+  }
+
   // Deduplicate only when raw 'games' array reference changes and precompute search index & flags with lazy memoization
   let deduplicatedList = $derived.by(() => {
+    if (useServerQuery) return [];
     const rawGames = Array.isArray(games) ? games : [];
     // If games are already deduplicated from backend (variants field is populated), skip redundant 20k DSU pass
     const isAlreadyDeduplicated = rawGames.length > 0 && Array.isArray(rawGames[0]?.variants);
@@ -315,6 +407,7 @@
   });
 
   let availableGenres = $derived.by(() => {
+    if (useServerQuery) return serverGenres;
     const counts = new Map<string, number>();
     for (const g of deduplicatedList) {
       if (g.genres && Array.isArray(g.genres)) {
@@ -338,6 +431,7 @@
   });
 
   let availableTags = $derived.by(() => {
+    if (useServerQuery) return serverTags;
     const counts = new Map<string, number>();
     for (const g of deduplicatedList) {
       if (g.tags && Array.isArray(g.tags)) {
@@ -364,6 +458,7 @@
 
   // Single-pass filter over deduplicated list with smart token/translit/typo search & relevance ranking
   let filteredGames = $derived.by(() => {
+    if (useServerQuery) return serverItems;
     const pq = prepareSearchQuery(debouncedSearchQuery);
     const relevanceScores = pq ? new Map<number, number>() : null;
     const selSource = selectedSource;
@@ -486,7 +581,7 @@
   });
 
   let selectedGame = $derived.by(() => {
-    if (filteredGames.length === 0) return null;
+    if (filteredGames.length === 0) return lastSelectedGame;
     if (!selectedGameId) return filteredGames[0];
 
     // 1. Direct top-level match
@@ -499,7 +594,11 @@
     );
     if (mergedInFiltered) return mergedInFiltered;
 
-    // 3. Merged variant match in entire deduplicated list
+    if (lastSelectedGame && (lastSelectedGame.id === selectedGameId || (lastSelectedGame.variants && lastSelectedGame.variants.some((v: any) => v.id === selectedGameId)))) {
+      return lastSelectedGame;
+    }
+
+    // 3. Merged variant match in entire deduplicated list (client fallback mode)
     const mergedInAll = deduplicatedList.find((g) =>
       g.id === selectedGameId || (g.variants && g.variants.some((v: any) => v.id === selectedGameId))
     );
@@ -509,22 +608,29 @@
     return filteredGames[0];
   });
 
+  $effect(() => {
+    if (selectedGame && selectedGame !== lastSelectedGame) {
+      lastSelectedGame = selectedGame;
+    }
+  });
+
 
   let recentGame = $derived.by(() => {
+    const pool = useServerQuery ? serverItems : deduplicatedList;
     if (downloadsStore.currentDownload) {
-      const curGame = deduplicatedList.find((g) => g.id === downloadsStore.currentDownload?.gameId);
+      const curGame = pool.find((g) => g.id === downloadsStore.currentDownload?.gameId);
       if (curGame) return curGame;
     }
     try {
       if (typeof localStorage !== 'undefined') {
         const lastLaunchedId = localStorage.getItem('ducke_last_launched_game_id');
         if (lastLaunchedId) {
-          const launched = deduplicatedList.find((g) => g.id === Number(lastLaunchedId));
+          const launched = pool.find((g) => g.id === Number(lastLaunchedId));
           if (launched) return launched;
         }
       }
     } catch {}
-    const fav = deduplicatedList.find((g) => g.favoriteStatus === 'favorite');
+    const fav = pool.find((g) => g.favoriteStatus === 'favorite');
     if (fav) return fav;
     return null;
   });
@@ -557,8 +663,12 @@
     activeFilterCount={activeFilterCount}
     onOpenFilters={() => (isFilterHubOpen = true)}
     recentGame={recentGame}
-    isLoading={isLoading}
+    isLoading={isLoading || (useServerQuery && isServerLoading && serverItems.length === 0)}
     loadingStatusText={loadingStatusText}
+    totalCount={useServerQuery ? serverTotal : undefined}
+    hasMore={useServerQuery ? serverHasMore : false}
+    isLoadingMore={useServerQuery ? isServerLoadingMore : false}
+    onLoadMore={loadMoreServerGames}
   >
     {#snippet filterChipsSnippet()}
       <!-- Active Filter Chips Tray (Flush SteamOS 3) -->

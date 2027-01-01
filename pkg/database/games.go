@@ -10,16 +10,8 @@ import (
 
 // UpsertGames updates or inserts remote game records
 func (d *Database) UpsertGames(items []remote.RemoteItem) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(`
+	return d.withWriteTx(func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(`
 		INSERT INTO games (
 			raw_name, clean_title, search_title, canonical_key, remote_path, size_bytes, size_display,
 			is_directory, is_collection, parent_path, updated_at
@@ -69,27 +61,20 @@ func (d *Database) UpsertGames(items []remote.RemoteItem) error {
 		}
 	}
 
-	return tx.Commit()
+	return nil
+	})
 }
 
 // ReplaceRemoteGames replaces remote repository games with new scanned items, keeping favorites safe
 func (d *Database) ReplaceRemoteGames(items []remote.RemoteItem) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
+	return d.withWriteTx(func(tx *sql.Tx) error {
+		// Clear previous remote games that are not in favorites
+		_, err := tx.Exec(`DELETE FROM games WHERE (source_type IS NULL OR source_type = '' OR source_type = 'ftp') AND id NOT IN (SELECT game_id FROM favorites)`)
+		if err != nil {
+			return err
+		}
 
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// Clear previous remote games that are not in favorites
-	_, err = tx.Exec(`DELETE FROM games WHERE (source_type IS NULL OR source_type = '' OR source_type = 'ftp') AND id NOT IN (SELECT game_id FROM favorites)`)
-	if err != nil {
-		return err
-	}
-
-	stmt, err := tx.Prepare(`
+		stmt, err := tx.Prepare(`
 		INSERT INTO games (
 			raw_name, clean_title, search_title, canonical_key, remote_path, size_bytes, size_display,
 			is_directory, is_collection, parent_path, updated_at
@@ -139,24 +124,24 @@ func (d *Database) ReplaceRemoteGames(items []remote.RemoteItem) error {
 		}
 	}
 
-	return tx.Commit()
+	return nil
+	})
 }
 
 // ResetInvalidSteamMatches clears false steam matches (e.g. Assassins Guild)
 func (d *Database) ResetInvalidSteamMatches() error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`
-		UPDATE games 
-		SET steam_appid = 0, steam_synced = 0 
-		WHERE id IN (
-			SELECT g.id FROM games g
-			JOIN steam_metadata s ON g.steam_appid = s.appid
-			WHERE s.title = 'Assassins Guild' AND g.clean_title NOT LIKE '%Assassins Guild%'
-		)
-	`)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`
+			UPDATE games 
+			SET steam_appid = 0, steam_synced = 0 
+			WHERE id IN (
+				SELECT g.id FROM games g
+				JOIN steam_metadata s ON g.steam_appid = s.appid
+				WHERE s.title = 'Assassins Guild' AND g.clean_title NOT LIKE '%Assassins Guild%'
+			)
+		`)
+		return err
+	})
 }
 
 // GetAllGames returns all FTP games with joined Steam metadata
@@ -186,6 +171,20 @@ func (d *Database) GetAllGames() ([]GameEntity, error) {
 	}
 
 	return DeduplicateGames(games), nil
+}
+
+// GetFtpGamesCount returns the total number of FTP games in the database.
+func (d *Database) GetFtpGamesCount() (int, error) {
+	var count int
+	err := d.db.QueryRow(`
+		SELECT COUNT(*)
+		FROM games
+		WHERE source_type = 'ftp' OR source_type = '' OR source_type IS NULL
+	`).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // GetGameByID returns a single game entity with full details (FTP or Torrent)

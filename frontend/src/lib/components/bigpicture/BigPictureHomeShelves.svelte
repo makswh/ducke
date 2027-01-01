@@ -31,9 +31,11 @@
     formatSteamRatingText,
     sanitizeMediaUrl
   } from '../../utils/mediaUtils';
+  import { emitUIEvent } from '../../utils/uiBus';
   import { getDisplayTitle } from '../../utils/titleUtils';
   import { formatBytesRu } from '../../utils/downloadFormatters';
-  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder } from '../../../../bindings/gamevault/app';
+  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder, QueryCatalogPage, LookupCatalogGames } from '../../../../bindings/gamevault/app';
+  import { catalogStore } from '../../stores/catalog.svelte';
   import { GetDownloadHistory } from '../../../../bindings/gamevault/downloadsapi';
   import { EventsOn } from '../../wails/runtime';
 
@@ -83,8 +85,79 @@
   let isActionSheetOpen = $state<boolean>(false);
   let isMounted = true;
 
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
-  let unifiedPool = $derived.by(() => mergeCatalogPools(games, torrentGames));
+  let serverNewest = $state.raw<any[]>([]);
+  let serverLookups = $state.raw<any[]>([]);
+  let newestSeq = 0;
+  let lookupSeq = 0;
+  let lastLookupSig = '';
+  const useServerHome = typeof QueryCatalogPage === 'function' && typeof LookupCatalogGames === 'function';
+
+  let catalogIndex = $derived.by(() => {
+    if (useServerHome) return buildCatalogIndex(serverLookups, serverNewest);
+    return buildCatalogIndex(games, torrentGames);
+  });
+  let unifiedPool = $derived.by(() => {
+    if (useServerHome) return serverNewest;
+    return mergeCatalogPools(games, torrentGames);
+  });
+
+  $effect(() => {
+    if (!useServerHome) return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const seq = ++newestSeq;
+    QueryCatalogPage({
+      scope: 'all',
+      query: '',
+      source: 'all',
+      genre: 'all',
+      tags: [],
+      rating: 'all',
+      size: 'all',
+      year: 'all',
+      controllerOnly: false,
+      collectionsOnly: false,
+      sort: 'added_desc',
+      offset: 0,
+      limit: 24
+    })
+      .then((res) => {
+        if (seq !== newestSeq || !isMounted) return;
+        serverNewest = Array.isArray(res?.items) ? res.items : [];
+      })
+      .catch(() => {});
+  });
+
+  $effect(() => {
+    if (!useServerHome) return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const ids = new Set<number>();
+    for (const f of favorites || []) {
+      const id = Number(f?.gameId || f?.game?.id || f?.id || 0);
+      if (id > 0) ids.add(id);
+    }
+    for (const r of downloadHistory || []) {
+      if (r && r.status === 'completed' && Number(r.gameId) > 0) {
+        ids.add(Number(r.gameId));
+      }
+    }
+    const idList = Array.from(ids).slice(0, 60);
+    const sig = `${_ver}|${idList.join(',')}`;
+    if (sig === lastLookupSig) return;
+    lastLookupSig = sig;
+    if (idList.length === 0) {
+      serverLookups = [];
+      return;
+    }
+    const seq = ++lookupSeq;
+    LookupCatalogGames({ gameIds: idList, steamAppIds: [], titles: [] })
+      .then((res) => {
+        if (seq !== lookupSeq || !isMounted) return;
+        serverLookups = Array.isArray(res) ? res : [];
+      })
+      .catch(() => {});
+  });
 
   let installedGameIds = $derived.by(() => {
     const map = new Map<number, string>();
@@ -227,12 +300,12 @@
   function openActionSheet() {
     if (!heroGame) return;
     isActionSheetOpen = true;
-    window.dispatchEvent(new CustomEvent('app:modal-opened'));
+    emitUIEvent('app:modal-opened');
   }
 
   function closeActionSheet() {
     isActionSheetOpen = false;
-    window.dispatchEvent(new CustomEvent('app:modal-closed'));
+    emitUIEvent('app:modal-closed');
   }
 
   async function handlePrimaryAction(game: any) {
@@ -369,7 +442,7 @@
               sound.playSelect();
               onSelectGame(g);
             }}
-            class="shrink-0 rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none {isWide
+            class="shrink-0 rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none {isWide
               ? 'w-[416px] sm:w-[464px] h-[216px] sm:h-[228px]'
               : 'w-[144px] sm:w-[152px] h-[216px] sm:h-[228px]'}"
           >
@@ -413,7 +486,7 @@
             sound.playSelect();
             goToLibrary();
           }}
-          class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] bg-[#11141c] border border-white/[0.08] flex flex-col items-center justify-center gap-2.5 text-center px-3 cursor-pointer transition-transform duration-150 focus:outline-none"
+          class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-none bg-[#11141c] border border-white/[0.08] flex flex-col items-center justify-center gap-2.5 text-center px-3 cursor-pointer transition-transform duration-150 focus:outline-none"
         >
           <SquaresFour size={26} class="text-white/80" />
           <span class="text-xs font-semibold text-white leading-tight">Перейти в библиотеку</span>
@@ -427,15 +500,24 @@
           <h1 class="text-lg font-bold text-white tracking-tight truncate max-w-xl">
             {heroTitle}
           </h1>
-          <div class="flex items-center gap-2.5 text-xs text-[#94a3b8]">
+          <div class="flex items-center gap-2 text-xs text-[#94a3b8]">
             {#if heroInstalledPath}
               <span class="text-white font-medium">Установлено</span>
+            {/if}
+            {#if heroInstalledPath && (heroYear || heroRating || heroGame.sizeDisplay)}
+              <span class="text-white/25">·</span>
             {/if}
             {#if heroYear}
               <span class="font-mono tabular-nums">{heroYear}</span>
             {/if}
+            {#if heroYear && (heroRating || heroGame.sizeDisplay)}
+              <span class="text-white/25">·</span>
+            {/if}
             {#if heroRating}
               <span>{heroRating}</span>
+            {/if}
+            {#if heroRating && heroGame.sizeDisplay}
+              <span class="text-white/25">·</span>
             {/if}
             {#if heroGame.sizeDisplay}
               <span class="font-mono tabular-nums">{heroGame.sizeDisplay}</span>
@@ -449,9 +531,9 @@
     <section class="space-y-4">
       <div
         data-nav-orientation="horizontal"
-        class="flex items-center gap-6 border-b border-white/[0.06]"
+        class="h-11 flex items-stretch gap-5 border-b border-white/[0.06]"
       >
-        <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+        <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
           {getGlyphLabel('lb', inputStore.activeInputKind)}
         </span>
         {#each lowerTabs as tab (tab.id)}
@@ -462,14 +544,17 @@
               sound.playTab();
               activeLowerTab = tab.id;
             }}
-            class="pb-2.5 text-xs font-semibold uppercase tracking-wider border-b-[3px] transition-colors cursor-pointer whitespace-nowrap {activeLowerTab === tab.id
-              ? 'border-accent text-white'
-              : 'border-transparent text-[#8e95a2] hover:text-white'}"
+            class="relative h-full text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap {activeLowerTab === tab.id
+              ? 'text-white'
+              : 'text-[#8e95a2] hover:text-white'}"
           >
-            {tab.label}
+            <span>{tab.label}</span>
+            {#if activeLowerTab === tab.id}
+              <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+            {/if}
           </button>
         {/each}
-        <span class="mb-2 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+        <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
           {getGlyphLabel('rb', inputStore.activeInputKind)}
         </span>
       </div>
@@ -490,7 +575,7 @@
                 sound.playSelect();
                 onSelectGame(g);
               }}
-              class="group shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] relative cursor-pointer transition-transform duration-150 focus:outline-none"
+              class="group shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] relative cursor-pointer transition-transform duration-150 focus:outline-none"
             >
               {#if img && !brokenCovers[key] && !brokenCovers[img]}
                 <img
@@ -535,7 +620,7 @@
                 sound.playSelect();
                 onSelectGame(g);
               }}
-              class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
+              class="shrink-0 w-[144px] sm:w-[152px] h-[216px] sm:h-[228px] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] cursor-pointer transition-transform duration-150 focus:outline-none"
             >
               {#if img && !brokenCovers[key] && !brokenCovers[img]}
                 <img
@@ -577,7 +662,7 @@
                 sound.playSelect();
                 onGoToCommunity();
               }}
-              class="shrink-0 w-[260px] rounded-[4px] overflow-hidden bg-[#11141c] border border-white/[0.06] text-left cursor-pointer transition-transform duration-150 focus:outline-none"
+              class="shrink-0 w-[260px] rounded-none overflow-hidden bg-[#11141c] border border-white/[0.06] text-left cursor-pointer transition-transform duration-150 focus:outline-none"
             >
               <div class="aspect-[16/9] w-full bg-[#0d1117] flex items-center justify-center overflow-hidden">
                 {#if img && !brokenCovers[img]}
@@ -612,13 +697,13 @@
                 sound.playSelect();
                 onGoToDownloads();
               }}
-              class="shrink-0 w-[280px] p-3.5 rounded-[4px] bg-[#11141c] border border-white/[0.06] text-left cursor-pointer space-y-2 focus:outline-none"
+              class="shrink-0 w-[280px] p-3.5 rounded-none bg-[#11141c] border border-white/[0.06] text-left cursor-pointer space-y-2 focus:outline-none"
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold text-white truncate">{dl.gameTitle}</span>
                 <span class="text-[11px] font-mono text-accent tabular-nums shrink-0">{pct.toFixed(0)}%</span>
               </div>
-              <div class="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+              <div class="h-[3px] w-full rounded-none bg-white/[0.08] overflow-hidden">
                 <div class="h-full bg-accent transition-all duration-200" style="width: {pct}%"></div>
               </div>
               <div class="text-[11px] font-mono text-[#8e95a2] truncate tabular-nums">
@@ -646,16 +731,16 @@
   >
     <div
       data-nav-orientation="vertical"
-      class="w-full max-w-sm rounded-[6px] bg-[#0d1117] border border-white/10 py-2 bp-modal-panel"
+      class="w-full max-w-sm rounded-none bg-[#0d1117] border border-white/10 py-0 bp-modal-panel"
     >
-      <div class="flex items-center justify-between px-4 py-2.5 mb-1 border-b border-white/[0.06]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
         <span class="text-sm font-semibold text-white truncate">{heroTitle}</span>
         <button
           data-nav-item
           data-nav-row
           type="button"
           onclick={closeActionSheet}
-          class="w-8 h-8 rounded-[4px] text-[#8e95a2] flex items-center justify-center cursor-pointer"
+          class="w-8 h-8 rounded-none text-[#8e95a2] hover:text-white flex items-center justify-center cursor-pointer"
         >
           <X size={16} />
         </button>

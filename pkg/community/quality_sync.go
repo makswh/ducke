@@ -1,9 +1,9 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"encoding/json"
 	"fmt"
+	"gamevault/pkg/appevents"
 	"slices"
 	"sort"
 	"time"

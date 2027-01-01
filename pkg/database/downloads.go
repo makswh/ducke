@@ -6,10 +6,36 @@ import (
 	"time"
 )
 
+const downloadSelectCols = `id, game_id, game_title, remote_path, local_path, total_bytes, downloaded_bytes,
+	status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''),
+	COALESCE(is_ddl, 0), COALESCE(ddl_host, ''), COALESCE(current_part, 0), COALESCE(total_parts, 0),
+	COALESCE(is_p2p, 0), COALESCE(is_directory, 0), COALESCE(community_room_id, ''), COALESCE(community_share_id, ''), COALESCE(community_manifest_hash, ''),
+	COALESCE(content_category, ''), COALESCE(selected_files_json, ''),
+	created_at, updated_at`
+
+func scanDownloadRecord(scanner interface{ Scan(...any) error }) (*DownloadRecord, error) {
+	var r DownloadRecord
+	var isTorrentInt, isDDLInt, isP2PInt, isDirInt int
+	if err := scanner.Scan(
+		&r.ID, &r.GameID, &r.GameTitle, &r.RemotePath, &r.LocalPath,
+		&r.TotalBytes, &r.DownloadedBytes, &r.Status, &r.ErrorMessage,
+		&isTorrentInt, &r.MagnetURI,
+		&isDDLInt, &r.DDLHost, &r.CurrentPart, &r.TotalParts,
+		&isP2PInt, &isDirInt, &r.CommunityRoomID, &r.CommunityShareID, &r.CommunityManifestHash,
+		&r.ContentCategory, &r.SelectedFilesJSON,
+		&r.CreatedAt, &r.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	r.IsTorrent = isTorrentInt == 1
+	r.IsDDL = isDDLInt == 1
+	r.IsP2P = isP2PInt == 1
+	r.IsDirectory = isDirInt == 1
+	return &r, nil
+}
+
 func (d *Database) SaveDownloadRecord(rec DownloadRecord) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
+	return d.withWriteLock(func() error {
 
 		now := time.Now().Unix()
 		if rec.CreatedAt == 0 {
@@ -73,20 +99,11 @@ func (d *Database) SaveDownloadRecord(rec DownloadRecord) error {
 			rec.SelectedFilesJSON, rec.CreatedAt, rec.UpdatedAt,
 		)
 		return err
-	}, 3)
+	})
 }
 
 func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
-	rows, err := d.db.Query(`
-		SELECT id, game_id, game_title, remote_path, local_path, total_bytes, downloaded_bytes,
-		       status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''),
-		       COALESCE(is_ddl, 0), COALESCE(ddl_host, ''), COALESCE(current_part, 0), COALESCE(total_parts, 0),
-		       COALESCE(is_p2p, 0), COALESCE(is_directory, 0), COALESCE(community_room_id, ''), COALESCE(community_share_id, ''), COALESCE(community_manifest_hash, ''),
-		       COALESCE(content_category, ''), COALESCE(selected_files_json, ''),
-		       created_at, updated_at
-		FROM downloads
-		ORDER BY created_at DESC
-	`)
+	rows, err := d.db.Query(`SELECT ` + downloadSelectCols + ` FROM downloads ORDER BY created_at DESC`)
 	if err != nil {
 		return make([]DownloadRecord, 0), err
 	}
@@ -94,27 +111,14 @@ func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
 
 	records := make([]DownloadRecord, 0)
 	for rows.Next() {
-		var r DownloadRecord
-		var isTorrentInt, isDDLInt, isP2PInt, isDirInt int
-		if err := rows.Scan(
-			&r.ID, &r.GameID, &r.GameTitle, &r.RemotePath, &r.LocalPath,
-			&r.TotalBytes, &r.DownloadedBytes, &r.Status, &r.ErrorMessage,
-			&isTorrentInt, &r.MagnetURI,
-			&isDDLInt, &r.DDLHost, &r.CurrentPart, &r.TotalParts,
-			&isP2PInt, &isDirInt, &r.CommunityRoomID, &r.CommunityShareID, &r.CommunityManifestHash,
-			&r.ContentCategory, &r.SelectedFilesJSON,
-			&r.CreatedAt, &r.UpdatedAt,
-		); err != nil {
+		r, err := scanDownloadRecord(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.IsTorrent = isTorrentInt == 1
-		r.IsDDL = isDDLInt == 1
-		r.IsP2P = isP2PInt == 1
-		r.IsDirectory = isDirInt == 1
 		if r.Status == "completed" && r.TotalBytes > 0 && r.DownloadedBytes < r.TotalBytes {
 			r.DownloadedBytes = r.TotalBytes
 		}
-		records = append(records, r)
+		records = append(records, *r)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -126,10 +130,7 @@ func (d *Database) GetAllDownloads() ([]DownloadRecord, error) {
 // SaveTorrentProgress updates only an existing active torrent. A delayed tick
 // must never recreate a deleted task or overwrite a pause or cancellation.
 func (d *Database) SaveTorrentProgress(id string, downloaded int64, pause bool) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	return d.withWriteLock(func() error {
 		_, err := d.db.Exec(`
 			UPDATE downloads SET downloaded_bytes = ?, updated_at = ?,
 				status = CASE WHEN ? THEN 'paused' ELSE status END
@@ -137,84 +138,40 @@ func (d *Database) SaveTorrentProgress(id string, downloaded int64, pause bool) 
 				AND (downloaded_bytes <> ? OR ?)
 		`, downloaded, time.Now().Unix(), pause, id, downloaded, pause)
 		return err
-	}, 3)
+	})
 }
 
 func (d *Database) DeleteDownloadRecord(id string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`DELETE FROM downloads WHERE id = ?`, id)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`DELETE FROM downloads WHERE id = ?`, id)
+		return err
+	})
 }
 
 func (d *Database) ClearCompletedDownloads() error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`DELETE FROM downloads WHERE status IN ('completed', 'cancelled')`)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`DELETE FROM downloads WHERE status IN ('completed', 'cancelled')`)
+		return err
+	})
 }
 
 // GetDownloadRecord retrieves a download record by its unique task ID
 func (d *Database) GetDownloadRecord(id string) (*DownloadRecord, error) {
-	row := d.db.QueryRow(`
-		SELECT id, game_id, game_title, remote_path, local_path, total_bytes, downloaded_bytes,
-		       status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''),
-		       COALESCE(is_ddl, 0), COALESCE(ddl_host, ''), COALESCE(current_part, 0), COALESCE(total_parts, 0),
-		       COALESCE(is_p2p, 0), COALESCE(is_directory, 0), COALESCE(community_room_id, ''), COALESCE(community_share_id, ''), COALESCE(community_manifest_hash, ''),
-		       COALESCE(content_category, ''), COALESCE(selected_files_json, ''),
-		       created_at, updated_at
-		FROM downloads
-		WHERE id = ?
-	`, id)
-
-	var r DownloadRecord
-	var isTorrentInt, isDDLInt, isP2PInt, isDirInt int
-	if err := row.Scan(
-		&r.ID, &r.GameID, &r.GameTitle, &r.RemotePath, &r.LocalPath,
-		&r.TotalBytes, &r.DownloadedBytes, &r.Status, &r.ErrorMessage,
-		&isTorrentInt, &r.MagnetURI,
-		&isDDLInt, &r.DDLHost, &r.CurrentPart, &r.TotalParts,
-		&isP2PInt, &isDirInt, &r.CommunityRoomID, &r.CommunityShareID, &r.CommunityManifestHash,
-		&r.ContentCategory, &r.SelectedFilesJSON,
-		&r.CreatedAt, &r.UpdatedAt,
-	); err != nil {
+	row := d.db.QueryRow(`SELECT `+downloadSelectCols+` FROM downloads WHERE id = ?`, id)
+	r, err := scanDownloadRecord(row)
+	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
-	r.IsTorrent = isTorrentInt == 1
-	r.IsDDL = isDDLInt == 1
-	r.IsP2P = isP2PInt == 1
-	r.IsDirectory = isDirInt == 1
-	return &r, nil
+	return r, nil
 }
 
 // GetDownloadRecordByGameID retrieves the latest download record for a game
 func (d *Database) GetDownloadRecordByGameID(gameID int64) (*DownloadRecord, error) {
-	row := d.db.QueryRow(`
-		SELECT id, game_id, game_title, remote_path, local_path, total_bytes, downloaded_bytes,
-		       status, error_message, COALESCE(is_torrent, 0), COALESCE(magnet_uri, ''), created_at, updated_at
-		FROM downloads
-		WHERE game_id = ?
-		ORDER BY updated_at DESC
-		LIMIT 1
-	`, gameID)
-
-	var r DownloadRecord
-	var isTorrentInt int
-	if err := row.Scan(
-		&r.ID, &r.GameID, &r.GameTitle, &r.RemotePath, &r.LocalPath,
-		&r.TotalBytes, &r.DownloadedBytes, &r.Status, &r.ErrorMessage,
-		&isTorrentInt, &r.MagnetURI,
-		&r.CreatedAt, &r.UpdatedAt,
-	); err != nil {
-		return nil, err
-	}
-	r.IsTorrent = isTorrentInt == 1
-	return &r, nil
+	row := d.db.QueryRow(`SELECT `+downloadSelectCols+` FROM downloads WHERE game_id = ? ORDER BY updated_at DESC LIMIT 1`, gameID)
+	return scanDownloadRecord(row)
 }
 
 func formatBytes(bytes int64) string {

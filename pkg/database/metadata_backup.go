@@ -3,6 +3,7 @@ package database
 import (
 	"bufio"
 	"compress/gzip"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,19 +180,10 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 		return 0, 0, errors.New("файл не содержит записей метаданных")
 	}
 
-	d.writeMu.Lock()
-	tx, err := d.db.Begin()
-	if err != nil {
-		d.writeMu.Unlock()
-		return 0, 0, err
-	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	upsertStmt, err := tx.Prepare(`
+	txErr := d.withWriteTx(func(tx *sql.Tx) error {
+		metadataImported = 0
+		linkedGames = 0
+		upsertStmt, err := tx.Prepare(`
 		INSERT INTO steam_metadata (
 			appid, title, short_description, detailed_description, header_image, capsule_image,
 			background_image, icon_url, screenshots, movies, genres, tags, developers, publishers, release_date,
@@ -223,8 +215,7 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 			cached_at = CASE WHEN excluded.cached_at > steam_metadata.cached_at THEN excluded.cached_at ELSE steam_metadata.cached_at END
 	`)
 	if err != nil {
-		d.writeMu.Unlock()
-		return 0, 0, err
+		return err
 	}
 	defer upsertStmt.Close()
 
@@ -253,8 +244,7 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 			m.ReviewScoreDesc, m.ReviewPercent, m.TotalReviews, m.TotalPositive,
 			cachedAt,
 		); err != nil {
-			d.writeMu.Unlock()
-			return 0, 0, err
+			return err
 		}
 		knownAppIDs[m.AppID] = struct{}{}
 		metadataImported++
@@ -315,16 +305,14 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 			WHERE steam_appid = 0 OR steam_synced = 0
 		`)
 		if err != nil {
-			d.writeMu.Unlock()
-			return 0, 0, err
+			return err
 		}
 		for rows.Next() {
 			var id int64
 			var cKey, sTitle, clean string
 			if err := rows.Scan(&id, &cKey, &sTitle, &clean); err != nil {
 				rows.Close()
-				d.writeMu.Unlock()
-				return 0, 0, err
+				return err
 			}
 			appID := 0
 			if ck := strings.ToLower(strings.TrimSpace(cKey)); ck != "" {
@@ -355,23 +343,20 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			d.writeMu.Unlock()
-			return 0, 0, err
+			return err
 		}
 	}
 
 	if len(links) > 0 {
 		updateStmt, err := tx.Prepare(`UPDATE games SET steam_appid = ?, steam_synced = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
 		if err != nil {
-			d.writeMu.Unlock()
-			return 0, 0, err
+			return err
 		}
 		defer updateStmt.Close()
 		for _, lk := range links {
 			res, err := updateStmt.Exec(lk.appID, lk.gameID)
 			if err != nil {
-				d.writeMu.Unlock()
-				return 0, 0, err
+				return err
 			}
 			if aff, _ := res.RowsAffected(); aff > 0 {
 				linkedGames += int(aff)
@@ -379,12 +364,11 @@ func (d *Database) ImportMetadataBundle(bundle *MetadataExportBundle) (metadataI
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		d.writeMu.Unlock()
-		return 0, 0, err
+	return nil
+	})
+	if txErr != nil {
+		return 0, 0, txErr
 	}
-	tx = nil
-	d.writeMu.Unlock()
 
 	// Propagate newly linked metadata across duplicate releases and clear matcher cache
 	_, _ = d.SyncDuplicateGamesMetadata()

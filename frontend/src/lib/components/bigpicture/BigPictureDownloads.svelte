@@ -41,6 +41,7 @@
   import { computeFixedVirtualRange } from '../../utils/virtualList';
   import BigPictureSpeedChart from './downloads/BigPictureSpeedChart.svelte';
   import * as AppAPI from '../../../../bindings/gamevault/app';
+  import { catalogStore } from '../../stores/catalog.svelte';
   import * as DownloadsAPI from '../../../../bindings/gamevault/downloadsapi';
   import * as SteamAPI from '../../../../bindings/gamevault/steamapi';
 
@@ -69,7 +70,47 @@
   const inFlightCovers = new Set<string>();
   const inFlightLogos = new Set<string>();
 
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
+  let serverLookups = $state.raw<any[]>([]);
+  let lookupSeq = 0;
+  let lastLookupSig = '';
+  const useServerLookup = typeof (AppAPI as any).LookupCatalogGames === 'function';
+
+  let catalogIndex = $derived.by(() => {
+    if (useServerLookup) return buildCatalogIndex(serverLookups, []);
+    return buildCatalogIndex(games, torrentGames);
+  });
+
+  $effect(() => {
+    if (!useServerLookup) return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const idSet = new Set<number>();
+    const titleSet = new Set<string>();
+    for (const d of _propActiveDownloads || []) {
+      if (d?.gameId > 0) idSet.add(Number(d.gameId));
+      if (d?.gameTitle) titleSet.add(String(d.gameTitle));
+    }
+    for (const h of _propDownloadHistory || []) {
+      if (h?.gameId > 0) idSet.add(Number(h.gameId));
+      if (h?.gameTitle) titleSet.add(String(h.gameTitle));
+    }
+    const gameIds = Array.from(idSet).slice(0, 100);
+    const titles = Array.from(titleSet).slice(0, 100);
+    const sig = `${_ver}|${gameIds.join(',')}|${titles.join('\x1f')}`;
+    if (sig === lastLookupSig) return;
+    lastLookupSig = sig;
+    if (gameIds.length === 0 && titles.length === 0) {
+      serverLookups = [];
+      return;
+    }
+    const seq = ++lookupSeq;
+    (AppAPI as any).LookupCatalogGames({ gameIds, steamAppIds: [], titles })
+      .then((res: any) => {
+        if (seq !== lookupSeq || !isMounted) return;
+        serverLookups = Array.isArray(res) ? res : [];
+      })
+      .catch(() => {});
+  });
 
   function findGame(gameId?: number, gameTitle?: string): any {
     const found = findGameInCatalog(catalogIndex, { gameId, title: gameTitle });
@@ -564,7 +605,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
+            class="w-10 h-10 rounded-none bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
             onclick={() => handleOpenGame(currentDownload)}
             title="Страница игры"
           >
@@ -576,7 +617,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
+            class="w-10 h-10 rounded-none bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-[#94a3b8] hover:text-white transition-colors cursor-pointer"
             onclick={() => {
               sound.playSelect();
               onOpenFolder(currentDownload.localPath);
@@ -590,7 +631,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="w-10 h-10 rounded-[4px] bg-white/[0.08] hover:bg-rose-500/20 flex items-center justify-center text-[#94a3b8] hover:text-rose-400 transition-colors cursor-pointer"
+          class="w-10 h-10 rounded-none bg-white/[0.08] hover:bg-rose-500/20 flex items-center justify-center text-[#94a3b8] hover:text-rose-400 transition-colors cursor-pointer"
           onclick={() => {
             sound.playBack();
             onCancel(currentDownload.downloadId);
@@ -652,7 +693,7 @@
               <Download class="w-3.5 h-3.5 text-[#8e95a2]" />
             </div>
           </div>
-          <div class="h-1 w-full bg-white/[0.10] rounded-full overflow-hidden">
+          <div class="h-1 w-full bg-white/[0.10] rounded-none overflow-hidden">
             <div
               class="h-full transition-all duration-300 {isExtracting ? 'bg-emerald-400' : 'bg-accent'} {isExtracting && (currentDownload.progressPercent || 0) <= 0 ? 'animate-pulse w-full' : ''}"
               style={isExtracting && (currentDownload.progressPercent || 0) <= 0 ? undefined : `width: ${percent}%`}
@@ -675,7 +716,7 @@
 
           {#if isExtracting}
             <div
-              class="w-11 h-11 bg-white/[0.06] text-emerald-400 flex items-center justify-center rounded-[4px] shrink-0"
+              class="w-11 h-11 bg-white/[0.06] text-emerald-400 flex items-center justify-center rounded-none shrink-0"
               title="Распаковка архива"
             >
               <RefreshCw class="w-5 h-5 animate-spin" />
@@ -685,7 +726,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="w-11 h-11 bg-accent hover:bg-accent-hover text-accent-fg flex items-center justify-center rounded-[4px] transition-colors cursor-pointer shrink-0"
+              class="w-11 h-11 bg-accent hover:bg-accent-hover text-accent-fg flex items-center justify-center rounded-none transition-colors cursor-pointer shrink-0"
               onclick={() => {
                 sound.playSelect();
                 if (isDownloading || isScanning) onPause(currentDownload.downloadId);
@@ -717,7 +758,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-5 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
+        class="px-5 h-9 rounded-none bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={() => {
           sound.playSelect();
           onGoToCatalog();
@@ -744,7 +785,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3.5 h-8 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playSelect();
               onPauseAll();
@@ -760,7 +801,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3.5 h-8 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-none bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playSelect();
               onResumeAll();
@@ -776,7 +817,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3.5 h-8 rounded-[4px] bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-300 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-8 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-300 text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
             onclick={() => {
               sound.playBack();
               onClearCompleted();
@@ -813,7 +854,7 @@
                   onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(qItem)}
                 >
                   <span class="text-xs font-mono text-[#8e95a2] w-6 text-center font-semibold tabular-nums">#{absIdx + 1}</span>
-                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                  <div class="w-24 h-12 rounded-none bg-[#11141c] overflow-hidden flex-shrink-0">
                     {#if qCover && !imageLoadFailed[qCover]}
                       <img
                         src={qCover}
@@ -838,7 +879,7 @@
               {:else}
                 <div class="flex items-center gap-3.5 min-w-0 flex-1">
                   <span class="text-xs font-mono text-[#8e95a2] w-6 text-center font-semibold tabular-nums">#{absIdx + 1}</span>
-                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                  <div class="w-24 h-12 rounded-none bg-[#11141c] overflow-hidden flex-shrink-0">
                     {#if qCover && !imageLoadFailed[qCover]}
                       <img
                         src={qCover}
@@ -867,7 +908,7 @@
                     data-nav-item
                     data-nav-row
                     type="button"
-                    class="h-8 px-3 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                    class="h-8 px-3 rounded-none bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
                     onclick={() => {
                       sound.playSelect();
                       onOpenFolder(qItem.localPath);
@@ -883,7 +924,7 @@
                   data-vrow-list="queue"
                   data-vrow-index={absIdx}
                   type="button"
-                  class="h-8 px-3 rounded-[4px] bg-white/[0.08] hover:bg-accent hover:text-accent-fg text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  class="h-8 px-3 rounded-none bg-white/[0.08] hover:bg-accent hover:text-accent-fg text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playSelect();
                     onResume(qItem.downloadId);
@@ -896,7 +937,7 @@
                   data-nav-item
                   data-nav-row
                   type="button"
-                  class="w-8 h-8 rounded-[4px] bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
+                  class="w-8 h-8 rounded-none bg-white/[0.06] hover:bg-rose-500/20 text-[#94a3b8] hover:text-rose-400 flex items-center justify-center cursor-pointer transition-colors"
                   onclick={() => {
                     sound.playBack();
                     onCancel(qItem.downloadId);
@@ -924,7 +965,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] {historySourceFilter !== 'all' ? 'text-white bg-white/[0.12]' : 'text-[#94a3b8]'} text-xs px-3 rounded-[4px] cursor-pointer transition-colors"
+            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] {historySourceFilter !== 'all' ? 'text-white bg-white/[0.12]' : 'text-[#94a3b8]'} text-xs px-3 rounded-none cursor-pointer transition-colors"
             onclick={cycleHistorySource}
           >
             {#if historySourceFilter === 'all'}Все источники{:else if historySourceFilter === 'ddl'}DDL{:else if historySourceFilter === 'torrent'}Торрент{:else}FTP{/if}
@@ -933,7 +974,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] text-[#94a3b8] hover:text-white text-xs px-3 rounded-[4px] cursor-pointer transition-colors"
+            class="h-7 bg-white/[0.06] hover:bg-white/[0.12] text-[#94a3b8] hover:text-white text-xs px-3 rounded-none cursor-pointer transition-colors"
             onclick={cycleHistorySort}
             title="Сортировка [{getGlyphLabel('action_y', inputStore.activeInputKind)}]"
           >
@@ -961,7 +1002,7 @@
                   onclick={() => handleOpenGame(record)}
                   onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleOpenGame(record)}
                 >
-                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                  <div class="w-24 h-12 rounded-none bg-[#11141c] overflow-hidden flex-shrink-0">
                     {#if rCover && !imageLoadFailed[rCover]}
                       <img
                         src={rCover}
@@ -987,7 +1028,7 @@
                 </div>
               {:else}
                 <div class="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div class="w-24 h-12 rounded-[4px] bg-[#11141c] overflow-hidden flex-shrink-0">
+                  <div class="w-24 h-12 rounded-none bg-[#11141c] overflow-hidden flex-shrink-0">
                     {#if rCover && !imageLoadFailed[rCover]}
                       <img
                         src={rCover}
@@ -1023,7 +1064,7 @@
                       data-nav-item
                       data-nav-row
                       type="button"
-                      class="bg-emerald-500 hover:bg-emerald-400 text-[#07080a] font-semibold text-xs px-3 h-8 rounded-[4px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                      class="bg-emerald-500 hover:bg-emerald-400 text-[#07080a] font-semibold text-xs px-3 h-8 rounded-none flex items-center gap-1.5 cursor-pointer transition-colors"
                       onclick={() => handleLaunchInstaller(installerMap[record.id], record.id)}
                     >
                       <Play class="w-3.5 h-3.5 fill-current" />
@@ -1036,7 +1077,7 @@
                       data-nav-item
                       data-nav-row
                       type="button"
-                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-[4px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-none flex items-center gap-1.5 transition-colors cursor-pointer"
                       onclick={() => {
                         sound.playSelect();
                         onOpenFolder(record.localPath);
@@ -1052,7 +1093,7 @@
                       data-nav-item
                       data-nav-row
                       type="button"
-                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-[4px] flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="bg-white/[0.06] hover:bg-white/[0.12] text-[#cbd5e1] text-xs font-medium px-3 h-8 rounded-none flex items-center gap-1.5 transition-colors cursor-pointer"
                       onclick={() => {
                         sound.playSelect();
                         onOpenFolder(record.localPath);
@@ -1066,7 +1107,7 @@
                     data-nav-item
                     data-nav-row
                     type="button"
-                    class="bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold px-3 h-8 rounded-[4px] flex items-center gap-1.5 cursor-pointer transition-colors"
+                    class="bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold px-3 h-8 rounded-none flex items-center gap-1.5 cursor-pointer transition-colors"
                     onclick={() => {
                       sound.playSelect();
                       onResume(record.id);
@@ -1083,7 +1124,7 @@
                   data-vrow-list="history"
                   data-vrow-index={absIdx}
                   type="button"
-                  class="w-8 h-8 text-[#8e95a2] hover:text-rose-400 transition-colors cursor-pointer rounded-[4px] hover:bg-white/[0.06] flex items-center justify-center"
+                  class="w-8 h-8 text-[#8e95a2] hover:text-rose-400 transition-colors cursor-pointer rounded-none hover:bg-white/[0.06] flex items-center justify-center"
                   onclick={() => {
                     sound.playBack();
                     onDeleteRecord(record.id, false);

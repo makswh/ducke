@@ -20,10 +20,10 @@ const (
 
 // MetadataProvenance tracks where a metadata record, mapping, review page, or image originated.
 type MetadataProvenance struct {
-	Source    string `json:"source"`              // "steam" | "sgdb" | "p2p_mod" | "p2p_member"
-	PeerID    string `json:"peerId,omitempty"`    // empty for direct Steam/SGDB
-	RoomID    string `json:"roomId,omitempty"`    // empty for direct Steam/SGDB
-	TrustRank int    `json:"trustRank"`           // 100 / 60 / 30
+	Source    string `json:"source"`           // "steam" | "sgdb" | "p2p_mod" | "p2p_member"
+	PeerID    string `json:"peerId,omitempty"` // empty for direct Steam/SGDB
+	RoomID    string `json:"roomId,omitempty"` // empty for direct Steam/SGDB
+	TrustRank int    `json:"trustRank"`        // 100 / 60 / 30
 }
 
 // ImageCacheRecord represents a row in steam_image_cache.
@@ -96,10 +96,7 @@ func (d *Database) UpsertSteamMetadataWithTrust(meta SteamMetadata, prov Metadat
 	}
 
 	var applied bool
-	err := withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	err := d.withWriteLock(func() error {
 		var (
 			existingRank        int
 			existingCachedAt    int64
@@ -199,7 +196,7 @@ func (d *Database) UpsertSteamMetadataWithTrust(meta SteamMetadata, prov Metadat
 			applied = true
 		}
 		return execErr
-	}, 3)
+	})
 	return applied, err
 }
 
@@ -233,10 +230,7 @@ func (d *Database) UpsertTitleMappingWithTrust(mp MetadataTitleMapping, prov Met
 
 	var applied bool
 	now := time.Now().Unix()
-	err := withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	err := d.withWriteLock(func() error {
 		var existingRank int
 		scanErr := d.db.QueryRow(`SELECT COALESCE(trust_rank, 100) FROM metadata_title_mappings WHERE canonical_key = ?`, canonical).Scan(&existingRank)
 		if scanErr == nil && existingRank > prov.TrustRank {
@@ -267,7 +261,7 @@ func (d *Database) UpsertTitleMappingWithTrust(mp MetadataTitleMapping, prov Met
 			applied = true
 		}
 		return execErr
-	}, 3)
+	})
 	return applied, err
 }
 
@@ -284,10 +278,7 @@ func (d *Database) LinkUnsyncedGamesByMapping(mp MetadataTitleMapping) (int64, e
 	}
 
 	var affected int64
-	err := withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	err := d.withWriteLock(func() error {
 		var clauses []string
 		var args []any
 		args = append(args, mp.AppID)
@@ -314,7 +305,7 @@ func (d *Database) LinkUnsyncedGamesByMapping(mp MetadataTitleMapping) (int64, e
 		}
 		affected, _ = res.RowsAffected()
 		return nil
-	}, 3)
+	})
 	return affected, err
 }
 
@@ -386,10 +377,7 @@ func (d *Database) SaveSteamReviewsCache(cacheKey string, appID int, lang, curso
 	}
 	now := time.Now().Unix()
 	var applied bool
-	err := withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	err := d.withWriteLock(func() error {
 		var existingRank int
 		scanErr := d.db.QueryRow(`SELECT COALESCE(trust_rank, 100) FROM steam_reviews_cache WHERE cache_key = ?`, cacheKey).Scan(&existingRank)
 		if scanErr == nil && existingRank > prov.TrustRank {
@@ -415,7 +403,7 @@ func (d *Database) SaveSteamReviewsCache(cacheKey string, appID int, lang, curso
 			applied = true
 		}
 		return execErr
-	}, 3)
+	})
 	return applied, err
 }
 
@@ -697,10 +685,10 @@ func (d *Database) TouchImageCache(urlKey string, now int64) error {
 	if d == nil || d.db == nil || urlKey == "" {
 		return nil
 	}
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-	_, err := d.db.Exec(`UPDATE steam_image_cache SET last_accessed_at = ? WHERE url_key = ?`, now, urlKey)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE steam_image_cache SET last_accessed_at = ? WHERE url_key = ?`, now, urlKey)
+		return err
+	})
 }
 
 // UpsertImageCacheWithTrust records a cached image honoring provenance trust rank.
@@ -720,10 +708,7 @@ func (d *Database) UpsertImageCacheWithTrust(rec ImageCacheRecord) (bool, error)
 	}
 
 	var applied bool
-	err := withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
-
+	err := d.withWriteLock(func() error {
 		var existingRank int
 		scanErr := d.db.QueryRow(`SELECT COALESCE(trust_rank, 100) FROM steam_image_cache WHERE url_key = ?`, rec.URLKey).Scan(&existingRank)
 		if scanErr == nil && existingRank > rec.TrustRank {
@@ -754,7 +739,7 @@ func (d *Database) UpsertImageCacheWithTrust(rec ImageCacheRecord) (bool, error)
 			applied = true
 		}
 		return execErr
-	}, 3)
+	})
 	return applied, err
 }
 
@@ -778,80 +763,76 @@ func (d *Database) EvictImageCacheLRU(maxBytes int64) ([]string, error) {
 	if d == nil || d.db == nil || maxBytes <= 0 {
 		return nil, nil
 	}
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	var totalBytes int64
-	_ = d.db.QueryRow(`
-		SELECT COALESCE(SUM(size_bytes), 0)
-		FROM (SELECT content_hash, MAX(size_bytes) AS size_bytes FROM steam_image_cache GROUP BY content_hash)
-	`).Scan(&totalBytes)
-	if totalBytes <= maxBytes {
-		return nil, nil
-	}
-
-	rows, err := d.db.Query(`SELECT url_key, content_hash, size_bytes FROM steam_image_cache ORDER BY last_accessed_at ASC`)
-	if err != nil {
-		return nil, err
-	}
-	type lruRow struct {
-		urlKey string
-		hash   string
-		size   int64
-	}
-	var candidates []lruRow
-	for rows.Next() {
-		var r lruRow
-		if rows.Scan(&r.urlKey, &r.hash, &r.size) == nil {
-			candidates = append(candidates, r)
-		}
-	}
-	rows.Close()
-
-	// Track remaining ref counts per hash
-	refCounts := make(map[string]int)
-	rcRows, err := d.db.Query(`SELECT content_hash, COUNT(*) FROM steam_image_cache GROUP BY content_hash`)
-	if err == nil {
-		for rcRows.Next() {
-			var h string
-			var c int
-			if rcRows.Scan(&h, &c) == nil {
-				refCounts[h] = c
-			}
-		}
-		rcRows.Close()
-	}
-
-	tx, err := d.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(`DELETE FROM steam_image_cache WHERE url_key = ?`)
-	if err != nil {
-		return nil, err
-	}
-	defer stmt.Close()
-
-	orphans := make([]string, 0)
-	for _, c := range candidates {
+	var orphans []string
+	err := d.withWriteTx(func(tx *sql.Tx) error {
+		orphans = nil
+		var totalBytes int64
+		_ = tx.QueryRow(`
+			SELECT COALESCE(SUM(size_bytes), 0)
+			FROM (SELECT content_hash, MAX(size_bytes) AS size_bytes FROM steam_image_cache GROUP BY content_hash)
+		`).Scan(&totalBytes)
 		if totalBytes <= maxBytes {
-			break
+			return nil
 		}
-		if _, err := stmt.Exec(c.urlKey); err != nil {
-			return nil, err
+
+		rows, err := tx.Query(`SELECT url_key, content_hash, size_bytes FROM steam_image_cache ORDER BY last_accessed_at ASC`)
+		if err != nil {
+			return err
 		}
-		if rc, ok := refCounts[c.hash]; ok {
-			rc--
-			refCounts[c.hash] = rc
-			if rc <= 0 {
-				totalBytes -= c.size
-				orphans = append(orphans, c.hash)
+		type lruRow struct {
+			urlKey string
+			hash   string
+			size   int64
+		}
+		var candidates []lruRow
+		for rows.Next() {
+			var r lruRow
+			if rows.Scan(&r.urlKey, &r.hash, &r.size) == nil {
+				candidates = append(candidates, r)
 			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		rows.Close()
+
+		// Track remaining ref counts per hash
+		refCounts := make(map[string]int)
+		rcRows, err := tx.Query(`SELECT content_hash, COUNT(*) FROM steam_image_cache GROUP BY content_hash`)
+		if err == nil {
+			for rcRows.Next() {
+				var h string
+				var c int
+				if rcRows.Scan(&h, &c) == nil {
+					refCounts[h] = c
+				}
+			}
+			rcRows.Close()
+		}
+
+		stmt, err := tx.Prepare(`DELETE FROM steam_image_cache WHERE url_key = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		orphans = make([]string, 0)
+		for _, c := range candidates {
+			if totalBytes <= maxBytes {
+				break
+			}
+			if _, err := stmt.Exec(c.urlKey); err != nil {
+				return err
+			}
+			if rc, ok := refCounts[c.hash]; ok {
+				rc--
+				refCounts[c.hash] = rc
+				if rc <= 0 {
+					totalBytes -= c.size
+					orphans = append(orphans, c.hash)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return orphans, nil
@@ -862,21 +843,23 @@ func (d *Database) ClearImageCacheTable() ([]string, error) {
 	if d == nil || d.db == nil {
 		return nil, nil
 	}
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	hashes := make([]string, 0)
-	rows, err := d.db.Query(`SELECT DISTINCT content_hash FROM steam_image_cache`)
-	if err == nil {
-		for rows.Next() {
-			var h string
-			if rows.Scan(&h) == nil && h != "" {
-				hashes = append(hashes, h)
+	var hashes []string
+	err := d.withWriteTx(func(tx *sql.Tx) error {
+		hashes = make([]string, 0)
+		rows, err := tx.Query(`SELECT DISTINCT content_hash FROM steam_image_cache`)
+		if err == nil {
+			for rows.Next() {
+				var h string
+				if rows.Scan(&h) == nil && h != "" {
+					hashes = append(hashes, h)
+				}
 			}
+			rows.Close()
 		}
-		rows.Close()
-	}
-	if _, err := d.db.Exec(`DELETE FROM steam_image_cache`); err != nil {
+		_, err = tx.Exec(`DELETE FROM steam_image_cache`)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return hashes, nil
@@ -890,14 +873,8 @@ func (d *Database) PurgeMetadataByPeer(peerID string) (PurgePeerReport, error) {
 		return report, nil
 	}
 
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	tx, err := d.db.Begin()
-	if err != nil {
-		return report, err
-	}
-	defer tx.Rollback()
+	err := d.withWriteTx(func(tx *sql.Tx) error {
+		report = PurgePeerReport{}
 
 	affectedAppIDs := make(map[int]struct{})
 	if rows, err := tx.Query(`SELECT appid FROM steam_metadata WHERE source_peer_id = ?`, peerID); err == nil {
@@ -934,25 +911,25 @@ func (d *Database) PurgeMetadataByPeer(peerID string) (PurgePeerReport, error) {
 		aff, _ := res.RowsAffected()
 		report.MetadataDeleted = int(aff)
 	} else {
-		return report, err
+		return err
 	}
 	if res, err := tx.Exec(`DELETE FROM metadata_title_mappings WHERE source_peer_id = ?`, peerID); err == nil {
 		aff, _ := res.RowsAffected()
 		report.MappingsDeleted = int(aff)
 	} else {
-		return report, err
+		return err
 	}
 	if res, err := tx.Exec(`DELETE FROM steam_reviews_cache WHERE source_peer_id = ?`, peerID); err == nil {
 		aff, _ := res.RowsAffected()
 		report.ReviewsDeleted = int(aff)
 	} else {
-		return report, err
+		return err
 	}
 	if res, err := tx.Exec(`DELETE FROM steam_image_cache WHERE source_peer_id = ?`, peerID); err == nil {
 		aff, _ := res.RowsAffected()
 		report.ImagesDeleted = int(aff)
 	} else {
-		return report, err
+		return err
 	}
 
 	if len(affectedAppIDs) > 0 {
@@ -975,8 +952,7 @@ func (d *Database) PurgeMetadataByPeer(peerID string) (PurgePeerReport, error) {
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return report, err
-	}
-	return report, nil
+	return nil
+	})
+	return report, err
 }

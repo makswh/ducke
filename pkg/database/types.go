@@ -135,17 +135,17 @@ type SteamMetadata struct {
 
 // DownloadRecord represents a tracked download task
 type DownloadRecord struct {
-	ID              string `json:"id"`
-	GameID          int64  `json:"gameId"`
-	GameTitle       string `json:"gameTitle"`
-	RemotePath      string `json:"remotePath"`
-	LocalPath       string `json:"localPath"`
-	TotalBytes      int64  `json:"totalBytes"`
-	DownloadedBytes int64  `json:"downloadedBytes"`
-	Status          string `json:"status"` // queued, downloading, paused, completed, failed, cancelled
-	ErrorMessage    string `json:"errorMessage"`
-	IsTorrent       bool   `json:"isTorrent"`
-	MagnetURI       string `json:"magnetUri,omitempty"`
+	ID                    string `json:"id"`
+	GameID                int64  `json:"gameId"`
+	GameTitle             string `json:"gameTitle"`
+	RemotePath            string `json:"remotePath"`
+	LocalPath             string `json:"localPath"`
+	TotalBytes            int64  `json:"totalBytes"`
+	DownloadedBytes       int64  `json:"downloadedBytes"`
+	Status                string `json:"status"` // queued, downloading, paused, completed, failed, cancelled
+	ErrorMessage          string `json:"errorMessage"`
+	IsTorrent             bool   `json:"isTorrent"`
+	MagnetURI             string `json:"magnetUri,omitempty"`
 	IsDDL                 bool   `json:"isDdl"`
 	DDLHost               string `json:"ddlHost,omitempty"`
 	CurrentPart           int    `json:"currentPart,omitempty"`

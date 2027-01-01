@@ -79,7 +79,7 @@
     data-nav-zone="modal"
     class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 sm:p-8 select-none"
   >
-    <div class="bp-modal-panel w-[86vw] max-w-5xl h-[80vh] min-h-[520px] bg-[#0d1117] border border-white/10 rounded-[6px] flex flex-col overflow-hidden relative">
+    <div class="bp-modal-panel w-[86vw] max-w-5xl h-[80vh] min-h-[520px] bg-[#0d1117] border border-white/10 rounded-none flex flex-col overflow-hidden relative">
       <div class="relative z-10 flex flex-col h-full">
         <!-- Top Header -->
         <div class="px-6 sm:px-8 pt-6 pb-4 flex items-start justify-between flex-shrink-0 border-b border-white/[0.06]">
@@ -99,11 +99,11 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3.5 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+            class="px-3.5 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
             onclick={onClose}
           >
             <span>Закрыть</span>
-            <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[4px] bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
+            <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-none bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('back', inputStore.activeInputKind)}</span>
           </button>
         </div>
 
@@ -121,11 +121,11 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3.5 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-xs flex items-center gap-2 flex-shrink-0 cursor-pointer transition-colors"
+            class="px-3.5 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-xs flex items-center gap-2 flex-shrink-0 cursor-pointer transition-colors"
             onclick={onBrowseFolder}
           >
             <span>Изменить путь</span>
-            <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-[4px] bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('action_x', inputStore.activeInputKind)}</span>
+            <span data-row-muted class="px-1.5 h-5 min-w-5 rounded-none bg-white/[0.12] text-[10px] font-mono flex items-center justify-center">{getGlyphLabel('action_x', inputStore.activeInputKind)}</span>
           </button>
         </div>
 
@@ -199,7 +199,7 @@
                     <div data-row-muted class="text-[10px] uppercase text-[#8e95a2]">Размер</div>
                     <div class="text-base font-mono font-bold text-white tabular-nums">{variant.sizeDisplay || '—'}</div>
                   </div>
-                  <div class="px-4 h-9 rounded-[4px] font-semibold text-xs flex items-center gap-2 {isSel ? 'bg-accent text-accent-fg' : 'bg-white/[0.10] text-white'}">
+                  <div class="px-4 h-9 rounded-none font-semibold text-xs flex items-center gap-2 {isSel ? 'bg-accent text-accent-fg' : 'bg-white/[0.10] text-white'}">
                     <span>{isSel ? 'Скачать' : 'Выбрать'}</span>
                   </div>
                 </div>

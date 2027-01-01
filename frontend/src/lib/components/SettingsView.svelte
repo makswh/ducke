@@ -42,6 +42,9 @@
   import { EventsOn } from '../wails/runtime';
   import TorrentSourcesManager from './TorrentSourcesManager.svelte';
   import TorrentCountryFilter from './TorrentCountryFilter.svelte';
+  import SettingsStorageTab from './settings/SettingsStorageTab.svelte';
+  import SettingsServersTab from './settings/SettingsServersTab.svelte';
+  import SettingsDownloadsTab from './settings/SettingsDownloadsTab.svelte';
   import MetadataSettingsView from './MetadataSettingsView.svelte';
   import CommunitySettingsPanel from './community/CommunitySettingsPanel.svelte';
   import HelpView from './HelpView.svelte';
@@ -787,7 +790,7 @@
     if (!selectedServer) return;
     sanitizeServerInput(selectedServer);
     // Keep savedServers and activeServer in sync
-    const idx = localSettings.savedServers.findIndex(s => s.id === selectedServer.id);
+    const idx = localSettings.savedServers.findIndex(s => s.id === selectedServer?.id);
     if (idx !== -1) {
       localSettings.savedServers[idx] = { ...selectedServer };
     }
@@ -1086,435 +1089,34 @@
     
     <!-- 1. STORAGE -->
     {#if activeSubTab === 'storage'}
-      <div class="space-y-6">
-        <div class="flex items-center justify-between gap-4">
-          <h2 class="text-lg font-semibold text-white tracking-tight">Хранилище</h2>
-          <button
-            data-nav-item
-            type="button"
-            class="h-8 px-3.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.10] text-xs text-white/85 hover:text-white font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
-            onclick={handleBrowseFolder}
-          >
-            <Folder class="w-3.5 h-3.5 text-white/60" />
-            <span>Выбрать папку</span>
-          </button>
-        </div>
-
-        <div class="space-y-7">
-          {#if isLoadingDrives}
-            <div class="py-6 flex items-center gap-3 text-xs text-white/50">
-              <RefreshCw class="w-4 h-4 animate-spin text-accent" />
-              <span>Поиск дисков...</span>
-            </div>
-          {:else if storageDrives.length === 0}
-            <div class="space-y-3">
-              <div class="flex items-center gap-2.5">
-                <HardDrive class="w-4 h-4 text-accent" />
-                <span class="text-[13.5px] font-medium text-white">Основное хранилище</span>
-                <span class="px-2 py-0.5 rounded-[4px] bg-accent/15 text-accent text-[10.5px] font-medium">
-                  Основной
-                </span>
-              </div>
-
-              <div class="text-xs text-white/60">
-                Папка загрузок: <span class="text-white/90 font-mono">{localSettings.downloadPath}</span>
-              </div>
-
-              <div class="pt-1 flex items-center gap-2">
-                <button
-                  data-nav-item
-                  type="button"
-                  class="h-7 px-3 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-[11.5px] text-white font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
-                  onclick={handleBrowseFolder}
-                >
-                  <Folder class="w-3.5 h-3.5 text-white/60" />
-                  <span>Выбрать папку</span>
-                </button>
-
-                <button
-                  data-nav-item
-                  type="button"
-                  class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[11.5px] text-white/70 hover:text-white font-medium transition-colors duration-150 cursor-pointer"
-                  onclick={() => onOpenFolder(localSettings.downloadPath)}
-                >
-                  Открыть папку
-                </button>
-              </div>
-            </div>
-          {:else}
-            {#each storageDrives as drive}
-              {@const total = drive.totalBytes || 1}
-              {@const duckePct = Math.min(100, Math.max(0, (drive.duckeBytes / total) * 100))}
-              {@const otherBytes = Math.max(0, (drive.usedBytes - drive.duckeBytes))}
-              {@const otherPct = Math.min(100 - duckePct, Math.max(0, (otherBytes / total) * 100))}
-
-              <div class="space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5">
-                    <HardDrive class="w-4 h-4 text-accent" />
-                    <span class="text-[13.5px] font-medium text-white">{drive.label}</span>
-                    {#if drive.isDefault}
-                      <span class="px-2 py-0.5 rounded-[4px] bg-accent/15 text-accent text-[10.5px] font-medium">
-                        Основной
-                      </span>
-                    {/if}
-                  </div>
-
-                  <div class="text-xs text-white/45">
-                    <span class="text-white font-mono font-medium tabular-nums">{drive.freeGB}</span> свободно из <span class="font-mono tabular-nums text-white/65">{drive.totalGB}</span>
-                  </div>
-                </div>
-
-                <div class="text-[11.5px] font-mono text-white/35 truncate">
-                  {drive.isDefault ? localSettings.downloadPath : drive.path}
-                </div>
-
-                <div class="w-full h-1.5 rounded-full bg-white/[0.06] overflow-hidden flex">
-                  {#if duckePct > 0}
-                    <div class="h-full bg-accent" style="width: {duckePct}%;"></div>
-                  {/if}
-                  {#if otherPct > 0}
-                    <div class="h-full bg-white/25" style="width: {otherPct}%;"></div>
-                  {/if}
-                </div>
-
-                <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
-                  {#if drive.duckeBytes > 0}
-                    <div class="flex items-center gap-1.5">
-                      <span class="w-2 h-2 rounded-full bg-accent"></span>
-                      <span class="text-white/80">Ducke</span>
-                      <span class="text-white/45 font-mono tabular-nums">({drive.duckeGB})</span>
-                    </div>
-                  {/if}
-
-                  <div class="flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-white/25"></span>
-                    <span class="text-white/80">Другое</span>
-                    <span class="text-white/45 font-mono tabular-nums">({formatBytesReadable(otherBytes)})</span>
-                  </div>
-
-                  <div class="flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-white/10"></span>
-                    <span class="text-white/80">Свободно</span>
-                    <span class="text-white/45 font-mono tabular-nums">({drive.freeGB})</span>
-                  </div>
-                </div>
-
-                <div class="pt-1 flex flex-wrap items-center gap-2">
-                  {#if !drive.isDefault}
-                    <button
-                      data-nav-item
-                      type="button"
-                      class="h-7 px-3 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
-                      onclick={() => handleSetDriveAsDefault(drive)}
-                    >
-                      Сделать основным
-                    </button>
-                  {/if}
-
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/70 hover:text-white text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
-                    onclick={handleBrowseFolder}
-                  >
-                    Выбрать папку
-                  </button>
-
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/70 hover:text-white text-[11.5px] font-medium transition-colors duration-150 cursor-pointer"
-                    onclick={() => onOpenFolder(drive.isDefault ? localSettings.downloadPath : drive.path)}
-                  >
-                    Открыть
-                  </button>
-                </div>
-              </div>
-            {/each}
-          {/if}
-        </div>
-      </div>
+      <SettingsStorageTab
+        {storageDrives}
+        {isLoadingDrives}
+        downloadPath={localSettings.downloadPath}
+        onBrowseFolder={handleBrowseFolder}
+        {onOpenFolder}
+        onSetDriveAsDefault={handleSetDriveAsDefault}
+        {formatBytesReadable}
+      />
 
     <!-- 2. SERVERS -->
     {:else if activeSubTab === 'server'}
-      <div class="space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-lg font-semibold text-white tracking-tight">Серверы FTP / SFTP</h2>
-
-          <div class="flex items-center gap-2">
-            <button
-              data-nav-item
-              type="button"
-              class="h-8 px-3.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-xs font-medium text-white/75 hover:text-white transition-colors duration-150 cursor-pointer"
-              onclick={() => onImportFile()}
-            >
-              Импорт FileZilla
-            </button>
-
-            <button
-              data-nav-item
-              type="button"
-              class="h-8 px-3.5 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
-              onclick={handleAddServer}
-            >
-              <Plus class="w-3.5 h-3.5" />
-              <span>Добавить</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Server Selector Pills -->
-        {#if localSettings.savedServers.length > 0}
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {#each localSettings.savedServers as srv (srv.id)}
-              {@const isSelected = selectedServer?.id === srv.id}
-              {@const isActive = localSettings.activeServer?.id === srv.id}
-              <button
-                data-nav-item
-                type="button"
-                class="h-8 px-3.5 rounded-[6px] text-xs transition-colors duration-150 cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white'}"
-                onclick={() => handleSelectServer(srv.id)}
-              >
-                <span>{srv.name || srv.host || 'Сервер'}</span>
-                {#if isActive}
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Активный"></span>
-                {/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-
-        <!-- Selected Server Editor -->
-        {#if selectedServer}
-          <div class="space-y-5">
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex items-center gap-2">
-                {#if localSettings.activeServer?.id === selectedServer.id}
-                  <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 text-emerald-300 text-[11.5px] font-medium">
-                    <CheckCircle2 class="w-3.5 h-3.5" />
-                    <span>Активный</span>
-                  </div>
-                {:else}
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3 rounded-[6px] bg-accent/15 hover:bg-accent/25 text-accent text-xs font-medium cursor-pointer transition-colors duration-150"
-                    onclick={() => handleMakeServerActive(selectedServer)}
-                  >
-                    Сделать активным
-                  </button>
-                {/if}
-              </div>
-
-              {#if localSettings.savedServers.length > 1}
-                <button
-                  data-nav-item
-                  type="button"
-                  class="h-7 px-2.5 rounded-[6px] text-xs text-white/45 hover:text-rose-300 hover:bg-rose-500/15 transition-colors duration-150 cursor-pointer flex items-center gap-1.5"
-                  onclick={() => handleDeleteServer(selectedServer)}
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                  <span>Удалить</span>
-                </button>
-              {/if}
-            </div>
-
-            <div class="space-y-3">
-              <!-- Server Name -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Название</span>
-                <input
-                  data-nav-item
-                  type="text"
-                  bind:value={selectedServer.name}
-                  onchange={handleSave}
-                  placeholder="Основной SFTP"
-                  class="w-72 max-w-[60%] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 text-xs focus:outline-none transition-colors duration-150"
-                />
-              </div>
-
-              <!-- Protocol -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Протокол</span>
-                <div class="flex items-center gap-1.5">
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'sftp' ? 'bg-white text-canvas font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
-                    onclick={() => {
-                      if (selectedServer) {
-                        selectedServer.protocol = 'sftp';
-                        if (selectedServer.port === 21) selectedServer.port = 2022;
-                        handleSave();
-                      }
-                    }}
-                  >
-                    SFTP
-                  </button>
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3.5 text-xs rounded-[6px] cursor-pointer transition-colors duration-150 font-mono {selectedServer.protocol === 'ftp' ? 'bg-white text-canvas font-medium' : 'text-white/55 hover:text-white bg-white/[0.04] hover:bg-white/[0.08]'}"
-                    onclick={() => {
-                      if (selectedServer) {
-                        selectedServer.protocol = 'ftp';
-                        if (selectedServer.port === 2022) selectedServer.port = 21;
-                        handleSave();
-                      }
-                    }}
-                  >
-                    FTP
-                  </button>
-                </div>
-              </div>
-
-              <!-- Host -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Хост / IP</span>
-                <input
-                  data-nav-item
-                  type="text"
-                  bind:value={selectedServer.host}
-                  onchange={handleSave}
-                  onblur={handleSave}
-                  placeholder="192.168.1.100"
-                  class="w-72 max-w-[60%] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 font-mono text-xs focus:outline-none transition-colors duration-150"
-                />
-              </div>
-
-              <!-- Port -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Порт</span>
-                <input
-                  data-nav-item
-                  type="number"
-                  bind:value={selectedServer.port}
-                  onchange={handleSave}
-                  class="w-24 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white font-mono text-xs focus:outline-none transition-colors duration-150 tabular-nums"
-                />
-              </div>
-
-              <!-- Anonymous Login Toggle -->
-              <div class="flex items-center justify-between gap-4 py-1 text-xs">
-                <span class="text-white/75">Анонимный вход</span>
-                <button
-                  data-nav-item
-                  type="button"
-                  aria-label="Анонимный вход"
-                  class="w-10 h-5 rounded-full transition-colors duration-150 cursor-pointer relative flex-shrink-0 {isAnonymous ? 'bg-accent' : 'bg-white/[0.10]'}"
-                  onclick={() => {
-                    toggleAnonymous();
-                    handleSave();
-                  }}
-                >
-                  <span
-                    class="w-3.5 h-3.5 rounded-full bg-pure-white transition-all duration-150 absolute top-[3px] {isAnonymous ? 'left-[22px]' : 'left-[3px]'}"
-                  ></span>
-                </button>
-              </div>
-
-              <!-- User -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Пользователь</span>
-                {#if isAnonymous}
-                  <span class="px-2.5 py-1 rounded-[6px] bg-white/[0.04] text-white/75 font-mono text-xs">
-                    anonymous
-                  </span>
-                {:else}
-                  <input
-                    data-nav-item
-                    type="text"
-                    bind:value={selectedServer.user}
-                    onchange={handleSave}
-                    placeholder="Логин"
-                    class="w-72 max-w-[60%] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 font-mono text-xs focus:outline-none transition-colors duration-150"
-                  />
-                {/if}
-              </div>
-
-              <!-- Password -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Пароль</span>
-                {#if isAnonymous}
-                  <span class="text-xs font-mono text-white/40 py-1">anonymous@</span>
-                {:else}
-                  <div class="flex items-center gap-1.5 max-w-[60%]">
-                    {#if showPassword}
-                      <input
-                        data-nav-item
-                        type="text"
-                        bind:value={selectedServer.password}
-                        onchange={handleSave}
-                        placeholder="••••••••"
-                        class="w-60 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 font-mono text-xs focus:outline-none transition-colors duration-150"
-                      />
-                    {:else}
-                      <input
-                        data-nav-item
-                        type="password"
-                        bind:value={selectedServer.password}
-                        onchange={handleSave}
-                        placeholder="••••••••"
-                        class="w-60 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 font-mono text-xs focus:outline-none transition-colors duration-150"
-                      />
-                    {/if}
-                    <button
-                      type="button"
-                      class="w-7 h-7 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-white/50 hover:text-white flex items-center justify-center cursor-pointer transition-colors duration-150 shrink-0"
-                      onclick={() => (showPassword = !showPassword)}
-                      title={showPassword ? 'Скрыть' : 'Показать'}
-                    >
-                      {#if showPassword}
-                        <EyeOff class="w-3.5 h-3.5" />
-                      {:else}
-                        <Eye class="w-3.5 h-3.5" />
-                      {/if}
-                    </button>
-                  </div>
-                {/if}
-              </div>
-
-              <!-- Remote Dir -->
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <span class="text-white/75">Каталог</span>
-                <input
-                  data-nav-item
-                  type="text"
-                  bind:value={selectedServer.remoteDir}
-                  onchange={handleSave}
-                  placeholder="/public"
-                  class="w-72 max-w-[60%] bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] rounded-[6px] px-3 py-1.5 text-right text-white placeholder:text-white/30 font-mono text-xs focus:outline-none transition-colors duration-150"
-                />
-              </div>
-            </div>
-
-            <!-- Connection Test -->
-            <div class="pt-1 flex flex-wrap items-center justify-between gap-3">
-              <button
-                data-nav-item
-                type="button"
-                disabled={isTestingConnection}
-                class="h-8 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white cursor-pointer flex items-center gap-2 disabled:opacity-50 transition-colors duration-150"
-                onclick={handleTestConn}
-              >
-                {#if isTestingConnection}
-                  <RefreshCw class="w-3.5 h-3.5 animate-spin text-accent" />
-                  <span>Проверка...</span>
-                {:else}
-                  <span>Проверить соединение</span>
-                {/if}
-              </button>
-
-              {#if testResult}
-                <span class="text-xs {testResult.success ? 'text-emerald-300' : 'text-rose-300'}">
-                  {testResult.message}
-                </span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      </div>
+      <SettingsServersTab
+        bind:localSettings
+        bind:selectedServer
+        {isAnonymous}
+        bind:showPassword
+        {isTestingConnection}
+        {testResult}
+        onImportFile={() => onImportFile()}
+        onAddServer={handleAddServer}
+        onSelectServer={handleSelectServer}
+        onMakeServerActive={handleMakeServerActive}
+        onDeleteServer={handleDeleteServer}
+        onToggleAnonymous={toggleAnonymous}
+        onTestConnection={handleTestConn}
+        onSave={handleSave}
+      />
 
     <!-- TORRENTS -->
     {:else if activeSubTab === 'torrents'}
@@ -1527,146 +1129,12 @@
 
     <!-- 3. DOWNLOADS -->
     {:else if activeSubTab === 'downloads'}
-      <div class="space-y-6">
-        <h2 class="text-lg font-semibold text-white tracking-tight">Загрузки</h2>
-
-        <div class="space-y-8">
-          <div class="space-y-6">
-            <!-- Download Folder -->
-            <div class="space-y-2">
-              <span class="text-[13px] text-white/85 font-medium block">Папка по умолчанию</span>
-              <div class="flex items-center gap-2">
-                <input
-                  type="text"
-                  readonly
-                  value={localSettings.downloadPath}
-                  class="flex-1 bg-white/[0.04] px-3 py-2 rounded-[6px] text-xs font-mono text-white/90 select-all focus:outline-none"
-                />
-                <button
-                  data-nav-item
-                  type="button"
-                  class="h-8 px-4 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-white transition-colors duration-150 cursor-pointer shrink-0"
-                  onclick={handleBrowseFolder}
-                >
-                  Обзор
-                </button>
-              </div>
-            </div>
-
-            <!-- Concurrent Files -->
-            <div class="flex items-center justify-between gap-4 text-xs">
-              <div>
-                <span class="text-[13px] text-white/85 font-medium block">Параллельные потоки</span>
-                <span class="text-[11.5px] text-white/40">Одновременных файлов на раздачу</span>
-              </div>
-              <div class="flex items-center gap-3">
-                <input
-                  data-nav-item
-                  type="range"
-                  min="1"
-                  max="8"
-                  bind:value={localSettings.maxConcurrentFiles}
-                  onchange={handleSave}
-                  class="w-36 accent-accent cursor-pointer"
-                />
-                <span class="font-mono font-semibold text-white w-5 text-right text-sm tabular-nums">{localSettings.maxConcurrentFiles}</span>
-              </div>
-            </div>
-
-            <!-- Speed Limit (Download) -->
-            <div class="space-y-3">
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <span class="text-[13px] text-white/85 font-medium block">Лимит скорости загрузки</span>
-                  <span class="text-[11.5px] text-white/40">Общий лимит на все загрузки (торренты, DDL, FTP/SFTP и P2P). Применяется сразу</span>
-                </div>
-                <div class="flex items-center gap-2">
-                  <input
-                    data-nav-item
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    step="512"
-                    bind:value={localSettings.maxSpeedKBps}
-                    onchange={handleSave}
-                    class="w-24 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] px-3 py-1.5 rounded-[6px] text-right text-white font-mono text-xs focus:outline-none tabular-nums transition-colors duration-150"
-                  />
-                  <span class="text-xs font-mono text-white/45">КБ/с</span>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-1.5 flex-wrap">
-                {#each speedPresets as preset}
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {localSettings.maxSpeedKBps === preset.value ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
-                    onclick={() => {
-                      localSettings.maxSpeedKBps = preset.value;
-                      handleSave();
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <!-- Upload Speed Limit (Shared: Torrents + P2P) -->
-            <div class="space-y-3">
-              <div class="flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <span class="text-[13px] text-white/85 font-medium block">Лимит скорости отдачи</span>
-                  <span class="text-[11.5px] text-white/40">Общий лимит отдачи для сидирования торрентов и P2P-раздач сообщества</span>
-                </div>
-                <div class="flex items-center gap-2">
-                  <input
-                    data-nav-item
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    step="256"
-                    bind:value={localSettings.maxUploadSpeedKBps}
-                    onchange={handleSave}
-                    class="w-24 bg-white/[0.04] hover:bg-white/[0.06] focus:bg-white/[0.08] px-3 py-1.5 rounded-[6px] text-right text-white font-mono text-xs focus:outline-none tabular-nums transition-colors duration-150"
-                  />
-                  <span class="text-xs font-mono text-white/45">КБ/с</span>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-1.5 flex-wrap">
-                {#each [
-                  { label: 'Без ограничений', value: 0 },
-                  { label: '5 МБ/с', value: 5120 },
-                  { label: '2 МБ/с', value: 2048 },
-                  { label: '1 МБ/с', value: 1024 },
-                  { label: '512 КБ/с', value: 512 }
-                ] as preset}
-                  <button
-                    data-nav-item
-                    type="button"
-                    class="h-7 px-3 rounded-[6px] text-[11.5px] transition-colors duration-150 cursor-pointer {(localSettings.maxUploadSpeedKBps || 0) === preset.value ? 'bg-white text-canvas font-medium' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/55 hover:text-white'}"
-                    onclick={() => {
-                      localSettings.maxUploadSpeedKBps = preset.value;
-                      handleSave();
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          </div>
-
-          <!-- App-wide Allowed Countries Filter -->
-          <TorrentCountryFilter
-            bind:allowedCountries={localSettings.torrentAllowedCountries}
-            bind:allowLan={localSettings.countryAllowLan}
-            bind:strictMode={localSettings.countryStrictMode}
-            onChanged={handleSave}
-          />
-        </div>
-      </div>
+      <SettingsDownloadsTab
+        bind:localSettings
+        {speedPresets}
+        onBrowseFolder={handleBrowseFolder}
+        onSave={handleSave}
+      />
 
     <!-- COMMUNITY P2P -->
     {:else if activeSubTab === 'community'}

@@ -15,7 +15,8 @@
   import type { GameEntity } from '../types/game';
   import type { CompilationDetail, CompilationGame } from '../types/collections';
   import GameDetailView from './GameDetailView.svelte';
-  import { GetStopGameCompilations, GetStopGameCompilationDetail, GetGameDetails, GetFavorites, SetFavoriteStatus, RemoveFromFavorites } from '../../../bindings/gamevault/app';
+  import { GetStopGameCompilations, GetStopGameCompilationDetail, GetGameDetails, GetFavorites, SetFavoriteStatus, RemoveFromFavorites, GetStorefrontPool, QueryStorefrontCategory } from '../../../bindings/gamevault/app';
+  import { catalogStore } from '../stores/catalog.svelte';
   import { EventsOn } from '../wails/runtime';
   import { getDisplayTitle, cleanCompilationTitle } from '../utils/titleUtils';
   import { sanitizeMediaUrl, getFavoriteStatusLabel } from '../utils/mediaUtils';
@@ -84,8 +85,12 @@
   let poolSyncTimer: ReturnType<typeof setTimeout> | null = null;
   let scrollMoreTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Stabilized raw pool: avoids rebuilding 15k-item indexes on every 1s metadata flush or scroll
+  // Stabilized raw pool: uses server-curated candidate pool (~750 games) instead of 17k+ objects in JS heap
   let stableGames = $state.raw<GameEntity[]>([]);
+  let serverGenreTiles = $state.raw<any[]>([]);
+  let serverPoolSeq = 0;
+  let lastPoolFingerprint = '';
+  const useServerStorefrontPool = typeof GetStorefrontPool === 'function';
 
   function commitCatalogPool(ftpList: GameEntity[], torList: GameEntity[]) {
     if ((!ftpList || ftpList.length === 0) && (!torList || torList.length === 0)) {
@@ -101,6 +106,7 @@
   }
 
   $effect(() => {
+    if (useServerStorefrontPool) return;
     const ftpList = games || [];
     const torList = torrentGames || [];
     const totalCount = ftpList.length + torList.length;
@@ -152,6 +158,47 @@
   // Favorites & Installed state
   let favorites = $state.raw<any[]>([]);
   let isMounted = true;
+
+  // Fetch bounded curated pool + exact full-catalog genre counts from Go backend
+  $effect(() => {
+    if (!useServerStorefrontPool) return;
+    const ver = catalogStore.catalogVersion;
+    const favIds = (favorites || [])
+      .map((f: any) => Number(f?.gameId || f?.game?.id || 0))
+      .filter((id: number) => id > 0)
+      .slice(0, 60);
+    const histIds = (downloadHistory || [])
+      .filter((h: any) => h && (h.status === 'completed' || h.isInstalled) && Number(h.gameId) > 0)
+      .map((h: any) => Number(h.gameId))
+      .slice(0, 60);
+    const recentIds = (storefrontStore.recentlyViewed || [])
+      .map((r: any) => Number(r?.id || 0))
+      .filter((id: number) => id > 0)
+      .slice(0, 30);
+    const prefGenres = Array.isArray(storefrontStore.preferredGenres)
+      ? storefrontStore.preferredGenres.slice(0, 8)
+      : [];
+
+    const fp = `${ver}|${favIds.join(',')}|${histIds.join(',')}|${prefGenres.join(',')}`;
+    if (fp === lastPoolFingerprint && stableGames.length > 0) return;
+    lastPoolFingerprint = fp;
+
+    const seq = ++serverPoolSeq;
+    GetStorefrontPool({
+      favoriteIds: favIds,
+      historyGameIds: histIds,
+      recentlyViewedIds: recentIds,
+      preferredGenres: prefGenres,
+      limit: 750
+    })
+      .then((res) => {
+        if (seq !== serverPoolSeq || !isMounted) return;
+        stableGames = Array.isArray(res?.candidates) ? (res.candidates as GameEntity[]) : [];
+        serverGenreTiles = Array.isArray(res?.genreTiles) ? res.genreTiles : [];
+        lastPoolCommitTs = performance.now();
+      })
+      .catch(() => {});
+  });
 
   async function loadFavorites() {
     try {
@@ -520,9 +567,12 @@
     )
   );
 
-  // Instant Genre Tiles (0ms when nothing dismissed)
+  // Instant Genre Tiles (uses exact full-catalog counts from server when nothing dismissed)
   let genreTiles = $derived.by(() => {
-    if (storefrontStore.dismissedCount === 0) return preparedPool.genreTiles;
+    if (storefrontStore.dismissedCount === 0) {
+      if (useServerStorefrontPool && serverGenreTiles.length > 0) return serverGenreTiles;
+      return preparedPool.genreTiles;
+    }
     return getGenreTileStats(stableGames, storefrontStore.isDismissed);
   });
 
@@ -723,6 +773,30 @@
   }
 
   function openCategoryById(categoryIdOrLabel: string) {
+    if (typeof QueryStorefrontCategory === 'function') {
+      const localFallback = filterGamesByCategory(stableGames, categoryIdOrLabel, storefrontStore.isDismissed);
+      openCollection({
+        id: `cat-${categoryIdOrLabel}`,
+        title: localFallback.title,
+        subtitle: 'Подборка каталога',
+        games: localFallback.games
+      });
+      QueryStorefrontCategory(categoryIdOrLabel, 240)
+        .then((res) => {
+          if (!res || !Array.isArray(res.games) || !isMounted) return;
+          if (!activeCollection || activeCollection.id !== `cat-${categoryIdOrLabel}`) return;
+          const isExcl = storefrontStore.isDismissed;
+          const filtered = res.games.filter((g) => g && !isExcl(g as GameEntity)) as GameEntity[];
+          activeCollection = {
+            id: `cat-${categoryIdOrLabel}`,
+            title: res.title || localFallback.title,
+            subtitle: 'Подборка каталога',
+            games: filtered
+          };
+        })
+        .catch(() => {});
+      return;
+    }
     const res = filterGamesByCategory(stableGames, categoryIdOrLabel, storefrontStore.isDismissed);
     openCollection({
       id: `cat-${categoryIdOrLabel}`,

@@ -164,18 +164,18 @@ func (s *SteamService) queryCommunitySearch(ctx context.Context, searchTitle, qu
 
 // SearchSteamCandidates searches Steam Store with priority=true for on-demand interactive requests.
 func (s *SteamService) SearchSteamCandidates(searchTitle string) ([]SteamCandidate, error) {
-	return s.SearchSteamCandidatesCtx(context.Background(), searchTitle, true)
+	return s.SearchSteamCandidatesCtx(s.defaultCtx(), searchTitle, true)
 }
 
 // SearchSteamCandidatesWithPriority searches Steam Store across Suggest, StoreSearch, and Community APIs.
 func (s *SteamService) SearchSteamCandidatesWithPriority(searchTitle string, priority bool) ([]SteamCandidate, error) {
-	return s.SearchSteamCandidatesCtx(context.Background(), searchTitle, priority)
+	return s.SearchSteamCandidatesCtx(s.defaultCtx(), searchTitle, priority)
 }
 
 // SearchSteamCandidatesCtx searches Steam Store with context cancellation and SingleFlight deduplication.
 func (s *SteamService) SearchSteamCandidatesCtx(ctx context.Context, searchTitle string, priority bool) ([]SteamCandidate, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 	if strings.TrimSpace(searchTitle) == "" {
 		return nil, nil
@@ -320,12 +320,12 @@ func (s *SteamService) searchSteamCandidatesInternal(ctx context.Context, search
 
 // SearchGame searches Steam Store with priority=true and returns matching AppID and Name if confidence >= 0.70.
 func (s *SteamService) SearchGame(searchTitle string) (int, string, error) {
-	return s.SearchGameCtx(context.Background(), searchTitle, true)
+	return s.SearchGameCtx(s.defaultCtx(), searchTitle, true)
 }
 
 // SearchGameWithPriority searches Steam Store with explicit rate-limiter priority and TTL caching for misses.
 func (s *SteamService) SearchGameWithPriority(searchTitle string, priority bool) (int, string, error) {
-	return s.SearchGameCtx(context.Background(), searchTitle, priority)
+	return s.SearchGameCtx(s.defaultCtx(), searchTitle, priority)
 }
 
 // SearchGameCtx searches Steam Store with context cancellation, rate-limiter priority, and TTL caching for misses.
@@ -412,7 +412,7 @@ func (s *SteamService) SearchGameCtx(ctx context.Context, searchTitle string, pr
 
 // fetchCommunityGameTitle returns the game title scraped from Steam Community hub.
 func (s *SteamService) fetchCommunityGameTitle(appID int) string {
-	title, _ := s.fetchCommunityHubInfo(context.Background(), appID, false)
+	title, _ := s.fetchCommunityHubInfo(s.defaultCtx(), appID, false)
 	return title
 }
 

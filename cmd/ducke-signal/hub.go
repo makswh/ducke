@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -22,6 +24,7 @@ type HubConfig struct {
 	MaxPeers        int
 	MaxRoomsPerPeer int
 	AllowPublicDir  bool
+	TrustProxy      bool
 	TurnEnabled     bool
 	TurnSecret      string
 	TurnPublicIP    string
@@ -41,6 +44,7 @@ type ClientConn struct {
 	peerID string
 	conn   *websocket.Conn
 	send   chan []byte
+	done   chan struct{}
 	rooms  map[string]struct{}
 	hub    *Hub
 	closed atomic.Bool
@@ -52,6 +56,8 @@ func (c *ClientConn) enqueue(frame []byte) bool {
 		return false
 	}
 	select {
+	case <-c.done:
+		return false
 	case c.send <- frame:
 		return true
 	default:
@@ -62,7 +68,7 @@ func (c *ClientConn) enqueue(frame []byte) bool {
 
 func (c *ClientConn) closeConn() {
 	if c.closed.CompareAndSwap(false, true) {
-		close(c.send)
+		close(c.done)
 		_ = c.conn.Close()
 	}
 }
@@ -168,7 +174,7 @@ func (h *Hub) Stats() signalproto.HealthResponse {
 
 // ServeWS upgrades HTTP to WebSocket, authenticates the peer, and runs read/write loops.
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
-	ip := extractClientIP(r)
+	ip := h.extractClientIP(r)
 	if !h.ipLimiter.Allow(ip) {
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
@@ -198,6 +204,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		peerID: peerID,
 		conn:   conn,
 		send:   make(chan []byte, 128),
+		done:   make(chan struct{}),
 		rooms:  make(map[string]struct{}),
 		hub:    h,
 	}
@@ -224,12 +231,12 @@ func (c *ClientConn) writeLoop() {
 	}()
 	for {
 		select {
-		case msg, ok := <-c.send:
+		case <-c.done:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if !ok {
-				_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
-				return
-			}
+			_ = c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+			return
+		case msg := <-c.send:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
 			}
@@ -263,8 +270,8 @@ func (c *ClientConn) readLoop() {
 	for {
 		_, data, err := c.conn.ReadMessage()
 		if err != nil {
-			if websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
-				c.sendError("", signalproto.ErrPayloadTooLarge, "frame exceeds 64 KiB limit")
+			if errors.Is(err, websocket.ErrReadLimit) || websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+				sendErrorDirect(c.conn, "", signalproto.ErrPayloadTooLarge, "frame exceeds 64 KiB limit")
 			}
 			return
 		}
@@ -613,7 +620,7 @@ func (h *Hub) handlePublishPublicRoom(c *ClientConn, reqID string, p signalproto
 	} else {
 		// Moderator heartbeat on behalf of an offline owner: the signed manifest must prove moderator rights.
 		var m crypto.RoomManifest
-		if p.ManifestJSON == "" || len(p.ManifestJSON) > 256*1024 || json.Unmarshal([]byte(p.ManifestJSON), &m) != nil {
+		if p.ManifestJSON == "" || len(p.ManifestJSON) > 48*1024 || json.Unmarshal([]byte(p.ManifestJSON), &m) != nil {
 			c.sendError(reqID, signalproto.ErrBadRequest, "moderator publish requires a valid manifest")
 			return
 		}
@@ -843,14 +850,27 @@ func selectNeighborsLocked(members map[string]struct{}, selfPeerID string) ([]st
 	return out, false
 }
 
-func extractClientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		parts := strings.Split(fwd, ",")
-		return strings.TrimSpace(parts[0])
+func isTrustedProxyIP(ipStr string) bool {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return false
 	}
-	host := r.RemoteAddr
-	if idx := strings.LastIndexByte(host, ':'); idx > 0 {
-		return host[:idx]
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+func (h *Hub) extractClientIP(r *http.Request) string {
+	remoteIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		remoteIP = host
 	}
-	return host
+	if h.cfg.TrustProxy && isTrustedProxyIP(remoteIP) {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			parts := strings.Split(fwd, ",")
+			candidate := strings.TrimSpace(parts[0])
+			if parsed := net.ParseIP(candidate); parsed != nil {
+				return parsed.String()
+			}
+		}
+	}
+	return remoteIP
 }

@@ -1,4 +1,4 @@
-import { GetCatalog, GetTorrentCatalogCount, GetTorrentCatalogChunk, LogMessage } from '../../../bindings/gamevault/app';
+import { GetCatalog, GetFtpCatalogCount, GetTorrentCatalogCount, LogMessage } from '../../../bindings/gamevault/app';
 import type { GameEntity } from '../types/game';
 
 function logApp(level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG', message: string) {
@@ -58,14 +58,20 @@ class CatalogStore {
   torrentGames = $state.raw<GameEntity[]>([]);
   isFtpLoading = $state<boolean>(false);
   isTorrentsLoading = $state<boolean>(false);
+  ftpTotalCount = $state<number>(0);
   torrentTotalCount = $state<number>(0);
   catalogStatusText = $state<string>('');
+  catalogVersion = $state<number>(0);
 
   // Generation tokens to eliminate race conditions
   private torrentLoadGen = 0;
   private activeTorrentPromise: Promise<void> | null = null;
   private ftpLoadGen = 0;
   private activeFtpPromise: Promise<void> | null = null;
+
+  bumpVersion() {
+    this.catalogVersion++;
+  }
 
   /**
    * Loads or refreshes the torrent catalog safely with generation token protection.
@@ -104,108 +110,19 @@ class CatalogStore {
           logApp('WARN', `GetTorrentCatalogCount exception: ${e?.message || e}`);
         }
 
-        // If a newer load was triggered while awaiting count, abort this generation immediately
         if (loadGen !== this.torrentLoadGen) {
-          logApp('INFO', `Discarding stale loadTorrentCatalog gen ${loadGen} (latest is ${this.torrentLoadGen})`);
           return;
         }
 
         logApp('INFO', `Torrent catalog count returned: ${total} (took ${Date.now() - tStart}ms, timedOut=${countTimedOut}, failed=${countFailed})`);
 
-        if (total > 0) {
+        if (!countTimedOut && !countFailed) {
           this.torrentTotalCount = total;
-          const CHUNK_SIZE = 2000;
-          const chunkStart = Date.now();
-
-          // Step 1: Fetch and display first chunk immediately (< 200ms)
-          const firstChunkRes = await withTimeout(
-            GetTorrentCatalogChunk(0, CHUNK_SIZE),
-            15000,
-            [],
-            'GetTorrentCatalogChunk(0)'
-          );
-
-          if (loadGen !== this.torrentLoadGen) return;
-
-          const firstChunk = firstChunkRes.value;
-          if (Array.isArray(firstChunk) && firstChunk.length > 0) {
-            this.torrentGames = firstChunk as GameEntity[];
-            // Instantly clear loading flag so UI renders games without freeze
-            this.isTorrentsLoading = false;
-            logApp('INFO', `First chunk displayed immediately: ${firstChunk.length} games (took ${Date.now() - chunkStart}ms)`);
-          } else if (this.torrentGames.length === 0) {
-            logApp('WARN', `First chunk was empty/failed (total was ${total})`);
-          }
-
-          // Step 2: Stream remaining chunks in background without blocking the UI
-          if (total > CHUNK_SIZE) {
-            const allGames: GameEntity[] = Array.isArray(firstChunk) && firstChunk.length > 0 ? ([...firstChunk] as GameEntity[]) : [...this.torrentGames];
-            const remainingOffsets: number[] = [];
-            for (let offset = CHUNK_SIZE; offset < total; offset += CHUNK_SIZE) {
-              remainingOffsets.push(offset);
-            }
-
-            (async () => {
-              const bgStart = Date.now();
-              const BATCH_SIZE = 4;
-              const seenIds = new Set<number>(allGames.map((g) => g.id));
-
-              for (let i = 0; i < remainingOffsets.length; i += BATCH_SIZE) {
-                if (loadGen !== this.torrentLoadGen) {
-                  logApp('INFO', `Aborting background chunk streaming for gen ${loadGen} (superseded by gen ${this.torrentLoadGen})`);
-                  return;
-                }
-
-                const batchOffsets = remainingOffsets.slice(i, i + BATCH_SIZE);
-                const chunkResults = await Promise.all(
-                  batchOffsets.map((off) =>
-                    withTimeout(GetTorrentCatalogChunk(off, CHUNK_SIZE), 15000, [], `GetTorrentCatalogChunk(${off})`)
-                  )
-                );
-
-                if (loadGen !== this.torrentLoadGen) return;
-
-                let batchNewCount = 0;
-                for (const res of chunkResults) {
-                  const ch = res.value;
-                  if (Array.isArray(ch) && ch.length > 0) {
-                    for (const g of ch) {
-                      if (g && !seenIds.has(g.id)) {
-                        seenIds.add(g.id);
-                        allGames.push(g as GameEntity);
-                        batchNewCount++;
-                      }
-                    }
-                  }
-                }
-
-                if (batchNewCount > 0 && loadGen === this.torrentLoadGen) {
-                  // Must assign a new array reference because torrentGames uses $state.raw
-                  this.torrentGames = allGames.slice();
-                }
-
-                // Yield to browser event loop so 60fps animations stay fluid
-                await new Promise((r) => setTimeout(r, 40));
-              }
-
-              if (loadGen === this.torrentLoadGen) {
-                this.torrentGames = allGames;
-                seenIds.clear();
-                logApp('INFO', `Background chunk streaming completed: total ${allGames.length} games (took ${Date.now() - bgStart}ms)`);
-              }
-            })();
-          }
+          // Server-side query APIs serve all views on demand; never hold 17k+ full rows in WebView2 heap.
+          this.torrentGames = [];
+          this.catalogVersion++;
         } else {
-          // Count was 0
-          if (!countTimedOut && !countFailed) {
-            // Truly 0 games in configured sources
-            this.torrentTotalCount = 0;
-            this.torrentGames = [];
-            logApp('INFO', 'Torrent catalog is legitimately empty (0 games in sources)');
-          } else {
-            // Timed out or failed: NEVER wipe out existing games!
-            logApp('WARN', `GetTorrentCatalogCount timed out or failed; safely retaining ${this.torrentGames.length} existing games`);
-          }
+          logApp('WARN', `GetTorrentCatalogCount timed out or failed; retaining count=${this.torrentTotalCount}`);
         }
       } catch (e: any) {
         logApp('ERROR', `loadTorrentCatalog uncaught exception: ${e?.message || e}`);
@@ -213,7 +130,7 @@ class CatalogStore {
         if (loadGen === this.torrentLoadGen) {
           this.isTorrentsLoading = false;
           this.activeTorrentPromise = null;
-          logApp('INFO', `loadTorrentCatalog finished for gen ${loadGen} (games=${this.torrentGames.length})`);
+          logApp('INFO', `loadTorrentCatalog finished for gen ${loadGen} (count=${this.torrentTotalCount})`);
         }
       }
     })();
@@ -222,7 +139,7 @@ class CatalogStore {
   }
 
   /**
-   * Loads FTP game catalog
+   * Loads FTP catalog count (or triggers a full remote scan when forceRefresh=true).
    */
   async loadFtpCatalog(forceRefresh: boolean = false): Promise<void> {
     if (this.activeFtpPromise && !forceRefresh) {
@@ -235,14 +152,26 @@ class CatalogStore {
 
     this.activeFtpPromise = (async () => {
       try {
+        if (!forceRefresh && typeof GetFtpCatalogCount === 'function') {
+          const countRes = await withTimeout(GetFtpCatalogCount(), 15000, 0, 'GetFtpCatalogCount');
+          if (loadGen !== this.ftpLoadGen) return;
+          if (!countRes.timedOut && !countRes.failed) {
+            this.ftpTotalCount = countRes.value;
+            this.ftpGames = [];
+            this.catalogVersion++;
+            logApp('INFO', `FTP Catalog count loaded: ${this.ftpTotalCount} games`);
+          }
+          return;
+        }
+
         const res = await withTimeout(GetCatalog(forceRefresh), 45000, [], 'GetCatalog');
         if (loadGen !== this.ftpLoadGen) return;
 
         if (!res.timedOut && !res.failed) {
-          this.ftpGames = Array.isArray(res.value) ? (res.value as GameEntity[]) : [];
-          logApp('INFO', `FTP Catalog loaded: ${this.ftpGames.length} games`);
-        } else if (this.ftpGames.length === 0) {
+          this.ftpTotalCount = Array.isArray(res.value) ? res.value.length : 0;
           this.ftpGames = [];
+          this.catalogVersion++;
+          logApp('INFO', `FTP Catalog refreshed: ${this.ftpTotalCount} games`);
         }
       } catch (err: any) {
         logApp('ERROR', `Failed to load FTP catalog: ${err?.message || err}`);
@@ -274,6 +203,11 @@ class CatalogStore {
     icons: Map<number | string, string>
   ) {
     if (enrichments.size === 0 && reviews.size === 0 && icons.size === 0) return;
+
+    if (this.ftpGames.length === 0 && this.torrentGames.length === 0) {
+      this.catalogVersion++;
+      return;
+    }
 
     const findMatch = <T>(map: Map<number | string, T>, item: GameEntity): T | undefined => {
       if (map.size === 0) return undefined;
@@ -407,6 +341,7 @@ class CatalogStore {
     if (this.torrentGames.length > 0) {
       this.torrentGames = applyUpdates(this.torrentGames);
     }
+    this.catalogVersion++;
   }
 }
 

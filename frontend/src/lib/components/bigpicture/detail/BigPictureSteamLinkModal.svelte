@@ -35,7 +35,7 @@
 
 {#if isOpen}
   <div data-nav-zone="modal" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6 select-none">
-    <div class="bp-modal-panel w-full max-w-2xl bg-[#0d1117] border border-white/10 rounded-[6px] p-6 space-y-4 max-h-[85vh] flex flex-col">
+    <div class="bp-modal-panel w-full max-w-2xl bg-[#0d1117] border border-white/10 rounded-none p-6 space-y-4 max-h-[85vh] flex flex-col">
       <div class="flex items-center justify-between">
         <div>
           <h2 class="text-base font-bold text-white">Привязка данных Steam</h2>
@@ -45,7 +45,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="w-8 h-8 rounded-[4px] text-[#94a3b8] hover:text-white hover:bg-white/10 cursor-pointer flex items-center justify-center"
+          class="w-8 h-8 rounded-none text-[#94a3b8] hover:text-white hover:bg-white/10 cursor-pointer flex items-center justify-center"
           onclick={onClose}
         >
           <X class="w-4 h-4" />
@@ -59,7 +59,7 @@
           type="text"
           bind:value={searchTerm}
           placeholder="Поиск в базе Steam..."
-          class="flex-1 bg-[#11141c] text-white text-xs rounded-[4px] px-4 h-10 border border-white/[0.08] focus:border-accent focus:outline-none"
+          class="flex-1 bg-[#11141c] text-white text-xs rounded-none px-4 h-10 border border-white/[0.08] focus:border-accent focus:outline-none"
           onkeydown={(e) => {
             if (e.key === 'Enter') onSearch();
           }}
@@ -69,7 +69,7 @@
           data-nav-row
           type="button"
           disabled={isSearching}
-          class="px-5 h-10 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-xs font-semibold text-white flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          class="px-5 h-10 rounded-none bg-white/[0.10] hover:bg-white/[0.16] text-xs font-semibold text-white flex items-center gap-2 cursor-pointer disabled:opacity-50"
           onclick={onSearch}
         >
           {#if isSearching}
@@ -98,7 +98,7 @@
             >
               <div class="flex items-center gap-3 min-w-0">
                 {#if cand.tinyImage}
-                  <img src={cand.tinyImage} alt="" class="w-16 h-8 object-cover rounded-[3px] flex-shrink-0" />
+                  <img src={cand.tinyImage} alt="" class="w-16 h-8 object-cover rounded-none flex-shrink-0" />
                 {/if}
                 <div class="min-w-0">
                   <div class="text-xs font-semibold text-white truncate">{cand.name}</div>
@@ -118,14 +118,14 @@
             type="text"
             bind:value={directAppIdInput}
             placeholder="Точный AppID"
-            class="w-32 bg-[#11141c] text-white text-xs font-mono rounded-[4px] px-3 h-9 border border-white/[0.08] focus:border-accent focus:outline-none"
+            class="w-32 bg-[#11141c] text-white text-xs font-mono rounded-none px-3 h-9 border border-white/[0.08] focus:border-accent focus:outline-none"
           />
           <button
             data-nav-item
             data-nav-row
             type="button"
             disabled={isSaving}
-            class="px-4 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
+            class="px-4 h-9 rounded-none bg-white/[0.10] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
             onclick={onApplyDirectAppId}
           >
             Применить
@@ -139,7 +139,7 @@
               data-nav-row
               type="button"
               disabled={isSaving}
-              class="text-xs text-rose-400 px-2 py-1 rounded-[4px] cursor-pointer"
+              class="text-xs text-rose-400 px-2 py-1 rounded-none cursor-pointer"
               onclick={onUnlink}
             >
               Отвязать метаданные

@@ -15,12 +15,12 @@ import (
 
 // FetchAppDetails retrieves full game details for a given Steam AppID.
 func (s *SteamService) FetchAppDetails(appID int) (*database.SteamMetadata, error) {
-	return s.fetchAppDetailsInternal(context.Background(), appID, false)
+	return s.fetchAppDetailsInternal(s.defaultCtx(), appID, false)
 }
 
 // FetchAppDetailsPriority retrieves full game details with priority over background queue.
 func (s *SteamService) FetchAppDetailsPriority(appID int) (*database.SteamMetadata, error) {
-	return s.fetchAppDetailsInternal(context.Background(), appID, true)
+	return s.fetchAppDetailsInternal(s.defaultCtx(), appID, true)
 }
 
 // FetchAppDetailsCtx retrieves full game details with explicit context cancellation and priority.
@@ -34,7 +34,7 @@ func (s *SteamService) FetchAppMoviesPriority(appID int) ([]database.SteamMovie,
 		return []database.SteamMovie{}, nil
 	}
 
-	ctx := context.Background()
+	ctx := s.defaultCtx()
 	meta, _ := s.FetchAppDetailsPriority(appID)
 	if meta != nil && len(meta.Movies) > 0 {
 		for _, m := range meta.Movies {
@@ -74,7 +74,7 @@ func (s *SteamService) fetchAppDetailsInternal(ctx context.Context, appID int, p
 		return nil, fmt.Errorf("invalid appid %d", appID)
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = s.defaultCtx()
 	}
 
 	// 1. In-memory cache check

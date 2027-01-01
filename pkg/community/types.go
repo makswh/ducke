@@ -232,18 +232,18 @@ type CtrlMessage struct {
 	KnownIDs  []string `json:"knownIds,omitempty"`
 	Envelopes [][]byte `json:"envelopes,omitempty"`
 	// shared folders & chat files
-	ShareID      string            `json:"shareId,omitempty"`
-	FileID       string            `json:"fileId,omitempty"`
-	ManifestHash string            `json:"manifestHash,omitempty"`
-	ShareJSON    []byte            `json:"shareJson,omitempty"`
-	IsSeeding    bool              `json:"isSeeding,omitempty"`
+	ShareID      string              `json:"shareId,omitempty"`
+	FileID       string              `json:"fileId,omitempty"`
+	ManifestHash string              `json:"manifestHash,omitempty"`
+	ShareJSON    []byte              `json:"shareJson,omitempty"`
+	IsSeeding    bool                `json:"isSeeding,omitempty"`
 	Tombstone    *ShareTombstone     `json:"tombstone,omitempty"`
 	MsgTombstone *MessageTombstone   `json:"msgTombstone,omitempty"`
 	MsgPin       *MessagePinNotice   `json:"msgPin,omitempty"`
 	PinNotices   []*MessagePinNotice `json:"pinNotices,omitempty"`
 	ChunkIndex   int                 `json:"chunkIndex,omitempty"`
-	TotalChunks  int               `json:"totalChunks,omitempty"`
-	Compressed   bool              `json:"compressed,omitempty"`
+	TotalChunks  int                 `json:"totalChunks,omitempty"`
+	Compressed   bool                `json:"compressed,omitempty"`
 	// media requests
 	MediaHash string `json:"mediaHash,omitempty"`
 	// metadata & reviews P2P sync

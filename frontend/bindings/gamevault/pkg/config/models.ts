@@ -191,6 +191,7 @@ export class CommunitySettings {
     "customVideoPlayerPath"?: string;
     "preferredVideoPlayerId"?: string;
     "alwaysExternalForMkv"?: boolean;
+    "configured"?: boolean;
 
     /** Creates a new CommunitySettings instance. */
     constructor($$source: Partial<CommunitySettings> = {}) {

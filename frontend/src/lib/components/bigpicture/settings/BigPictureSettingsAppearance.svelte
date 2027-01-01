@@ -53,12 +53,12 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="flex items-center gap-3 p-3 rounded-[4px] text-left cursor-pointer border transition-colors {isSelected ? 'bg-white/[0.10] border-accent text-white' : 'bg-[#11141c] hover:bg-white/[0.06] border-white/[0.08] text-[#cbd5e1] hover:text-white'}"
+          class="flex items-center gap-3 p-3 rounded-none text-left cursor-pointer border transition-colors {isSelected ? 'bg-white/[0.10] border-accent text-white' : 'bg-[#11141c] hover:bg-white/[0.06] border-white/[0.08] text-[#cbd5e1] hover:text-white'}"
           onclick={() => selectAccent(preset.id)}
         >
           <span
             data-keep-color
-            class="w-5 h-5 rounded-[3px] flex items-center justify-center flex-shrink-0"
+            class="w-5 h-5 rounded-none flex items-center justify-center flex-shrink-0"
             style="background-color: {swatch};"
           >
             {#if isSelected}
@@ -73,7 +73,7 @@
       <label
         data-nav-item
         data-nav-row
-        class="relative flex items-center gap-3 p-3 rounded-[4px] text-left cursor-pointer border transition-colors {themeStore.isCustomHex(accentColor) ? 'bg-white/[0.10] border-accent text-white' : 'bg-[#11141c] hover:bg-white/[0.06] border-white/[0.08] text-[#cbd5e1] hover:text-white'}"
+        class="relative flex items-center gap-3 p-3 rounded-none text-left cursor-pointer border transition-colors {themeStore.isCustomHex(accentColor) ? 'bg-white/[0.10] border-accent text-white' : 'bg-[#11141c] hover:bg-white/[0.06] border-white/[0.08] text-[#cbd5e1] hover:text-white'}"
       >
         <input
           type="color"
@@ -83,7 +83,7 @@
         />
         <span
           data-keep-color
-          class="w-5 h-5 rounded-[3px] flex items-center justify-center flex-shrink-0 {themeStore.isCustomHex(accentColor) ? '' : 'bg-white/[0.10]'}"
+          class="w-5 h-5 rounded-none flex items-center justify-center flex-shrink-0 {themeStore.isCustomHex(accentColor) ? '' : 'bg-white/[0.10]'}"
           style={themeStore.isCustomHex(accentColor) ? `background-color: ${themeStore.accentDarkHex};` : ''}
         >
           {#if themeStore.isCustomHex(accentColor)}

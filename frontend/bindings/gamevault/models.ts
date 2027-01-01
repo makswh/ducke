@@ -46,6 +46,269 @@ export class AppInfo {
     }
 }
 
+/**
+ * CatalogFacetItem represents a single genre or tag facet with its item count.
+ */
+export class CatalogFacetItem {
+    "name": string;
+    "count": number;
+
+    /** Creates a new CatalogFacetItem instance. */
+    constructor($$source: Partial<CatalogFacetItem> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CatalogFacetItem instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CatalogFacetItem {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CatalogFacetItem($$parsedSource as Partial<CatalogFacetItem>);
+    }
+}
+
+/**
+ * CatalogFacetsResponse returns precomputed total and genre/tag facets for a catalog scope.
+ */
+export class CatalogFacetsResponse {
+    "total": number;
+    "genres": CatalogFacetItem[];
+    "tags": CatalogFacetItem[];
+
+    /** Creates a new CatalogFacetsResponse instance. */
+    constructor($$source: Partial<CatalogFacetsResponse> = {}) {
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("genres" in $$source)) {
+            this["genres"] = [];
+        }
+        if (!("tags" in $$source)) {
+            this["tags"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CatalogFacetsResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CatalogFacetsResponse {
+        const $$createField1_0 = $$createType1;
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("genres" in $$parsedSource) {
+            $$parsedSource["genres"] = $$createField1_0($$parsedSource["genres"]);
+        }
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField2_0($$parsedSource["tags"]);
+        }
+        return new CatalogFacetsResponse($$parsedSource as Partial<CatalogFacetsResponse>);
+    }
+}
+
+/**
+ * CatalogLookupRequest resolves specific catalog items by ID, Steam AppID, or title.
+ */
+export class CatalogLookupRequest {
+    "gameIds": number[];
+    "steamAppIds": number[];
+    "titles": string[];
+
+    /** Creates a new CatalogLookupRequest instance. */
+    constructor($$source: Partial<CatalogLookupRequest> = {}) {
+        if (!("gameIds" in $$source)) {
+            this["gameIds"] = [];
+        }
+        if (!("steamAppIds" in $$source)) {
+            this["steamAppIds"] = [];
+        }
+        if (!("titles" in $$source)) {
+            this["titles"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CatalogLookupRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CatalogLookupRequest {
+        const $$createField0_0 = $$createType2;
+        const $$createField1_0 = $$createType3;
+        const $$createField2_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("gameIds" in $$parsedSource) {
+            $$parsedSource["gameIds"] = $$createField0_0($$parsedSource["gameIds"]);
+        }
+        if ("steamAppIds" in $$parsedSource) {
+            $$parsedSource["steamAppIds"] = $$createField1_0($$parsedSource["steamAppIds"]);
+        }
+        if ("titles" in $$parsedSource) {
+            $$parsedSource["titles"] = $$createField2_0($$parsedSource["titles"]);
+        }
+        return new CatalogLookupRequest($$parsedSource as Partial<CatalogLookupRequest>);
+    }
+}
+
+/**
+ * CatalogPageResponse returns a paginated slice of games plus total match count.
+ */
+export class CatalogPageResponse {
+    "items": database$0.GameEntity[];
+    "total": number;
+    "offset": number;
+    "limit": number;
+    "hasMore": boolean;
+
+    /** Creates a new CatalogPageResponse instance. */
+    constructor($$source: Partial<CatalogPageResponse> = {}) {
+        if (!("items" in $$source)) {
+            this["items"] = [];
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("offset" in $$source)) {
+            this["offset"] = 0;
+        }
+        if (!("limit" in $$source)) {
+            this["limit"] = 0;
+        }
+        if (!("hasMore" in $$source)) {
+            this["hasMore"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CatalogPageResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CatalogPageResponse {
+        const $$createField0_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("items" in $$parsedSource) {
+            $$parsedSource["items"] = $$createField0_0($$parsedSource["items"]);
+        }
+        return new CatalogPageResponse($$parsedSource as Partial<CatalogPageResponse>);
+    }
+}
+
+/**
+ * CatalogQueryRequest defines server-side filtering, search, sorting, and pagination parameters.
+ */
+export class CatalogQueryRequest {
+    /**
+     * "torrent" | "ftp" | "all"
+     */
+    "scope": string;
+    "query": string;
+
+    /**
+     * "all" | "ddl" | "torrent" | "ftp"
+     */
+    "source": string;
+
+    /**
+     * "all" or genre name
+     */
+    "genre": string;
+
+    /**
+     * multi-select AND
+     */
+    "tags": string[];
+
+    /**
+     * "all" | "95" | "80" | "70" | "mixed" | "negative"
+     */
+    "rating": string;
+
+    /**
+     * "all" | "under5gb" | "5to20gb" | "20to50gb" | "over50gb"
+     */
+    "size": string;
+
+    /**
+     * "all" | "2024_plus" | "2020_2023" | "2015_2019" | "before_2015"
+     */
+    "year": string;
+    "controllerOnly": boolean;
+    "collectionsOnly": boolean;
+
+    /**
+     * "added_desc" | "updated_desc" | "date_desc" | "name" | "size_desc" | "size_asc" | "rating_desc" | "popular_desc"
+     */
+    "sort": string;
+    "offset": number;
+    "limit": number;
+
+    /** Creates a new CatalogQueryRequest instance. */
+    constructor($$source: Partial<CatalogQueryRequest> = {}) {
+        if (!("scope" in $$source)) {
+            this["scope"] = "";
+        }
+        if (!("query" in $$source)) {
+            this["query"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("genre" in $$source)) {
+            this["genre"] = "";
+        }
+        if (!("tags" in $$source)) {
+            this["tags"] = [];
+        }
+        if (!("rating" in $$source)) {
+            this["rating"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = "";
+        }
+        if (!("year" in $$source)) {
+            this["year"] = "";
+        }
+        if (!("controllerOnly" in $$source)) {
+            this["controllerOnly"] = false;
+        }
+        if (!("collectionsOnly" in $$source)) {
+            this["collectionsOnly"] = false;
+        }
+        if (!("sort" in $$source)) {
+            this["sort"] = "";
+        }
+        if (!("offset" in $$source)) {
+            this["offset"] = 0;
+        }
+        if (!("limit" in $$source)) {
+            this["limit"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CatalogQueryRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CatalogQueryRequest {
+        const $$createField4_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField4_0($$parsedSource["tags"]);
+        }
+        return new CatalogQueryRequest($$parsedSource as Partial<CatalogQueryRequest>);
+    }
+}
+
 export class ConnectionTestResult {
     "success": boolean;
     "protocolUsed": string;
@@ -170,8 +433,8 @@ export class GamePageDetails {
      * Creates a new GamePageDetails instance from a string or object.
      */
     static createFrom($$source: any = {}): GamePageDetails {
-        const $$createField0_0 = $$createType0;
-        const $$createField2_0 = $$createType2;
+        const $$createField0_0 = $$createType5;
+        const $$createField2_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("game" in $$parsedSource) {
             $$parsedSource["game"] = $$createField0_0($$parsedSource["game"]);
@@ -218,10 +481,10 @@ export class MetadataP2PStatus {
      * Creates a new MetadataP2PStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): MetadataP2PStatus {
-        const $$createField0_0 = $$createType3;
-        const $$createField1_0 = $$createType4;
-        const $$createField2_0 = $$createType5;
-        const $$createField4_0 = $$createType7;
+        const $$createField0_0 = $$createType9;
+        const $$createField1_0 = $$createType10;
+        const $$createField2_0 = $$createType11;
+        const $$createField4_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("settings" in $$parsedSource) {
             $$parsedSource["settings"] = $$createField0_0($$parsedSource["settings"]);
@@ -375,7 +638,7 @@ export class SourceSyncReport {
      * Creates a new SourceSyncReport instance from a string or object.
      */
     static createFrom($$source: any = {}): SourceSyncReport {
-        const $$createField5_0 = $$createType9;
+        const $$createField5_0 = $$createType15;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("items" in $$parsedSource) {
             $$parsedSource["items"] = $$createField5_0($$parsedSource["items"]);
@@ -409,14 +672,194 @@ export class SteamSearchResult {
     }
 }
 
+/**
+ * StorefrontCategoryResponse returns quality-sorted games for a single storefront category drilldown.
+ */
+export class StorefrontCategoryResponse {
+    "title": string;
+    "games": database$0.GameEntity[];
+    "total": number;
+
+    /** Creates a new StorefrontCategoryResponse instance. */
+    constructor($$source: Partial<StorefrontCategoryResponse> = {}) {
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("games" in $$source)) {
+            this["games"] = [];
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorefrontCategoryResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorefrontCategoryResponse {
+        const $$createField1_0 = $$createType6;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("games" in $$parsedSource) {
+            $$parsedSource["games"] = $$createField1_0($$parsedSource["games"]);
+        }
+        return new StorefrontCategoryResponse($$parsedSource as Partial<StorefrontCategoryResponse>);
+    }
+}
+
+/**
+ * StorefrontGenreTile holds exact full-catalog counts and preview artwork for a genre tile.
+ */
+export class StorefrontGenreTile {
+    "id": string;
+    "label": string;
+    "count": number;
+    "previewImages": string[];
+
+    /** Creates a new StorefrontGenreTile instance. */
+    constructor($$source: Partial<StorefrontGenreTile> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("label" in $$source)) {
+            this["label"] = "";
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+        if (!("previewImages" in $$source)) {
+            this["previewImages"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorefrontGenreTile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorefrontGenreTile {
+        const $$createField3_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("previewImages" in $$parsedSource) {
+            $$parsedSource["previewImages"] = $$createField3_0($$parsedSource["previewImages"]);
+        }
+        return new StorefrontGenreTile($$parsedSource as Partial<StorefrontGenreTile>);
+    }
+}
+
+/**
+ * StorefrontPoolRequest describes personalization hints for building a bounded storefront candidate pool.
+ */
+export class StorefrontPoolRequest {
+    "favoriteIds": number[];
+    "historyGameIds": number[];
+    "recentlyViewedIds": number[];
+    "preferredGenres": string[];
+    "limit": number;
+
+    /** Creates a new StorefrontPoolRequest instance. */
+    constructor($$source: Partial<StorefrontPoolRequest> = {}) {
+        if (!("favoriteIds" in $$source)) {
+            this["favoriteIds"] = [];
+        }
+        if (!("historyGameIds" in $$source)) {
+            this["historyGameIds"] = [];
+        }
+        if (!("recentlyViewedIds" in $$source)) {
+            this["recentlyViewedIds"] = [];
+        }
+        if (!("preferredGenres" in $$source)) {
+            this["preferredGenres"] = [];
+        }
+        if (!("limit" in $$source)) {
+            this["limit"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorefrontPoolRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorefrontPoolRequest {
+        const $$createField0_0 = $$createType2;
+        const $$createField1_0 = $$createType2;
+        const $$createField2_0 = $$createType2;
+        const $$createField3_0 = $$createType4;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("favoriteIds" in $$parsedSource) {
+            $$parsedSource["favoriteIds"] = $$createField0_0($$parsedSource["favoriteIds"]);
+        }
+        if ("historyGameIds" in $$parsedSource) {
+            $$parsedSource["historyGameIds"] = $$createField1_0($$parsedSource["historyGameIds"]);
+        }
+        if ("recentlyViewedIds" in $$parsedSource) {
+            $$parsedSource["recentlyViewedIds"] = $$createField2_0($$parsedSource["recentlyViewedIds"]);
+        }
+        if ("preferredGenres" in $$parsedSource) {
+            $$parsedSource["preferredGenres"] = $$createField3_0($$parsedSource["preferredGenres"]);
+        }
+        return new StorefrontPoolRequest($$parsedSource as Partial<StorefrontPoolRequest>);
+    }
+}
+
+/**
+ * StorefrontPoolResponse returns a curated subset of games plus exact full-catalog genre stats.
+ */
+export class StorefrontPoolResponse {
+    "candidates": database$0.GameEntity[];
+    "genreTiles": StorefrontGenreTile[];
+    "totalGames": number;
+
+    /** Creates a new StorefrontPoolResponse instance. */
+    constructor($$source: Partial<StorefrontPoolResponse> = {}) {
+        if (!("candidates" in $$source)) {
+            this["candidates"] = [];
+        }
+        if (!("genreTiles" in $$source)) {
+            this["genreTiles"] = [];
+        }
+        if (!("totalGames" in $$source)) {
+            this["totalGames"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorefrontPoolResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorefrontPoolResponse {
+        const $$createField0_0 = $$createType6;
+        const $$createField1_0 = $$createType17;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("candidates" in $$parsedSource) {
+            $$parsedSource["candidates"] = $$createField0_0($$parsedSource["candidates"]);
+        }
+        if ("genreTiles" in $$parsedSource) {
+            $$parsedSource["genreTiles"] = $$createField1_0($$parsedSource["genreTiles"]);
+        }
+        return new StorefrontPoolResponse($$parsedSource as Partial<StorefrontPoolResponse>);
+    }
+}
+
 // Private type creation functions
-const $$createType0 = database$0.GameEntity.createFrom;
-const $$createType1 = downloader$0.DownloadProgressEvent.createFrom;
-const $$createType2 = $Create.Nullable($$createType1);
-const $$createType3 = config$0.MetadataP2PSettings.createFrom;
-const $$createType4 = community$0.MetadataP2PStats.createFrom;
-const $$createType5 = metadata$0.ImageCacheStats.createFrom;
-const $$createType6 = MetadataRoomOption.createFrom;
-const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = SourceSyncItemReport.createFrom;
-const $$createType9 = $Create.Array($$createType8);
+const $$createType0 = CatalogFacetItem.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);
+const $$createType3 = $Create.Array($Create.Any);
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = database$0.GameEntity.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = downloader$0.DownloadProgressEvent.createFrom;
+const $$createType8 = $Create.Nullable($$createType7);
+const $$createType9 = config$0.MetadataP2PSettings.createFrom;
+const $$createType10 = community$0.MetadataP2PStats.createFrom;
+const $$createType11 = metadata$0.ImageCacheStats.createFrom;
+const $$createType12 = MetadataRoomOption.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = SourceSyncItemReport.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = StorefrontGenreTile.createFrom;
+const $$createType17 = $Create.Array($$createType16);

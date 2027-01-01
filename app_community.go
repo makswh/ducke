@@ -103,7 +103,7 @@ func (s *CommunityAPI) TestSignalingServer(url string) community.SignalTestResul
 	if s.app.community == nil {
 		return community.SignalTestResult{URL: url, Error: "Сервис не готов"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.app.baseContext(), 10*time.Second)
 	defer cancel()
 	return community.TestSignalingServer(ctx, s.app.community.Identity(), strings.TrimSpace(url))
 }
@@ -240,7 +240,7 @@ func (s *CommunityAPI) ListPublicCommunityRooms(query, tag string) ([]signalprot
 	if err != nil {
 		return []signalproto.PublicRoomCard{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.app.baseContext(), 10*time.Second)
 	defer cancel()
 	return c.ListPublicRooms(ctx, query, tag)
 }
@@ -457,11 +457,7 @@ func (s *CommunityAPI) SendRoomFile(roomID, filePath, caption, replyToMsgID stri
 	if err != nil {
 		return database.CommunityMessageRecord{}, err
 	}
-	baseCtx := s.app.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	return c.SendRoomFile(baseCtx, roomID, filePath, caption, replyToMsgID)
+	return c.SendRoomFile(s.app.baseContext(), roomID, filePath, caption, replyToMsgID)
 }
 
 // SendDirectFile validates, indexes, seeds strictly for peerID, and sends a file message in a DM.
@@ -470,11 +466,7 @@ func (s *CommunityAPI) SendDirectFile(peerID, filePath, caption, replyToMsgID st
 	if err != nil {
 		return database.CommunityDMRecord{}, err
 	}
-	baseCtx := s.app.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	return c.SendDirectFile(baseCtx, peerID, filePath, caption, replyToMsgID)
+	return c.SendDirectFile(s.app.baseContext(), peerID, filePath, caption, replyToMsgID)
 }
 
 // GetChatFileStatuses returns local existence, independent risk classification, and online seeder counts.
@@ -556,11 +548,7 @@ func (s *CommunityAPI) CreateSharedFolder(req community.CreateShareRequest) (*co
 	if err != nil {
 		return nil, err
 	}
-	baseCtx := s.app.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	return c.IndexAndPublishFolder(baseCtx, req)
+	return c.IndexAndPublishFolder(s.app.baseContext(), req)
 }
 
 // StartSharedFolderIndex launches folder BLAKE3 hashing in the background and returns the task descriptor immediately.
@@ -654,7 +642,7 @@ func (s *CommunityAPI) FetchShareManifestDetails(roomID, shareID string) (*commu
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(s.app.baseContext(), 90*time.Second)
 	defer cancel()
 	return c.FetchFullManifest(ctx, roomID, shareID)
 }
@@ -670,7 +658,7 @@ func (s *CommunityAPI) StartCommunityVideoStream(roomID, shareID, relPath string
 		return nil, errors.New("раздача не найдена")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.app.baseContext(), 30*time.Second)
 	defer cancel()
 
 	var downloadID string
@@ -990,11 +978,7 @@ func (s *CommunityAPI) SearchMediaForShare(category, query string) ([]community.
 		}
 		return out, nil
 	}
-	baseCtx := s.app.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	return community.SearchMediaForShare(baseCtx, cat, q)
+	return community.SearchMediaForShare(s.app.baseContext(), cat, q)
 }
 
 // SearchSteamForShare searches Steam Store games for linking a shared folder's metadata.

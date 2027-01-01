@@ -464,7 +464,7 @@ func TestStreamE2E_LargeSparseFile_2GiB_NoZeroFillHang(t *testing.T) {
 	}
 
 	const offset = int64(2560) << 20 // 2.5 GiB
-	const pieceLen = 2 << 20          // 2 MiB
+	const pieceLen = 2 << 20         // 2 MiB
 	payload := make([]byte, pieceLen)
 	_, _ = rand.Read(payload)
 

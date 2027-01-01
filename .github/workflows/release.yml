@@ -164,11 +164,15 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path build/bin/Ducke.exe -DestinationPath ${{ matrix.artifact_name }}
+          $hash = (Get-FileHash -Algorithm SHA256 -Path ${{ matrix.artifact_name }}).Hash.ToLower()
+          "$hash  ${{ matrix.artifact_name }}" | Out-File -Encoding ascii -NoNewline -FilePath SHA256SUMS-windows-amd64.txt
+          Add-Content -Path SHA256SUMS-windows-amd64.txt -Value ""
 
       - name: Package Linux Artifact
         if: runner.os == 'Linux'
         run: |
           tar -czvf ${{ matrix.artifact_name }} -C build/bin Ducke
+          sha256sum ${{ matrix.artifact_name }} > SHA256SUMS-linux-amd64.txt
 
       - name: Upload Linux tar.gz Release Asset
         if: runner.os == 'Linux'
@@ -251,12 +255,15 @@ jobs:
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool-x86_64.AppImage
           ./appimagetool-x86_64.AppImage AppDir Ducke-linux-amd64.AppImage
+          sha256sum Ducke-linux-amd64.AppImage >> SHA256SUMS-linux-amd64.txt
 
       - name: Upload Release Asset (Windows)
         if: runner.os == 'Windows'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.artifact_name }}
+          files: |
+            ${{ matrix.artifact_name }}
+            SHA256SUMS-windows-amd64.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -264,6 +271,8 @@ jobs:
         if: runner.os == 'Linux'
         uses: softprops/action-gh-release@v2
         with:
-          files: Ducke-linux-amd64.AppImage
+          files: |
+            Ducke-linux-amd64.AppImage
+            SHA256SUMS-linux-amd64.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

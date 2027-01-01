@@ -2,6 +2,8 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,6 +40,7 @@ type GitHubAsset struct {
 	Size               int64  `json:"size"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	ContentType        string `json:"content_type"`
+	Digest             string `json:"digest,omitempty"`
 }
 
 // ProgressCallback is invoked as chunks of update file arrive
@@ -244,6 +247,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 
 	var info *UpdateInfo
 	if bestInstallable != nil && bestInstallableAsset != nil {
+		expectedSHA := u.resolveAssetSHA256(ctx, bestInstallable.Assets, bestInstallableAsset)
 		info = &UpdateInfo{
 			CurrentVersion: u.CurrentVersion,
 			LatestVersion:  bestInstallable.TagName,
@@ -256,6 +260,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (*UpdateInfo, error) {
 			DownloadURL:    bestInstallableAsset.BrowserDownloadURL,
 			AssetName:      bestInstallableAsset.Name,
 			AssetSize:      bestInstallableAsset.Size,
+			AssetSHA256:    expectedSHA,
 		}
 		u.mu.Lock()
 		u.status = UpdateStatus{
@@ -598,6 +603,7 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 	defer out.Close()
 
 	var downloaded int64
+	hasher := sha256.New()
 	buf := make([]byte, 64*1024) // 64KB chunk
 	startTime := time.Now()
 	lastReportTime := time.Now()
@@ -621,6 +627,7 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 				u.setError(wErr.Error())
 				return "", wErr
 			}
+			_, _ = hasher.Write(buf[:n])
 			downloaded += int64(n)
 
 			now := time.Now()
@@ -677,6 +684,16 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 		return "", err
 	}
 
+	if expected := parseSHA256Hex(info.AssetSHA256); expected != "" {
+		actual := hex.EncodeToString(hasher.Sum(nil))
+		if !strings.EqualFold(actual, expected) {
+			_ = os.Remove(tempPath)
+			err := fmt.Errorf("ошибка проверки SHA-256 обновления: ожидалось %s, получено %s", expected, actual)
+			u.setError(err.Error())
+			return "", err
+		}
+	}
+
 	// Atomically move .tmp to destPath
 	_ = os.Remove(destPath)
 	if err := os.Rename(tempPath, destPath); err != nil {
@@ -708,6 +725,116 @@ func (u *Updater) DownloadUpdate(ctx context.Context, onProgress ProgressCallbac
 	}
 
 	return destPath, nil
+}
+
+func parseSHA256Hex(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "sha256:")
+	if len(s) != 64 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	return s
+}
+
+func parseChecksumFile(content, targetAssetName string) string {
+	targetLower := strings.ToLower(strings.TrimSpace(targetAssetName))
+	if targetLower == "" {
+		return ""
+	}
+	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		hash := parseSHA256Hex(fields[0])
+		if hash == "" {
+			continue
+		}
+		name := strings.TrimPrefix(strings.TrimSpace(fields[len(fields)-1]), "*")
+		name = filepath.Base(name)
+		if strings.EqualFold(name, targetLower) {
+			return hash
+		}
+	}
+	return ""
+}
+
+func findChecksumAssets(assets []GitHubAsset, targetAssetName string) []*GitHubAsset {
+	var exact, generic []*GitHubAsset
+	targetLower := strings.ToLower(targetAssetName)
+	for i := range assets {
+		a := &assets[i]
+		if a.BrowserDownloadURL == "" {
+			continue
+		}
+		lower := strings.ToLower(a.Name)
+		isChecksum := strings.Contains(lower, "sha256") || strings.Contains(lower, "checksum")
+		if !isChecksum {
+			continue
+		}
+		if lower == targetLower+".sha256" || strings.Contains(lower, strings.TrimSuffix(targetLower, filepath.Ext(targetLower))) {
+			exact = append(exact, a)
+		} else {
+			generic = append(generic, a)
+		}
+	}
+	return append(exact, generic...)
+}
+
+func (u *Updater) resolveAssetSHA256(ctx context.Context, assets []GitHubAsset, target *GitHubAsset) string {
+	if target == nil {
+		return ""
+	}
+	if h := parseSHA256Hex(target.Digest); h != "" {
+		return h
+	}
+	candidates := findChecksumAssets(assets, target.Name)
+	if len(candidates) == 0 {
+		return ""
+	}
+	client := u.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	for _, cand := range candidates {
+		fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, cand.BrowserDownloadURL, nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("User-Agent", fmt.Sprintf("Ducke-App/%s (%s; %s)", u.CurrentVersion, runtime.GOOS, runtime.GOARCH))
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			cancel()
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+		_ = resp.Body.Close()
+		cancel()
+		if err != nil {
+			continue
+		}
+		if h := parseChecksumFile(string(data), target.Name); h != "" {
+			return h
+		}
+	}
+	return ""
 }
 
 func (u *Updater) setError(msg string) {

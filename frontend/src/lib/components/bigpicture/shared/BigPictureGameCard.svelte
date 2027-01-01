@@ -51,7 +51,7 @@
   data-grid-index={gridIndex}
   type="button"
   use:measureAction
-  class="group relative aspect-[2/3] w-full rounded-[4px] overflow-hidden text-left cursor-pointer transition-transform duration-150 bg-[#11141c] border border-white/[0.06] focus:outline-none"
+  class="group relative aspect-[2/3] w-full rounded-none overflow-hidden text-left cursor-pointer transition-transform duration-150 bg-[#11141c] border border-white/[0.06] focus:outline-none"
   onfocus={() => onFocus(game)}
   onmouseenter={() => onFocus(game)}
   onclick={() => {
@@ -90,11 +90,11 @@
   {/if}
 
   {#if isDownloading}
-    <div class="absolute top-2 right-2 w-6 h-6 rounded-[4px] bg-[#07080a]/90 text-accent flex items-center justify-center z-20" title="Загрузка">
+    <div class="absolute top-0 right-0 w-6 h-6 rounded-none bg-[#07080a]/90 text-accent flex items-center justify-center z-20" title="Загрузка">
       <DownloadSimple size={13} weight="bold" />
     </div>
   {:else if showFavoriteStatus && game?.favoriteStatus}
-    <div class="absolute top-2 left-2 px-1.5 py-0.5 rounded-[4px] bg-[#07080a]/90 text-[10px] font-medium text-[#e2e8f0] z-20">
+    <div class="absolute top-0 left-0 px-1.5 py-0.5 rounded-none bg-[#07080a]/90 text-[10px] font-medium text-[#e2e8f0] z-20">
       {getFavoriteStatusLabel(game.favoriteStatus)}
     </div>
   {/if}

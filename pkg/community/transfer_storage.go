@@ -395,7 +395,6 @@ func writeLogicalPieceWithCacheSelected(rootDir string, m *SharedFolderManifest,
 	return nil
 }
 
-
 func pieceLength(m *SharedFolderManifest, idx int) int64 {
 	start := int64(idx) * m.PieceSize
 	end := start + m.PieceSize

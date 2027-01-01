@@ -11,7 +11,7 @@ import (
 	"gamevault/pkg/title"
 )
 
-const latestSchemaVersion = 1
+const latestSchemaVersion = 2
 
 type schemaMigration struct {
 	version int
@@ -24,6 +24,11 @@ var schemaMigrations = []schemaMigration{
 		version: 1,
 		name:    "baseline_schema_and_legacy_upgrade",
 		fn:      migrateBaselineV1,
+	},
+	{
+		version: 2,
+		name:    "community_attachment_indexes_and_games_fts",
+		fn:      migrateV2,
 	},
 }
 
@@ -44,12 +49,12 @@ func tableHasColumn(tx *sql.Tx, table, column string) (bool, error) {
 
 	for rows.Next() {
 		var (
-			cid      int
-			name     string
-			ctype    string
-			notNull  int
-			dflt     sql.NullString
-			pk       int
+			cid     int
+			name    string
+			ctype   string
+			notNull int
+			dflt    sql.NullString
+			pk      int
 		)
 		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
 			return false, err
@@ -479,6 +484,135 @@ func migrateBaselineV1(tx *sql.Tx) error {
 		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+func backfillAttachmentIndexColumn(tx *sql.Tx, table string) error {
+	rows, err := tx.Query(fmt.Sprintf(`
+		SELECT msg_id, kind, attachment_json
+		FROM %s
+		WHERE attachment_json != '' AND file_id = '' AND media_hash = ''
+	`, table))
+	if err != nil {
+		return err
+	}
+
+	type attBackfill struct {
+		msgID     string
+		fileID    string
+		mediaHash string
+	}
+	var updates []attBackfill
+	for rows.Next() {
+		var msgID, kind, attJSON string
+		if err := rows.Scan(&msgID, &kind, &attJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		fileID, mediaHash := extractAttachmentIndexFields(kind, attJSON)
+		if fileID != "" || mediaHash != "" {
+			updates = append(updates, attBackfill{
+				msgID:     msgID,
+				fileID:    fileID,
+				mediaHash: mediaHash,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if len(updates) == 0 {
+		return nil
+	}
+
+	stmt, err := tx.Prepare(fmt.Sprintf(`UPDATE %s SET file_id = ?, media_hash = ? WHERE msg_id = ?`, table))
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, u := range updates {
+		if _, err := stmt.Exec(u.fileID, u.mediaHash, u.msgID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateV2(tx *sql.Tx) error {
+	cols := []struct {
+		table string
+		name  string
+		def   string
+	}{
+		{"community_messages", "file_id", "TEXT NOT NULL DEFAULT ''"},
+		{"community_messages", "media_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"community_dms", "file_id", "TEXT NOT NULL DEFAULT ''"},
+		{"community_dms", "media_hash", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		if err := ensureColumn(tx, c.table, c.name, c.def); err != nil {
+			return err
+		}
+	}
+
+	if err := backfillAttachmentIndexColumn(tx, "community_messages"); err != nil {
+		return fmt.Errorf("backfill community_messages: %w", err)
+	}
+	if err := backfillAttachmentIndexColumn(tx, "community_dms"); err != nil {
+		return fmt.Errorf("backfill community_dms: %w", err)
+	}
+
+	indexes := `
+	CREATE INDEX IF NOT EXISTS idx_comm_msg_file_id ON community_messages(file_id) WHERE file_id != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_msg_media_hash ON community_messages(media_hash) WHERE media_hash != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_dm_file_id ON community_dms(file_id) WHERE file_id != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_dm_media_hash ON community_dms(media_hash) WHERE media_hash != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_peers_avatar_hash ON community_peers(avatar_hash) WHERE avatar_hash != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_shares_cover_hash ON community_shares(custom_cover_hash) WHERE custom_cover_hash != '';
+	CREATE INDEX IF NOT EXISTS idx_comm_msg_room_kind_ts ON community_messages(room_id, kind, timestamp DESC, lamport_clock DESC);
+	CREATE INDEX IF NOT EXISTS idx_comm_dm_peer_kind_ts ON community_dms(peer_id, kind, timestamp DESC);
+	`
+	if _, err := tx.Exec(indexes); err != nil {
+		return fmt.Errorf("create v2 indexes: %w", err)
+	}
+
+	ftsSQL := `
+	CREATE VIRTUAL TABLE IF NOT EXISTS games_fts USING fts5(
+		clean_title,
+		raw_name,
+		search_title,
+		content='games',
+		content_rowid='id',
+		tokenize='unicode61 remove_diacritics 2'
+	);
+
+	CREATE TRIGGER IF NOT EXISTS trg_games_fts_ai AFTER INSERT ON games BEGIN
+		INSERT INTO games_fts(rowid, clean_title, raw_name, search_title)
+		VALUES (new.id, new.clean_title, new.raw_name, new.search_title);
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_games_fts_ad AFTER DELETE ON games BEGIN
+		INSERT INTO games_fts(games_fts, rowid, clean_title, raw_name, search_title)
+		VALUES ('delete', old.id, old.clean_title, old.raw_name, old.search_title);
+	END;
+
+	CREATE TRIGGER IF NOT EXISTS trg_games_fts_au AFTER UPDATE OF clean_title, raw_name, search_title ON games BEGIN
+		INSERT INTO games_fts(games_fts, rowid, clean_title, raw_name, search_title)
+		VALUES ('delete', old.id, old.clean_title, old.raw_name, old.search_title);
+		INSERT INTO games_fts(rowid, clean_title, raw_name, search_title)
+		VALUES (new.id, new.clean_title, new.raw_name, new.search_title);
+	END;
+
+	INSERT INTO games_fts(games_fts) VALUES('rebuild');
+	`
+	if _, err := tx.Exec(ftsSQL); err != nil {
+		return fmt.Errorf("create games_fts: %w", err)
 	}
 
 	return nil

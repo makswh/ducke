@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pion/webrtc/v4"
 	"gamevault/pkg/geoip"
+	"github.com/pion/webrtc/v4"
 )
 
 func TestMeshGeoIP_CandidateAndSDPFiltering(t *testing.T) {

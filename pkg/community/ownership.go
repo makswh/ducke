@@ -1,12 +1,12 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gamevault/pkg/appevents"
 	"slices"
 	"sort"
 	"strings"

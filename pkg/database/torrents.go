@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -56,7 +57,7 @@ func (d *Database) GetTorrentGamesBySources(sourceIDs []string) ([]GameEntity, e
 	}
 
 	query := fmt.Sprintf(`
-		SELECT ` + gameSelectFieldsLite + `
+		SELECT `+gameSelectFieldsLite+`
 		FROM games g
 		LEFT JOIN steam_metadata s ON g.steam_appid = s.appid AND g.steam_appid != 0
 		LEFT JOIN favorites f ON g.id = f.game_id
@@ -376,15 +377,7 @@ func (d *Database) UpsertTorrentGamesBatch(
 		}
 		txChunk := normalized[i:end]
 
-		if err := func() error {
-			d.writeMu.Lock()
-			defer d.writeMu.Unlock()
-
-			tx, err := d.db.Begin()
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
+		if err := d.withWriteTx(func(tx *sql.Tx) error {
 
 			// Atomic pre-SELECT inside writeMu to eliminate TOCTOU owner conflicts and skip unchanged rows
 			existingMap := make(map[string]existingTorrentRow, len(txChunk))
@@ -582,8 +575,8 @@ func (d *Database) UpsertTorrentGamesBatch(
 				rRows.Close()
 			}
 
-			return tx.Commit()
-		}(); err != nil {
+			return nil
+		}); err != nil {
 			return stats, err
 		}
 
@@ -598,87 +591,83 @@ func (d *Database) UpsertTorrentGamesBatch(
 // FinalizeSourceSync updates parent_path if the source name changed and optionally prunes stale games
 // belonging to sourceID that were not seen in the completed sync (always protecting favorites and active downloads).
 func (d *Database) FinalizeSourceSync(sourceID, finalSourceName string, seenIDs map[int64]struct{}, pruneStale bool) (removed int, nameUpdated bool, err error) {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	if strings.TrimSpace(finalSourceName) != "" {
-		res, execErr := d.db.Exec(`UPDATE games SET parent_path = ? WHERE torrent_source = ? AND parent_path != ?`, finalSourceName, sourceID, finalSourceName)
-		if execErr != nil {
-			return 0, false, execErr
-		}
-		if affected, _ := res.RowsAffected(); affected > 0 {
-			nameUpdated = true
-		}
-	}
-
-	if !pruneStale || len(seenIDs) == 0 {
-		return 0, nameUpdated, nil
-	}
-
-	rows, err := d.db.Query(`SELECT id FROM games WHERE torrent_source = ?`, sourceID)
-	if err != nil {
-		return 0, nameUpdated, err
-	}
-	var staleIDs []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err == nil {
-			if _, ok := seenIDs[id]; !ok {
-				staleIDs = append(staleIDs, id)
+	err = d.withWriteLock(func() error {
+		if strings.TrimSpace(finalSourceName) != "" {
+			res, execErr := d.db.Exec(`UPDATE games SET parent_path = ? WHERE torrent_source = ? AND parent_path != ?`, finalSourceName, sourceID, finalSourceName)
+			if execErr != nil {
+				return execErr
+			}
+			if affected, _ := res.RowsAffected(); affected > 0 {
+				nameUpdated = true
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
+
+		if !pruneStale || len(seenIDs) == 0 {
+			return nil
+		}
+
+		rows, qErr := d.db.Query(`SELECT id FROM games WHERE torrent_source = ?`, sourceID)
+		if qErr != nil {
+			return qErr
+		}
+		var staleIDs []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err == nil {
+				if _, ok := seenIDs[id]; !ok {
+					staleIDs = append(staleIDs, id)
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
 		rows.Close()
-		return 0, nameUpdated, err
-	}
-	rows.Close()
 
-	if len(staleIDs) == 0 {
-		return 0, nameUpdated, nil
-	}
-
-	tx, err := d.db.Begin()
-	if err != nil {
-		return 0, nameUpdated, err
-	}
-	defer tx.Rollback()
-
-	const deleteChunk = 400
-	for i := 0; i < len(staleIDs); i += deleteChunk {
-		end := i + deleteChunk
-		if end > len(staleIDs) {
-			end = len(staleIDs)
+		if len(staleIDs) == 0 {
+			return nil
 		}
-		sub := staleIDs[i:end]
-		placeholders := make([]string, len(sub))
-		args := make([]interface{}, 0, len(sub)+1)
-		args = append(args, sourceID)
-		for k, id := range sub {
-			placeholders[k] = "?"
-			args = append(args, id)
-		}
-		query := fmt.Sprintf(`
-			DELETE FROM games
-			WHERE torrent_source = ?
-			  AND id IN (%s)
-			  AND id NOT IN (SELECT game_id FROM favorites)
-			  AND id NOT IN (SELECT game_id FROM downloads WHERE status IN ('queued','downloading','paused'))
-		`, strings.Join(placeholders, ","))
-		res, err := tx.Exec(query, args...)
-		if err != nil {
-			return removed, nameUpdated, err
-		}
-		if aff, _ := res.RowsAffected(); aff > 0 {
-			removed += int(aff)
-		}
-	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, nameUpdated, err
-	}
+		tx, bErr := d.db.Begin()
+		if bErr != nil {
+			return bErr
+		}
+		defer tx.Rollback()
 
-	return removed, nameUpdated, nil
+		const deleteChunk = 400
+		for i := 0; i < len(staleIDs); i += deleteChunk {
+			end := i + deleteChunk
+			if end > len(staleIDs) {
+				end = len(staleIDs)
+			}
+			sub := staleIDs[i:end]
+			placeholders := make([]string, len(sub))
+			args := make([]interface{}, 0, len(sub)+1)
+			args = append(args, sourceID)
+			for k, id := range sub {
+				placeholders[k] = "?"
+				args = append(args, id)
+			}
+			query := fmt.Sprintf(`
+				DELETE FROM games
+				WHERE torrent_source = ?
+				  AND id IN (%s)
+				  AND id NOT IN (SELECT game_id FROM favorites)
+				  AND id NOT IN (SELECT game_id FROM downloads WHERE status IN ('queued','downloading','paused'))
+			`, strings.Join(placeholders, ","))
+			res, eErr := tx.Exec(query, args...)
+			if eErr != nil {
+				return eErr
+			}
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				removed += int(aff)
+			}
+		}
+
+		return tx.Commit()
+	})
+	return removed, nameUpdated, err
 }
 
 // UpsertTorrentGames adds or updates games imported from a Hydra torrent source
@@ -699,34 +688,32 @@ func (d *Database) UpsertTorrentGames(sourceID, sourceName string, items []Hydra
 
 // DeleteTorrentGamesBySource prunes games belonging to a specific torrent source
 func (d *Database) DeleteTorrentGamesBySource(sourceID string, sourceName ...string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
+	return d.withWriteLock(func() error {
+		var err error
+		if len(sourceName) > 0 && strings.TrimSpace(sourceName[0]) != "" {
+			name := strings.TrimSpace(sourceName[0])
+			_, err = d.db.Exec(`
+				DELETE FROM games 
+				WHERE torrent_source = ? 
+				   OR (parent_path = ? AND (source_type IN ('torrent', 'ddl') OR (torrent_source != '' AND torrent_source IS NOT NULL)))
+			`, sourceID, name)
+		} else {
+			_, err = d.db.Exec(`
+				DELETE FROM games 
+				WHERE torrent_source = ? 
+				   OR ((source_type IN ('torrent', 'ddl') OR (torrent_source != '' AND torrent_source IS NOT NULL)) AND parent_path = ?)
+			`, sourceID, sourceID)
+		}
 
-	var err error
-	if len(sourceName) > 0 && strings.TrimSpace(sourceName[0]) != "" {
-		name := strings.TrimSpace(sourceName[0])
-		_, err = d.db.Exec(`
-			DELETE FROM games 
-			WHERE torrent_source = ? 
-			   OR (parent_path = ? AND (source_type IN ('torrent', 'ddl') OR (torrent_source != '' AND torrent_source IS NOT NULL)))
-		`, sourceID, name)
-	} else {
-		_, err = d.db.Exec(`
-			DELETE FROM games 
-			WHERE torrent_source = ? 
-			   OR ((source_type IN ('torrent', 'ddl') OR (torrent_source != '' AND torrent_source IS NOT NULL)) AND parent_path = ?)
-		`, sourceID, sourceID)
-	}
-
-	_, _ = d.db.Exec(`DELETE FROM favorites WHERE game_id NOT IN (SELECT id FROM games)`)
-	d.InvalidateLibraryMatcher()
-	return err
+		_, _ = d.db.Exec(`DELETE FROM favorites WHERE game_id NOT IN (SELECT id FROM games)`)
+		d.InvalidateLibraryMatcher()
+		return err
+	})
 }
 
 // PruneOrphanTorrentGames prunes all games belonging to torrent sources that are no longer configured
 func (d *Database) PruneOrphanTorrentGames(validSourceIDs []string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
+	return d.withWriteLock(func() error {
 
 	var err error
 	if len(validSourceIDs) == 0 {
@@ -753,4 +740,5 @@ func (d *Database) PruneOrphanTorrentGames(validSourceIDs []string) error {
 	_, _ = d.db.Exec(`DELETE FROM favorites WHERE game_id NOT IN (SELECT id FROM games)`)
 	d.InvalidateLibraryMatcher()
 	return err
+	})
 }

@@ -1,11 +1,11 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"gamevault/pkg/appevents"
 	"os"
 	"sort"
 	"strconv"
@@ -16,16 +16,16 @@ import (
 )
 
 type uploadTracker struct {
-	roomID         string
-	shareID        string
-	manifestHash   string
-	title          string
-	peerID         string
-	totalBytes     int64
-	totalPieces    int
-	completedBytes int64
-	inFlightBytes  map[uint32]int64
-	seenPieces     map[uint32]struct{}
+	roomID              string
+	shareID             string
+	manifestHash        string
+	title               string
+	peerID              string
+	totalBytes          int64
+	totalPieces         int
+	completedBytes      int64
+	inFlightBytes       map[uint32]int64
+	seenPieces          map[uint32]struct{}
 	windowStart         time.Time
 	windowBytes         int64
 	speedBps            int64
@@ -512,7 +512,6 @@ func (te *TransferEngine) runUploadPrepStage(pipe *peerUploadPipe) {
 		}
 	}
 }
-
 
 func (te *TransferEngine) resolveScopedSeedEntry(toPeerID string, req pieceServeReq, entry *localSeedEntry) (*localSeedEntry, bool) {
 	rec, _ := te.svc.db.GetCommunityShare(req.scope.shareID())

@@ -133,11 +133,11 @@ type metadataSyncState struct {
 	uploadLimiter   atomic.Pointer[downloader.RateLimiter]
 	onUpdated       func(appIDs []int)
 
-	mu            sync.Mutex
-	activeReqs    map[string]*metaSyncRequest
-	chunkAsm      map[string]*metaChunkAssembly
-	imgWaiters    map[string]*steamImgWaiter
-	imgAsm        map[string]*steamImgAssembly
+	mu         sync.Mutex
+	activeReqs map[string]*metaSyncRequest
+	chunkAsm   map[string]*metaChunkAssembly
+	imgWaiters map[string]*steamImgWaiter
+	imgAsm     map[string]*steamImgAssembly
 
 	metaReceived     atomic.Int64
 	mappingsReceived atomic.Int64

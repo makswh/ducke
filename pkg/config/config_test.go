@@ -294,3 +294,57 @@ func TestSaveSettings_ThemeAndAccentColor(t *testing.T) {
 		t.Fatalf("expected fallbacks dark/steam, got theme=%q accent=%q", got.Theme, got.AccentColor)
 	}
 }
+
+func TestSaveSettings_PreservesCommunityWhenOmittedAndAtomicNoTmp(t *testing.T) {
+	tempDir := t.TempDir()
+	cm, err := NewConfigManager(tempDir)
+	if err != nil {
+		t.Fatalf("NewConfigManager failed: %v", err)
+	}
+
+	s := cm.GetSettings()
+	s.Community.Nickname = "DuckeCaptain"
+	s.Community.ActiveSignalingURL = "wss://signal.example.org/ws"
+	s.Community.SignalingServers = []string{"wss://signal.example.org/ws"}
+	if err := cm.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings community failed: %v", err)
+	}
+
+	// Simulate caller that omits Community (like older/partial UI)
+	partial := cm.GetSettings()
+	partial.Community = CommunitySettings{}
+	partial.MaxConcurrentFiles = 6
+	if err := cm.SaveSettings(partial); err != nil {
+		t.Fatalf("SaveSettings partial failed: %v", err)
+	}
+
+	got := cm.GetSettings()
+	if got.MaxConcurrentFiles != 6 {
+		t.Fatalf("expected MaxConcurrentFiles=6, got %d", got.MaxConcurrentFiles)
+	}
+	if got.Community.Nickname != "DuckeCaptain" || got.Community.ActiveSignalingURL != "wss://signal.example.org/ws" {
+		t.Fatalf("expected omitted Community to be preserved, got %+v", got.Community)
+	}
+
+	// Explicit Configured=true update must take effect
+	updated := got
+	updated.Community.Nickname = "NewCaptain"
+	updated.Community.Configured = true
+	if err := cm.SaveSettings(updated); err != nil {
+		t.Fatalf("SaveSettings explicit community failed: %v", err)
+	}
+	if got2 := cm.GetSettings(); got2.Community.Nickname != "NewCaptain" {
+		t.Fatalf("expected explicit update to set Nickname=NewCaptain, got %q", got2.Community.Nickname)
+	}
+
+	// Ensure atomic save leaves no config-*.tmp files
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "config-") && strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("leftover temp config file found: %s", e.Name())
+		}
+	}
+}

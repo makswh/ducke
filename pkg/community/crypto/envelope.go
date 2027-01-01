@@ -15,11 +15,11 @@ import (
 	"strings"
 
 	"gamevault/pkg/signalproto"
+	"github.com/zeebo/blake3"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
 	"golang.org/x/crypto/hkdf"
-	"github.com/zeebo/blake3"
 )
 
 const InvitePrefix = "ducke://room/"
@@ -28,9 +28,9 @@ const InvitePrefix = "ducke://room/"
 type InvitePayload struct {
 	Version   int    `json:"v"`
 	RoomID    string `json:"roomId"`
-	RoomKey   string `json:"roomKey"`   // base64 32-byte key
+	RoomKey   string `json:"roomKey"` // base64 32-byte key
 	KeyEpoch  uint32 `json:"keyEpoch"`
-	OwnerPub  string `json:"ownerPub"`  // base64 Ed25519 pubkey
+	OwnerPub  string `json:"ownerPub"` // base64 Ed25519 pubkey
 	SignalURL string `json:"signalUrl"`
 	Title     string `json:"title,omitempty"`
 }
@@ -104,13 +104,13 @@ type RoomManifest struct {
 	RoomID       string   `json:"roomId"`
 	Version      uint64   `json:"version"`
 	KeyEpoch     uint32   `json:"keyEpoch"`
-	OwnerPubKey  string   `json:"ownerPubKey"`  // base64 Ed25519 pubkey
+	OwnerPubKey  string   `json:"ownerPubKey"` // base64 Ed25519 pubkey
 	Title        string   `json:"title"`
 	Description  string   `json:"description"`
 	Tags         []string `json:"tags"`
 	IsPublic     bool     `json:"isPublic"`
-	Moderators   []string `json:"moderators"`   // PeerIDs
-	BannedPeers  []string `json:"bannedPeers"`  // PeerIDs
+	Moderators   []string `json:"moderators"`  // PeerIDs
+	BannedPeers  []string `json:"bannedPeers"` // PeerIDs
 	UpdatedAt    int64    `json:"updatedAt"`
 	SignerPeerID string   `json:"signerPeerId"` // PeerID of owner or moderator who signed this version
 	Signature    string   `json:"signature"`    // base64 Ed25519 signature

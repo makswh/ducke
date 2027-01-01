@@ -72,6 +72,22 @@ func (u *Updater) ApplyUpdateAndRestart() error {
 	batchPath := filepath.Join(scriptDir, "ducke_updater.bat")
 	pid := os.Getpid()
 
+	for _, p := range []struct {
+		name string
+		val  string
+	}{
+		{"tempExtractedExe", tempExtractedExe},
+		{"currentExe", currentExe},
+		{"oldExe", oldExe},
+		{"downloadedFile", downloadedFile},
+		{"installDir", installDir},
+		{"batchPath", batchPath},
+	} {
+		if err := validateWindowsBatchPath(p.val); err != nil {
+			return fmt.Errorf("недопустимый путь %s для скрипта обновления: %w", p.name, err)
+		}
+	}
+
 	batchContent := buildWindowsUpdaterBatch(pid, tempExtractedExe, currentExe, oldExe, downloadedFile, installDir)
 
 	if err := os.WriteFile(batchPath, []byte(batchContent), 0755); err != nil {
@@ -113,7 +129,31 @@ func (u *Updater) ApplyUpdateAndRestart() error {
 	return nil
 }
 
+func validateWindowsBatchPath(p string) error {
+	if p == "" {
+		return fmt.Errorf("пустой путь")
+	}
+	if strings.ContainsAny(p, "\r\n\x00\"") {
+		return fmt.Errorf("путь содержит недопустимые символы")
+	}
+	return nil
+}
+
+// escapeBatchQuoted escapes a path intended to be placed inside double quotes
+// in a Windows cmd.exe batch script with `enabledelayedexpansion` active.
+func escapeBatchQuoted(s string) string {
+	s = strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, "").Replace(s)
+	s = strings.ReplaceAll(s, "%", "%%")
+	s = strings.ReplaceAll(s, "!", "^!")
+	return s
+}
+
 func buildWindowsUpdaterBatch(pid int, tempExtractedExe, currentExe, oldExe, downloadedFile, installDir string) string {
+	tempEsc := escapeBatchQuoted(tempExtractedExe)
+	curEsc := escapeBatchQuoted(currentExe)
+	oldEsc := escapeBatchQuoted(oldExe)
+	dlEsc := escapeBatchQuoted(downloadedFile)
+	dirEsc := escapeBatchQuoted(installDir)
 	return fmt.Sprintf(`@echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
@@ -154,13 +194,13 @@ start "" /D "%s" "%s"
 (goto) 2>nul & del /F /Q "%%~f0"
 `,
 		pid, pid,
-		tempExtractedExe,
-		tempExtractedExe, currentExe,
-		tempExtractedExe, currentExe, tempExtractedExe,
-		tempExtractedExe,
-		oldExe, oldExe,
-		downloadedFile, downloadedFile,
-		installDir, currentExe,
+		tempEsc,
+		tempEsc, curEsc,
+		tempEsc, curEsc, tempEsc,
+		tempEsc,
+		oldEsc, oldEsc,
+		dlEsc, dlEsc,
+		dirEsc, curEsc,
 	)
 }
 

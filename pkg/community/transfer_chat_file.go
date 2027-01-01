@@ -1,13 +1,13 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gamevault/pkg/appevents"
 	"io"
 	"os"
 	"path/filepath"

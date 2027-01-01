@@ -84,15 +84,15 @@ type pieceAssembler struct {
 }
 
 type activeSwarmJob struct {
-	source       chan *downloader.ChangeSource
-	room, share  string
-	manifestHash string
-	roomKey      []byte
-	localDir     string
-	manifest     *SharedFolderManifest
-	offsets      []int64
-	pieceCh      chan pieceDelivery
-	priorityCh   chan []int
+	source        chan *downloader.ChangeSource
+	room, share   string
+	manifestHash  string
+	roomKey       []byte
+	localDir      string
+	manifest      *SharedFolderManifest
+	offsets       []int64
+	pieceCh       chan pieceDelivery
+	priorityCh    chan []int
 	asmMu         sync.Mutex
 	activeReqs    map[uint32]uint32
 	pieceAsm      map[pieceAsmKey]*pieceAssembler

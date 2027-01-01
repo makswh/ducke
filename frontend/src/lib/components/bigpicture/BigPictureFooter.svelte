@@ -40,7 +40,7 @@
         onclick={onOpenMenu}
         class="flex items-center gap-2 text-white/85 hover:text-white cursor-pointer transition-colors"
       >
-        <span class="h-5 min-w-5 px-2 rounded-[4px] bg-white/[0.12] border border-white/10 text-[10px] font-mono font-semibold text-white flex items-center justify-center uppercase">
+        <span class="h-5 min-w-5 px-2 rounded-none bg-white/[0.12] border border-white/10 text-[10px] font-mono font-semibold text-white flex items-center justify-center uppercase">
           {getGlyphLabel('menu', inputKind)}
         </span>
         <span class="text-[#cbd5e1] hidden sm:inline">Меню</span>
@@ -57,7 +57,7 @@
           <span
             class="h-5 flex items-center justify-center text-[10px] font-mono font-semibold whitespace-nowrap {face && inputKind !== 'keyboard'
               ? 'w-5 rounded-full'
-              : 'min-w-5 px-1.5 rounded-[4px]'} {hint.primary
+              : 'min-w-5 px-1.5 rounded-none'} {hint.primary
               ? 'bg-white text-[#07080a]'
               : 'bg-white/[0.10] border border-white/10 text-white'}"
           >
@@ -76,7 +76,7 @@
         class="flex items-center gap-2 text-white/85 hover:text-white cursor-pointer shrink-0 transition-colors"
       >
         <span class="text-[#cbd5e1] hidden md:inline">Быстрый доступ</span>
-        <span class="h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.12] border border-white/10 text-[10px] font-mono font-semibold text-white flex items-center justify-center">
+        <span class="h-5 min-w-5 px-1.5 rounded-none bg-white/[0.12] border border-white/10 text-[10px] font-mono font-semibold text-white flex items-center justify-center">
           {getGlyphLabel('qam', inputKind)}
         </span>
       </button>

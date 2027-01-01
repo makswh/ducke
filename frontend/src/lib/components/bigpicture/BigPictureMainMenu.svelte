@@ -69,9 +69,9 @@
   >
     <aside
       data-nav-orientation="vertical"
-      class="bp-drawer-left w-[272px] max-w-[85vw] h-full bg-[#0d1117] border-r border-white/[0.08] flex flex-col pt-10 pb-6"
+      class="bp-drawer-left w-[272px] max-w-[85vw] h-full bg-[#0d1117] border-r border-white/[0.08] flex flex-col pb-6"
     >
-      <div class="px-5 pb-5 mb-2 flex items-center gap-2.5 border-b border-white/[0.06]">
+      <div class="h-14 px-5 mb-2 flex items-center gap-2.5 border-b border-white/[0.06]">
         <img src="/appicon.png" alt="Ducke" class="w-5 h-5 object-contain" />
         <span class="text-xs font-semibold tracking-widest text-white uppercase">Ducke</span>
       </div>
@@ -86,9 +86,9 @@
             data-nav-default={isActive ? '' : undefined}
             type="button"
             onclick={() => pickTab(item.id)}
-            class="w-full h-12 px-5 flex items-center justify-between text-left text-sm font-medium transition-colors cursor-pointer border-l-[3px] {isActive
-              ? 'border-accent bg-white/[0.06] text-white'
-              : 'border-transparent text-[#cbd5e1] hover:bg-white/[0.05] hover:text-white'}"
+            class="w-full h-12 px-5 flex items-center justify-between text-left text-sm transition-colors cursor-pointer {isActive
+              ? 'bg-white/[0.09] text-white font-semibold'
+              : 'font-medium text-[#cbd5e1] hover:bg-white/[0.05] hover:text-white'}"
           >
             <span class="flex items-center gap-3.5">
               <Icon size={18} class={isActive ? 'text-accent' : 'text-[#94a3b8]'} />

@@ -94,7 +94,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
+        class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={onClearLogs}
       >
         <X class="w-4 h-4 text-rose-400" />
@@ -105,7 +105,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
+        class="px-4 h-9 rounded-none bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold cursor-pointer transition-colors flex items-center gap-2"
         onclick={onExportLogs}
       >
         <Download class="w-4 h-4" />
@@ -115,7 +115,7 @@
   </div>
 
   {#if exportMessage}
-    <div class="p-3 rounded-[4px] bg-accent/10 border border-accent/25 text-xs text-white flex items-center justify-between">
+    <div class="p-3 rounded-none bg-accent/10 border border-accent/25 text-xs text-white flex items-center justify-between">
       <span>{exportMessage}</span>
       <button type="button" onclick={() => (exportMessage = null)} class="text-[#94a3b8] hover:text-white p-1 cursor-pointer">
         <X class="w-4 h-4" />
@@ -130,7 +130,7 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="px-3 h-8 rounded-[4px] text-xs font-semibold uppercase transition-colors cursor-pointer {selectedLogLevel === lvl ? 'bg-white/[0.14] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
+          class="px-3 h-8 rounded-none text-xs font-semibold uppercase transition-colors cursor-pointer {selectedLogLevel === lvl ? 'bg-white/[0.14] text-white' : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.06]'}"
           onclick={() => {
             sound.playFocus();
             selectedLogLevel = lvl;
@@ -148,7 +148,7 @@
           type="text"
           bind:value={logSearchQuery}
           placeholder="Фильтр..."
-          class="w-full bg-[#11141c] border border-white/10 px-3 h-8 text-xs font-mono text-white rounded-[4px] placeholder:text-[#8e95a2] focus:outline-none focus:border-accent"
+          class="w-full bg-[#11141c] border border-white/10 px-3 h-8 text-xs font-mono text-white rounded-none placeholder:text-[#8e95a2] focus:outline-none focus:border-accent"
         />
         {#if logSearchQuery}
           <button
@@ -165,7 +165,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-3 h-8 rounded-[4px] text-xs font-medium transition-colors cursor-pointer {autoScrollLogs ? 'bg-white/[0.12] text-white' : 'bg-white/[0.05] text-[#8e95a2]'}"
+        class="px-3 h-8 rounded-none text-xs font-medium transition-colors cursor-pointer {autoScrollLogs ? 'bg-white/[0.12] text-white' : 'bg-white/[0.05] text-[#8e95a2]'}"
         onclick={() => {
           sound.playSelect();
           autoScrollLogs = !autoScrollLogs;
@@ -181,7 +181,7 @@
     onscroll={() => {
       if (logContainerEl) logScrollTop = logContainerEl.scrollTop;
     }}
-    class="flex-1 min-h-[360px] max-h-[calc(100vh-340px)] overflow-y-auto bg-[#07080a] border border-white/[0.08] rounded-[4px] p-3 font-mono text-xs select-text"
+    class="flex-1 min-h-[360px] max-h-[calc(100vh-340px)] overflow-y-auto bg-[#07080a] border border-white/[0.08] rounded-none p-3 font-mono text-xs select-text"
   >
     {#if displayedLogs.length === 0}
       <div class="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-[#8e95a2]">
@@ -197,7 +197,7 @@
               class="h-[28px] overflow-hidden flex items-center gap-2.5 px-1.5 hover:bg-white/[0.04] transition-colors whitespace-nowrap"
             >
               <span class="text-[#64748b] text-[11px] flex-shrink-0 select-none tabular-nums">{entry.timestamp}</span>
-              <span class="px-1.5 py-0.5 rounded-[3px] text-[10px] font-semibold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300' : 'bg-white/[0.06] text-[#cbd5e1]'}">
+              <span class="px-1.5 py-0.5 rounded-none text-[10px] font-semibold flex-shrink-0 select-none {entry.level === 'ERROR' ? 'bg-rose-500/15 text-rose-300' : entry.level === 'WARN' ? 'bg-amber-500/15 text-amber-300' : 'bg-white/[0.06] text-[#cbd5e1]'}">
                 {entry.level}
               </span>
               <span class="text-[#94a3b8] text-[11px] flex-shrink-0 select-none">[{entry.source}]</span>

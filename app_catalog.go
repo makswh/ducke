@@ -94,8 +94,8 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 	a.emitEvent(appevents.CatalogStatus, map[string]string{"status": "connecting", "message": "Подключение к серверу..."})
 	client := remote.NewRemoteClient(activeServer.Protocol)
 	connErr := client.Connect(activeServer)
-	if connErr != nil {
-		// Attempt fallback protocol (FTP on 21 / SFTP on 2022)
+	if connErr != nil && !strings.EqualFold(activeServer.Protocol, "ftps") {
+		// Attempt fallback protocol (FTP on 21 / SFTP on 2022) — never silently downgrade FTPS to plaintext FTP.
 		altProto := "ftp"
 		altPort := 21
 		if strings.ToLower(activeServer.Protocol) == "ftp" {
@@ -165,9 +165,9 @@ func (a *App) GetCatalog(forceRefresh bool) ([]database.GameEntity, error) {
 	return finalGames, finalErr
 }
 
-func (a *App) ensureTorrentCacheLocked(forceRefresh bool) error {
+func (a *App) ensureTorrentCacheLocked(forceRefresh bool) (bool, error) {
 	if !forceRefresh && a.torrentCacheValid && a.torrentCache != nil {
-		return nil
+		return false, nil
 	}
 
 	var enabledIDs []string
@@ -184,26 +184,30 @@ func (a *App) ensureTorrentCacheLocked(forceRefresh bool) error {
 		a.torrentCache = []database.GameEntity{}
 		a.rebuildTorrentCacheIndexLocked()
 		a.torrentCacheValid = true
-		return nil
+		a.queryIndexVersion.Add(1)
+		return false, nil
 	}
 
+	didSync := false
 	games, err := a.db.GetTorrentGamesBySources(enabledIDs)
 	if err == nil && len(games) == 0 && len(enabledIDs) > 0 {
 		// Unlock temporarily while syncing over network/disk
 		a.torrentMu.Unlock()
 		_ = a.SyncTorrentSources()
 		a.torrentMu.Lock()
+		didSync = true
 		games, err = a.db.GetTorrentGamesBySources(enabledIDs)
 	}
 
 	if err != nil {
-		return err
+		return didSync, err
 	}
 
 	a.torrentCache = games
 	a.rebuildTorrentCacheIndexLocked()
 	a.torrentCacheValid = true
-	return nil
+	a.queryIndexVersion.Add(1)
+	return didSync, nil
 }
 
 func (a *App) GetTorrentCatalog(forceRefresh bool) ([]database.GameEntity, error) {
@@ -218,7 +222,7 @@ func (a *App) GetTorrentCatalog(forceRefresh bool) ([]database.GameEntity, error
 	a.torrentMu.Lock()
 	defer a.torrentMu.Unlock()
 
-	if err := a.ensureTorrentCacheLocked(forceRefresh); err != nil {
+	if _, err := a.ensureTorrentCacheLocked(forceRefresh); err != nil {
 		log.Printf("[Torrent] GetTorrentCatalog: failed with error: %v (took %v)", err, time.Since(start))
 		return nil, err
 	}
@@ -269,7 +273,7 @@ func (a *App) GetTorrentCatalogCount() int {
 	// 3. Fallback: if DB count was 0 or error, warm up cache directly
 	log.Printf("[Torrent] GetTorrentCatalogCount: cache not ready and DB empty, warming up...")
 	a.torrentMu.Lock()
-	_ = a.ensureTorrentCacheLocked(false)
+	_, _ = a.ensureTorrentCacheLocked(false)
 	count := len(a.torrentCache)
 	a.torrentMu.Unlock()
 	log.Printf("[Torrent] GetTorrentCatalogCount: returned %d after warm-up (took %v)", count, time.Since(start))
@@ -285,7 +289,7 @@ func (a *App) GetTorrentCatalogChunk(offset int, limit int) []database.GameEntit
 
 	if !ready {
 		a.torrentMu.Lock()
-		_ = a.ensureTorrentCacheLocked(false)
+		_, _ = a.ensureTorrentCacheLocked(false)
 		a.torrentMu.Unlock()
 	}
 
@@ -308,6 +312,26 @@ func (a *App) GetTorrentCatalogChunk(offset int, limit int) []database.GameEntit
 	return chunk
 }
 
+// GetFtpCatalogCount returns the number of FTP games without transferring the full catalog slice to WebView2.
+func (a *App) GetFtpCatalogCount() int {
+	a.catalogMu.Lock()
+	if a.catalogCacheValid && a.catalogCache != nil {
+		count := len(a.catalogCache)
+		a.catalogMu.Unlock()
+		return count
+	}
+	a.catalogMu.Unlock()
+
+	if a.db == nil {
+		return 0
+	}
+	count, err := a.db.GetFtpGamesCount()
+	if err != nil {
+		return 0
+	}
+	return count
+}
+
 func (a *App) invalidateTorrentCache() {
 	a.torrentMu.Lock()
 	a.torrentCache = nil
@@ -315,6 +339,7 @@ func (a *App) invalidateTorrentCache() {
 	a.torrentCacheByAppID = nil
 	a.torrentCacheValid = false
 	a.torrentMu.Unlock()
+	a.queryIndexVersion.Add(1)
 	if a.db != nil {
 		a.db.InvalidateLibraryMatcher()
 	}
@@ -325,6 +350,7 @@ func (a *App) invalidateCatalogCache() {
 	a.catalogCache = nil
 	a.catalogCacheValid = false
 	a.catalogMu.Unlock()
+	a.queryIndexVersion.Add(1)
 }
 
 func (a *App) rebuildTorrentCacheIndexLocked() {
@@ -394,16 +420,16 @@ func applyEnrichedFields(item, enriched *database.GameEntity) {
 		item.IconURL = enriched.IconURL
 	}
 	if len(enriched.Genres) > 0 {
-		item.Genres = enriched.Genres
+		item.Genres = append([]string(nil), enriched.Genres...)
 	}
 	if len(enriched.Tags) > 0 {
-		item.Tags = enriched.Tags
+		item.Tags = append([]string(nil), enriched.Tags...)
 	}
 	if len(enriched.Developers) > 0 {
-		item.Developers = enriched.Developers
+		item.Developers = append([]string(nil), enriched.Developers...)
 	}
 	if len(enriched.Publishers) > 0 {
-		item.Publishers = enriched.Publishers
+		item.Publishers = append([]string(nil), enriched.Publishers...)
 	}
 	if enriched.ReleaseDate != "" {
 		item.ReleaseDate = enriched.ReleaseDate
@@ -430,10 +456,10 @@ func applyEnrichedFields(item, enriched *database.GameEntity) {
 		item.DetailedDescription = enriched.DetailedDescription
 	}
 	if len(enriched.Screenshots) > 0 {
-		item.Screenshots = enriched.Screenshots
+		item.Screenshots = append([]string(nil), enriched.Screenshots...)
 	}
 	if len(enriched.Movies) > 0 {
-		item.Movies = enriched.Movies
+		item.Movies = append([]database.SteamMovie(nil), enriched.Movies...)
 	}
 }
 
@@ -442,8 +468,8 @@ func (a *App) updateTorrentCacheItem(enriched *database.GameEntity) {
 		return
 	}
 	a.torrentMu.Lock()
-	defer a.torrentMu.Unlock()
 	if !a.torrentCacheValid || len(a.torrentCache) == 0 {
+		a.torrentMu.Unlock()
 		return
 	}
 
@@ -462,6 +488,7 @@ func (a *App) updateTorrentCacheItem(enriched *database.GameEntity) {
 	}
 
 	if len(targetIndices) == 0 {
+		a.torrentMu.Unlock()
 		return
 	}
 
@@ -478,6 +505,8 @@ func (a *App) updateTorrentCacheItem(enriched *database.GameEntity) {
 			}
 		}
 	}
+	a.torrentMu.Unlock()
+	a.patchQueryIndexesEnriched(enriched)
 }
 
 func (a *App) updateCatalogCacheItem(enriched *database.GameEntity) {
@@ -485,11 +514,12 @@ func (a *App) updateCatalogCacheItem(enriched *database.GameEntity) {
 		return
 	}
 	a.catalogMu.Lock()
-	defer a.catalogMu.Unlock()
 	if !a.catalogCacheValid || len(a.catalogCache) == 0 {
+		a.catalogMu.Unlock()
 		return
 	}
 
+	matchedAny := false
 	for i := range a.catalogCache {
 		item := &a.catalogCache[i]
 		matches := item.ID == enriched.ID
@@ -507,7 +537,12 @@ func (a *App) updateCatalogCacheItem(enriched *database.GameEntity) {
 
 		if matches {
 			applyEnrichedFields(item, enriched)
+			matchedAny = true
 		}
+	}
+	a.catalogMu.Unlock()
+	if matchedAny {
+		a.patchQueryIndexesEnriched(enriched)
 	}
 }
 
@@ -545,6 +580,7 @@ func (a *App) updateCachedFavoriteStatus(gameID int64, status string) {
 		}
 	}
 	a.catalogMu.Unlock()
+	a.patchQueryIndexesFavorite(gameID, status)
 }
 
 func (a *App) updateCachedReviewSummary(appID int, desc string, pct, tot int) {
@@ -576,4 +612,5 @@ func (a *App) updateCachedReviewSummary(appID int, desc string, pct, tot int) {
 		}
 	}
 	a.catalogMu.Unlock()
+	a.patchQueryIndexesReview(appID, desc, pct, tot)
 }

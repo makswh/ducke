@@ -21,7 +21,8 @@
   import { gamepad } from '../../navigation/gamepad';
   import { getGlyphLabel } from '../../navigation/controllerGlyphs';
   import { inputStore } from '../../navigation/inputStore.svelte';
-  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder } from '../../../../bindings/gamevault/app';
+  import { GetFavorites, SetFavoriteStatus, RemoveFromFavorites, LaunchGameByGameID, OpenGameFolder, QueryCatalogPage, GetCatalogFacets, LookupCatalogGames } from '../../../../bindings/gamevault/app';
+  import { catalogStore } from '../../stores/catalog.svelte';
   import { EventsOn } from '../../wails/runtime';
   import {
     buildCatalogIndex,
@@ -138,7 +139,137 @@
     }
   }
 
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
+  const SERVER_PAGE_SIZE = 120;
+  const useServerAllTab = typeof QueryCatalogPage === 'function' && typeof GetCatalogFacets === 'function';
+  let serverAllItems = $state.raw<any[]>([]);
+  let serverAllTotal = $state<number>(0);
+  let serverAllHasMore = $state<boolean>(false);
+  let isServerAllLoading = $state<boolean>(false);
+  let isServerAllLoadingMore = $state<boolean>(false);
+  let serverAllGenres = $state.raw<{ name: string; count: number }[]>([]);
+  let serverAllQuerySeq = 0;
+  let serverAllFacetsSeq = 0;
+
+  const useServerFavLookup = typeof LookupCatalogGames === 'function';
+  let serverFavLookups = $state.raw<any[]>([]);
+  let serverFavLookupSeq = 0;
+  let lastFavLookupSig = '';
+
+  let catalogIndex = $derived.by(() => {
+    if (activeFilter !== 'favorites') return buildCatalogIndex([], []);
+    if (useServerFavLookup) return buildCatalogIndex(serverFavLookups, []);
+    return buildCatalogIndex(games, torrentGames);
+  });
+
+  $effect(() => {
+    if (!useServerFavLookup || activeFilter !== 'favorites') return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const ids = (favorites || [])
+      .map((f: any) => Number(f?.gameId || f?.game?.id || f?.id || 0))
+      .filter((id: number) => id > 0)
+      .slice(0, 120);
+    const sig = `${_ver}|${ids.join(',')}`;
+    if (sig === lastFavLookupSig) return;
+    lastFavLookupSig = sig;
+    if (ids.length === 0) {
+      serverFavLookups = [];
+      return;
+    }
+    const seq = ++serverFavLookupSeq;
+    LookupCatalogGames({ gameIds: ids, steamAppIds: [], titles: [] })
+      .then((res) => {
+        if (seq !== serverFavLookupSeq || !isMounted) return;
+        serverFavLookups = Array.isArray(res) ? res : [];
+      })
+      .catch(() => {});
+  });
+
+  $effect(() => {
+    if (!useServerAllTab || activeFilter !== 'all') return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const seq = ++serverAllFacetsSeq;
+    GetCatalogFacets('all')
+      .then((res) => {
+        if (seq !== serverAllFacetsSeq) return;
+        serverAllGenres = Array.isArray(res?.genres) ? res.genres.slice(0, 10) : [];
+      })
+      .catch(() => {});
+  });
+
+  $effect(() => {
+    if (!useServerAllTab || activeFilter !== 'all') return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const seq = ++serverAllQuerySeq;
+    isServerAllLoading = true;
+    isServerAllLoadingMore = false;
+    QueryCatalogPage({
+      scope: 'all',
+      query: debouncedSearchQuery,
+      source: selectedSource,
+      genre: selectedGenre,
+      tags: [],
+      rating: 'all',
+      size: 'all',
+      year: 'all',
+      controllerOnly: false,
+      collectionsOnly: false,
+      sort: selectedSort,
+      offset: 0,
+      limit: SERVER_PAGE_SIZE
+    })
+      .then((res) => {
+        if (seq !== serverAllQuerySeq) return;
+        serverAllItems = Array.isArray(res?.items) ? res.items : [];
+        serverAllTotal = Number(res?.total || 0);
+        serverAllHasMore = !!res?.hasMore;
+      })
+      .catch(() => {
+        if (seq !== serverAllQuerySeq) return;
+        serverAllItems = [];
+        serverAllTotal = 0;
+        serverAllHasMore = false;
+      })
+      .finally(() => {
+        if (seq === serverAllQuerySeq) isServerAllLoading = false;
+      });
+  });
+
+  function loadMoreServerAllItems() {
+    if (!useServerAllTab || activeFilter !== 'all' || !serverAllHasMore || isServerAllLoading || isServerAllLoadingMore) return;
+    const seq = serverAllQuerySeq;
+    isServerAllLoadingMore = true;
+    QueryCatalogPage({
+      scope: 'all',
+      query: debouncedSearchQuery,
+      source: selectedSource,
+      genre: selectedGenre,
+      tags: [],
+      rating: 'all',
+      size: 'all',
+      year: 'all',
+      controllerOnly: false,
+      collectionsOnly: false,
+      sort: selectedSort,
+      offset: serverAllItems.length,
+      limit: SERVER_PAGE_SIZE
+    })
+      .then((res) => {
+        if (seq !== serverAllQuerySeq) return;
+        const next = Array.isArray(res?.items) ? res.items : [];
+        if (next.length > 0) {
+          serverAllItems = serverAllItems.concat(next);
+        }
+        serverAllTotal = Number(res?.total || serverAllItems.length);
+        serverAllHasMore = !!res?.hasMore;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (seq === serverAllQuerySeq) isServerAllLoadingMore = false;
+      });
+  }
 
   function annotateGame(g: any) {
     const glist = (g.genres || [])
@@ -161,6 +292,7 @@
   }
 
   let unifiedCatalogList = $derived.by(() => {
+    if (useServerAllTab) return [];
     const merged = mergeCatalogPools(games, torrentGames);
     return merged.map(annotateGame);
   });
@@ -193,6 +325,7 @@
   });
 
   let availableGenres = $derived.by(() => {
+    if (useServerAllTab && activeFilter === 'all') return serverAllGenres;
     const counts = new Map<string, number>();
     for (const g of baseListForFilter) {
       if (Array.isArray(g.genres)) {
@@ -251,6 +384,7 @@
   }
 
   let filteredGames = $derived.by(() => {
+    if (useServerAllTab && activeFilter === 'all') return serverAllItems;
     const pq = prepareSearchQuery(debouncedSearchQuery);
     const relevanceScores = pq ? new Map<number, number>() : null;
     const selGenre = selectedGenre !== 'all' ? selectedGenre.toLowerCase() : null;
@@ -343,6 +477,11 @@
   function handleScroll() {
     if (scrollContainer) {
       scrollTop = scrollContainer.scrollTop;
+      if (useServerAllTab && activeFilter === 'all' && serverAllHasMore && !isServerAllLoadingMore) {
+        if (endIndex >= serverAllItems.length - columnCount * 4) {
+          loadMoreServerAllItems();
+        }
+      }
     }
   }
 
@@ -433,7 +572,7 @@
   let imageFailedMap = $state<Record<string, boolean>>({});
 
   let genreOptions = $derived([
-    { id: 'all', label: `Все жанры (${baseListForFilter.length})` },
+    { id: 'all', label: `Все жанры (${useServerAllTab && activeFilter === 'all' ? serverAllTotal : baseListForFilter.length})` },
     ...availableGenres.map((item) => ({ id: item.name, label: `${item.name} (${item.count})` }))
   ]);
 
@@ -644,28 +783,31 @@
 
 <div data-nav-zone="grid" class="flex-1 flex flex-col h-full overflow-hidden bg-[#07080a] text-white select-none relative">
   <!-- SteamOS 3 Library: strictly 3 clean tabs (Каталог, Избранное, Все) -->
-  <div class="px-6 sm:px-8 pt-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-10 border-b border-white/[0.06]">
-    <div data-nav-orientation="horizontal" class="flex items-center gap-6 overflow-x-auto no-scrollbar">
-      <span class="mb-2.5 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+  <div class="h-12 px-6 sm:px-8 flex items-stretch justify-between gap-3 flex-shrink-0 z-10 bg-[#0d1117]/60 border-b border-white/[0.06]">
+    <div data-nav-orientation="horizontal" class="flex items-stretch gap-5 overflow-x-auto no-scrollbar">
+      <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
         {getGlyphLabel('lb', inputStore.activeInputKind)}
       </span>
 
       <button
         data-nav-item
         type="button"
-        class="pb-3 pt-1 text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap {activeFilter === 'catalog' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+        class="h-full relative text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer whitespace-nowrap {activeFilter === 'catalog' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
         onclick={() => {
           sound.playTab();
           activeFilter = 'catalog';
         }}
       >
-        Каталог
+        <span>Каталог</span>
+        {#if activeFilter === 'catalog'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
       </button>
 
       <button
         data-nav-item
         type="button"
-        class="pb-3 pt-1 text-sm font-semibold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap {activeFilter === 'favorites' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+        class="h-full relative text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap {activeFilter === 'favorites' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
         onclick={() => {
           sound.playTab();
           activeFilter = 'favorites';
@@ -674,31 +816,38 @@
         <BookmarkSimple size={14} weight={activeFilter === 'favorites' ? 'fill' : 'regular'} />
         <span>Избранное</span>
         {#if favCounts.all > 0}
-          <span class="font-mono text-xs opacity-65 tabular-nums">{favCounts.all}</span>
+          <span class="font-mono text-[11px] opacity-60 tabular-nums">{favCounts.all}</span>
+        {/if}
+        {#if activeFilter === 'favorites'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
         {/if}
       </button>
 
       <button
         data-nav-item
         type="button"
-        class="pb-3 pt-1 text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap {activeFilter === 'all' ? 'border-accent text-white' : 'border-transparent text-[#8e95a2] hover:text-white'}"
+        class="h-full relative text-[11.5px] font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap {activeFilter === 'all' ? 'text-white' : 'text-[#8e95a2] hover:text-white'}"
         onclick={() => {
           sound.playTab();
           activeFilter = 'all';
         }}
       >
-        Все <span class="font-mono text-xs opacity-60 ml-1 tabular-nums">{unifiedCatalogList.length}</span>
+        <span>Все</span>
+        <span class="font-mono text-[11px] opacity-60 tabular-nums">{unifiedCatalogList.length}</span>
+        {#if activeFilter === 'all'}
+          <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+        {/if}
       </button>
 
-      <span class="mb-2.5 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+      <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
         {getGlyphLabel('rb', inputStore.activeInputKind)}
       </span>
     </div>
 
     <!-- Right Controls: Active Search Pill + Filters (only on Избранное / Все) -->
-    <div data-nav-orientation="horizontal" class="flex items-center gap-2 pb-1.5">
+    <div data-nav-orientation="horizontal" class="flex items-center gap-2">
       {#if searchQuery}
-        <div class="flex items-center gap-2 h-8 px-3 rounded-[4px] bg-white/[0.08] text-white text-xs">
+        <div class="flex items-center gap-2 h-8 px-3 rounded-none bg-white/[0.08] border border-white/[0.08] text-white text-xs">
           <span class="truncate max-w-[160px]">«{searchQuery}»</span>
           <button
             data-nav-item
@@ -801,9 +950,9 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="px-3 h-7 rounded-[4px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap {favoriteStatusTab === st.id
-            ? 'bg-white/[0.12] text-white'
-            : 'text-[#8e95a2] hover:text-white hover:bg-white/[0.05]'}"
+          class="px-3 h-7 rounded-none text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap {favoriteStatusTab === st.id
+            ? 'bg-white text-[#07080a]'
+            : 'bg-white/[0.04] text-[#8e95a2] hover:text-white hover:bg-white/[0.08]'}"
           onclick={() => {
             sound.playFocus();
             favoriteStatusTab = st.id as FavoriteStatusTab;
@@ -847,7 +996,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-5 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-medium transition-colors cursor-pointer"
+            class="px-5 h-9 rounded-none bg-white/[0.10] hover:bg-white/[0.16] border border-white/[0.08] text-white text-xs font-semibold uppercase tracking-[0.06em] transition-colors cursor-pointer"
             onclick={() => {
               sound.playSelect();
               searchQuery = '';
@@ -905,16 +1054,16 @@
   >
     <div
       data-nav-orientation="vertical"
-      class="w-full max-w-sm rounded-[6px] bg-[#0d1117] border border-white/10 py-2 bp-modal-panel"
+      class="w-full max-w-sm rounded-none bg-[#0d1117] border border-white/10 py-0 bp-modal-panel"
     >
-      <div class="flex items-center justify-between px-4 py-2.5 mb-1 border-b border-white/[0.06]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
         <span class="text-sm font-semibold text-white truncate">{getDisplayTitle(focusedGame) || focusedGame?.rawName || 'Игра'}</span>
         <button
           data-nav-item
           data-nav-row
           type="button"
           onclick={closeActionSheet}
-          class="w-8 h-8 rounded-[4px] text-[#8e95a2] flex items-center justify-center cursor-pointer"
+          class="w-8 h-8 rounded-none text-[#8e95a2] hover:text-white flex items-center justify-center cursor-pointer"
         >
           <X size={16} />
         </button>

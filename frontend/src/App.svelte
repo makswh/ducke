@@ -14,6 +14,7 @@
   import { settingsStore } from './lib/stores/settings.svelte';
   import { themeStore } from './lib/stores/theme.svelte';
   import { unlockNotificationAudio } from './lib/utils/notifySound';
+  import { onUIEvent } from './lib/utils/uiBus';
   import ErrorBoundary from './lib/components/ErrorBoundary.svelte';
 
   // Lazily loaded heavy views and modals (keeps Desktop startup fast and lean)
@@ -221,12 +222,12 @@
     if (settings && Array.isArray(settings.torrentSources)) {
       return settingsStore.hasTorrentSources;
     }
-    return Array.isArray(torrentGames) && torrentGames.length > 0;
+    return catalogStore.torrentTotalCount > 0 || (Array.isArray(torrentGames) && torrentGames.length > 0);
   });
 
   let statusGamesCount = $derived.by(() => {
     const torrentsCount = catalogStore.torrentTotalCount > 0 ? catalogStore.torrentTotalCount : torrentGames.length;
-    const ftpCount = hasFtpServers ? games.length : 0;
+    const ftpCount = hasFtpServers ? (catalogStore.ftpTotalCount > 0 ? catalogStore.ftpTotalCount : games.length) : 0;
     return torrentsCount + ftpCount;
   });
 
@@ -734,7 +735,7 @@
   }
 
   let handleGlobalShortcuts: ((e: KeyboardEvent) => void) | null = null;
-  let handleAppNavigate: ((e: any) => void) | null = null;
+  let handleAppNavigate: (() => void) | null = null;
   let handleFullscreenChange: (() => void) | null = null;
   let enteredWindowFullscreenForMedia = false;
   let mediaFullscreenSeq = 0;
@@ -777,12 +778,12 @@
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
-    handleAppNavigate = (e: any) => {
-      if (e?.detail?.tab) {
-        activeTab = e.detail.tab;
+    const unsubNavigate = onUIEvent('app:navigate', (detail) => {
+      if (detail?.tab) {
+        activeTab = detail.tab as typeof activeTab;
       }
-    };
-    window.addEventListener('app:navigate', handleAppNavigate);
+    });
+    handleAppNavigate = () => unsubNavigate();
 
     handleGlobalShortcuts = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1093,7 +1094,7 @@
       }
     }
     if (handleAppNavigate) {
-      window.removeEventListener('app:navigate', handleAppNavigate);
+      handleAppNavigate();
     }
     if (handleGlobalShortcuts) {
       window.removeEventListener('keydown', handleGlobalShortcuts);
@@ -1256,6 +1257,7 @@
       {:else if activeTab === 'catalog'}
         <MasterDetailCatalog
           {games}
+          catalogScope="ftp"
           isLoading={isCatalogLoading}
           loadingStatusText={catalogStatusText}
           bind:searchQuery
@@ -1267,6 +1269,7 @@
       {:else if activeTab === 'torrents'}
         <MasterDetailCatalog
           games={torrentGames}
+          catalogScope="torrent"
           isLoading={isTorrentsLoading}
           loadingStatusText="Загрузка каталога торрентов..."
           bind:searchQuery

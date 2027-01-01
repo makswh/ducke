@@ -2,10 +2,13 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -268,5 +271,83 @@ func TestBuildLinuxRelaunchScript(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Fatalf("relaunch script missing %q:\n%s", want, script)
 		}
+	}
+}
+
+func TestDownloadUpdate_SHA256Verification(t *testing.T) {
+	payload := []byte("PK\x03\x04verified-update-bytes")
+	sum := sha256.Sum256(payload)
+	validHash := hex.EncodeToString(sum[:])
+	badHash := strings.Repeat("0", 64)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/dl/good.zip", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	})
+	mux.HandleFunc("/dl/SHA256SUMS.txt", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(validHash + "  Ducke-v2.0.0-windows-amd64.zip\n"))
+	})
+	var mode string
+	mux.HandleFunc("/repos/makswh/ducke/releases", func(w http.ResponseWriter, r *http.Request) {
+		var assets []GitHubAsset
+		switch mode {
+		case "digest_ok":
+			assets = []GitHubAsset{
+				{Name: "Ducke-v2.0.0-windows-amd64.zip", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip", Digest: "sha256:" + validHash},
+				{Name: "Ducke-v2.0.0-linux-amd64.tar.gz", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip", Digest: "sha256:" + validHash},
+			}
+		case "sums_ok":
+			assets = []GitHubAsset{
+				{Name: "Ducke-v2.0.0-windows-amd64.zip", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip"},
+				{Name: "Ducke-v2.0.0-linux-amd64.tar.gz", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip"},
+				{Name: "SHA256SUMS.txt", Size: 100, BrowserDownloadURL: "http://" + r.Host + "/dl/SHA256SUMS.txt"},
+			}
+		case "mismatch":
+			assets = []GitHubAsset{
+				{Name: "Ducke-v2.0.0-windows-amd64.zip", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip", Digest: "sha256:" + badHash},
+				{Name: "Ducke-v2.0.0-linux-amd64.tar.gz", Size: int64(len(payload)), BrowserDownloadURL: "http://" + r.Host + "/dl/good.zip", Digest: "sha256:" + badHash},
+			}
+		}
+		_ = json.NewEncoder(w).Encode([]GitHubRelease{{TagName: "v2.0.0", Assets: assets}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// 1. Valid Digest passes
+	mode = "digest_ok"
+	u1 := NewUpdater("makswh/ducke", "1.0.0", t.TempDir())
+	u1.APIBaseURL = srv.URL
+	if info, err := u1.CheckForUpdates(context.Background()); err != nil || info.AssetSHA256 != validHash {
+		t.Fatalf("digest_ok check failed: info=%+v err=%v", info, err)
+	}
+	if _, err := u1.DownloadUpdate(context.Background(), nil); err != nil {
+		t.Fatalf("digest_ok download failed: %v", err)
+	}
+
+	// 2. Fallback to SHA256SUMS.txt passes
+	mode = "sums_ok"
+	u2 := NewUpdater("makswh/ducke", "1.0.0", t.TempDir())
+	u2.APIBaseURL = srv.URL
+	if info, err := u2.CheckForUpdates(context.Background()); err != nil || info.AssetSHA256 != validHash {
+		t.Fatalf("sums_ok check failed: info=%+v err=%v", info, err)
+	}
+	if _, err := u2.DownloadUpdate(context.Background(), nil); err != nil {
+		t.Fatalf("sums_ok download failed: %v", err)
+	}
+
+	// 3. Mismatch rejects and deletes temp file
+	mode = "mismatch"
+	tmpDir := t.TempDir()
+	u3 := NewUpdater("makswh/ducke", "1.0.0", tmpDir)
+	u3.APIBaseURL = srv.URL
+	if _, err := u3.CheckForUpdates(context.Background()); err != nil {
+		t.Fatalf("mismatch check failed: %v", err)
+	}
+	if _, err := u3.DownloadUpdate(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 mismatch error, got: %v", err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(tmpDir, "updates", "*.tmp"))
+	if len(matches) != 0 {
+		t.Fatalf("expected .tmp file deleted after SHA-256 mismatch, found: %v", matches)
 	}
 }

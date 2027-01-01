@@ -9,9 +9,9 @@ import (
 // Binary swarm message types on the "swarm" DataChannel.
 // Frame header: [1 byte type][64 bytes ascii manifestHash][payload...]
 const (
-	swarmMsgHaveQuery byte = 1
-	swarmMsgBitfield  byte = 2
-	swarmMsgReqPiece  byte = 3
+	swarmMsgHaveQuery    byte = 1
+	swarmMsgBitfield     byte = 2
+	swarmMsgReqPiece     byte = 3
 	swarmMsgPieceData    byte = 4
 	swarmMsgPieceErr     byte = 5
 	swarmMsgPeerProgress byte = 6
@@ -25,7 +25,6 @@ const (
 	roomAuthCacheTTL    = 2 * time.Second
 	stateFileName       = ".ducke.p2p.state"
 )
-
 
 func encodeCancelPiecePayload(pieceIdx int, reqID uint32) []byte {
 	var buf [8]byte

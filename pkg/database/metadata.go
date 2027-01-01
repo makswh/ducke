@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -60,9 +61,7 @@ func (d *Database) IsGameSynced(gameID int64) (bool, error) {
 
 // SetGameAppID assigns a Steam AppID to a game and all its duplicate releases in DB
 func (d *Database) SetGameAppID(gameID int64, appID int) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
+	return d.withWriteLock(func() error {
 
 		var clean, search, canonical string
 		_ = d.db.QueryRow(`SELECT clean_title, search_title, canonical_key FROM games WHERE id = ?`, gameID).Scan(&clean, &search, &canonical)
@@ -80,162 +79,166 @@ func (d *Database) SetGameAppID(gameID int64, appID int) error {
 			   OR (canonical_key = ? AND canonical_key != '' AND (steam_appid = 0 OR steam_synced = 0))
 		`, appID, gameID, search, clean, canonical)
 		return err
-	}, 3)
+	})
 }
 
 // SyncDuplicateGamesMetadata propagates Steam AppID and synced status to all duplicate rows in DB
 func (d *Database) SyncDuplicateGamesMetadata() (int64, error) {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	rows, err := d.db.Query(`SELECT clean_title, search_title, COALESCE(canonical_key, ''), steam_appid FROM games WHERE steam_appid != 0`)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-
-	keyToAppID := make(map[string]int)
-	searchToAppID := make(map[string]int)
-	for rows.Next() {
-		var clean, search, cKey string
-		var appID int
-		if err := rows.Scan(&clean, &search, &cKey, &appID); err == nil && appID != 0 {
-			if cKey == "" {
-				cKey = remote.CleanCanonicalKey(clean)
-			}
-			if cKey != "" {
-				keyToAppID[cKey] = appID
-			}
-			if search != "" {
-				searchToAppID[search] = appID
-			}
-		}
-	}
-
-	unsyncedRows, err := d.db.Query(`SELECT id, clean_title, search_title, COALESCE(canonical_key, '') FROM games WHERE steam_appid = 0 OR steam_synced = 0`)
-	if err != nil {
-		return 0, err
-	}
-	defer unsyncedRows.Close()
-
-	var toUpdate []struct {
-		id    int64
-		appID int
-	}
-
-	for unsyncedRows.Next() {
-		var id int64
-		var clean, search, cKey string
-		if err := unsyncedRows.Scan(&id, &clean, &search, &cKey); err == nil {
-			if cKey == "" {
-				cKey = remote.CleanCanonicalKey(clean)
-			}
-			appID := 0
-			if a, ok := keyToAppID[cKey]; ok {
-				appID = a
-			} else if a, ok := searchToAppID[search]; ok {
-				appID = a
-			}
-			if appID != 0 {
-				toUpdate = append(toUpdate, struct {
-					id    int64
-					appID int
-				}{id: id, appID: appID})
-			}
-		}
-	}
-
 	var syncedCount int64
-	if len(toUpdate) > 0 {
-		if tx, err := d.db.Begin(); err == nil {
-			if stmt, err := tx.Prepare(`UPDATE games SET steam_appid = ?, steam_synced = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`); err == nil {
-				for _, item := range toUpdate {
-					res, err := stmt.Exec(item.appID, item.id)
-					if err == nil {
-						if aff, _ := res.RowsAffected(); aff > 0 {
-							syncedCount += aff
+	err := d.withWriteLock(func() error {
+		syncedCount = 0
+		rows, err := d.db.Query(`SELECT clean_title, search_title, COALESCE(canonical_key, ''), steam_appid FROM games WHERE steam_appid != 0`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		keyToAppID := make(map[string]int)
+		searchToAppID := make(map[string]int)
+		for rows.Next() {
+			var clean, search, cKey string
+			var appID int
+			if err := rows.Scan(&clean, &search, &cKey, &appID); err == nil && appID != 0 {
+				if cKey == "" {
+					cKey = remote.CleanCanonicalKey(clean)
+				}
+				if cKey != "" {
+					keyToAppID[cKey] = appID
+				}
+				if search != "" {
+					searchToAppID[search] = appID
+				}
+			}
+		}
+
+		unsyncedRows, err := d.db.Query(`SELECT id, clean_title, search_title, COALESCE(canonical_key, '') FROM games WHERE steam_appid = 0 OR steam_synced = 0`)
+		if err != nil {
+			return err
+		}
+		defer unsyncedRows.Close()
+
+		var toUpdate []struct {
+			id    int64
+			appID int
+		}
+
+		for unsyncedRows.Next() {
+			var id int64
+			var clean, search, cKey string
+			if err := unsyncedRows.Scan(&id, &clean, &search, &cKey); err == nil {
+				if cKey == "" {
+					cKey = remote.CleanCanonicalKey(clean)
+				}
+				appID := 0
+				if a, ok := keyToAppID[cKey]; ok {
+					appID = a
+				} else if a, ok := searchToAppID[search]; ok {
+					appID = a
+				}
+				if appID != 0 {
+					toUpdate = append(toUpdate, struct {
+						id    int64
+						appID int
+					}{id: id, appID: appID})
+				}
+			}
+		}
+
+		if len(toUpdate) > 0 {
+			if tx, err := d.db.Begin(); err == nil {
+				if stmt, err := tx.Prepare(`UPDATE games SET steam_appid = ?, steam_synced = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`); err == nil {
+					for _, item := range toUpdate {
+						res, err := stmt.Exec(item.appID, item.id)
+						if err == nil {
+							if aff, _ := res.RowsAffected(); aff > 0 {
+								syncedCount += aff
+							}
 						}
 					}
+					stmt.Close()
 				}
-				stmt.Close()
+				if err := tx.Commit(); err != nil {
+					return err
+				}
 			}
-			_ = tx.Commit()
 		}
-	}
-
-	return syncedCount, nil
+		return nil
+	})
+	return syncedCount, err
 }
 
 // MarkGameSynced marks a game as synced (even if no Steam AppID was found)
 func (d *Database) MarkGameSynced(gameID int64) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`UPDATE games SET steam_synced = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, gameID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE games SET steam_synced = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, gameID)
+		return err
+	})
 }
 
 // ResetGameMetadata unlinks steam metadata from a game and marks it unsynced for fresh lookup
 func (d *Database) ResetGameMetadata(gameID int64) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, gameID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, gameID)
+		return err
+	})
 }
 
 // ResetUnmatchedGames resets all games without a Steam AppID back to unsynced so the new engine can match them
 func (d *Database) ResetUnmatchedGames() (int64, error) {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	// Re-sanitize search_title only for games in DB with missing search_title
-	if rows, err := d.db.Query(`SELECT id, clean_title FROM games WHERE search_title = '' OR search_title IS NULL`); err == nil {
-		var updates []struct {
-			id     int64
-			search string
-		}
-		for rows.Next() {
-			var id int64
-			var clean string
-			if err := rows.Scan(&id, &clean); err == nil {
-				sanitized := remote.SanitizeForSteamSearch(clean)
-				if sanitized != "" {
-					updates = append(updates, struct {
-						id     int64
-						search string
-					}{id: id, search: sanitized})
-				}
+	var affected int64
+	err := d.withWriteLock(func() error {
+		// Re-sanitize search_title only for games in DB with missing search_title
+		if rows, err := d.db.Query(`SELECT id, clean_title FROM games WHERE search_title = '' OR search_title IS NULL`); err == nil {
+			var updates []struct {
+				id     int64
+				search string
 			}
-		}
-		rows.Close()
-
-		if len(updates) > 0 {
-			if tx, err := d.db.Begin(); err == nil {
-				if stmt, err := tx.Prepare(`UPDATE games SET search_title = ? WHERE id = ?`); err == nil {
-					for _, u := range updates {
-						_, _ = stmt.Exec(u.search, u.id)
+			for rows.Next() {
+				var id int64
+				var clean string
+				if err := rows.Scan(&id, &clean); err == nil {
+					sanitized := remote.SanitizeForSteamSearch(clean)
+					if sanitized != "" {
+						updates = append(updates, struct {
+							id     int64
+							search string
+						}{id: id, search: sanitized})
 					}
-					stmt.Close()
 				}
-				_ = tx.Commit()
+			}
+			rows.Close()
+
+			if len(updates) > 0 {
+				if tx, err := d.db.Begin(); err == nil {
+					if stmt, err := tx.Prepare(`UPDATE games SET search_title = ? WHERE id = ?`); err == nil {
+						for _, u := range updates {
+							_, _ = stmt.Exec(u.search, u.id)
+						}
+						stmt.Close()
+					}
+					if err := tx.Commit(); err != nil {
+						return err
+					}
+				}
 			}
 		}
-	}
 
-	res, err := d.db.Exec(`
-		UPDATE games SET steam_synced = 0, updated_at = CURRENT_TIMESTAMP
-		WHERE steam_appid = 0
-		   OR id IN (
-			   SELECT g.id FROM games g
-			   LEFT JOIN steam_metadata s ON g.steam_appid = s.appid
-			   WHERE g.steam_appid > 0 AND (s.appid IS NULL OR s.title = '' OR (s.short_description = '' AND s.detailed_description = ''))
-		   )
-	`)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+		res, err := d.db.Exec(`
+			UPDATE games SET steam_synced = 0, updated_at = CURRENT_TIMESTAMP
+			WHERE steam_appid = 0
+			   OR id IN (
+				   SELECT g.id FROM games g
+				   LEFT JOIN steam_metadata s ON g.steam_appid = s.appid
+				   WHERE g.steam_appid > 0 AND (s.appid IS NULL OR s.title = '' OR (s.short_description = '' AND s.detailed_description = ''))
+			   )
+		`)
+		if err != nil {
+			return err
+		}
+		affected, err = res.RowsAffected()
+		return err
+	})
+	return affected, err
 }
 
 // PurgeMismatchedMetadata detects and resets any existing corrupt or false metadata matches in DB.
@@ -285,33 +288,30 @@ func (d *Database) PurgeMismatchedMetadata(similarityChecker func(query, candida
 		return 0, nil
 	}
 
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
 	purged := 0
-	if tx, err := d.db.Begin(); err == nil {
-		if stmt, err := tx.Prepare(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`); err == nil {
-			for _, m := range mismatches {
-				res, err := stmt.Exec(m.id)
-				if err == nil {
-					if aff, _ := res.RowsAffected(); aff > 0 {
-						purged += int(aff)
-					}
+	err = d.withWriteTx(func(tx *sql.Tx) error {
+		purged = 0
+		stmt, err := tx.Prepare(`UPDATE games SET steam_appid = 0, steam_synced = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, m := range mismatches {
+			res, err := stmt.Exec(m.id)
+			if err == nil {
+				if aff, _ := res.RowsAffected(); aff > 0 {
+					purged += int(aff)
 				}
 			}
-			stmt.Close()
 		}
-		_ = tx.Commit()
-	}
-
-	return purged, nil
+		return nil
+	})
+	return purged, err
 }
 
 // SaveSteamMetadata saves Steam store details to cache
 func (d *Database) SaveSteamMetadata(meta SteamMetadata) error {
-	return withRetry(func() error {
-		d.writeMu.Lock()
-		defer d.writeMu.Unlock()
+	return d.withWriteLock(func() error {
 
 		screenshotsJSON, _ := json.Marshal(meta.Screenshots)
 		moviesJSON, _ := json.Marshal(meta.Movies)
@@ -369,7 +369,7 @@ func (d *Database) SaveSteamMetadata(meta SteamMetadata) error {
 		)
 
 		return err
-	}, 3)
+	})
 }
 
 // GetSteamMetadataFromCache retrieves cached Steam metadata for an AppID
@@ -411,39 +411,35 @@ func (d *Database) GetSteamMetadataFromCache(appID int) (*SteamMetadata, error) 
 
 // UpdateSteamMetadataTags updates the tags for a given appID
 func (d *Database) UpdateSteamMetadataTags(appID int, tags []string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	tagsJSON, _ := json.Marshal(tags)
-	_, err := d.db.Exec(`UPDATE steam_metadata SET tags = ? WHERE appid = ?`, string(tagsJSON), appID)
-	return err
+	return d.withWriteLock(func() error {
+		tagsJSON, _ := json.Marshal(tags)
+		_, err := d.db.Exec(`UPDATE steam_metadata SET tags = ? WHERE appid = ?`, string(tagsJSON), appID)
+		return err
+	})
 }
 
 // UpdateSteamMetadataCover updates the capsule_image for a given appID
 func (d *Database) UpdateSteamMetadataCover(appID int, coverURL string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`UPDATE steam_metadata SET capsule_image = ? WHERE appid = ?`, coverURL, appID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE steam_metadata SET capsule_image = ? WHERE appid = ?`, coverURL, appID)
+		return err
+	})
 }
 
 // UpdateSteamMetadataIcon updates the icon_url for a given appID
 func (d *Database) UpdateSteamMetadataIcon(appID int, iconURL string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`UPDATE steam_metadata SET icon_url = ? WHERE appid = ?`, iconURL, appID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE steam_metadata SET icon_url = ? WHERE appid = ?`, iconURL, appID)
+		return err
+	})
 }
 
 // UpdateSteamMetadataTitle updates the title for a given appID
 func (d *Database) UpdateSteamMetadataTitle(appID int, title string) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`UPDATE steam_metadata SET title = ? WHERE appid = ?`, title, appID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`UPDATE steam_metadata SET title = ? WHERE appid = ?`, title, appID)
+		return err
+	})
 }
 
 // GetGamesMissingIcons returns distinct games that have SteamAppID but lack an icon or title
@@ -472,15 +468,14 @@ func (d *Database) GetGamesMissingIcons() ([]MissingIconItem, error) {
 
 // UpdateSteamReviewSummary updates review score description, percent and counts for an appID
 func (d *Database) UpdateSteamReviewSummary(appID int, desc string, percent, total, positive int) error {
-	d.writeMu.Lock()
-	defer d.writeMu.Unlock()
-
-	_, err := d.db.Exec(`
-		UPDATE steam_metadata
-		SET review_score_desc = ?, review_percent = ?, total_reviews = ?, total_positive = ?
-		WHERE appid = ?
-	`, desc, percent, total, positive, appID)
-	return err
+	return d.withWriteLock(func() error {
+		_, err := d.db.Exec(`
+			UPDATE steam_metadata
+			SET review_score_desc = ?, review_percent = ?, total_reviews = ?, total_positive = ?
+			WHERE appid = ?
+		`, desc, percent, total, positive, appID)
+		return err
+	})
 }
 
 // MetadataDBStats summarizes catalog metadata synchronization coverage in SQLite.

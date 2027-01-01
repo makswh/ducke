@@ -165,7 +165,6 @@ func main() {
 				if app.cfgManager != nil {
 					app.emitEvent(appevents.SettingsUpdated, app.cfgManager.GetSettings())
 				}
-				app.emitEvent(appevents.TorrentsUpdated, nil)
 			}()
 		})
 	})

@@ -64,7 +64,8 @@ type RemoteFileEntry struct {
 
 // ClientFactory creates the appropriate client based on protocol
 func NewRemoteClient(protocol string) RemoteClient {
-	if strings.ToLower(protocol) == "ftp" {
+	proto := strings.ToLower(strings.TrimSpace(protocol))
+	if proto == "ftp" || proto == "ftps" {
 		return &FTPClient{}
 	}
 	return &SFTPClient{}
@@ -263,25 +264,70 @@ type FTPClient struct {
 	config    config.ServerConfig
 }
 
+func dialRemoteTLS(network, addr string, timeout time.Duration, tlsCfg *tls.Config) (net.Conn, error) {
+	raw, err := dialRemoteTCP(network, addr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	cfg := tlsCfg.Clone()
+	if cfg == nil {
+		cfg = &tls.Config{}
+	}
+	if cfg.ServerName == "" {
+		if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
+			cfg.ServerName = host
+		}
+	}
+	tlsConn := tls.Client(raw, cfg)
+	_ = tlsConn.SetDeadline(time.Now().Add(timeout))
+	if err := tlsConn.Handshake(); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	_ = tlsConn.SetDeadline(time.Time{})
+	return tlsConn, nil
+}
+
 func dialFTPConn(addr string, cfg config.ServerConfig, baseOpts []ftp.DialOption) (*ftp.ServerConn, error) {
-	if cfg.Port == 990 || strings.ToLower(cfg.Protocol) == "ftps" {
-		tlsOpts := append([]ftp.DialOption{ftp.DialWithTLS(&tls.Config{InsecureSkipVerify: true})}, baseOpts...)
-		c, err := ftp.Dial(addr, tlsOpts...)
-		if err == nil {
+	makeImplicitOpts := func(tlsCfg *tls.Config, timeout time.Duration) []ftp.DialOption {
+		opts := make([]ftp.DialOption, 0, len(baseOpts)+3)
+		opts = append(opts, baseOpts...)
+		opts = append(opts,
+			ftp.DialWithTimeout(timeout),
+			ftp.DialWithTLS(tlsCfg),
+			ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+				return dialRemoteTLS(network, address, timeout, tlsCfg)
+			}),
+		)
+		return opts
+	}
+
+	if cfg.Port == 990 || strings.EqualFold(cfg.Protocol, "ftps") {
+		tlsCfg := &tls.Config{InsecureSkipVerify: true}
+		if cfg.Port == 990 {
+			c, err := ftp.Dial(addr, makeImplicitOpts(tlsCfg, 10*time.Second)...)
+			if err != nil {
+				return nil, fmt.Errorf("FTPS implicit TLS handshake failed (plaintext FTP fallback disabled): %w", err)
+			}
 			return c, nil
 		}
-		return ftp.Dial(addr, baseOpts...)
+		explicitOpts := append([]ftp.DialOption{ftp.DialWithExplicitTLS(tlsCfg)}, baseOpts...)
+		c, expErr := ftp.Dial(addr, explicitOpts...)
+		if expErr == nil {
+			return c, nil
+		}
+		if c2, impErr := ftp.Dial(addr, makeImplicitOpts(tlsCfg, 10*time.Second)...); impErr == nil {
+			return c2, nil
+		}
+		return nil, fmt.Errorf("FTPS TLS handshake failed (plaintext FTP fallback disabled): %w", expErr)
 	}
 
 	c, err := ftp.Dial(addr, baseOpts...)
 	if err == nil {
 		return c, nil
 	}
-	tlsOpts := append([]ftp.DialOption{
-		ftp.DialWithTimeout(4 * time.Second),
-		ftp.DialWithTLS(&tls.Config{InsecureSkipVerify: true}),
-	}, baseOpts...)
-	return ftp.Dial(addr, tlsOpts...)
+	tlsCfg := &tls.Config{InsecureSkipVerify: true}
+	return ftp.Dial(addr, makeImplicitOpts(tlsCfg, 4*time.Second)...)
 }
 
 func (f *FTPClient) Connect(cfg config.ServerConfig) error {
@@ -493,6 +539,11 @@ func TestServerConnection(cfg config.ServerConfig) (string, error) {
 	if err == nil {
 		_ = client.Close()
 		return cfg.Protocol, nil
+	}
+
+	// Never silently downgrade FTPS to plaintext FTP.
+	if strings.EqualFold(cfg.Protocol, "ftps") {
+		return "", fmt.Errorf("FTPS connection failed (plaintext FTP fallback disabled): %w", err)
 	}
 
 	// Try fallback protocol

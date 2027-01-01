@@ -46,7 +46,7 @@ func (s *SteamService) applySGDBFallbackUnmatched(ctx context.Context, gameID in
 
 // EnrichGame provides on-demand instant enrichment for a single game.
 func (s *SteamService) EnrichGame(gameID int64) (*database.GameEntity, error) {
-	ctx := context.Background()
+	ctx := s.defaultCtx()
 	game, err := s.db.GetGameByID(gameID)
 	if err != nil {
 		return nil, err
@@ -246,7 +246,7 @@ func (s *SteamService) StartBackgroundEnrichment(onGameUpdated func(gameID int64
 		s.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.defaultCtx())
 	s.isEnriching = true
 	s.workerCtx = ctx
 	s.cancelFunc = cancel

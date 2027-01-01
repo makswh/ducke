@@ -23,6 +23,8 @@
     Folder
   } from 'phosphor-svelte';
   import { downloadsStore } from '../stores/downloads.svelte';
+  import { LookupCatalogGames } from '../../../bindings/gamevault/app';
+  import { catalogStore } from '../stores/catalog.svelte';
   import { buildCatalogIndex, findGameInCatalog } from '../utils/catalogLookup';
   import { getDownloadCategory, isGameDownload, type DownloadContentCategory, type DownloadKindLike } from '../utils/downloadKind';
   import { sanitizeMediaUrl } from '../utils/mediaUtils';
@@ -131,7 +133,47 @@
 
   // Navigation state within Downloads to Game Detail Page
   let selectedGame = $state<GameEntity | null>(null);
-  let catalogIndex = $derived.by(() => buildCatalogIndex(games, torrentGames));
+  let serverLookups = $state.raw<GameEntity[]>([]);
+  let lookupSeq = 0;
+  let lastLookupSig = '';
+  const useServerLookup = typeof LookupCatalogGames === 'function';
+
+  let catalogIndex = $derived.by(() => {
+    if (useServerLookup) return buildCatalogIndex(serverLookups, []);
+    return buildCatalogIndex(games, torrentGames);
+  });
+
+  $effect(() => {
+    if (!useServerLookup) return;
+    const _ver = catalogStore.catalogVersion;
+    void _ver;
+    const idSet = new Set<number>();
+    const titleSet = new Set<string>();
+    for (const d of activeDownloads || []) {
+      if (d?.gameId > 0) idSet.add(Number(d.gameId));
+      if (d?.gameTitle) titleSet.add(String(d.gameTitle));
+    }
+    for (const h of downloadHistory || []) {
+      if (h?.gameId > 0) idSet.add(Number(h.gameId));
+      if (h?.gameTitle) titleSet.add(String(h.gameTitle));
+    }
+    const gameIds = Array.from(idSet).slice(0, 100);
+    const titles = Array.from(titleSet).slice(0, 100);
+    const sig = `${_ver}|${gameIds.join(',')}|${titles.join('\x1f')}`;
+    if (sig === lastLookupSig) return;
+    lastLookupSig = sig;
+    if (gameIds.length === 0 && titles.length === 0) {
+      serverLookups = [];
+      return;
+    }
+    const seq = ++lookupSeq;
+    LookupCatalogGames({ gameIds, steamAppIds: [], titles })
+      .then((res) => {
+        if (seq !== lookupSeq || !isMounted) return;
+        serverLookups = Array.isArray(res) ? (res as GameEntity[]) : [];
+      })
+      .catch(() => {});
+  });
 
   function findGameForDownload(gameId?: number, gameTitle?: string): GameEntity {
     const found = findGameInCatalog(catalogIndex, { gameId, title: gameTitle });

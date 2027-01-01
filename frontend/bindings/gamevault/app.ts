@@ -124,11 +124,20 @@ export function GetCatalog(forceRefresh: boolean): $CancellablePromise<database$
 }
 
 /**
+ * GetCatalogFacets returns precomputed genre and tag counts for the requested catalog scope.
+ */
+export function GetCatalogFacets(scope: string): $CancellablePromise<$models.CatalogFacetsResponse> {
+    return $Call.ByID(845857722, scope).then(($result: any) => {
+        return $$createType10($result);
+    });
+}
+
+/**
  * GetFavoriteLaunchConfig returns saved custom exe path and launch arguments for a game
  */
 export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$models.FavoriteLaunchConfig> {
     return $Call.ByID(366986974, gameID).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType11($result);
     });
 }
 
@@ -137,13 +146,20 @@ export function GetFavoriteLaunchConfig(gameID: number): $CancellablePromise<$mo
  */
 export function GetFavorites(): $CancellablePromise<database$0.FavoriteItem[]> {
     return $Call.ByID(1693347796).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
+}
+
+/**
+ * GetFtpCatalogCount returns the number of FTP games without transferring the full catalog slice to WebView2.
+ */
+export function GetFtpCatalogCount(): $CancellablePromise<number> {
+    return $Call.ByID(1559384625);
 }
 
 export function GetGameDetails(gameID: number): $CancellablePromise<database$0.GameEntity | null> {
     return $Call.ByID(2894172133, gameID).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType14($result);
     });
 }
 
@@ -152,7 +168,7 @@ export function GetGameDetails(gameID: number): $CancellablePromise<database$0.G
  */
 export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.GamePageDetails | null> {
     return $Call.ByID(2947116204, gameID).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -161,7 +177,7 @@ export function GetGamePageDetails(gameID: number): $CancellablePromise<$models.
  */
 export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(4282114731).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType17($result);
     });
 }
 
@@ -170,7 +186,7 @@ export function GetGeoIPStatus(): $CancellablePromise<geoip$0.StatusInfo> {
  */
 export function GetLogs(): $CancellablePromise<logger$0.LogEntry[]> {
     return $Call.ByID(1743981476).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
@@ -183,7 +199,7 @@ export function GetLogsText(): $CancellablePromise<string> {
 
 export function GetSettings(): $CancellablePromise<config$0.AppSettings> {
     return $Call.ByID(2554697378).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType20($result);
     });
 }
 
@@ -192,7 +208,7 @@ export function GetSettings(): $CancellablePromise<config$0.AppSettings> {
  */
 export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean): $CancellablePromise<collections$0.CompilationDetail | null> {
     return $Call.ByID(3928052317, id, forceRefresh).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
@@ -201,7 +217,17 @@ export function GetStopGameCompilationDetail(id: string, forceRefresh: boolean):
  */
 export function GetStopGameCompilations(sort: string, page: number): $CancellablePromise<collections$0.CompilationsResponse | null> {
     return $Call.ByID(3935340877, sort, page).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType24($result);
+    });
+}
+
+/**
+ * GetStorefrontPool builds a bounded curated candidate set for the Storefront and Big Picture catalog
+ * along with exact full-catalog genre tile statistics so the frontend never needs all 17k+ games in RAM.
+ */
+export function GetStorefrontPool(req: $models.StorefrontPoolRequest): $CancellablePromise<$models.StorefrontPoolResponse> {
+    return $Call.ByID(3116894165, req).then(($result: any) => {
+        return $$createType25($result);
     });
 }
 
@@ -223,7 +249,7 @@ export function GetTorrentCatalogCount(): $CancellablePromise<number> {
 
 export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceConfig[]> {
     return $Call.ByID(969036279).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType26($result);
     });
 }
 
@@ -232,7 +258,7 @@ export function GetTorrentSources(): $CancellablePromise<config$0.TorrentSourceC
  */
 export function GetUpdateStatus(): $CancellablePromise<updater$0.UpdateStatus> {
     return $Call.ByID(946602336).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType27($result);
     });
 }
 
@@ -241,13 +267,13 @@ export function GetUpdateStatus(): $CancellablePromise<updater$0.UpdateStatus> {
  */
 export function ImportFileZillaFile(): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(1540451416).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType29($result);
     });
 }
 
 export function ImportFileZillaXML(xmlContent: string): $CancellablePromise<config$0.ServerConfig[]> {
     return $Call.ByID(2302586515, xmlContent).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType29($result);
     });
 }
 
@@ -304,6 +330,15 @@ export function LogMessage(level: string, source: string, message: string): $Can
 }
 
 /**
+ * LookupCatalogGames resolves a small list of games by ID, Steam AppID, or title without sending the full catalog to WebView2.
+ */
+export function LookupCatalogGames(req: $models.CatalogLookupRequest): $CancellablePromise<database$0.GameEntity[]> {
+    return $Call.ByID(145649957, req).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+/**
  * OpenConfigFolder opens the Ducke configuration/data directory in native explorer
  */
 export function OpenConfigFolder(): $CancellablePromise<void> {
@@ -326,6 +361,24 @@ export function OpenURL(rawURL: string): $CancellablePromise<void> {
 }
 
 /**
+ * QueryCatalogPage performs server-side filtering, FTS5/smart search, sorting, and pagination.
+ */
+export function QueryCatalogPage(req: $models.CatalogQueryRequest): $CancellablePromise<$models.CatalogPageResponse> {
+    return $Call.ByID(252000653, req).then(($result: any) => {
+        return $$createType30($result);
+    });
+}
+
+/**
+ * QueryStorefrontCategory returns deduplicated quality-sorted games matching a category ID or label across the full catalog.
+ */
+export function QueryStorefrontCategory(categoryIDOrLabel: string, limit: number): $CancellablePromise<$models.StorefrontCategoryResponse> {
+    return $Call.ByID(3795006247, categoryIDOrLabel, limit).then(($result: any) => {
+        return $$createType31($result);
+    });
+}
+
+/**
  * QuitApp bypasses close-to-tray and exits the application cleanly.
  */
 export function QuitApp(): $CancellablePromise<void> {
@@ -345,6 +398,15 @@ export function RemoveTorrentSource(id: string): $CancellablePromise<void> {
 
 export function SaveSettings(settings: config$0.AppSettings): $CancellablePromise<void> {
     return $Call.ByID(1949631069, settings);
+}
+
+/**
+ * SearchCatalogQuick returns up to limit (max 100) matching games across both FTP and torrent catalogs.
+ */
+export function SearchCatalogQuick(query: string, limit: number): $CancellablePromise<$models.CatalogPageResponse> {
+    return $Call.ByID(2916099795, query, limit).then(($result: any) => {
+        return $$createType30($result);
+    });
 }
 
 /**
@@ -437,7 +499,7 @@ export function StartUpdateDownload(): $CancellablePromise<void> {
  */
 export function SyncTorrentSource(id: string, force: boolean): $CancellablePromise<$models.SourceSyncItemReport | null> {
     return $Call.ByID(2455828305, id, force).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType33($result);
     });
 }
 
@@ -455,7 +517,7 @@ export function SyncTorrentSources(): $CancellablePromise<void> {
  */
 export function SyncTorrentSourcesDetailed(force: boolean): $CancellablePromise<$models.SourceSyncReport | null> {
     return $Call.ByID(2945340934, force).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType35($result);
     });
 }
 
@@ -468,7 +530,7 @@ export function TestCommunityNotification(): $CancellablePromise<void> {
 
 export function TestConnection(cfg: config$0.ServerConfig): $CancellablePromise<$models.ConnectionTestResult> {
     return $Call.ByID(1257240193, cfg).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType36($result);
     });
 }
 
@@ -509,7 +571,7 @@ export function UpdateDownloadPath(path: string): $CancellablePromise<void> {
  */
 export function UpdateGeoIPDatabase(): $CancellablePromise<geoip$0.StatusInfo> {
     return $Call.ByID(1954671245).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType17($result);
     });
 }
 
@@ -552,26 +614,30 @@ const $$createType6 = geoip$0.CountryInfo.createFrom;
 const $$createType7 = $Create.Array($$createType6);
 const $$createType8 = database$0.GameEntity.createFrom;
 const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $models.FavoriteLaunchConfig.createFrom;
-const $$createType11 = database$0.FavoriteItem.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = $Create.Nullable($$createType8);
-const $$createType14 = $models.GamePageDetails.createFrom;
-const $$createType15 = $Create.Nullable($$createType14);
-const $$createType16 = geoip$0.StatusInfo.createFrom;
-const $$createType17 = logger$0.LogEntry.createFrom;
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = config$0.AppSettings.createFrom;
-const $$createType20 = collections$0.CompilationDetail.createFrom;
-const $$createType21 = $Create.Nullable($$createType20);
-const $$createType22 = collections$0.CompilationsResponse.createFrom;
-const $$createType23 = $Create.Nullable($$createType22);
-const $$createType24 = $Create.Array($$createType0);
-const $$createType25 = updater$0.UpdateStatus.createFrom;
-const $$createType26 = config$0.ServerConfig.createFrom;
-const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = $models.SourceSyncItemReport.createFrom;
-const $$createType29 = $Create.Nullable($$createType28);
-const $$createType30 = $models.SourceSyncReport.createFrom;
-const $$createType31 = $Create.Nullable($$createType30);
-const $$createType32 = $models.ConnectionTestResult.createFrom;
+const $$createType10 = $models.CatalogFacetsResponse.createFrom;
+const $$createType11 = $models.FavoriteLaunchConfig.createFrom;
+const $$createType12 = database$0.FavoriteItem.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Nullable($$createType8);
+const $$createType15 = $models.GamePageDetails.createFrom;
+const $$createType16 = $Create.Nullable($$createType15);
+const $$createType17 = geoip$0.StatusInfo.createFrom;
+const $$createType18 = logger$0.LogEntry.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = config$0.AppSettings.createFrom;
+const $$createType21 = collections$0.CompilationDetail.createFrom;
+const $$createType22 = $Create.Nullable($$createType21);
+const $$createType23 = collections$0.CompilationsResponse.createFrom;
+const $$createType24 = $Create.Nullable($$createType23);
+const $$createType25 = $models.StorefrontPoolResponse.createFrom;
+const $$createType26 = $Create.Array($$createType0);
+const $$createType27 = updater$0.UpdateStatus.createFrom;
+const $$createType28 = config$0.ServerConfig.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = $models.CatalogPageResponse.createFrom;
+const $$createType31 = $models.StorefrontCategoryResponse.createFrom;
+const $$createType32 = $models.SourceSyncItemReport.createFrom;
+const $$createType33 = $Create.Nullable($$createType32);
+const $$createType34 = $models.SourceSyncReport.createFrom;
+const $$createType35 = $Create.Nullable($$createType34);
+const $$createType36 = $models.ConnectionTestResult.createFrom;

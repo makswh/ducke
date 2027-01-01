@@ -438,8 +438,8 @@ func (m *MeshManager) ReconnectPeer(peerID string) error {
 		closing = pl
 		notify = wasCurrent && wasReady
 	}
-	delete(m.earlyICE, peerID)
 	m.mu.Unlock()
+	m.clearEarlyICE(peerID)
 
 	if closing != nil {
 		m.closeLinkAsync(closing, notify)

@@ -305,11 +305,12 @@
     </div>
   {:else}
     <!-- SteamOS Room Selector Tabs with flanking LB/RB -->
-    <div data-nav-orientation="horizontal" class="flex items-center gap-5 border-b border-white/[0.06] overflow-x-auto flex-shrink-0">
-      <span class="mb-2.5 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+    <div data-nav-orientation="horizontal" class="h-11 flex items-stretch gap-5 border-b border-white/[0.06] overflow-x-auto flex-shrink-0">
+      <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
         {getGlyphLabel('lb', inputStore.activeInputKind)}
       </span>
       {#each communityStore.rooms as room (room.roomId)}
+        {@const isActive = communityStore.activeRoomId === room.roomId}
         <button
           data-nav-item
           type="button"
@@ -317,14 +318,17 @@
             sound.playTab();
             communityStore.selectRoom(room.roomId);
           }}
-          class="pb-3 pt-1 text-sm font-semibold border-b-2 whitespace-nowrap transition-colors cursor-pointer {communityStore.activeRoomId === room.roomId
-            ? 'border-accent text-white'
-            : 'border-transparent text-[#8e95a2] hover:text-white'}"
+          class="relative h-full text-[11.5px] font-semibold uppercase tracking-[0.1em] whitespace-nowrap transition-colors cursor-pointer {isActive
+            ? 'text-white'
+            : 'text-[#8e95a2] hover:text-white'}"
         >
-          {room.title}
+          <span>{room.title}</span>
+          {#if isActive}
+            <span class="absolute bottom-0 inset-x-0 h-[2px] bg-white"></span>
+          {/if}
         </button>
       {/each}
-      <span class="mb-2.5 h-5 min-w-5 px-1.5 rounded-[4px] bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
+      <span class="self-center h-5 min-w-5 px-1.5 rounded-none bg-white/[0.10] border border-white/10 text-[10px] font-mono font-semibold text-white/85 flex items-center justify-center shrink-0">
         {getGlyphLabel('rb', inputStore.activeInputKind)}
       </span>
     </div>
@@ -354,7 +358,7 @@
             type="button"
             use:measureShareCard
             onclick={() => openShareModal(share)}
-            class="text-left rounded-[4px] bg-[#11141c] border border-white/[0.06] overflow-hidden cursor-pointer flex flex-col transition-transform duration-150 focus:outline-none"
+            class="text-left rounded-none bg-[#11141c] border border-white/[0.06] overflow-hidden cursor-pointer flex flex-col transition-transform duration-150 focus:outline-none"
           >
             <div class="relative w-full aspect-[16/9] bg-[#0d1117] flex items-center justify-center overflow-hidden">
               {#if img}
@@ -363,7 +367,7 @@
                 <Icon size={32} class="text-white/20" />
               {/if}
               {#if dl}
-                <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded-[4px] bg-[#07080a]/90 text-[10px] font-mono tabular-nums font-medium {dl.status === 'failed' ? 'text-rose-300' : dl.status === 'paused' ? 'text-amber-300/90' : 'text-accent'}">
+                <span class="absolute top-0 right-0 px-1.5 py-0.5 rounded-none bg-[#07080a]/90 text-[10px] font-mono tabular-nums font-medium {dl.status === 'failed' ? 'text-rose-300' : dl.status === 'paused' ? 'text-amber-300/90' : 'text-accent'}">
                   {dl.status === 'failed' ? 'Ошибка' : `${Math.round(dlPct)}%`}
                 </span>
                 <div class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50">
@@ -402,7 +406,7 @@
   >
     <div
       data-nav-orientation="vertical"
-      class="w-full max-w-lg rounded-[6px] bg-[#0d1117] border border-white/10 p-6 space-y-4 bp-modal-panel"
+      class="w-full max-w-lg rounded-none bg-[#0d1117] border border-white/10 p-6 space-y-4 bp-modal-panel"
     >
       <div class="flex items-start justify-between gap-4">
         <div class="min-w-0">
@@ -416,7 +420,7 @@
           data-nav-row
           type="button"
           onclick={closeShareModal}
-          class="w-8 h-8 rounded-[4px] text-[#8e95a2] hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
+          class="w-8 h-8 rounded-none text-[#8e95a2] hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
         >
           <X size={17} />
         </button>
@@ -430,14 +434,14 @@
 
       {#if selectedShareDownload && !selectedShare.localPath}
         {@const modalPct = Math.min(100, Math.max(0, selectedShareDownload.progressPercent || 0))}
-        <div class="rounded-[8px] bg-[#11141c] border border-white/[0.06] p-3.5 space-y-2">
+        <div class="rounded-none bg-[#11141c] border border-white/[0.06] p-3.5 space-y-2">
           <div class="flex items-center justify-between text-xs">
             <span class="font-medium {selectedShareDownload.status === 'failed' ? 'text-rose-300' : selectedShareDownload.status === 'paused' ? 'text-amber-300/90' : 'text-accent'}">
               {selectedShareDownload.status === 'failed' ? 'Ошибка' : selectedShareDownload.status === 'paused' ? 'На паузе' : selectedShareDownload.status === 'queued' ? 'В очереди' : 'Скачивание'}
             </span>
             <span class="font-mono tabular-nums text-white">{modalPct.toFixed(1)}%</span>
           </div>
-          <div class="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+          <div class="h-[3px] rounded-none bg-white/[0.08] overflow-hidden">
             <div
               class="h-full transition-all duration-200 {selectedShareDownload.status === 'failed' ? 'bg-rose-500' : selectedShareDownload.status === 'paused' ? 'bg-amber-400/80' : 'bg-accent'}"
               style="width: {modalPct}%"
@@ -459,7 +463,7 @@
             data-nav-row
             type="button"
             onclick={() => startWatching(selectedShare!)}
-            class="w-full h-11 rounded-[4px] bg-accent text-accent-fg text-sm font-semibold hover:bg-accent-hover flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            class="w-full h-11 rounded-none bg-accent text-accent-fg text-xs uppercase tracking-[0.08em] font-semibold hover:bg-accent-hover flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <Play size={16} weight="fill" />
             <span>Смотреть</span>
@@ -476,7 +480,7 @@
               closeShareModal();
               if (p) onOpenFolder(p);
             }}
-            class="w-full h-10 rounded-[4px] bg-[#11141c] border border-white/10 hover:bg-white/[0.08] text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            class="w-full h-10 rounded-none bg-[#11141c] border border-white/10 hover:bg-white/[0.08] text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <FolderOpen size={16} />
             <span>Открыть папку</span>
@@ -488,7 +492,7 @@
             type="button"
             disabled={isDownloading}
             onclick={() => download(selectedShare!)}
-            class="w-full h-10 rounded-[4px] {canStream ? 'bg-[#11141c] border border-white/10 text-white hover:bg-white/[0.08]' : 'bg-accent text-accent-fg hover:bg-accent-hover'} text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-colors"
+            class="w-full h-10 rounded-none {canStream ? 'bg-[#11141c] border border-white/10 text-white hover:bg-white/[0.08]' : 'bg-accent text-accent-fg hover:bg-accent-hover'} text-xs uppercase tracking-[0.08em] font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-colors"
           >
             <DownloadSimple size={16} weight="bold" />
             <span>{isDownloading ? 'Запуск...' : 'Скачать'}</span>

@@ -1,7 +1,6 @@
 package community
 
 import (
-	"gamevault/pkg/appevents"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -11,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"gamevault/pkg/appevents"
 	"io"
 	"log"
 	"os"
@@ -19,11 +19,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/zeebo/blake3"
 	"gamevault/pkg/community/crypto"
 	"gamevault/pkg/database"
 	"gamevault/pkg/signalproto"
+	"github.com/google/uuid"
+	"github.com/zeebo/blake3"
 )
 
 type chatFileWaiterRegistry struct {

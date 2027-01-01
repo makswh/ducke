@@ -72,7 +72,7 @@
           sound.playBack();
           onBack();
         }}
-        class="h-9 px-3.5 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
+        class="h-9 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-white text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
       >
         <ArrowLeft size={15} />
         <span class="max-w-[260px] truncate">{detailTitle}</span>
@@ -86,7 +86,7 @@
           sound.playSelect();
           onToggleSearch();
         }}
-        class="w-[220px] sm:w-[300px] h-9 px-3.5 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] text-[#94a3b8] hover:text-white text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors"
+        class="w-[220px] sm:w-[300px] h-9 px-3.5 rounded-none bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-[#94a3b8] hover:text-white text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors"
         title="Поиск"
       >
         <span class="flex items-center gap-2.5 min-w-0">
@@ -94,7 +94,7 @@
           <span class="truncate">Поиск игр и раздач...</span>
         </span>
         {#if inputStore.activeInputKind === 'keyboard'}
-          <span data-row-muted class="px-1.5 py-0.5 rounded-[3px] bg-white/[0.08] text-[10px] font-mono text-[#94a3b8] shrink-0">
+          <span data-row-muted class="px-1.5 py-0.5 rounded-none bg-white/[0.08] text-[10px] font-mono text-[#94a3b8] shrink-0">
             /
           </span>
         {/if}
@@ -113,7 +113,7 @@
           sound.playTab();
           onOpenDownloads();
         }}
-        class="h-8 px-2.5 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-accent text-xs font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+        class="h-8 px-2.5 rounded-none bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-accent text-xs font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
         title="Загрузки"
       >
         <DownloadSimple size={14} />
@@ -135,7 +135,7 @@
       class="flex items-center gap-2 pl-2 border-l border-white/10"
       title={userLabel}
     >
-      <span class="w-7 h-7 rounded-full bg-[#11141c] border border-white/10 text-[11px] font-semibold text-white flex items-center justify-center">
+      <span class="w-7 h-7 squircle bg-[#11141c] border border-white/10 text-[11px] font-semibold text-white flex items-center justify-center">
         {userInitial}
       </span>
       <span class="text-xs font-medium text-white/85 hidden md:inline max-w-[120px] truncate">
@@ -151,7 +151,7 @@
         sound.playTab();
         onOpenQam();
       }}
-      class="w-8 h-8 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+      class="w-8 h-8 rounded-none bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/85 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
       title="Быстрый доступ"
     >
       <DotsThree size={18} weight="bold" />

@@ -76,7 +76,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-none bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
         onclick={() => {
           sound.playSelect();
           onImportFile();
@@ -90,7 +90,7 @@
         data-nav-item
         data-nav-row
         type="button"
-        class="px-4 h-9 rounded-[4px] bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+        class="px-4 h-9 rounded-none bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
         onclick={onAddServer}
       >
         <Plus class="w-3.5 h-3.5" />
@@ -108,14 +108,14 @@
           data-nav-item
           data-nav-row
           type="button"
-          class="px-4 h-9 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected
+          class="px-4 h-9 rounded-none text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 flex-shrink-0 {isSelected
             ? 'bg-white/[0.14] text-white'
             : 'bg-white/[0.05] text-[#94a3b8] hover:bg-white/[0.10] hover:text-white'}"
           onclick={() => onSelectServer(srv.id)}
         >
           <span>{srv.name || srv.host || 'Сервер'}</span>
           {#if isActive}
-            <span data-keep-color class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span data-keep-color class="w-2 h-2 rounded-none bg-emerald-400"></span>
           {/if}
         </button>
       {/each}
@@ -136,7 +136,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="px-3.5 h-8 rounded-[4px] bg-accent/15 text-accent hover:bg-accent/25 text-xs font-semibold cursor-pointer transition-colors"
+              class="px-3.5 h-8 rounded-none bg-accent/15 text-accent hover:bg-accent/25 text-xs font-semibold cursor-pointer transition-colors"
               onclick={() => onMakeActive(selectedServer!)}
             >
               Сделать активным
@@ -149,7 +149,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-3 h-8 rounded-[4px] text-xs text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-1.5"
+            class="px-3 h-8 rounded-none text-xs text-[#94a3b8] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer flex items-center gap-1.5"
             onclick={() => onDeleteServer(selectedServer!)}
           >
             <Trash2 class="w-3.5 h-3.5" />
@@ -166,7 +166,7 @@
           bind:value={selectedServer.name}
           onchange={onTriggerSave}
           placeholder="Основной SFTP"
-          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -177,7 +177,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-4 h-9 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'sftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
+            class="px-4 h-9 rounded-none text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'sftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -193,7 +193,7 @@
             data-nav-item
             data-nav-row
             type="button"
-            class="px-4 h-9 rounded-[4px] text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'ftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
+            class="px-4 h-9 rounded-none text-xs font-semibold cursor-pointer transition-colors {selectedServer.protocol === 'ftp' ? 'bg-accent text-accent-fg' : 'bg-white/[0.06] text-[#cbd5e1] hover:text-white'}"
             onclick={() => {
               sound.playSelect();
               if (selectedServer) {
@@ -220,7 +220,7 @@
           onchange={onTriggerSave}
           onblur={onTriggerSave}
           placeholder="192.168.1.100 или ftp.example.com"
-          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -231,7 +231,7 @@
           type="number"
           bind:value={selectedServer.port}
           onchange={onTriggerSave}
-          class="w-32 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+          class="w-32 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -249,9 +249,9 @@
         </div>
         <span
           data-keep-color
-          class="relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors {isAnonymous ? 'bg-accent' : 'bg-white/15'}"
+          class="relative inline-flex h-6 w-11 shrink-0 rounded-none transition-colors {isAnonymous ? 'bg-accent' : 'bg-white/15'}"
         >
-          <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition-transform mt-1 {isAnonymous ? 'translate-x-6' : 'translate-x-1'}"></span>
+          <span class="pointer-events-none inline-block h-4 w-4 transform rounded-none bg-white transition-transform mt-1 {isAnonymous ? 'translate-x-6' : 'translate-x-1'}"></span>
         </span>
       </button>
 
@@ -266,7 +266,7 @@
             bind:value={selectedServer.user}
             onchange={onTriggerSave}
             placeholder="Логин"
-            class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+            class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
           />
         {/if}
       </div>
@@ -281,7 +281,7 @@
               data-nav-item
               data-nav-row
               type="button"
-              class="w-9 h-9 rounded-[4px] text-[#94a3b8] hover:text-white cursor-pointer flex items-center justify-center"
+              class="w-9 h-9 rounded-none text-[#94a3b8] hover:text-white cursor-pointer flex items-center justify-center"
               onclick={() => (showPassword = !showPassword)}
               title={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
             >
@@ -297,7 +297,7 @@
               bind:value={selectedServer.password}
               onchange={onTriggerSave}
               placeholder="••••••••"
-              class="w-60 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+              class="w-60 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
             />
           </div>
         {/if}
@@ -311,7 +311,7 @@
           bind:value={selectedServer.remoteDir}
           onchange={onTriggerSave}
           placeholder="/public"
-          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-[4px] focus:border-accent focus:outline-none"
+          class="w-72 bg-[#11141c] border border-white/10 text-right text-white font-mono text-xs px-3 h-9 rounded-none focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -321,7 +321,7 @@
           data-nav-row
           type="button"
           disabled={isTestingConnection}
-          class="px-5 h-9 rounded-[4px] bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer flex items-center gap-2 transition-colors disabled:opacity-50"
+          class="px-5 h-9 rounded-none bg-white/[0.10] hover:bg-white/[0.16] text-white text-xs font-semibold cursor-pointer flex items-center gap-2 transition-colors disabled:opacity-50"
           onclick={onTestConnection}
         >
           {#if isTestingConnection}
@@ -335,7 +335,7 @@
 
         {#if testResult}
           <div class="text-xs font-medium flex items-center gap-2 {testResult.success ? 'text-emerald-400' : 'text-rose-400'}">
-            <span class="w-2 h-2 rounded-full {testResult.success ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+            <span class="w-2 h-2 rounded-none {testResult.success ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
             <span>{testResult.message}</span>
           </div>
         {/if}

@@ -244,13 +244,14 @@ func (s *AppSettings) Sanitize() {
 
 // Sanitize normalizes CommunitySettings and fills defaults when unset.
 func (c *CommunitySettings) Sanitize() {
-	if !c.initialized && c.CatchupHistoryDays == 0 && len(c.SignalingServers) == 0 && c.ActiveSignalingURL == "" && c.MaxActiveSeeding == 0 {
+	if !c.Configured && !c.initialized && c.CatchupHistoryDays == 0 && len(c.SignalingServers) == 0 && c.ActiveSignalingURL == "" && c.MaxActiveSeeding == 0 {
 		c.Enabled = true
 		c.AllowTurnFallback = true
 		c.AutoSeedDownloads = true
 		c.MaxActiveSeeding = 5
 		c.CatchupHistoryDays = 7
 	}
+	c.Configured = true
 	c.initialized = true
 
 	c.Nickname = strings.TrimSpace(c.Nickname)
